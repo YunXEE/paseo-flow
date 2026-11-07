@@ -75,6 +75,21 @@ export function selectCommits(all: LogCommit[], input: Pick<ChangesRequest, "sco
   const set = new Set(titles);
   return { commits: all.filter((c) => set.has(c.title)), missing: titles.filter((t) => !all.some((c) => c.title === t)), tag };
 }
+async function unpublished(root: string, head: string): Promise<{ hashes: Set<string>; base: string | null; notice: string | null }> {
+  let upstream: string | null = null;
+  try { upstream = (await git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])).trim() || null; } catch { /* Untracked branch. */ }
+  if (upstream) {
+    const hashes = new Set((await git(root, ["rev-list", head, "--not", upstream])).trim().split("\n").filter(Boolean));
+    return { hashes, base: upstream, notice: null };
+  }
+  const remotes = (await git(root, ["for-each-ref", "--format=%(refname)", "refs/remotes/"])).trim();
+  if (remotes) {
+    return { hashes: new Set((await git(root, ["rev-list", head, "--not", "--remotes"])).trim().split("\n").filter(Boolean)),
+      base: "全部远端分支", notice: "未设置跟踪分支，按本地保存的全部远端分支排除已 Push 提交。" };
+  }
+  return { hashes: new Set((await git(root, ["rev-list", head])).trim().split("\n").filter(Boolean)), base: null,
+    notice: "尚无远端跟踪记录，当前分支的提交均按未 Push 统计。" };
+}
 async function pathsOf(root: string, commits: LogCommit[]): Promise<Set<string>> {
   const key = `${root}\0${commits.map((c) => c.hash).join(",")}`;
   let pending = scopePaths.get(key);
@@ -127,20 +142,21 @@ export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
   let head: string;
   try { head = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim(); }
   catch { throw new Error("仓库尚无 Commit，先建立初始提交后即可查看版本。"); }
-  const [all, branch, shallow, statuses, currentChanges] = await Promise.all([
-    log(root, head), git(root, ["rev-parse", "--abbrev-ref", "HEAD"]), git(root, ["rev-parse", "--is-shallow-repository"]), workingStatus(root), diffChanges(root, head),
+  const [all, branch, shallow, statuses, currentChanges, pending] = await Promise.all([
+    log(root, head), git(root, ["rev-parse", "--abbrev-ref", "HEAD"]), git(root, ["rev-parse", "--is-shallow-repository"]), workingStatus(root), diffChanges(root, head), unpublished(root, head),
   ]);
-  const selected = selectCommits(all, input), commits = selected.commits;
+  const selected = selectCommits(all, input), commits = selected.commits.filter((c) => pending.hashes.has(c.hash));
   let commit: LogCommit | null = null, base = head, changes = currentChanges;
   if (input.mode === "commit") {
-    commit = input.commit ? commits.find((c) => c.hash === input.commit) ?? null : commits[0] ?? null;
-    if (input.commit && !commit) throw new Error("该 Commit 不在当前查看范围内，请重新选择。");
+    if (input.commit && !selected.commits.some((c) => c.hash === input.commit)) throw new Error("该 Commit 不在当前查看范围内，请重新选择。");
+    // A selected commit may just have been pushed; move to the next pending commit without a stale-selection error.
+    commit = commits.find((c) => c.hash === input.commit) ?? commits[0] ?? null;
     if (commit) {
       base = commit.parents[0] ?? (await git(root, ["hash-object", "-t", "tree", "--stdin"], "")).trim();
       changes = await diffChanges(root, base, commit.hash);
     } else changes = new Map();
   }
-  const paths = input.mode === "working" && input.scope !== "repository" ? await pathsOf(root, commits) : null;
+  const paths = input.mode === "working" && input.scope !== "repository" ? await pathsOf(root, selected.commits) : null;
   if (input.mode === "working") for (const [path, status] of statuses) {
     if (status.xy === "??") changes.set(path, { path, oldPath: null, status: "added", added: null, deleted: null });
     else if (status.xy.includes("U") || ["AA", "DD"].includes(status.xy)) {
@@ -205,13 +221,16 @@ export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
     if (f.status === "unchanged") f.lfs = (await blobInfo(root, head, f.path))?.lfs ?? f.lfs;
   });
   const notices = [];
+  if (pending.notice) notices.push(pending.notice);
   if (input.scope !== "repository" && input.mode === "working") notices.push("工作副本按范围内 Commit 涉及的文件路径筛选；新文件提交后会进入对应范围。");
   if (shallow.trim() === "true") notices.push("浅克隆：版本数只包含本机已获取的历史。");
   if (input.includeUnchanged) notices.push("未更改表示内容与 HEAD 一致；版本数按当前分支文件历史计数，跟随重命名，不含合并提交。");
-  if (input.scope === "agent" && !commits.length) notices.push("当前 Agent 标题尚未匹配到仓库中的提交记录。");
+  if (input.scope === "agent" && !selected.commits.length) notices.push("当前 Agent 标题尚未匹配到仓库中的提交记录。");
   return { root, branch: branch.trim(), head, sampledAt: new Date().toISOString(), tag: selected.tag,
     commits: commits.slice(0, 300), missingTitles: selected.missing, selectedCommit: commit,
-    baseline: commit ? `${base.slice(0, 8)} → ${commit.hash.slice(0, 8)}` : "HEAD → 工作副本（含暂存与未跟踪文件）",
+    unpushedCount: commits.length, repositoryUnpushedCount: all.filter((c) => pending.hashes.has(c.hash)).length,
+    workspaceUnpushedCount: selected.tag ? all.filter((c) => pending.hashes.has(c.hash) && extractTag(c.title) === selected.tag).length : null, pushBase: pending.base,
+    baseline: commit ? `${base.slice(0, 8)} → ${commit.hash.slice(0, 8)}` : input.mode === "commit" ? "当前范围没有未 Push 的 Commit" : "HEAD → 工作副本（含暂存与未跟踪文件）",
     summaries, files, totalFiles: filtered.length, offset: input.offset, hasMore: input.offset + files.length < filtered.length, shallow: shallow.trim() === "true", notices };
 }
 export async function history(input: { cwd: string; path: string; ref: string }) {

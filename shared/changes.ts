@@ -31,6 +31,7 @@ export const summarySchema = z.object({ category: categorySchema, files: z.numbe
 export const snapshotSchema = z.object({
   root: z.string(), branch: z.string(), head: z.string(), sampledAt: z.string(),
   tag: z.string().nullable(), commits: z.array(commitSchema), missingTitles: z.array(z.string()),
+  unpushedCount: z.number(), workspaceUnpushedCount: z.number().nullable(), repositoryUnpushedCount: z.number(), pushBase: z.string().nullable(),
   selectedCommit: commitSchema.nullable(), baseline: z.string(), summaries: z.array(summarySchema),
   files: z.array(fileSchema), totalFiles: z.number(), offset: z.number(), hasMore: z.boolean(),
   shallow: z.boolean(), notices: z.array(z.string()),

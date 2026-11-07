@@ -17,7 +17,7 @@ After editing source, typecheck and run `paseo plugin reload paseo-umbra-changes
 
 ## Verification
 
-`npm test` builds isolated temporary Git histories. It checks scope matching, file types, same-size binary edits, LFS payload sizes, renames, untracked files, code line counts, file revisions, pagination, and repository immutability. Set `CHANGES_REPO` to the inspected repository and run `npm run smoke` to check the installed plugin, client compilation, live repository RPCs and error handling without controlling the app UI.
+`npm test` builds isolated temporary Git histories and local bare remotes. It checks scope matching, file types, same-size binary edits, LFS payload sizes, renames, untracked files, code line counts, file revisions, pagination, repository immutability, workspace Agent selection and push filtering. It also verifies that a push clears pending counts while HEAD stays unchanged. Set `CHANGES_REPO` to the inspected repository and run `npm run smoke` to check the installed plugin, client compilation, live repository RPCs and error handling without controlling the app UI.
 
 The final visual check is manual: open the right panel in a wide desktop and compact client, switch theme, select Agent / Workspace / repository, select a commit, search a serialized file, enable unchanged files, and expand its version history.
 

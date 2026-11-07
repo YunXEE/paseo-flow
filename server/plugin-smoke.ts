@@ -1,10 +1,12 @@
 // Native SDK/CLI validation only; this never opens or drives a client UI.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { changesRpc, historyRpc } from "../shared/changes";
+import { listWorkspaceAgents } from "../client/agents";
 
 const client = new DaemonClient({ url: "ws://127.0.0.1:6767/ws", clientId: "categorized-changes-validation", clientType: "cli", appVersion: "0.15.3",
   localCredential: async () => (await readFile(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "local-credential"), "utf8")).trim(),
@@ -25,6 +27,15 @@ try {
     cwd, scope: "workspace", workspaceName: "【玩家】", mode: "commit", limit: 10,
   }));
   assert(scope.commits.every((c) => c.title.startsWith("【玩家】")));
+  const pendingHashes = new Set(execFileSync("git", ["--no-optional-locks", "-c", `safe.directory=${scope.root}`, "-C", scope.root,
+    "rev-list", scope.head, ...(scope.pushBase && scope.pushBase !== "全部远端分支" ? ["--not", scope.pushBase] : ["--not", "--remotes"])], { encoding: "utf8", windowsHide: true }).trim().split("\n").filter(Boolean));
+  assert(scope.commits.every((c) => pendingHashes.has(c.hash)));
+  assert.equal(scope.repositoryUnpushedCount, pendingHashes.size);
+  assert.equal(scope.unpushedCount, scope.workspaceUnpushedCount);
+  const page = await client.fetchAgents({ page: { limit: 100 }, filter: { includeArchived: false } });
+  const target = page.entries.find(({ agent }) => agent.cwd.replace(/\\/g, "/").toLowerCase() === scope.root.toLowerCase() && agent.workspaceId);
+  const workspaceAgents = target?.agent.workspaceId ? await listWorkspaceAgents((options) => client.fetchAgents(options), target.agent.workspaceId) : [];
+  if (target) assert(workspaceAgents.some((a) => a.id === target.agent.id));
   const item = result.files.find((f) => f.revisions > 0);
   if (item) {
     const versions = historyRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.history", { cwd, path: item.historyPath, ref: result.head }));
@@ -32,6 +43,7 @@ try {
   }
   await assert.rejects(client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", { cwd: "Z:/missing-repository", scope: "repository" }));
   console.log(JSON.stringify({ pluginStatus: plugin.status, clientBundleBytes: Buffer.byteLength(catalog.clientBundle), root: result.root,
-    changedFiles: result.totalFiles, categories: result.summaries.filter((s) => s.changed), workspaceCommits: scope.commits.length,
+    changedFiles: result.totalFiles, categories: result.summaries.filter((s) => s.changed), workspaceUnpushed: scope.unpushedCount,
+    repositoryUnpushed: scope.repositoryUnpushedCount, pushBase: scope.pushBase, workspaceAgentCount: workspaceAgents.length,
     fileRevisionVerified: !!item, invalidRepositoryRejected: true }, null, 2));
 } finally { await client.close(); }

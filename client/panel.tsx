@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useAgent, useRpc, useTabState, useWorkspace, type PluginAgentPanelProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { useAgent, usePaseo, useRpc, useTabState, useWorkspace, type PluginAgentPanelProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { categoryLabels, categorySchema, changesRpc, diffRpc, extractTag, formatBytes, historyRpc, type Category, type ChangedFile, type ChangesRequest } from "../shared/changes";
+import { listWorkspaceAgents } from "./agents";
 
 const stateSchema = z.object({ cwd: z.string(), scope: z.enum(["agent", "workspace", "repository"]), mode: z.enum(["working", "commit"]),
   includeUnchanged: z.boolean(), category: categorySchema.nullable() });
@@ -21,8 +22,11 @@ export function WorkspaceChangesPanel(props: PluginWorkspacePanelProps) {
   const workspace = useWorkspace(props.workspaceId, ({ name, directory }) => ({ name, directory }));
   return <ChangesPanel {...props} context={{ name: workspace?.name ?? "", cwd: workspace?.directory ?? "", agentTitle: "", agentId: null }} />;
 }
-export function ChangesPanel({ theme, layout, tab, context }: Surface & { context: Context }) {
+export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surface & { context: Context }) {
   const c = theme.colors;
+  const paseo = usePaseo();
+  const [chosenAgentId, chooseAgent] = useState<string | null>(context.agentId), [showAgents, setShowAgents] = useState(false);
+  useEffect(() => { chooseAgent(context.agentId); }, [context.agentId]);
   const [settings, save] = useTabState(tab, stateSchema, { cwd: "", scope: context.agentId ? "agent" : extractTag(context.name) ? "workspace" : "repository",
     mode: context.agentId || extractTag(context.name) ? "commit" : "working", includeUnchanged: false, category: null });
   const [pathDraft, setPathDraft] = useState(settings.cwd || context.cwd), [editingPath, setEditingPath] = useState(false);
@@ -30,12 +34,17 @@ export function ChangesPanel({ theme, layout, tab, context }: Surface & { contex
   const [offset, setOffset] = useState(0), [selectedCommit, selectCommit] = useState<string | null>(null);
   const [file, selectFile] = useState<string | null>(null), [showCommits, setShowCommits] = useState(false);
   const rpc = useRpc(changesRpc);
+  const agents = useQuery({ queryKey: ["changes-workspace-agents", workspaceId], queryFn: () => listWorkspaceAgents((options) => paseo.agents.list(options), workspaceId),
+    enabled: showAgents || settings.scope === "agent", refetchInterval: 10_000, staleTime: 3000, retry: false });
+  const cachedAgent = useAgent(chosenAgentId ?? "", ({ title, cwd }) => ({ title, cwd }));
+  const listedAgent = agents.data?.find((a) => a.id === chosenAgentId);
+  const agentTitle = cachedAgent?.title || listedAgent?.title || (chosenAgentId === context.agentId ? context.agentTitle : "");
   useEffect(() => { const timer = setTimeout(() => { setSearch(searchDraft); setOffset(0); }, 300); return () => clearTimeout(timer); }, [searchDraft]);
-  useEffect(() => { setOffset(0); selectFile(null); selectCommit(null); }, [settings.scope, settings.mode, settings.cwd, context.agentId, context.agentTitle]);
+  useEffect(() => { setOffset(0); selectFile(null); selectCommit(null); }, [settings.scope, settings.mode, settings.cwd, chosenAgentId, agentTitle]);
   const cwd = settings.cwd || context.cwd;
-  const input: ChangesRequest = useMemo(() => ({ cwd, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle: context.agentTitle,
-    commit: selectedCommit, includeUnchanged: settings.includeUnchanged, category: settings.category, search, offset, limit: 60 }), [cwd, settings, context.name, context.agentTitle, selectedCommit, search, offset]);
-  const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => rpc(input), enabled: !!cwd && (settings.scope !== "agent" || !!context.agentTitle),
+  const input: ChangesRequest = useMemo(() => ({ cwd, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle,
+    commit: selectedCommit, includeUnchanged: settings.includeUnchanged, category: settings.category, search, offset, limit: 60 }), [cwd, settings, context.name, agentTitle, selectedCommit, search, offset]);
+  const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => rpc(input), enabled: !!cwd && (settings.scope !== "agent" || !!agentTitle),
     refetchInterval: 10_000, staleTime: 3000, retry: false });
   const data = query.data;
   const text = { color: c.foreground, fontSize: 12 };
@@ -47,18 +56,20 @@ export function ChangesPanel({ theme, layout, tab, context }: Surface & { contex
       <Text style={{ ...text, color: active ? c.accent : c.foreground }}>{label}</Text>
     </Pressable>;
   }
-  function changeScope(scope: ChangesRequest["scope"]) { save({ ...settings, scope, mode: scope === "repository" ? "working" : "commit" }); }
+  function changeScope(scope: ChangesRequest["scope"]) { save({ ...settings, scope, mode: scope === "repository" ? "working" : "commit" }); if (scope === "agent") setShowAgents(true); }
   const selected = data?.files.find((f) => f.path === file);
   return <View style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>
     <ScrollView contentContainerStyle={{ padding: layout.compact ? 10 : 12, gap: 10 }}>
       <View style={{ gap: 5 }}>
         <Text style={{ ...text, fontSize: 15, fontWeight: "700" }}>分类更改</Text>
         <Text style={muted}>Workspace · {context.name || "等待上下文"}</Text>
-        {context.agentId ? <Text style={muted}>Agent · {context.agentTitle || context.agentId}</Text> : null}
+        {chosenAgentId ? <Text style={muted}>Agent · {agentTitle || chosenAgentId}</Text> : null}
         <Pressable accessibilityRole="button" onPress={() => { setPathDraft(cwd); setEditingPath(!editingPath); }}>
           <Text style={{ ...muted, color: c.accent }}>{data?.root ?? (cwd || "选择仓库")}</Text>
         </Pressable>
         {data ? <Text style={muted}>{data.branch} · {data.head.slice(0, 8)} · {data.baseline}</Text> : null}
+        {data ? <Text style={{ ...text, fontWeight: "600" }}>Workspace 未 Push · {data.workspaceUnpushedCount ?? "无标签"}　仓库 · {data.repositoryUnpushedCount}</Text> : null}
+        {data ? <Text style={muted}>Push 对比 · {data.pushBase || "尚无远端跟踪记录"}</Text> : null}
       </View>
       {editingPath ? <View style={box}>
         <Text style={muted}>仓库目录</Text>
@@ -67,10 +78,21 @@ export function ChangesPanel({ theme, layout, tab, context }: Surface & { contex
         {button("应用目录", () => { save({ ...settings, cwd: pathDraft.trim() }); setEditingPath(false); })}
       </View> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
-        {button("Agent", () => changeScope("agent"), settings.scope === "agent", !context.agentId)}
+        {button("Agent", () => changeScope("agent"), settings.scope === "agent")}
         {button("Workspace", () => changeScope("workspace"), settings.scope === "workspace", !extractTag(context.name))}
         {button("整个仓库", () => changeScope("repository"), settings.scope === "repository")}
       </View>
+      {settings.scope === "agent" && (showAgents || !chosenAgentId) ? <View style={box}>
+        <Text style={{ ...text, fontWeight: "600" }}>选择当前 workspace 的 Agent</Text>
+        {agents.isLoading ? <Text style={muted}>正在读取 Agent…</Text> : null}
+        {agents.error ? <Text style={{ ...muted, color: c.statusDanger }}>{agents.error.message}</Text> : null}
+        {agents.data?.map((a) => <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={`选择 Agent ${a.title}`}
+          onPress={() => { chooseAgent(a.id); setShowAgents(false); }} style={{ padding: 8, gap: 3, borderRadius: 4, backgroundColor: a.id === chosenAgentId ? c.surface2 : c.surface0 }}>
+          <Text style={text}>{a.title}</Text><Text style={muted}>{a.id.slice(0, 8)} · {a.status === "running" ? "运行中" : "空闲"}</Text>
+        </Pressable>)}
+        {agents.data?.length === 0 ? <Text style={muted}>当前 workspace 暂无 Agent。</Text> : null}
+        {button("刷新 Agent", () => { void agents.refetch(); }, false, agents.isFetching)}
+      </View> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
         {button("工作副本", () => save({ ...settings, mode: "working" }), settings.mode === "working")}
         {button("Commit 批次", () => save({ ...settings, mode: "commit" }), settings.mode === "commit")}
@@ -83,9 +105,9 @@ export function ChangesPanel({ theme, layout, tab, context }: Surface & { contex
       {data ? <>
         {settings.mode === "commit" ? <View style={box}>
           <Pressable accessibilityRole="button" onPress={() => setShowCommits(!showCommits)}>
-            <Text style={{ ...text, fontWeight: "600" }}>{showCommits ? "▾" : "▸"} Commit 列表 · {data.commits.length}{data.commits.length === 300 ? "+" : ""}</Text>
+            <Text style={{ ...text, fontWeight: "600" }}>{showCommits ? "▾" : "▸"} 未 Push Commit · {data.unpushedCount}</Text>
           </Pressable>
-          {data.selectedCommit ? <Text style={text}>{data.selectedCommit.title}</Text> : <Text style={muted}>当前范围暂无已提交批次</Text>}
+          {data.selectedCommit ? <Text style={text}>{data.selectedCommit.title}</Text> : <Text style={muted}>当前范围没有未 Push 的提交</Text>}
           {showCommits ? data.commits.map((commit) => <Pressable key={commit.hash} accessibilityRole="button" onPress={() => { selectCommit(commit.hash); setOffset(0); selectFile(null); }}
             style={{ padding: 8, gap: 3, borderRadius: 5, backgroundColor: data.selectedCommit?.hash === commit.hash ? c.surface2 : c.surface0 }}>
             <Text style={text}>{commit.title}</Text><Text style={muted}>{commit.hash.slice(0, 8)} · {commit.date}</Text>

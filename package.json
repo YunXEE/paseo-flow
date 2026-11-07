@@ -1,13 +1,13 @@
 {
   "name": "paseo-umbra-changes",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Categorized repository changes and asset revisions for Paseo",
   "files": ["paseo-plugin.json", "OVERVIEW.md", "index.client.tsx", "index.server.ts", "client/", "server/", "shared/"],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test server/changes.test.ts",
+    "test": "node --import tsx --test server/changes.test.ts client/agents.test.ts",
     "smoke": "node --import tsx server/plugin-smoke.ts"
   },
   "devDependencies": {

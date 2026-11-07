@@ -109,3 +109,40 @@ test("real Git snapshots separate assets, code, LFS and versions without changin
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("only unpublished commits count; a push clears counts without changing HEAD or mislabeling old Agent titles", async () => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-changes-push-test-"));
+  const run = (args: string[]) => execFileSync("git", ["--no-optional-locks", "-c", `safe.directory=${root.replace(/\\/g, "/")}`, "-C", root, ...args], { encoding: "utf8", windowsHide: true });
+  const request = (extra = {}) => requestSchema.parse({ cwd: root, scope: "workspace", workspaceName: "【玩家】", mode: "commit", ...extra });
+  try {
+    run(["init", "-q", "-b", "main"]); run(["config", "user.name", "Push Test"]); run(["config", "user.email", "push@example.invalid"]);
+    await writeFile(join(root, "Player.cs"), "initial\n"); run(["add", "--all"]); run(["commit", "-qm", "【玩家】feat: 已发布"]);
+    assert.equal((await snapshot(request())).unpushedCount, 1);
+    const remote = join(root, ".git", "test-remote.git"); run(["init", "--bare", "-q", remote]);
+    run(["remote", "add", "origin", remote]); run(["push", "-u", "origin", "main"]);
+    await writeFile(join(root, "Player.cs"), "pending\n"); run(["add", "--all"]); run(["commit", "-qm", "【玩家】fix: 未发布"]);
+    const selectedHash = run(["rev-parse", "HEAD"]).trim();
+    await writeFile(join(root, "Map.cs"), "map\n"); run(["add", "--all"]); run(["commit", "-qm", "【地图】feat: 未发布地图"]);
+    const beforePush = await snapshot(request());
+    assert.equal(beforePush.pushBase, "origin/main");
+    assert.equal(beforePush.unpushedCount, 1); assert.equal(beforePush.workspaceUnpushedCount, 1); assert.equal(beforePush.repositoryUnpushedCount, 2);
+    assert.equal(beforePush.commits[0].hash, selectedHash);
+    const agentInput = request({ scope: "agent", agentTitle: "【玩家】fix: 未发布 + 【玩家】feat: 已发布" });
+    const agent = await snapshot(agentInput);
+    assert.equal(agent.unpushedCount, 1); assert.deepEqual(agent.missingTitles, []);
+    const sameHead = run(["rev-parse", "HEAD"]);
+    run(["push", "origin", "main"]);
+    assert.equal(run(["rev-parse", "HEAD"]), sameHead);
+    const afterPush = await snapshot({ ...agentInput, commit: selectedHash });
+    assert.equal(afterPush.unpushedCount, 0); assert.equal(afterPush.workspaceUnpushedCount, 0); assert.equal(afterPush.repositoryUnpushedCount, 0);
+    assert.equal(afterPush.selectedCommit, null); assert.deepEqual(afterPush.commits, []); assert.deepEqual(afterPush.missingTitles, []);
+    run(["branch", "--unset-upstream"]);
+    assert.equal((await snapshot(request())).unpushedCount, 0);
+    await writeFile(join(root, "Player.cs"), "pending again\n"); run(["add", "--all"]); run(["commit", "-qm", "【玩家】fix: 再次本地修改"]);
+    const untrackedBranch = await snapshot(request());
+    assert.equal(untrackedBranch.pushBase, "全部远端分支"); assert.equal(untrackedBranch.unpushedCount, 1);
+  } finally {
+    if (!root.startsWith(join(tmpdir(), "paseo-changes-push-test-"))) throw new Error("Unexpected test directory");
+    await rm(root, { recursive: true, force: true });
+  }
+});
