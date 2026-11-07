@@ -27,6 +27,8 @@ export function NativeSidebarStats({ host, layout, theme }: PluginSidebarItemPro
   const items = (workspaces.data ?? []).filter((w) => visible.includes(w.id)).slice(0, 60);
   const query = useQuery({ queryKey: ["categorized-sidebar-stats", host.id, items], queryFn: () => rpc({ items }), enabled: items.length > 0,
     staleTime: 12_000, refetchInterval: 15_000, refetchOnWindowFocus: false, retry: false });
-  useEffect(() => { if (query.data) bridge.current?.update(query.data.items); }, [query.data, theme.colors.foreground, theme.colors.foregroundMuted, theme.colors.statusSuccess, theme.colors.statusDanger]);
+  useEffect(() => {
+    if (query.data) bridge.current?.update(query.data.items.map((item) => ({ ...item, name: workspaces.data?.find((workspace) => workspace.id === item.id)?.name })));
+  }, [query.data, workspaces.data, theme.colors.foreground, theme.colors.foregroundMuted, theme.colors.statusSuccess, theme.colors.statusDanger]);
   return null;
 }
