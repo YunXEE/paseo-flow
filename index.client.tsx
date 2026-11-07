@@ -1,6 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AgentChangesPanel, WorkspaceChangesPanel } from "./client/panel";
 import { NativeSidebarStats } from "./client/sidebar";
+import { contributeAgentPills } from "./client/pill";
 
 export default function contribute(client: PluginClientContext) {
   client.addSidebarFooterItem({ id: "categorized-native-stats", title: "Workspace 分类统计", Component: NativeSidebarStats });
@@ -12,5 +13,5 @@ export default function contribute(client: PluginClientContext) {
     onSelect({ openPanel }) { openPanel("agent-changes", { location: "explorer" }); } });
   client.addSlashCommand({ name: "changes", description: "在右侧打开当前 Agent 的分类更改与资产版本", argumentHint: "", context: "agent",
     onSubmit({ openPanel }) { openPanel("agent-changes", { location: "explorer" }); } });
-  return () => {};
+  return contributeAgentPills(client);
 }

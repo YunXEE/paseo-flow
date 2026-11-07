@@ -8,6 +8,12 @@
 
 在 Agent 中输入 `/changes`，或从 Command Center 选择“打开分类更改（当前 Agent）”。面板支持 Agent、Workspace 和整个仓库三个范围。右侧新增页签也可打开“分类更改”工作区面板。
 
+输入框上方的 Agent 药丸显示当前 Agent 的代码增删、二进制变更总数和未 Push 的 Commit 数，例如 `+926 −17 B: 6 · 3 Commit`。代码和二进制为零时沿用侧栏隐藏规则，全部为零时显示 `- · 0 Commit`。归属仍按 Agent 标题中的完整 Commit 标题匹配；统计未 Push 提交与未提交修改的净变化，已 Push 的提交不计入 Commit 数。
+
+点击药丸展开代码文件数、二进制 A/D/E、前后体积、其中 LFS 和最近 20 条未 Push Commit；可继续打开右侧 Agent 更改面板。只对当前挂载的 Agent 药丸查询 Git，10 秒后台同步，切换 Agent 不混用结果。Agent 列表以有生命周期的分页订阅跟踪，停用插件时释放订阅与药丸。
+
+药丸通过 Paseo 官方 Composer Pill 接口提供。桌面/网页端在同一输入框的药丸轨道内隐藏原生 Workspace 混合 Git 药丸，并为新药丸的代码与二进制标签着色。边框按单行内容自动撑开，解除宿主插件按钮的 160px 宽度上限，保留原生药丸高度和内边距；速度、任务与 Subagent 药丸保留，停用后恢复原生显示和尺寸。原生移动客户端显示官方 Agent 药丸的文字摘要和点击详情，原生 Workspace 药丸仍由宿主控制。
+
 Workspace 归属按名称里的 `【系统标签】` 匹配 Commit 标题；Agent 归属按对话名中以 ` + ` 连接的完整 Commit 标题匹配。从 Workspace 面板点击 Agent 可以选择该 workspace 中的 Agent，包含多个分页的完整列表；同目录的其他 workspace 不混入选择列表。
 
 面板显式显示 Workspace 与仓库的未 Push 数量。批次列表只显示尚未进入当前分支跟踪远端的 Commit，从最新开始；Push 后刷新即可消失，无需产生新 Commit。没有跟踪分支时排除所有本地远端分支包含的提交；尚无远端记录时，当前分支提交均按未 Push 统计。判断依据是本机远端跟踪引用，不自动联网 fetch。文件版本历史仍保留完整记录。

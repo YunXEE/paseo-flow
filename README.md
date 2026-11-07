@@ -23,6 +23,8 @@ The final visual check is manual: open the right panel in a wide desktop and com
 
 The desktop/web sidebar adapter is implemented only in `client/web.ts`. It targets the installed 0.15.x workspace-row test IDs and the original two-number diff container, inserts an adjacent presentation node, and restores the original display on teardown. No installed Paseo files are modified. The native mobile client uses the standard sidebar. DOM tests check host isolation, repeated updates, unavailable-data fallback, native-node preservation, and teardown. Scan/cache tests check single-flight behavior and that filtering does not rescan the repository. The smoke test reports cold-scan and cached-filter timing.
 
+The Agent composer pill uses `addComposerPill`, mounted icon hooks and an owned paginated Agent directory subscription. It shows Agent-scoped code/binary net changes and unpublished Commit count; its popover lists binary A/D/E, sizes, LFS and commits, with a link to the Agent panel. Desktop/web presentation adapts only that pill's own composer track, hides the old Workspace diff pill and restores it on errors or teardown. Native clients retain the host's Workspace pill alongside the official Agent contribution. Verify switching Agents, opening the popover, pushing and count updates, and plugin disable/reload manually. Regression tests cover per-pane isolation, zero formatting, directory pagination/reconnect/moves/archives and cleanup during pending bootstrap.
+
 ## Repository layout
 
 `client/` contains React Native panels, `server/` contains read-only Git inspection, and `shared/` contains RPC contracts and title matching. The plugin has no Unity Editor dependency and does not modify Unity project files.

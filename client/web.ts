@@ -1,6 +1,7 @@
 // Desktop/browser presentation adapter. Native clients never touch browser globals.
 // React-owned children stay intact: hide their diff container and insert a sibling, then restore on cleanup.
 import { formatBytes } from "../shared/changes";
+import type { PillToken } from "./pill-model";
 
 type Style = { getPropertyValue(name: string): string; setProperty(name: string, value: string): void; removeProperty(name: string): void };
 type Element = { textContent: string | null; children: ArrayLike<Element>; parentElement: Element | null; style: Style;
@@ -103,5 +104,82 @@ export function adaptNativeSidebar(platform: string, hostId: string, colors: Sid
   return {
     update(items) { values = new Map(items.map((item) => [item.id, item])); render(); },
     dispose() { disposed = true; observer.disconnect(); if (timer) clearTimeout(timer); for (const row of [...applied.keys()]) restore(row); },
+  };
+}
+
+export type AgentPillBridge = { update(label: string | null, tokens: PillToken[]): void; dispose(): void };
+// The official contribution owns the trigger, popover, routing and lifetime.
+// On desktop/web, color its label and suppress only its own track's old Workspace pill.
+export function adaptAgentComposerPill(platform: string, markerId: string, colors: SidebarColors,
+  environment?: { document: Doc; Observer: ObserverConstructor }): AgentPillBridge {
+  const noop: AgentPillBridge = { update() {}, dispose() {} };
+  if (platform !== "web") return noop;
+  const doc = environment?.document ?? (typeof document === "undefined" ? null : document);
+  const ObserverType = environment?.Observer ?? (typeof MutationObserver === "undefined" ? null : MutationObserver);
+  if (!doc || !ObserverType) return noop;
+  let value: { label: string; tokens: PillToken[] } | null = null, timer: ReturnType<typeof setTimeout> | null = null, disposed = false;
+  let entry: { button: Element; label: Element; display: string; buttonStyles: Record<string, string>; replacement: Element; fingerprint: string } | null = null;
+  const hidden = new Map<Element, string>();
+  const restoreStyle = (element: Element, display: string) => { if (display) element.style.setProperty("display", display); else element.style.removeProperty("display"); };
+  function restore() {
+    if (entry) {
+      restoreStyle(entry.label, entry.display);
+      for (const [key, val] of Object.entries(entry.buttonStyles)) { if (val) entry.button.style.setProperty(key, val); else entry.button.style.removeProperty(key); }
+      entry.replacement.remove(); entry = null;
+    }
+    for (const [native, display] of hidden) restoreStyle(native, display);
+    hidden.clear();
+  }
+  function render() {
+    if (disposed || !doc) return;
+    const marker = Array.from(doc.querySelectorAll('[data-testid^="categorized-agent-pill-"]')).find((node) => node.getAttribute("data-testid") === markerId);
+    let button = marker?.parentElement ?? null;
+    while (button && button.getAttribute("role") !== "button") button = button.parentElement;
+    if (!value || !marker || !button) { restore(); return; }
+    if (entry && (entry.button !== button || entry.label.parentElement !== button)) restore();
+    const label = Array.from(button.children).find((node) => node !== entry?.replacement && node.textContent?.trim() === value!.label);
+    if (!label) { restore(); return; }
+    if (!entry) {
+      const replacement = doc.createElement("div"); replacement.setAttribute("data-categorized-agent-stats", markerId);
+      for (const [key, val] of Object.entries({ display: "inline-flex", "flex-direction": "row", "flex-wrap": "nowrap", "flex-shrink": "0", "align-items": "center", gap: "4px", "white-space": "nowrap", "pointer-events": "none", "font-size": "12px" })) replacement.style.setProperty(key, val);
+      const buttonStyles = Object.fromEntries(["max-width", "flex-shrink", "width"].map((key) => [key, button!.style.getPropertyValue(key)]));
+      entry = { button, label, display: label.style.getPropertyValue("display"), buttonStyles, replacement, fingerprint: "" };
+      button.insertBefore(replacement, label);
+    }
+    // Host plugin buttons cap width at 160px. A colored single-line summary
+    // must size its own border to its contents while retaining native height/padding.
+    button.style.setProperty("max-width", "none");
+    button.style.setProperty("flex-shrink", "0");
+    button.style.setProperty("width", "max-content");
+    const fingerprint = JSON.stringify(value);
+    if (entry.fingerprint !== fingerprint) {
+      for (const child of Array.from(entry.replacement.children)) child.remove();
+      const tones = { added: colors.statusSuccess, deleted: colors.statusDanger, binary: binaryLabelColor, muted: colors.foregroundMuted };
+      value.tokens.forEach((token, i) => {
+        const span = doc.createElement("span"); span.textContent = `${i ? " " : ""}${token.text}`;
+        span.style.setProperty("color", tones[token.tone]); if (token.bold) span.style.setProperty("font-weight", "700");
+        entry!.replacement.appendChild(span);
+      });
+      entry.fingerprint = fingerprint;
+    }
+    label.style.setProperty("display", "none");
+    // ComposerTrackBar renders its pills as siblings. Requiring a direct
+    // sibling avoids hiding a diff pill in another pane or another host.
+    let branch: Element | null = button;
+    for (let depth = 0; branch?.parentElement && depth < 7; depth++, branch = branch.parentElement) {
+      const natives = Array.from(branch.parentElement.children).filter((node) => node.getAttribute("data-testid") === "composer-diff-stat-pill");
+      if (!natives.length) continue;
+      for (const native of natives) {
+        if (!hidden.has(native)) hidden.set(native, native.style.getPropertyValue("display"));
+        native.style.setProperty("display", "none");
+      }
+      break;
+    }
+  }
+  const observer = new ObserverType(() => { if (!timer && !disposed) timer = setTimeout(() => { timer = null; render(); }, 120); });
+  observer.observe(doc.body, { childList: true, subtree: true });
+  return {
+    update(label, tokens) { value = label ? { label, tokens } : null; render(); },
+    dispose() { disposed = true; observer.disconnect(); if (timer) clearTimeout(timer); restore(); },
   };
 }
