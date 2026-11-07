@@ -1,0 +1,28 @@
+# Paseo categorized changes
+
+Paseo plugin for reviewing code, Unity assets, binary files and file revisions in the right Explorer pane. Ownership follows the configured `【label】` commit-title convention and the full commit titles in an agent's name.
+
+See [OVERVIEW.md](OVERVIEW.md) for user-facing behavior and limits.
+
+## Local development
+
+```sh
+npm install
+npm run typecheck
+npm test
+paseo plugin install /absolute/path/to/paseo-umbra-changes
+```
+
+After editing source, typecheck and run `paseo plugin reload paseo-umbra-changes`. No daemon restart is needed. In a conversation, use `/changes`, or open Command Center and select the agent or workspace changes command.
+
+## Verification
+
+`npm test` builds isolated temporary Git histories. It checks scope matching, file types, same-size binary edits, LFS payload sizes, renames, untracked files, code line counts, file revisions, pagination, and repository immutability. Set `CHANGES_REPO` to the inspected repository and run `npm run smoke` to check the installed plugin, client compilation, live repository RPCs and error handling without controlling the app UI.
+
+The final visual check is manual: open the right panel in a wide desktop and compact client, switch theme, select Agent / Workspace / repository, select a commit, search a serialized file, enable unchanged files, and expand its version history.
+
+## Repository layout
+
+`client/` contains React Native panels, `server/` contains read-only Git inspection, and `shared/` contains RPC contracts and title matching. The plugin has no Unity Editor dependency and does not modify Unity project files.
+
+No GitHub remote or public release is created by local installation. Before publishing, choose the target repository and license, review repository contents, and push the local commits using the intended GitHub account.

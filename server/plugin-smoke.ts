@@ -1,0 +1,37 @@
+// Native SDK/CLI validation only; this never opens or drives a client UI.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { changesRpc, historyRpc } from "../shared/changes";
+
+const client = new DaemonClient({ url: "ws://127.0.0.1:6767/ws", clientId: "categorized-changes-validation", clientType: "cli", appVersion: "0.15.3",
+  localCredential: async () => (await readFile(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "local-credential"), "utf8")).trim(),
+  reconnect: { enabled: false }, connectTimeoutMs: 10_000 });
+try {
+  await client.connect();
+  const plugin = (await client.listPlugins()).find((p) => p.id === "paseo-umbra-changes");
+  assert.equal(plugin?.status, "running");
+  const catalog = (await client.getPluginCatalog()).find((p) => p.id === "paseo-umbra-changes");
+  assert(catalog && catalog.clientBundle.length > 100);
+  const cwd = process.env.CHANGES_REPO;
+  assert(cwd, "Set CHANGES_REPO to the repository to inspect.");
+  const request = { cwd, scope: "repository", mode: "working", limit: 15 };
+  const result = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", request));
+  assert(result.root.length > 0); assert(result.head.length >= 40);
+  assert(!result.files.some((f) => f.category === "serialized" && f.added !== null));
+  const scope = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", {
+    cwd, scope: "workspace", workspaceName: "【玩家】", mode: "commit", limit: 10,
+  }));
+  assert(scope.commits.every((c) => c.title.startsWith("【玩家】")));
+  const item = result.files.find((f) => f.revisions > 0);
+  if (item) {
+    const versions = historyRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.history", { cwd, path: item.historyPath, ref: result.head }));
+    assert.equal(versions.total, item.revisions);
+  }
+  await assert.rejects(client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", { cwd: "Z:/missing-repository", scope: "repository" }));
+  console.log(JSON.stringify({ pluginStatus: plugin.status, clientBundleBytes: Buffer.byteLength(catalog.clientBundle), root: result.root,
+    changedFiles: result.totalFiles, categories: result.summaries.filter((s) => s.changed), workspaceCommits: scope.commits.length,
+    fileRevisionVerified: !!item, invalidRepositoryRejected: true }, null, 2));
+} finally { await client.close(); }

@@ -1,0 +1,55 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+
+export const categorySchema = z.enum(["code", "serialized", "binary", "meta", "config", "docs", "other"]);
+export type Category = z.infer<typeof categorySchema>;
+export const categoryLabels: Record<Category, string> = {
+  code: "代码", serialized: "Unity 资产", binary: "二进制", meta: ".meta", config: "配置", docs: "文档", other: "其他",
+};
+export const requestSchema = z.object({
+  cwd: z.string().min(1), scope: z.enum(["agent", "workspace", "repository"]),
+  workspaceName: z.string().default(""), agentTitle: z.string().default(""),
+  mode: z.enum(["working", "commit"]).default("working"), commit: z.string().nullable().default(null),
+  includeUnchanged: z.boolean().default(false), search: z.string().max(500).default(""),
+  category: categorySchema.nullable().default(null), offset: z.number().int().min(0).default(0),
+  limit: z.number().int().min(1).max(100).default(60),
+});
+export type ChangesRequest = z.infer<typeof requestSchema>;
+export const commitSchema = z.object({ hash: z.string(), date: z.string(), title: z.string() });
+export type Commit = z.infer<typeof commitSchema>;
+export const fileSchema = z.object({
+  path: z.string(), oldPath: z.string().nullable(), category: categorySchema,
+  status: z.enum(["added", "modified", "deleted", "renamed", "unchanged", "conflict", "typechanged"]),
+  workingChanged: z.boolean(), staged: z.boolean(), untracked: z.boolean(),
+  added: z.number().nullable(), deleted: z.number().nullable(),
+  beforeBytes: z.number().nullable(), afterBytes: z.number().nullable(), lfs: z.boolean(),
+  revisions: z.number(), historyPath: z.string(),
+});
+export type ChangedFile = z.infer<typeof fileSchema>;
+export const summarySchema = z.object({ category: categorySchema, files: z.number(), changed: z.number(), added: z.number(), deleted: z.number(),
+  beforeBytes: z.number().nullable(), afterBytes: z.number().nullable(), measuredFiles: z.number() });
+export const snapshotSchema = z.object({
+  root: z.string(), branch: z.string(), head: z.string(), sampledAt: z.string(),
+  tag: z.string().nullable(), commits: z.array(commitSchema), missingTitles: z.array(z.string()),
+  selectedCommit: commitSchema.nullable(), baseline: z.string(), summaries: z.array(summarySchema),
+  files: z.array(fileSchema), totalFiles: z.number(), offset: z.number(), hasMore: z.boolean(),
+  shallow: z.boolean(), notices: z.array(z.string()),
+});
+export type Snapshot = z.infer<typeof snapshotSchema>;
+export const changesRpc = defineRpc({ name: "changes.snapshot", input: requestSchema, output: snapshotSchema });
+export const historyRpc = defineRpc({ name: "changes.history", input: z.object({ cwd: z.string(), path: z.string(), ref: z.string().default("HEAD") }),
+  output: z.object({ revisions: z.array(commitSchema.extend({ revision: z.number() })), total: z.number(), shallow: z.boolean() }) });
+export const diffRpc = defineRpc({ name: "changes.diff", input: z.object({ cwd: z.string(), path: z.string(), commit: z.string().nullable().default(null) }),
+  output: z.object({ text: z.string(), truncated: z.boolean() }) });
+
+export function extractTag(value: string): string | null { return value.match(/【[^】\r\n]+】/)?.[0] ?? null; }
+export function agentCommitTitles(value: string): string[] {
+  return [...new Set(value.split(/\s+\+\s+(?=【[^】]+】\s*[a-z]+:)/).map((s) => s.trim()).filter(Boolean))];
+}
+export function formatBytes(value: number | null): string {
+  if (value === null) return "未知";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let amount = Math.abs(value), i = 0;
+  while (amount >= 1024 && i < units.length - 1) { amount /= 1024; i++; }
+  return `${value < 0 ? "−" : ""}${amount.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}

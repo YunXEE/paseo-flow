@@ -1,0 +1,94 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+
+let running = 0;
+const waiting: Array<() => void> = [];
+async function slot<T>(fn: () => Promise<T>): Promise<T> {
+  if (running >= 5) await new Promise<void>((r) => waiting.push(r));
+  running++;
+  try { return await fn(); } finally { running--; waiting.shift()?.(); }
+}
+export function git(root: string, args: string[], input?: string): Promise<string> {
+  return slot(() => new Promise((done, fail) => {
+    const child = execFile("git", ["--no-optional-locks", "--literal-pathspecs", "-c", `safe.directory=${root.replace(/\\/g, "/")}`,
+      "-c", "core.quotepath=false", "-c", "core.safecrlf=false",
+      // Avoid LFS clean-filter writes during inspection. Pointer equivalence is checked below.
+      "-c", "filter.lfs.process=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false",
+      "-C", root, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000,
+      windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_LFS_SKIP_SMUDGE: "1" } },
+      (error, stdout, stderr) => error ? fail(new Error((stderr || error.message).trim())) : done(stdout));
+    if (input !== undefined) child.stdin?.end(input); else child.stdin?.end();
+  }));
+}
+export async function repository(cwd: string): Promise<string> {
+  if (!isAbsolute(cwd)) throw new Error("请选择仓库的绝对路径。");
+  try { return (await git(cwd, ["rev-parse", "--show-toplevel"])).trim(); }
+  catch { throw new Error(`不是 Git 仓库或目录不可访问：${cwd}`); }
+}
+export function safePath(root: string, path: string): string {
+  if (!path || path.includes("\0") || isAbsolute(path)) throw new Error("文件路径必须位于仓库内。");
+  const target = resolve(root, path), rel = relative(root, target);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("文件路径超出仓库。");
+  return target;
+}
+export async function checkedPath(root: string, path: string): Promise<string> {
+  const target = safePath(root, path);
+  try {
+    const actual = await realpath(target), rel = relative(await realpath(root), actual);
+    if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("不读取指向仓库外的链接。");
+  } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  return target;
+}
+export type BlobInfo = { bytes: number; lfs: boolean; oid: string | null };
+export function pointer(text: string): BlobInfo | null {
+  if (!/^version https:\/\/git-lfs.github.com\/spec\/v1\r?\n/.test(text)) return null;
+  const oid = text.match(/^oid sha256:([a-f0-9]{64})\r?$/m)?.[1];
+  const bytes = text.match(/^size ([0-9]+)\r?$/m)?.[1];
+  return oid && bytes ? { bytes: Number(bytes), lfs: true, oid } : null;
+}
+const blobs = new Map<string, Promise<BlobInfo | null>>();
+export async function blobInfo(root: string, ref: string, path: string): Promise<BlobInfo | null> {
+  const key = `${root}\0${ref}\0${path}`;
+  let cached = blobs.get(key);
+  if (!cached) {
+    cached = (async () => {
+      try {
+        const bytes = Number((await git(root, ["cat-file", "-s", `${ref}:${path}`])).trim());
+        if (bytes < 1024) { const ptr = pointer(await git(root, ["cat-file", "blob", `${ref}:${path}`])); if (ptr) return ptr; }
+        return { bytes, lfs: false, oid: null };
+      } catch { return null; }
+    })();
+    if (blobs.size > 15_000) blobs.clear();
+    blobs.set(key, cached);
+  }
+  return cached;
+}
+const hashes = new Map<string, { stamp: string; hash: string }>();
+export async function diskInfo(root: string, path: string, hash = false): Promise<(BlobInfo & { binary: boolean }) | null> {
+  const target = await checkedPath(root, path);
+  try {
+    const stat = await lstat(target);
+    if (!stat.isFile()) return null;
+    const fd = await open(target, "r");
+    const sample = Buffer.alloc(Math.min(stat.size, 4096));
+    try { await fd.read(sample, 0, sample.length, 0); } finally { await fd.close(); }
+    const ptr = stat.size < 1024 ? pointer(sample.toString("utf8")) : null;
+    if (ptr) return { ...ptr, binary: true };
+    let oid: string | null = null;
+    if (hash) {
+      const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`, previous = hashes.get(target);
+      if (previous?.stamp === stamp) oid = previous.hash;
+      else {
+        const digest = createHash("sha256");
+        for await (const chunk of createReadStream(target)) digest.update(chunk);
+        oid = digest.digest("hex");
+        if (hashes.size > 5000) hashes.clear();
+        hashes.set(target, { stamp, hash: oid });
+      }
+    }
+    return { bytes: stat.size, lfs: false, oid, binary: sample.includes(0) };
+  } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }
+}

@@ -1,0 +1,159 @@
+import { useEffect, useMemo, useState } from "react";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useQuery } from "@tanstack/react-query";
+import { useAgent, useRpc, useTabState, useWorkspace, type PluginAgentPanelProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { z } from "zod";
+import { categoryLabels, categorySchema, changesRpc, diffRpc, extractTag, formatBytes, historyRpc, type Category, type ChangedFile, type ChangesRequest } from "../shared/changes";
+
+const stateSchema = z.object({ cwd: z.string(), scope: z.enum(["agent", "workspace", "repository"]), mode: z.enum(["working", "commit"]),
+  includeUnchanged: z.boolean(), category: categorySchema.nullable() });
+const statusLabels: Record<ChangedFile["status"], string> = { added: "新增", modified: "已更改", deleted: "删除", renamed: "移动 / 重命名", unchanged: "未更改", conflict: "冲突", typechanged: "类型变化" };
+type Surface = Pick<PluginWorkspacePanelProps, "theme" | "layout" | "workspaceId" | "tab">;
+type Context = { name: string; cwd: string; agentTitle: string; agentId: string | null };
+
+export function AgentChangesPanel(props: PluginAgentPanelProps) {
+  const workspace = useWorkspace(props.workspaceId, ({ name, directory }) => ({ name, directory }));
+  const agent = useAgent(props.params.agentId, ({ title, cwd }) => ({ title, cwd }));
+  return <ChangesPanel {...props} context={{ name: workspace?.name ?? "", cwd: agent?.cwd || workspace?.directory || "",
+    agentTitle: agent?.title ?? "", agentId: props.params.agentId }} />;
+}
+export function WorkspaceChangesPanel(props: PluginWorkspacePanelProps) {
+  const workspace = useWorkspace(props.workspaceId, ({ name, directory }) => ({ name, directory }));
+  return <ChangesPanel {...props} context={{ name: workspace?.name ?? "", cwd: workspace?.directory ?? "", agentTitle: "", agentId: null }} />;
+}
+export function ChangesPanel({ theme, layout, tab, context }: Surface & { context: Context }) {
+  const c = theme.colors;
+  const [settings, save] = useTabState(tab, stateSchema, { cwd: "", scope: context.agentId ? "agent" : extractTag(context.name) ? "workspace" : "repository",
+    mode: context.agentId || extractTag(context.name) ? "commit" : "working", includeUnchanged: false, category: null });
+  const [pathDraft, setPathDraft] = useState(settings.cwd || context.cwd), [editingPath, setEditingPath] = useState(false);
+  const [searchDraft, setSearchDraft] = useState(""), [search, setSearch] = useState("");
+  const [offset, setOffset] = useState(0), [selectedCommit, selectCommit] = useState<string | null>(null);
+  const [file, selectFile] = useState<string | null>(null), [showCommits, setShowCommits] = useState(false);
+  const rpc = useRpc(changesRpc);
+  useEffect(() => { const timer = setTimeout(() => { setSearch(searchDraft); setOffset(0); }, 300); return () => clearTimeout(timer); }, [searchDraft]);
+  useEffect(() => { setOffset(0); selectFile(null); selectCommit(null); }, [settings.scope, settings.mode, settings.cwd, context.agentId, context.agentTitle]);
+  const cwd = settings.cwd || context.cwd;
+  const input: ChangesRequest = useMemo(() => ({ cwd, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle: context.agentTitle,
+    commit: selectedCommit, includeUnchanged: settings.includeUnchanged, category: settings.category, search, offset, limit: 60 }), [cwd, settings, context.name, context.agentTitle, selectedCommit, search, offset]);
+  const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => rpc(input), enabled: !!cwd && (settings.scope !== "agent" || !!context.agentTitle),
+    refetchInterval: 10_000, staleTime: 3000, retry: false });
+  const data = query.data;
+  const text = { color: c.foreground, fontSize: 12 };
+  const muted = { color: c.foregroundMuted, fontSize: 11 };
+  const box = { borderWidth: 1, borderColor: c.border, borderRadius: 7, padding: 9, gap: 5 };
+  function button(label: string, action: () => void, active = false, disabled = false, key = label) {
+    return <Pressable key={key} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={action}
+      style={{ borderRadius: 5, paddingHorizontal: 9, paddingVertical: 6, opacity: disabled ? 0.4 : 1, backgroundColor: active ? c.surface2 : c.surface1 }}>
+      <Text style={{ ...text, color: active ? c.accent : c.foreground }}>{label}</Text>
+    </Pressable>;
+  }
+  function changeScope(scope: ChangesRequest["scope"]) { save({ ...settings, scope, mode: scope === "repository" ? "working" : "commit" }); }
+  const selected = data?.files.find((f) => f.path === file);
+  return <View style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>
+    <ScrollView contentContainerStyle={{ padding: layout.compact ? 10 : 12, gap: 10 }}>
+      <View style={{ gap: 5 }}>
+        <Text style={{ ...text, fontSize: 15, fontWeight: "700" }}>分类更改</Text>
+        <Text style={muted}>Workspace · {context.name || "等待上下文"}</Text>
+        {context.agentId ? <Text style={muted}>Agent · {context.agentTitle || context.agentId}</Text> : null}
+        <Pressable accessibilityRole="button" onPress={() => { setPathDraft(cwd); setEditingPath(!editingPath); }}>
+          <Text style={{ ...muted, color: c.accent }}>{data?.root ?? (cwd || "选择仓库")}</Text>
+        </Pressable>
+        {data ? <Text style={muted}>{data.branch} · {data.head.slice(0, 8)} · {data.baseline}</Text> : null}
+      </View>
+      {editingPath ? <View style={box}>
+        <Text style={muted}>仓库目录</Text>
+        <TextInput value={pathDraft} onChangeText={setPathDraft} accessibilityLabel="仓库目录" placeholder="绝对路径" placeholderTextColor={c.foregroundMuted}
+          style={{ ...text, borderWidth: 1, borderColor: c.border, borderRadius: 4, padding: 8 }} />
+        {button("应用目录", () => { save({ ...settings, cwd: pathDraft.trim() }); setEditingPath(false); })}
+      </View> : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+        {button("Agent", () => changeScope("agent"), settings.scope === "agent", !context.agentId)}
+        {button("Workspace", () => changeScope("workspace"), settings.scope === "workspace", !extractTag(context.name))}
+        {button("整个仓库", () => changeScope("repository"), settings.scope === "repository")}
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+        {button("工作副本", () => save({ ...settings, mode: "working" }), settings.mode === "working")}
+        {button("Commit 批次", () => save({ ...settings, mode: "commit" }), settings.mode === "commit")}
+        {button(query.isFetching ? "扫描中…" : "刷新", () => { void query.refetch(); }, false, query.isFetching)}
+      </View>
+      {query.error ? <View style={box}><Text style={{ ...text, color: c.statusDanger }}>{String(query.error.message)}</Text>
+        {data ? <Text style={muted}>下面保留上次成功的结果。</Text> : null}
+        {button("选择仓库目录", () => { setPathDraft(cwd); setEditingPath(true); })}</View> : null}
+      {query.isLoading ? <Text style={muted}>正在读取文件状态与版本历史…</Text> : null}
+      {data ? <>
+        {settings.mode === "commit" ? <View style={box}>
+          <Pressable accessibilityRole="button" onPress={() => setShowCommits(!showCommits)}>
+            <Text style={{ ...text, fontWeight: "600" }}>{showCommits ? "▾" : "▸"} Commit 列表 · {data.commits.length}{data.commits.length === 300 ? "+" : ""}</Text>
+          </Pressable>
+          {data.selectedCommit ? <Text style={text}>{data.selectedCommit.title}</Text> : <Text style={muted}>当前范围暂无已提交批次</Text>}
+          {showCommits ? data.commits.map((commit) => <Pressable key={commit.hash} accessibilityRole="button" onPress={() => { selectCommit(commit.hash); setOffset(0); selectFile(null); }}
+            style={{ padding: 8, gap: 3, borderRadius: 5, backgroundColor: data.selectedCommit?.hash === commit.hash ? c.surface2 : c.surface0 }}>
+            <Text style={text}>{commit.title}</Text><Text style={muted}>{commit.hash.slice(0, 8)} · {commit.date}</Text>
+          </Pressable>) : null}
+          {data.missingTitles.map((title) => <Text key={title} style={muted}>待提交 · {title}</Text>)}
+        </View> : null}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {data.summaries.filter((s) => s.files > 0).map((s) => <Pressable key={s.category} accessibilityRole="button" onPress={() => { save({ ...settings, category: settings.category === s.category ? null : s.category }); setOffset(0); selectFile(null); }}
+            style={{ ...box, minWidth: 105, flexGrow: 1, backgroundColor: settings.category === s.category ? c.surface2 : c.surface1 }}>
+            <Text style={muted}>{categoryLabels[s.category]}</Text>
+            <Text style={{ ...text, fontSize: 16, fontWeight: "600" }}>{s.changed} <Text style={muted}>个更改</Text></Text>
+            {s.category === "code" ? <Text style={{ ...text, color: c.statusSuccess }}>+{s.added} <Text style={{ color: c.statusDanger }}>−{s.deleted}</Text> 行</Text> : null}
+            {s.category === "binary" ? <><Text style={muted}>{formatBytes(s.beforeBytes)} → {formatBytes(s.afterBytes)}</Text>
+              <Text style={muted}>净体积 {s.beforeBytes !== null && s.afterBytes !== null ? formatBytes(s.afterBytes - s.beforeBytes) : "未知"}{s.measuredFiles < s.changed ? ` · 已测 ${s.measuredFiles}/${s.changed}` : ""}</Text></> : null}
+          </Pressable>)}
+        </View>
+        <TextInput value={searchDraft} onChangeText={setSearchDraft} placeholder="搜索文件或路径" accessibilityLabel="搜索文件或路径" placeholderTextColor={c.foregroundMuted}
+          style={{ ...text, borderWidth: 1, borderColor: c.border, borderRadius: 5, padding: 9 }} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
+          {settings.mode === "working" ? button(settings.includeUnchanged ? "☑ 显示未更改" : "☐ 显示未更改", () => { save({ ...settings, includeUnchanged: !settings.includeUnchanged }); setOffset(0); }) : null}
+          {settings.category ? button(`${categoryLabels[settings.category]} ×`, () => { save({ ...settings, category: null }); setOffset(0); }) : null}
+          <Text style={muted}>{data.totalFiles} 个文件</Text>
+        </View>
+        {data.notices.map((notice) => <Text key={notice} style={muted}>{notice}</Text>)}
+        {!data.files.length ? <Text style={{ ...muted, paddingVertical: 12 }}>当前筛选下没有文件。</Text> : null}
+        {data.files.map((f) => <View key={f.path} style={{ borderBottomWidth: 1, borderBottomColor: c.border, paddingVertical: 8, gap: 5 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`查看 ${f.path} 的版本`} onPress={() => selectFile(file === f.path ? null : f.path)} style={{ gap: 5 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 6 }}>
+              <Text style={{ ...muted, color: f.status === "unchanged" ? c.foregroundMuted : f.status === "deleted" || f.status === "conflict" ? c.statusDanger : c.statusWarning }}>{statusLabels[f.status]}</Text>
+              <Text style={muted}>{categoryLabels[f.category]} · {f.revisions ? `r${f.revisions} · ${f.revisions} 个修订` : "尚无版本"}</Text>
+            </View>
+            <Text style={text}>{f.path}</Text>
+            {f.oldPath ? <Text style={muted}>原路径 · {f.oldPath}</Text> : null}
+            {f.category === "code" && f.added !== null ? <Text style={{ ...muted, color: c.statusSuccess }}>+{f.added} <Text style={{ color: c.statusDanger }}>−{f.deleted}</Text> 行</Text> : null}
+            {f.category === "binary" ? <Text style={muted}>{formatBytes(f.beforeBytes)} → {formatBytes(f.afterBytes)}{f.lfs ? " · LFS" : ""}</Text> : null}
+            <Text style={muted}>{settings.mode === "commit" ? `当前工作副本：${f.workingChanged ? "已更改" : "未更改"}` : f.status === "unchanged" ? "与 HEAD 一致" : "工作副本 · 未提交"}{f.staged ? " · 含暂存" : ""}{f.untracked ? " · 未跟踪" : ""} · {file === f.path ? "收起" : "版本历史 ▸"}</Text>
+          </Pressable>
+          {selected?.path === f.path ? <FileDetails theme={theme} cwd={data.root} file={f} reference={data.selectedCommit?.hash ?? data.head} commit={data.selectedCommit?.hash ?? null} /> : null}
+        </View>)}
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          {offset > 0 ? button("上一页", () => { setOffset(Math.max(0, offset - 60)); selectFile(null); }) : null}
+          {data.hasMore ? button("下一页", () => { setOffset(offset + 60); selectFile(null); }) : null}
+        </View>
+        <Text style={muted}>采样 · {data.sampledAt.replace("T", " ").slice(0, 19)} UTC{query.isFetching ? " · 更新中" : ""}</Text>
+        <Text style={muted}>rN 表示当前查看版本之前的文件提交历史数，跟随重命名；未提交修改不增加版本。体积变化表示文件大小差。</Text>
+      </> : null}
+    </ScrollView>
+  </View>;
+}
+
+function FileDetails({ theme, cwd, file, reference, commit }: { theme: Surface["theme"]; cwd: string; file: ChangedFile; reference: string; commit: string | null }) {
+  const history = useRpc(historyRpc), diff = useRpc(diffRpc), c = theme.colors;
+  const [showDiff, setShowDiff] = useState(false);
+  const versions = useQuery({ queryKey: ["change-history", cwd, reference, file.historyPath], queryFn: () => history({ cwd, path: file.historyPath, ref: reference }), retry: false });
+  const patch = useQuery({ queryKey: ["change-diff", cwd, file.path, commit], queryFn: () => diff({ cwd, path: file.path, commit }), enabled: showDiff, retry: false });
+  const muted = { color: c.foregroundMuted, fontSize: 11 };
+  return <View style={{ backgroundColor: c.surface1, borderRadius: 5, padding: 9, gap: 8 }}>
+    <Text style={{ color: c.foreground, fontSize: 12, fontWeight: "600" }}>版本历史 · {versions.data?.total ?? "读取中"}</Text>
+    {versions.error ? <Text style={{ ...muted, color: c.statusDanger }}>{versions.error.message}</Text> : null}
+    {versions.data?.revisions.map((version) => <View key={version.hash} style={{ gap: 2 }}>
+      <Text style={{ color: c.foreground, fontSize: 11 }}>r{version.revision} · {version.title}</Text>
+      <Text style={muted}>{version.hash.slice(0, 8)} · {version.date}</Text>
+    </View>)}
+    {versions.data && versions.data.total > versions.data.revisions.length ? <Text style={muted}>显示最近 {versions.data.revisions.length} 个版本，共 {versions.data.total} 个。</Text> : null}
+    {file.category === "code" || file.category === "config" || file.category === "docs" ? <Pressable accessibilityRole="button" onPress={() => setShowDiff(!showDiff)}>
+      <Text style={{ ...muted, color: c.accent }}>{showDiff ? "收起文本差异" : "查看文本差异"}</Text>
+    </Pressable> : null}
+    {showDiff && patch.error ? <Text style={{ ...muted, color: c.statusDanger }}>{patch.error.message}</Text> : null}
+    {showDiff && patch.data ? <ScrollView horizontal><Text selectable style={{ color: c.foreground, fontSize: 10, fontFamily: "monospace" }}>{patch.data.text}{patch.data.truncated ? "\n…差异较长，仅显示前 80,000 字符。" : ""}</Text></ScrollView> : null}
+  </View>;
+}

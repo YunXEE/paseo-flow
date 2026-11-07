@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentCommitTitles, requestSchema, snapshotSchema } from "../shared/changes";
+import { applyNumstat, classify, diff, history, parseNames, selectCommits, snapshot } from "./changes";
+import { pointer, safePath } from "./git";
+
+test("ownership uses exact labels and complete titles, preserving plus signs inside a title", () => {
+  const title = "【玩家】fix: A + B + 【项目整理】docs: 规范";
+  assert.deepEqual(agentCommitTitles(title), ["【玩家】fix: A + B", "【项目整理】docs: 规范"]);
+  const all = [{ hash: "a", date: "", title: "【玩家】fix: A + B", parents: [] }, { hash: "b", date: "", title: "【地图】feat: C", parents: [] }];
+  assert.deepEqual(selectCommits(all, { scope: "workspace", workspaceName: "【玩家】", agentTitle: "" }).commits.map((c) => c.hash), ["a"]);
+  assert.deepEqual(selectCommits(all, { scope: "agent", workspaceName: "", agentTitle: title }).commits.map((c) => c.hash), ["a"]);
+  assert.throws(() => safePath("D:/Repo", "../private"));
+  assert.equal(classify("Terrain.asset", true), "binary");
+  assert.equal(classify("Scene.unity", false), "serialized");
+  assert.equal(classify("Foo.cs", false), "code");
+});
+
+test("NUL parsers preserve tabs, unicode and rename paths", () => {
+  const changes = parseNames("R100\0旧名 [a].cs\0新名\tx.cs\0M\0图.asset\0");
+  applyNumstat(changes, "2\t1\t\0旧名 [a].cs\0新名\tx.cs\0-\t-\t图.asset\0");
+  assert.equal(changes.get("新名\tx.cs")?.oldPath, "旧名 [a].cs");
+  assert.equal(changes.get("新名\tx.cs")?.added, 2);
+  assert.equal(changes.get("图.asset")?.added, null);
+  assert.equal(pointer("version https://git-lfs.github.com/spec/v1\noid sha256:" + "a".repeat(64) + "\nsize 1234567\n")?.bytes, 1234567);
+});
+
+test("real Git snapshots separate assets, code, LFS and versions without changing the repository", async () => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-changes-test-"));
+  function run(args: string[]) {
+    return execFileSync("git", ["--no-optional-locks", "-c", `safe.directory=${root.replace(/\\/g, "/")}`, "-c", "filter.lfs.process=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false", "-C", root, ...args], { encoding: "utf8", windowsHide: true });
+  }
+  const request = (extra = {}) => requestSchema.parse({ cwd: root, scope: "repository", ...extra });
+  try {
+    run(["init", "-q"]); run(["config", "user.name", "Changes Test"]); run(["config", "user.email", "changes@example.invalid"]); run(["config", "core.autocrlf", "false"]);
+    await mkdir(join(root, "Assets"));
+    await writeFile(join(root, "Assets", "Player.cs"), "class Player {\n  int value = 1;\n}\n");
+    await writeFile(join(root, "Assets", "Player.prefab"), "%YAML 1.1\nGameObject:\n  m_Name: Player\n");
+    await writeFile(join(root, "Assets", "Terrain.asset"), Buffer.from([0, 1, 2, 3]));
+    await writeFile(join(root, "Assets", "Player.prefab.meta"), "guid: aaa\n");
+    await writeFile(join(root, ".gitattributes"), "*.fbx filter=lfs diff=lfs merge=lfs -text\n");
+    const payload = Buffer.from([0, 3, 5, 7, 9, 11, 13, 15]), oid = createHash("sha256").update(payload).digest("hex");
+    await writeFile(join(root, "Assets", "Model.fbx"), `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${payload.length}\n`);
+    run(["add", "--all"]); run(["commit", "-qm", "【玩家】feat: 初始资产"]);
+    const first = run(["rev-parse", "HEAD"]).trim();
+    await writeFile(join(root, "Assets", "Player.cs"), "class Player {\n  int value = 2;\n}\n");
+    run(["add", "--all"]); run(["commit", "-qm", "【玩家】fix: 调整数值"]);
+    await rename(join(root, "Assets", "Player.prefab"), join(root, "Assets", "Hero.prefab"));
+    run(["add", "--all"]); run(["commit", "-qm", "【玩家】refactor: 重命名资产"]);
+    await writeFile(join(root, "Assets", "Map.prefab"), "%YAML 1.1\nGameObject:\n  m_Name: Map\n");
+    run(["add", "--all"]); run(["commit", "-qm", "【地图】feat: 增加地图"]);
+    await writeFile(join(root, "Assets", "Model.fbx"), payload); // Smudged LFS file is clean despite raw pointer difference.
+    await writeFile(join(root, "Assets", "Player.cs"), "class Player {\n  int value = 3;\n}\n");
+    run(["add", "--", "Assets/Player.cs"]);
+    await writeFile(join(root, "Assets", "Player.cs"), "class Player {\n  int value = 4;\n  int other = 5;\n}\n");
+    await writeFile(join(root, "Assets", "Hero.prefab"), "%YAML 1.1\nGameObject:\n  m_Name: Changed\n");
+    await writeFile(join(root, "Assets", "Terrain.asset"), Buffer.from([0, 9, 2, 3])); // Same size, different bytes.
+    await writeFile(join(root, "Assets", "新增 [1].cs"), "class Added {}\n");
+    await writeFile(join(root, "Assets", "New.prefab"), "%YAML 1.1\nGameObject:\n  m_Name: New\n");
+    const beforeIndex = await readFile(join(root, ".git", "index"));
+    const beforeHead = run(["rev-parse", "HEAD"]);
+    const result = snapshotSchema.parse(await snapshot(request()));
+    assert(!result.files.some((f) => f.path === "Assets/Model.fbx"), "clean materialized LFS must not count as changed");
+    assert.equal(result.files.find((f) => f.path === "Assets/Terrain.asset")?.category, "binary");
+    const binary = result.files.find((f) => f.path === "Assets/Terrain.asset")!;
+    assert.equal(binary.beforeBytes, 4); assert.equal(binary.afterBytes, 4); assert.equal(binary.status, "modified");
+    const script = result.files.find((f) => f.path === "Assets/Player.cs")!;
+    assert.equal(script.added, 2); assert.equal(script.deleted, 1); assert.equal(script.staged, true);
+    assert.equal(script.revisions, 2);
+    assert.equal(result.files.find((f) => f.path === "Assets/Hero.prefab")?.added, null, "serialized lines never count as code");
+    assert.equal(result.files.find((f) => f.path === "Assets/New.prefab")?.category, "serialized");
+    assert.equal(result.files.find((f) => f.path === "Assets/新增 [1].cs")?.added, 1);
+    assert((await diff({ cwd: root, path: "Assets/新增 [1].cs", commit: null })).text.includes("+class Added {}"));
+    const revision = await history({ cwd: root, path: "Assets/Hero.prefab", ref: "HEAD" });
+    assert.equal(revision.total, 2); assert.equal(revision.revisions[1].hash, first);
+    const workspace = await snapshot(request({ scope: "workspace", workspaceName: "【玩家】", mode: "commit" }));
+    assert.equal(workspace.commits.length, 3); assert(workspace.commits.every((c) => c.title.startsWith("【玩家】")));
+    assert(workspace.files.some((f) => f.oldPath === "Assets/Player.prefab"));
+    const agent = await snapshot(request({ scope: "agent", agentTitle: "【玩家】fix: 调整数值 + 【玩家】feat: 初始资产", mode: "commit" }));
+    assert.equal(agent.commits.length, 2); assert.equal(agent.selectedCommit?.title, "【玩家】fix: 调整数值");
+    const clean = await snapshot(request({ includeUnchanged: true, search: "Model.fbx" }));
+    assert.equal(clean.files[0].status, "unchanged"); assert.equal(clean.files[0].beforeBytes, payload.length);
+    await writeFile(join(root, "Assets", "Model.fbx"), Buffer.from([0, 3, 5, 7, 9, 11, 13, 99]));
+    const lfs = await snapshot(request({ search: "Model.fbx" }));
+    assert.equal(lfs.files[0].beforeBytes, payload.length); assert.equal(lfs.files[0].afterBytes, payload.length); assert(lfs.files[0].workingChanged);
+    const page = await snapshot(request({ limit: 1 }));
+    assert(page.hasMore); assert.equal(page.files.length, 1); assert.deepEqual(page.summaries, (await snapshot(request())).summaries);
+    const scoped = await snapshot(request({ scope: "workspace", workspaceName: "【玩家】" }));
+    assert(scoped.files.some((f) => f.path === "Assets/Player.cs")); assert(!scoped.files.some((f) => f.path === "Assets/New.prefab"));
+    assert.deepEqual(await readFile(join(root, ".git", "index")), beforeIndex);
+    assert.equal(run(["rev-parse", "HEAD"]), beforeHead);
+    await rename(join(root, "Assets", "Hero.prefab"), join(root, "Assets", "HeroRenamed.prefab"));
+    run(["add", "--", "Assets/Hero.prefab", "Assets/HeroRenamed.prefab"]);
+    const renamed = await snapshot(request({ search: "HeroRenamed" }));
+    const renameEntry = renamed.files[0];
+    assert.equal(renameEntry.oldPath, "Assets/Hero.prefab");
+    assert.equal(renameEntry.historyPath, "Assets/Hero.prefab");
+    assert.equal(renameEntry.revisions, 2);
+    await assert.rejects(history({ cwd: root, path: "../private", ref: "HEAD" }));
+    await assert.rejects(snapshot(request({ commit: "a".repeat(40), mode: "commit" })));
+    console.log(JSON.stringify({ changedFiles: result.totalFiles, sameSizeBinaryDetected: true, cleanLfsExcluded: true, renameVersions: revision.total, repositoryUnchanged: true }));
+  } finally {
+    if (!root.startsWith(join(tmpdir(), "paseo-changes-test-"))) throw new Error("Refusing to remove an unexpected test directory");
+    await rm(root, { recursive: true, force: true });
+  }
+});

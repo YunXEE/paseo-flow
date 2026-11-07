@@ -1,0 +1,239 @@
+import { extname } from "node:path";
+import { agentCommitTitles, extractTag, type Category, type ChangedFile, type ChangesRequest, type Commit, type Snapshot } from "../shared/changes";
+import { blobInfo, checkedPath, diskInfo, git, repository } from "./git";
+
+type LogCommit = Commit & { parents: string[] };
+type Change = { path: string; oldPath: string | null; status: ChangedFile["status"]; added: number | null; deleted: number | null };
+const histories = new Map<string, Promise<Commit[]>>();
+const logs = new Map<string, Promise<LogCommit[]>>();
+const scopePaths = new Map<string, Promise<Set<string>>>();
+const code = new Set([".cs", ".shader", ".hlsl", ".cginc", ".compute", ".raytrace", ".ts", ".tsx", ".js", ".jsx", ".py", ".cpp", ".c", ".h", ".hpp", ".swift", ".rs"]);
+const serialized = new Set([".unity", ".prefab", ".asset", ".mat", ".anim", ".controller", ".overridecontroller", ".terrainlayer", ".mask", ".playable", ".mixer", ".shadergraph", ".shadersubgraph", ".spriteatlas", ".spriteatlasv2", ".rendertexture", ".lighting", ".preset"]);
+const binaries = new Set([".fbx", ".blend", ".obj", ".png", ".tga", ".jpg", ".jpeg", ".webp", ".exr", ".hdr", ".psd", ".tif", ".tiff", ".wav", ".ogg", ".mp3", ".mp4", ".mov", ".dll", ".exe", ".pdb", ".zip", ".7z", ".ttf", ".otf", ".pdf", ".cubemap", ".unitypackage"]);
+async function mapFiles<T, U>(items: T[], fn: (item: T) => Promise<U>): Promise<U[]> {
+  const result = new Array<U>(items.length); let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(8, items.length) }, async () => {
+    while (cursor < items.length) { const index = cursor++; result[index] = await fn(items[index]); }
+  }));
+  return result;
+}
+export function classify(path: string, binary: boolean, lfs = false): Category {
+  const ext = extname(path).toLowerCase();
+  if (ext === ".meta") return "meta";
+  if (binary || lfs || binaries.has(ext)) return "binary";
+  if (code.has(ext)) return "code";
+  if (serialized.has(ext)) return "serialized";
+  if ([".md", ".txt", ".rst"].includes(ext)) return "docs";
+  if ([".json", ".yaml", ".yml", ".toml", ".asmdef", ".asmref", ".inputactions", ".xml", ".props", ".csproj"].includes(ext) || /(^|\/)\.(gitignore|gitattributes|editorconfig)$/.test(path)) return "config";
+  return "other";
+}
+function changeType(value: string): ChangedFile["status"] {
+  return ({ A: "added", D: "deleted", R: "renamed", U: "conflict", T: "typechanged" } as const)[value[0] as "A"] ?? "modified";
+}
+export function parseNames(value: string): Map<string, Change> {
+  const pieces = value.split("\0"), result = new Map<string, Change>();
+  for (let i = 0; i < pieces.length && pieces[i];) {
+    const state = pieces[i++], first = pieces[i++];
+    if (first === undefined) break;
+    const rename = state.startsWith("R") || state.startsWith("C"), path = rename ? pieces[i++] : first;
+    result.set(path, { path, oldPath: rename ? first : null, status: changeType(state), added: 0, deleted: 0 });
+  }
+  return result;
+}
+export function applyNumstat(changes: Map<string, Change>, value: string): void {
+  const pieces = value.split("\0");
+  for (let i = 0; i < pieces.length && pieces[i];) {
+    const record = pieces[i++], match = record.match(/^([^\t]+)\t([^\t]+)\t([\s\S]*)$/);
+    if (!match) continue;
+    let path = match[3];
+    if (!path) { i++; path = pieces[i++]; }
+    const change = changes.get(path);
+    if (change) { change.added = match[1] === "-" ? null : Number(match[1]); change.deleted = match[2] === "-" ? null : Number(match[2]); }
+  }
+}
+async function log(root: string, head: string): Promise<LogCommit[]> {
+  const key = `${root}\0${head}`;
+  let pending = logs.get(key);
+  if (!pending) {
+    pending = git(root, ["log", "--format=%H%x00%P%x00%cs%x00%s", head]).then((text) => text.trimEnd().split("\n").filter(Boolean).map((line) => {
+      const [hash, parent, date, title] = line.split("\0"); return { hash, parents: parent ? parent.split(" ") : [], date, title };
+    }));
+    if (logs.size > 20) logs.clear();
+    logs.set(key, pending);
+  }
+  return pending;
+}
+export function selectCommits(all: LogCommit[], input: Pick<ChangesRequest, "scope" | "agentTitle" | "workspaceName">): { commits: LogCommit[]; missing: string[]; tag: string | null } {
+  const tag = extractTag(input.workspaceName);
+  if (input.scope === "repository") return { commits: all, missing: [], tag };
+  if (input.scope === "workspace") {
+    if (!tag) throw new Error("workspace 名称需要包含【系统标签】。");
+    return { commits: all.filter((c) => extractTag(c.title) === tag), missing: [], tag };
+  }
+  const titles = agentCommitTitles(input.agentTitle);
+  if (!titles.length) throw new Error("请选择 Agent。");
+  const set = new Set(titles);
+  return { commits: all.filter((c) => set.has(c.title)), missing: titles.filter((t) => !all.some((c) => c.title === t)), tag };
+}
+async function pathsOf(root: string, commits: LogCommit[]): Promise<Set<string>> {
+  const key = `${root}\0${commits.map((c) => c.hash).join(",")}`;
+  let pending = scopePaths.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const paths = new Set<string>();
+      // diff-tree stdin avoids Windows command-line length limits for long histories.
+      if (commits.length) {
+        const data = await git(root, ["diff-tree", "--stdin", "--root", "--no-commit-id", "-r", "--name-only", "-z", "--no-renames"], commits.map((c) => c.hash).join("\n") + "\n");
+        for (const path of data.split("\0")) if (path) paths.add(path);
+      }
+      return paths;
+    })();
+    if (scopePaths.size > 30) scopePaths.clear();
+    scopePaths.set(key, pending);
+  }
+  return pending;
+}
+async function fileHistory(root: string, head: string, path: string): Promise<Commit[]> {
+  const key = `${root}\0${head}\0${path}`;
+  let pending = histories.get(key);
+  if (!pending) {
+    pending = git(root, ["log", "--follow", "--no-merges", "--format=%H%x00%cs%x00%s", head, "--", path]).then((text) => text.trimEnd().split("\n").filter(Boolean).map((line) => {
+      const [hash, date, title] = line.split("\0"); return { hash, date, title };
+    }));
+    if (histories.size > 6000) histories.clear();
+    histories.set(key, pending);
+  }
+  return pending;
+}
+async function workingStatus(root: string): Promise<Map<string, { xy: string; oldPath: string | null }>> {
+  const raw = (await git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])).split("\0");
+  const result = new Map<string, { xy: string; oldPath: string | null }>();
+  for (let i = 0; i < raw.length && raw[i];) {
+    const row = raw[i++], xy = row.slice(0, 2), path = row.slice(3), renamed = /[RC]/.test(xy);
+    result.set(path, { xy, oldPath: renamed ? raw[i++] : null });
+  }
+  return result;
+}
+async function diffChanges(root: string, base: string, target?: string): Promise<Map<string, Change>> {
+  const revisions = target ? [base, target] : [base];
+  const [names, stats] = await Promise.all([
+    git(root, ["diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", ...revisions, "--"]),
+    git(root, ["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", ...revisions, "--"]),
+  ]);
+  const changes = parseNames(names); applyNumstat(changes, stats); return changes;
+}
+export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
+  const root = await repository(input.cwd);
+  let head: string;
+  try { head = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim(); }
+  catch { throw new Error("仓库尚无 Commit，先建立初始提交后即可查看版本。"); }
+  const [all, branch, shallow, statuses, currentChanges] = await Promise.all([
+    log(root, head), git(root, ["rev-parse", "--abbrev-ref", "HEAD"]), git(root, ["rev-parse", "--is-shallow-repository"]), workingStatus(root), diffChanges(root, head),
+  ]);
+  const selected = selectCommits(all, input), commits = selected.commits;
+  let commit: LogCommit | null = null, base = head, changes = currentChanges;
+  if (input.mode === "commit") {
+    commit = input.commit ? commits.find((c) => c.hash === input.commit) ?? null : commits[0] ?? null;
+    if (input.commit && !commit) throw new Error("该 Commit 不在当前查看范围内，请重新选择。");
+    if (commit) {
+      base = commit.parents[0] ?? (await git(root, ["hash-object", "-t", "tree", "--stdin"], "")).trim();
+      changes = await diffChanges(root, base, commit.hash);
+    } else changes = new Map();
+  }
+  const paths = input.mode === "working" && input.scope !== "repository" ? await pathsOf(root, commits) : null;
+  if (input.mode === "working") for (const [path, status] of statuses) {
+    if (status.xy === "??") changes.set(path, { path, oldPath: null, status: "added", added: null, deleted: null });
+    else if (status.xy.includes("U") || ["AA", "DD"].includes(status.xy)) {
+      changes.set(path, { path, oldPath: null, status: "conflict", added: null, deleted: null });
+    }
+  }
+  if (input.mode === "working" && input.includeUnchanged) {
+    for (const path of (await git(root, ["ls-files", "-z"])).split("\0")) if (path && !changes.has(path)) {
+      changes.set(path, { path, oldPath: null, status: "unchanged", added: 0, deleted: 0 });
+    }
+  }
+  const allFiles = (await mapFiles([...changes.values()].filter((c) => !paths || paths.has(c.path) || (!!c.oldPath && paths.has(c.oldPath))), async (change): Promise<ChangedFile | null> => {
+    const work = statuses.get(change.path), isWorking = input.mode === "working", previousPath = change.oldPath ?? change.path;
+    if (isWorking && change.status === "unchanged") {
+      const disk = await diskInfo(root, change.path);
+      return { path: change.path, oldPath: null, category: classify(change.path, disk?.binary ?? false, disk?.lfs),
+        status: "unchanged", workingChanged: false, staged: !!work && work.xy[0] !== " " && work.xy[0] !== "?", untracked: false, added: 0, deleted: 0,
+        beforeBytes: disk?.bytes ?? null, afterBytes: disk?.bytes ?? null, lfs: disk?.lfs ?? false, revisions: 0, historyPath: change.path };
+    }
+    const before = change.status === "added" ? null : await blobInfo(root, base, previousPath);
+    const after = isWorking ? await diskInfo(root, change.path, before?.lfs) : commit && change.status !== "deleted" ? await blobInfo(root, commit.hash, change.path) : null;
+    const lfs = !!(before?.lfs || after?.lfs);
+    // With clean filters disabled, a materialized LFS object differs from its pointer in raw Git.
+    const equivalent = isWorking && !!before?.lfs && after?.oid === before.oid;
+    if (equivalent && !input.includeUnchanged) return null;
+    const state = equivalent ? "unchanged" : change.status;
+    const category = classify(change.path, change.added === null && !work?.xy.includes("?") || !!(after && "binary" in after && after.binary), lfs);
+    let added = change.added, deleted = change.deleted;
+    if (category !== "code") { added = null; deleted = null; }
+    else if (work?.xy === "??" && after) {
+      // Only count a bounded code file; asset and binary contents are never read as lines.
+      if (after.bytes <= 8 * 1024 * 1024) {
+        const { readFile } = await import("node:fs/promises");
+        const text = await readFile(await checkedPath(root, change.path), "utf8");
+        added = text.length ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0; deleted = 0;
+      }
+    }
+    let workingChanged = equivalent ? false : currentChanges.has(change.path) || work?.xy === "??" || change.status === "conflict";
+    if (!isWorking && workingChanged) {
+      const currentHead = await blobInfo(root, head, change.path);
+      if (currentHead?.lfs) workingChanged = (await diskInfo(root, change.path, true))?.oid !== currentHead.oid;
+    }
+    return { path: change.path, oldPath: change.oldPath, category, status: state,
+      workingChanged,
+      staged: !!work && work.xy[0] !== " " && work.xy[0] !== "?", untracked: work?.xy === "??",
+      added, deleted, beforeBytes: state === "added" ? 0 : before?.bytes ?? null, afterBytes: state === "deleted" ? 0 : after?.bytes ?? null,
+      lfs, revisions: 0, historyPath: change.status === "deleted" || isWorking && !!change.oldPath ? previousPath : change.path };
+  })).filter((f): f is ChangedFile => !!f);
+  const categories: Category[] = ["code", "serialized", "binary", "meta", "config", "docs", "other"];
+  const summaries = categories.map((category) => {
+    const files = allFiles.filter((f) => f.category === category && f.status !== "unchanged"), measured = files.filter((f) => f.beforeBytes !== null && f.afterBytes !== null);
+    return { category, files: allFiles.filter((f) => f.category === category).length, changed: files.length,
+      added: files.reduce((a, f) => a + (f.added ?? 0), 0), deleted: files.reduce((a, f) => a + (f.deleted ?? 0), 0),
+      beforeBytes: measured.length ? measured.reduce((a, f) => a + f.beforeBytes!, 0) : null,
+      afterBytes: measured.length ? measured.reduce((a, f) => a + f.afterBytes!, 0) : null, measuredFiles: measured.length };
+  });
+  const search = input.search.toLowerCase(), filtered = allFiles.filter((f) => (!input.category || f.category === input.category) && f.path.toLowerCase().includes(search));
+  filtered.sort((a, b) => Number(a.status === "unchanged") - Number(b.status === "unchanged") || categories.indexOf(a.category) - categories.indexOf(b.category) || a.path.localeCompare(b.path));
+  const files = filtered.slice(input.offset, input.offset + input.limit);
+  await mapFiles(files, async (f) => {
+    f.revisions = (await fileHistory(root, commit?.hash ?? head, f.historyPath)).length;
+    if (f.status === "unchanged") f.lfs = (await blobInfo(root, head, f.path))?.lfs ?? f.lfs;
+  });
+  const notices = [];
+  if (input.scope !== "repository" && input.mode === "working") notices.push("工作副本按范围内 Commit 涉及的文件路径筛选；新文件提交后会进入对应范围。");
+  if (shallow.trim() === "true") notices.push("浅克隆：版本数只包含本机已获取的历史。");
+  if (input.includeUnchanged) notices.push("未更改表示内容与 HEAD 一致；版本数按当前分支文件历史计数，跟随重命名，不含合并提交。");
+  if (input.scope === "agent" && !commits.length) notices.push("当前 Agent 标题尚未匹配到仓库中的提交记录。");
+  return { root, branch: branch.trim(), head, sampledAt: new Date().toISOString(), tag: selected.tag,
+    commits: commits.slice(0, 300), missingTitles: selected.missing, selectedCommit: commit,
+    baseline: commit ? `${base.slice(0, 8)} → ${commit.hash.slice(0, 8)}` : "HEAD → 工作副本（含暂存与未跟踪文件）",
+    summaries, files, totalFiles: filtered.length, offset: input.offset, hasMore: input.offset + files.length < filtered.length, shallow: shallow.trim() === "true", notices };
+}
+export async function history(input: { cwd: string; path: string; ref: string }) {
+  const root = await repository(input.cwd); await checkedPath(root, input.path);
+  if (input.ref !== "HEAD" && !/^[a-f0-9]{40,64}$/.test(input.ref)) throw new Error("版本引用无效。");
+  const head = (await git(root, ["rev-parse", "--verify", input.ref])).trim();
+  const commits = await fileHistory(root, head, input.path);
+  return { revisions: commits.slice(0, 200).map((c, i) => ({ ...c, revision: commits.length - i })), total: commits.length,
+    shallow: (await git(root, ["rev-parse", "--is-shallow-repository"])).trim() === "true" };
+}
+export async function diff(input: { cwd: string; path: string; commit: string | null }) {
+  const root = await repository(input.cwd); await checkedPath(root, input.path);
+  if (input.commit && !/^[a-f0-9]{40,64}$/.test(input.commit)) throw new Error("Commit 无效。");
+  let text = input.commit ? await git(root, ["show", "--format=", "--no-ext-diff", "--no-textconv", "--no-renames", input.commit, "--", input.path]) :
+    await git(root, ["diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", input.path]);
+  if (!text && !input.commit) {
+    const entry = (await workingStatus(root)).get(input.path), disk = await diskInfo(root, input.path);
+    if (entry?.xy === "??" && disk && !disk.binary && disk.bytes <= 256 * 1024) {
+      const { readFile } = await import("node:fs/promises");
+      const contents = await readFile(await checkedPath(root, input.path), "utf8");
+      text = `--- /dev/null\n+++ b/${input.path}\n` + contents.split("\n").map((line) => `+${line}`).join("\n");
+    }
+  }
+  return { text: text.slice(0, 80_000) || "无文本差异；新文件、二进制和资产状态请查看文件信息。", truncated: text.length > 80_000 };
+}
