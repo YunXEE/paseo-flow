@@ -242,7 +242,7 @@ async function collectDataset(input: ChangesRequest): Promise<Dataset> {
     unpushedCount: commits.length, repositoryUnpushedCount: all.filter((c) => pending.hashes.has(c.hash)).length,
     workspaceUnpushedCount: selected.tag ? all.filter((c) => pending.hashes.has(c.hash) && extractTag(c.title) === selected.tag).length : null, pushBase: pending.base,
     baseline: commit ? `${base.slice(0, 8)} → ${commit.hash.slice(0, 8)}` : input.mode === "commit" ? "当前范围没有未 Push 的 Commit" : input.mode === "pending" ? "未提交修改 + 已提交未 Push 的净变化" : "HEAD → 未提交修改（含暂存与未跟踪文件）",
-    summaries, lfsSummary, files: allFiles, shallow: shallow.trim() === "true", notices };
+    baseRef: base, summaries, lfsSummary, files: allFiles, shallow: shallow.trim() === "true", notices };
 }
 function summarizeFiles(category: Category, all: ChangedFile[]) {
   const files = all.filter((f) => f.status !== "unchanged"), measured = files.filter((f) => f.beforeBytes !== null && f.afterBytes !== null);
@@ -268,10 +268,8 @@ export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
 export async function sidebar(input: { items: Array<{ id: string; name: string; cwd: string }> }) {
   const items = await mapFiles(input.items, async (item) => {
     try {
-      const data = await getDataset(requestSchema.parse({ cwd: item.cwd, scope: "repository", mode: "pending" }));
-      const repo = await repositoryCache.get(item.cwd, () => scanRepository(item.cwd));
-      const tag = extractTag(item.name), owned = tag ? await pathsOf(data.root, repo.all.filter((c) => extractTag(c.title) === tag)) : null;
-      const files = data.files.filter((f) => !owned || owned.has(f.path) || !!f.oldPath && owned.has(f.oldPath));
+      const data = await getDataset(requestSchema.parse({ cwd: item.cwd, scope: extractTag(item.name) ? "workspace" : "repository", workspaceName: item.name, mode: "pending" }));
+      const files = data.files;
       const code = files.filter((f) => f.category === "code" && f.status !== "unchanged"), binary = files.filter((f) => f.category === "binary" && f.status !== "unchanged");
       const complete = binary.every((f) => f.beforeBytes !== null && f.afterBytes !== null);
       return { id: item.id, codeAdded: code.reduce((n, f) => n + (f.added ?? 0), 0), codeDeleted: code.reduce((n, f) => n + (f.deleted ?? 0), 0),
@@ -280,7 +278,7 @@ export async function sidebar(input: { items: Array<{ id: string; name: string; 
         binaryBefore: complete ? binary.reduce((n, f) => n + f.beforeBytes!, 0) : null,
         binaryAfter: complete ? binary.reduce((n, f) => n + f.afterBytes!, 0) : null,
         serializedFiles: files.filter((f) => f.category === "serialized" && f.status !== "unchanged").length,
-        unpushed: repo.all.filter((c) => repo.pending.hashes.has(c.hash) && (!tag || extractTag(c.title) === tag)).length, error: null };
+        unpushed: data.unpushedCount, error: null };
     } catch (error) { return { id: item.id, codeAdded: 0, codeDeleted: 0, binaryFiles: 0, binaryAdded: 0, binaryDeleted: 0, binaryEdited: 0, binaryBefore: null, binaryAfter: null, serializedFiles: 0, unpushed: 0, error: (error as Error).message }; }
   });
   return { items, sampledAt: new Date().toISOString() };
@@ -293,11 +291,12 @@ export async function history(input: { cwd: string; path: string; ref: string })
   return { revisions: commits.slice(0, 200).map((c, i) => ({ ...c, revision: commits.length - i })), total: commits.length,
     shallow: (await git(root, ["rev-parse", "--is-shallow-repository"])).trim() === "true" };
 }
-export async function diff(input: { cwd: string; path: string; commit: string | null }) {
+export async function diff(input: { cwd: string; path: string; commit: string | null; base?: string | null }) {
   const root = await repository(input.cwd); await checkedPath(root, input.path);
   if (input.commit && !/^[a-f0-9]{40,64}$/.test(input.commit)) throw new Error("Commit 无效。");
+  if (input.base && !/^[a-f0-9]{40,64}$/.test(input.base)) throw new Error("比较基线无效。");
   let text = input.commit ? await git(root, ["show", "--format=", "--no-ext-diff", "--no-textconv", "--no-renames", input.commit, "--", input.path]) :
-    await git(root, ["diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", input.path]);
+    await git(root, ["diff", "--no-ext-diff", "--no-textconv", input.base ?? "HEAD", "--", input.path]);
   if (!text && !input.commit) {
     const entry = (await workingStatus(root)).get(input.path), disk = await diskInfo(root, input.path);
     if (entry?.xy === "??" && disk && !disk.binary && disk.bytes <= 256 * 1024) {

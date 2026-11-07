@@ -46,3 +46,36 @@ test("sidebar adapter replaces only the correct host's diff slot, preserves nati
   nativeBridge.update([stat]); nativeBridge.dispose();
   assert.equal(document.querySelectorAll("[data-categorized-changes]").length, 0);
 });
+
+test("sidebar stats stay outside the native hidden base and leave room for shortcut badges and menus", () => {
+  const { document, window } = parseHTML(`<html><body>
+    <div data-testid="sidebar-workspace-row-host:animation">
+      <div id="content"><div><div id="header">
+        <div><span>【动画表演】</span></div>
+        <div id="row-right"><div id="native-slot" style="min-width:18px">
+          <div id="hidden-base" style="opacity:0"><div id="diff"><span>+53.3k</span><span>-7.5k</span></div></div>
+          <div id="menu">...</div>
+        </div></div>
+      </div><div>main · Umbra</div></div><div id="shortcut">5</div></div>
+    </div>
+  </body></html>`);
+  const bridge = adaptNativeSidebar("web", "host", { foreground: "white", foregroundMuted: "gray", statusSuccess: "green", statusDanger: "red" }, () => {},
+    { document, Observer: window.MutationObserver } as unknown as NonNullable<Parameters<typeof adaptNativeSidebar>[4]>);
+  const stat: SidebarStat = { id: "animation", name: "【动画表演】", codeAdded: 926, codeDeleted: 17, binaryFiles: 6, binaryAdded: 6, binaryDeleted: 0, binaryEdited: 0, binaryBefore: 0, binaryAfter: 8927296, serializedFiles: 12, unpushed: 3, error: null };
+  bridge.update([stat]);
+  const display = document.querySelector("[data-categorized-changes]")!;
+  assert.equal(display.textContent, "+926 −17 B: 6");
+  assert.equal(display.parentElement?.id, "row-right");
+  assert.equal(display.nextElementSibling?.id, "native-slot");
+  assert.equal(document.getElementById("hidden-base")?.style.opacity, "0");
+  assert.equal(document.getElementById("shortcut")?.textContent, "5");
+  assert.equal(document.getElementById("menu")?.textContent, "...");
+  // The native base can disappear entirely while shortcut/menu presentation changes.
+  document.getElementById("hidden-base")!.remove();
+  bridge.update([{ ...stat, codeAdded: 927 }]);
+  assert.equal(document.querySelectorAll("[data-categorized-changes]").length, 1);
+  assert.equal(document.querySelector("[data-categorized-changes]")?.textContent, "+927 −17 B: 6");
+  bridge.dispose();
+  assert.equal(document.querySelectorAll("[data-categorized-changes]").length, 0);
+  assert.equal(document.getElementById("native-slot")?.parentElement?.id, "row-right");
+});

@@ -5,7 +5,7 @@ import { formatBytes } from "../shared/changes";
 type Style = { getPropertyValue(name: string): string; setProperty(name: string, value: string): void; removeProperty(name: string): void };
 type Element = { textContent: string | null; children: ArrayLike<Element>; parentElement: Element | null; style: Style;
   getAttribute(name: string): string | null; setAttribute(name: string, value: string): void;
-  querySelectorAll(selector: string): ArrayLike<Element>; appendChild(child: Element): unknown; remove(): void };
+  querySelectorAll(selector: string): ArrayLike<Element>; appendChild(child: Element): unknown; insertBefore(child: Element, before: Element | null): unknown; remove(): void };
 type Doc = { body: Element; querySelectorAll(selector: string): ArrayLike<Element>; createElement(tag: string): Element };
 type Observer = { observe(node: Element, options: { childList: boolean; subtree: boolean }): void; disconnect(): void };
 type ObserverConstructor = new (callback: () => void) => Observer;
@@ -29,9 +29,14 @@ function originalDiff(row: Element): Element | null {
 function titleTrailingSlot(row: Element, name?: string): Element | null {
   if (!name) return null;
   for (const text of Array.from(row.querySelectorAll("*"))) {
-    if (text.children.length || text.textContent?.trim() !== name.trim()) continue;
-    const header = text.parentElement;
-    if (header?.children.length === 2 && header.children[0] === text) return header.children[1];
+    if (text.textContent?.trim() !== name.trim() || Array.from(text.children).some((child) => child.textContent?.trim() === name.trim())) continue;
+    // Text may contain nested spans. The title row's second child is rowRight,
+    // outside the native trailing base that fades out for shortcut hints/menus.
+    for (let title = text; title.parentElement && title.parentElement !== row; title = title.parentElement) {
+      const header = title.parentElement;
+      if (header.children.length === 2 && header.children[0] === title) return header.children[1];
+      if (header.textContent?.trim() !== name.trim()) break;
+    }
   }
   return null;
 }
@@ -58,7 +63,7 @@ export function adaptNativeSidebar(platform: string, hostId: string, colors: Sid
       connected.add(row);
       const id = testId.slice(prefix.length); visible.add(id);
       const value = values.get(id), original = originalDiff(row);
-      const parent = original?.parentElement ?? titleTrailingSlot(row, value?.name);
+      const parent = titleTrailingSlot(row, value?.name) ?? original?.parentElement;
       if (!value || value.error || !parent) { restore(row); continue; }
       let entry = applied.get(row);
       if (entry && (entry.original !== original || entry.parent !== parent)) { restore(row); entry = undefined; }
@@ -66,7 +71,9 @@ export function adaptNativeSidebar(platform: string, hostId: string, colors: Sid
         const replacement = doc.createElement("div"); replacement.setAttribute(attribute, id);
         for (const [key, val] of Object.entries({ display: "inline-flex", "flex-direction": "row", "flex-wrap": "nowrap", "align-items": "center", gap: "3px", "flex-shrink": "0", "font-size": "11px", "line-height": "20px", height: "20px", "white-space": "nowrap", color: colors.foregroundMuted })) replacement.style.setProperty(key, val);
         entry = { original, parent, replacement, display: original?.style.getPropertyValue("display") ?? "", fingerprint: "" };
-        parent.appendChild(replacement); applied.set(row, entry);
+        // Leave the native trailing action slot at the right edge for its
+        // shortcut badge and menu. Never inherit its hidden-base opacity.
+        parent.insertBefore(replacement, parent.children[0] ?? null); applied.set(row, entry);
       }
       const fingerprint = JSON.stringify(value);
       if (fingerprint !== entry.fingerprint) {

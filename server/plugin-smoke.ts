@@ -56,6 +56,13 @@ try {
   assert(sidebar.items.every((i) => i.error === null));
   assert(sidebar.items.every((i) => i.binaryFiles === i.binaryAdded + i.binaryDeleted + i.binaryEdited));
   assert.equal(sidebar.items[0].unpushed, scope.workspaceUnpushedCount);
+  const pendingOverview = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", {
+    cwd, scope: "workspace", workspaceName: "【玩家】", mode: "pending", limit: 1,
+  }));
+  const pendingCode = pendingOverview.summaries.find((s) => s.category === "code")!, pendingBinary = pendingOverview.summaries.find((s) => s.category === "binary")!;
+  assert.equal(sidebar.items[0].codeAdded, pendingCode.added); assert.equal(sidebar.items[0].codeDeleted, pendingCode.deleted);
+  assert.equal(sidebar.items[0].binaryFiles, pendingBinary.changed);
+  assert.equal(sidebar.items[0].binaryAdded, pendingBinary.addedFiles); assert.equal(sidebar.items[0].binaryDeleted, pendingBinary.deletedFiles); assert.equal(sidebar.items[0].binaryEdited, pendingBinary.editedFiles);
   const item = result.files.find((f) => f.revisions > 0);
   if (item) {
     const versions = historyRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.history", { cwd, path: item.historyPath, ref: result.head }));
@@ -65,6 +72,6 @@ try {
   console.log(JSON.stringify({ pluginStatus: plugin.status, clientBundleBytes: Buffer.byteLength(catalog.clientBundle), root: result.root,
     changedFiles: result.totalFiles, categories: result.summaries.filter((s) => s.changed), workspaceUnpushed: scope.unpushedCount,
     repositoryUnpushed: scope.repositoryUnpushedCount, pushBase: scope.pushBase, workspaceAgentCount: workspaceAgents.length,
-    filteringReusedScan: true, coldScanMs: coldMs, cachedFilterMs: hotMs, sidebarStats: sidebar.items, lfsSummary: result.lfsSummary,
+    filteringReusedScan: true, sidebarMatchesOverview: true, coldScanMs: coldMs, cachedFilterMs: hotMs, sidebarStats: sidebar.items, lfsSummary: result.lfsSummary,
     fileRevisionVerified: !!item, invalidRepositoryRejected: true }, null, 2));
 } finally { await client.close(); }

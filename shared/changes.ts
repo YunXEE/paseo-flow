@@ -34,7 +34,7 @@ export const snapshotSchema = z.object({
   root: z.string(), branch: z.string(), head: z.string(), sampledAt: z.string(),
   tag: z.string().nullable(), commits: z.array(commitSchema), missingTitles: z.array(z.string()),
   unpushedCount: z.number(), workspaceUnpushedCount: z.number().nullable(), repositoryUnpushedCount: z.number(), pushBase: z.string().nullable(),
-  selectedCommit: commitSchema.nullable(), baseline: z.string(), summaries: z.array(summarySchema),
+  selectedCommit: commitSchema.nullable(), baseline: z.string(), baseRef: z.string(), summaries: z.array(summarySchema),
   lfsSummary: summarySchema.nullable(),
   files: z.array(fileSchema), totalFiles: z.number(), offset: z.number(), hasMore: z.boolean(),
   shallow: z.boolean(), notices: z.array(z.string()),
@@ -45,7 +45,7 @@ export const sidebarRpc = defineRpc({ name: "changes.sidebar", input: z.object({
   output: z.object({ items: z.array(z.object({ id: z.string(), codeAdded: z.number(), codeDeleted: z.number(), binaryFiles: z.number(), binaryAdded: z.number(), binaryDeleted: z.number(), binaryEdited: z.number(), binaryBefore: z.number().nullable(), binaryAfter: z.number().nullable(), serializedFiles: z.number(), unpushed: z.number(), error: z.string().nullable() })), sampledAt: z.string() }) });
 export const historyRpc = defineRpc({ name: "changes.history", input: z.object({ cwd: z.string(), path: z.string(), ref: z.string().default("HEAD") }),
   output: z.object({ revisions: z.array(commitSchema.extend({ revision: z.number() })), total: z.number(), shallow: z.boolean() }) });
-export const diffRpc = defineRpc({ name: "changes.diff", input: z.object({ cwd: z.string(), path: z.string(), commit: z.string().nullable().default(null) }),
+export const diffRpc = defineRpc({ name: "changes.diff", input: z.object({ cwd: z.string(), path: z.string(), commit: z.string().nullable().default(null), base: z.string().nullable().default(null) }),
   output: z.object({ text: z.string(), truncated: z.boolean() }) });
 
 export function extractTag(value: string): string | null { return value.match(/【[^】\r\n]+】/)?.[0] ?? null; }
