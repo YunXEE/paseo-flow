@@ -83,7 +83,7 @@ export function adaptNativeSidebar(platform: string, hostId: string, colors: Sid
         if (value.codeAdded || value.codeDeleted) tokens.push(
           { text: `+${count(value.codeAdded)}`, color: colors.statusSuccess },
           { text: `−${count(value.codeDeleted)}`, color: colors.statusDanger });
-        if (value.binaryFiles) tokens.push({ text: "B:", color: binaryLabelColor, bold: true }, { text: String(value.binaryFiles), color: colors.foregroundMuted });
+        if (value.binaryFiles) tokens.push({ text: "B:", color: binaryLabelColor, bold: true }, { text: String(value.binaryFiles), color: binaryLabelColor });
         if (!tokens.length) tokens.push({ text: "-", color: colors.foregroundMuted });
         tokens.forEach((token, index) => {
           const span = doc.createElement("span"); span.textContent = `${index ? " " : ""}${token.text}`;

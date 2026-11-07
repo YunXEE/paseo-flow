@@ -6,7 +6,7 @@ export function agentPillTokens(data: Pick<Snapshot, "summaries" | "unpushedCoun
   const code = data.summaries.find((s) => s.category === "code"), binary = data.summaries.find((s) => s.category === "binary");
   const tokens: PillToken[] = [];
   if (code && (code.added || code.deleted)) tokens.push({ text: `+${compactCount(code.added)}`, tone: "added" }, { text: `−${compactCount(code.deleted)}`, tone: "deleted" });
-  if (binary?.changed) tokens.push({ text: "B:", tone: "binary", bold: true }, { text: String(binary.changed), tone: "muted" });
+  if (binary?.changed) tokens.push({ text: "B:", tone: "binary", bold: true }, { text: String(binary.changed), tone: "binary" });
   if (!tokens.length) tokens.push({ text: "-", tone: "muted" });
   tokens.push({ text: "·", tone: "muted" }, { text: `${data.unpushedCount} Commit`, tone: "muted" });
   return tokens;
