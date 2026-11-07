@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { changesRpc, historyRpc } from "../shared/changes";
+import { changesRpc, historyRpc, sidebarRpc } from "../shared/changes";
 import { listWorkspaceAgents } from "../client/agents";
 
 const client = new DaemonClient({ url: "ws://127.0.0.1:6767/ws", clientId: "categorized-changes-validation", clientType: "cli", appVersion: "0.15.3",
@@ -19,8 +19,13 @@ try {
   assert(catalog && catalog.clientBundle.length > 100);
   const cwd = process.env.CHANGES_REPO;
   assert(cwd, "Set CHANGES_REPO to the repository to inspect.");
-  const request = { cwd, scope: "repository", mode: "working", limit: 15 };
+  const request = { cwd, scope: "repository", mode: "working", limit: 15, fresh: true };
+  const coldStart = performance.now();
   const result = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", request));
+  const coldMs = Math.round(performance.now() - coldStart), hotStart = performance.now();
+  const filtered = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", { ...request, fresh: false, search: result.files[0]?.path ?? "", limit: 1 }));
+  const hotMs = Math.round(performance.now() - hotStart);
+  assert.equal(filtered.sampledAt, result.sampledAt, "filtering must reuse repository scan data");
   assert(result.root.length > 0); assert(result.head.length >= 40);
   assert(!result.files.some((f) => f.category === "serialized" && f.added !== null));
   const scope = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", {
@@ -36,6 +41,11 @@ try {
   const target = page.entries.find(({ agent }) => agent.cwd.replace(/\\/g, "/").toLowerCase() === scope.root.toLowerCase() && agent.workspaceId);
   const workspaceAgents = target?.agent.workspaceId ? await listWorkspaceAgents((options) => client.fetchAgents(options), target.agent.workspaceId) : [];
   if (target) assert(workspaceAgents.some((a) => a.id === target.agent.id));
+  const sidebar = sidebarRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.sidebar", { items: [
+    { id: "validation-player", name: "【玩家】", cwd }, { id: "validation-ui", name: "【UI/UX】", cwd },
+  ] }));
+  assert(sidebar.items.every((i) => i.error === null));
+  assert.equal(sidebar.items[0].unpushed, scope.workspaceUnpushedCount);
   const item = result.files.find((f) => f.revisions > 0);
   if (item) {
     const versions = historyRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.history", { cwd, path: item.historyPath, ref: result.head }));
@@ -45,5 +55,6 @@ try {
   console.log(JSON.stringify({ pluginStatus: plugin.status, clientBundleBytes: Buffer.byteLength(catalog.clientBundle), root: result.root,
     changedFiles: result.totalFiles, categories: result.summaries.filter((s) => s.changed), workspaceUnpushed: scope.unpushedCount,
     repositoryUnpushed: scope.repositoryUnpushedCount, pushBase: scope.pushBase, workspaceAgentCount: workspaceAgents.length,
+    filteringReusedScan: true, coldScanMs: coldMs, cachedFilterMs: hotMs, sidebarStats: sidebar.items,
     fileRevisionVerified: !!item, invalidRepositoryRejected: true }, null, 2));
 } finally { await client.close(); }

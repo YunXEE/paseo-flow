@@ -9,7 +9,7 @@ export const categoryLabels: Record<Category, string> = {
 export const requestSchema = z.object({
   cwd: z.string().min(1), scope: z.enum(["agent", "workspace", "repository"]),
   workspaceName: z.string().default(""), agentTitle: z.string().default(""),
-  mode: z.enum(["working", "commit"]).default("working"), commit: z.string().nullable().default(null),
+  mode: z.enum(["working", "commit", "pending"]).default("working"), commit: z.string().nullable().default(null), fresh: z.boolean().default(false),
   includeUnchanged: z.boolean().default(false), search: z.string().max(500).default(""),
   category: categorySchema.nullable().default(null), offset: z.number().int().min(0).default(0),
   limit: z.number().int().min(1).max(100).default(60),
@@ -38,6 +38,8 @@ export const snapshotSchema = z.object({
 });
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export const changesRpc = defineRpc({ name: "changes.snapshot", input: requestSchema, output: snapshotSchema });
+export const sidebarRpc = defineRpc({ name: "changes.sidebar", input: z.object({ items: z.array(z.object({ id: z.string(), name: z.string(), cwd: z.string() })).max(60) }),
+  output: z.object({ items: z.array(z.object({ id: z.string(), codeAdded: z.number(), codeDeleted: z.number(), binaryFiles: z.number(), binaryBefore: z.number().nullable(), binaryAfter: z.number().nullable(), serializedFiles: z.number(), unpushed: z.number(), error: z.string().nullable() })), sampledAt: z.string() }) });
 export const historyRpc = defineRpc({ name: "changes.history", input: z.object({ cwd: z.string(), path: z.string(), ref: z.string().default("HEAD") }),
   output: z.object({ revisions: z.array(commitSchema.extend({ revision: z.number() })), total: z.number(), shallow: z.boolean() }) });
 export const diffRpc = defineRpc({ name: "changes.diff", input: z.object({ cwd: z.string(), path: z.string(), commit: z.string().nullable().default(null) }),

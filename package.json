@@ -1,13 +1,13 @@
 {
   "name": "paseo-umbra-changes",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Categorized repository changes and asset revisions for Paseo",
   "files": ["paseo-plugin.json", "OVERVIEW.md", "index.client.tsx", "index.server.ts", "client/", "server/", "shared/"],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test server/changes.test.ts client/agents.test.ts",
+    "test": "node --import tsx --test server/changes.test.ts server/cache.test.ts client/agents.test.ts client/view-state.test.ts client/web.test.ts",
     "smoke": "node --import tsx server/plugin-smoke.ts"
   },
   "devDependencies": {
@@ -16,6 +16,7 @@
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^26.6.6",
     "@types/react": "~19.2.0",
+    "linkedom": "0.16.11",
     "react": "19.1.0",
     "react-native": "0.81.5",
     "tsx": "^4.23.15",

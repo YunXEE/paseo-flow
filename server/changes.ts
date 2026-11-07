@@ -1,6 +1,7 @@
 import { extname } from "node:path";
-import { agentCommitTitles, extractTag, type Category, type ChangedFile, type ChangesRequest, type Commit, type Snapshot } from "../shared/changes";
+import { agentCommitTitles, extractTag, requestSchema, type Category, type ChangedFile, type ChangesRequest, type Commit, type Snapshot } from "../shared/changes";
 import { blobInfo, checkedPath, diskInfo, git, repository } from "./git";
+import { AsyncCache } from "./cache";
 
 type LogCommit = Commit & { parents: string[] };
 type Change = { path: string; oldPath: string | null; status: ChangedFile["status"]; added: number | null; deleted: number | null };
@@ -137,14 +138,27 @@ async function diffChanges(root: string, base: string, target?: string): Promise
   ]);
   const changes = parseNames(names); applyNumstat(changes, stats); return changes;
 }
-export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
-  const root = await repository(input.cwd);
+async function scanRepository(cwd: string) {
+  const root = await repository(cwd);
   let head: string;
   try { head = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim(); }
   catch { throw new Error("仓库尚无 Commit，先建立初始提交后即可查看版本。"); }
   const [all, branch, shallow, statuses, currentChanges, pending] = await Promise.all([
     log(root, head), git(root, ["rev-parse", "--abbrev-ref", "HEAD"]), git(root, ["rev-parse", "--is-shallow-repository"]), workingStatus(root), diffChanges(root, head), unpublished(root, head),
   ]);
+  return { root, head, all, branch, shallow, statuses, currentChanges, pending, stamp: Date.now() };
+}
+const repositoryCache = new AsyncCache<Awaited<ReturnType<typeof scanRepository>>>(8000, 12);
+type Dataset = Omit<Snapshot, "totalFiles" | "offset" | "hasMore">;
+const datasetCache = new AsyncCache<Dataset>(8000, 40);
+function getDataset(input: ChangesRequest): Promise<Dataset> {
+  const key = JSON.stringify([input.cwd, input.scope, input.workspaceName, input.agentTitle, input.mode, input.commit, input.includeUnchanged]);
+  return datasetCache.get(key, () => collectDataset(input), input.fresh);
+}
+async function collectDataset(input: ChangesRequest): Promise<Dataset> {
+  const state = await repositoryCache.get(input.cwd, () => scanRepository(input.cwd), input.fresh);
+  const { root, head, all, branch, shallow, statuses, pending } = state;
+  const currentChanges = new Map([...state.currentChanges].map(([path, change]) => [path, { ...change }]));
   const selected = selectCommits(all, input), commits = selected.commits.filter((c) => pending.hashes.has(c.hash));
   let commit: LogCommit | null = null, base = head, changes = currentChanges;
   if (input.mode === "commit") {
@@ -156,8 +170,16 @@ export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
       changes = await diffChanges(root, base, commit.hash);
     } else changes = new Map();
   }
-  const paths = input.mode === "working" && input.scope !== "repository" ? await pathsOf(root, selected.commits) : null;
-  if (input.mode === "working") for (const [path, status] of statuses) {
+  if (input.mode === "pending") {
+    if (pending.base && pending.base !== "全部远端分支") base = (await git(root, ["merge-base", head, pending.base])).trim();
+    else {
+      const lineage = (await git(root, ["rev-list", "--first-parent", head])).trim().split("\n");
+      base = lineage.find((hash) => !pending.hashes.has(hash)) ?? (await git(root, ["hash-object", "-t", "tree", "--stdin"], "")).trim();
+    }
+    changes = await diffChanges(root, base);
+  }
+  const paths = input.mode !== "commit" && input.scope !== "repository" ? await pathsOf(root, selected.commits) : null;
+  if (input.mode !== "commit") for (const [path, status] of statuses) {
     if (status.xy === "??") changes.set(path, { path, oldPath: null, status: "added", added: null, deleted: null });
     else if (status.xy.includes("U") || ["AA", "DD"].includes(status.xy)) {
       changes.set(path, { path, oldPath: null, status: "conflict", added: null, deleted: null });
@@ -169,7 +191,7 @@ export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
     }
   }
   const allFiles = (await mapFiles([...changes.values()].filter((c) => !paths || paths.has(c.path) || (!!c.oldPath && paths.has(c.oldPath))), async (change): Promise<ChangedFile | null> => {
-    const work = statuses.get(change.path), isWorking = input.mode === "working", previousPath = change.oldPath ?? change.path;
+    const work = statuses.get(change.path), isWorking = input.mode !== "commit", previousPath = change.oldPath ?? change.path;
     if (isWorking && change.status === "unchanged") {
       const disk = await diskInfo(root, change.path);
       return { path: change.path, oldPath: null, category: classify(change.path, disk?.binary ?? false, disk?.lfs),
@@ -213,13 +235,6 @@ export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
       beforeBytes: measured.length ? measured.reduce((a, f) => a + f.beforeBytes!, 0) : null,
       afterBytes: measured.length ? measured.reduce((a, f) => a + f.afterBytes!, 0) : null, measuredFiles: measured.length };
   });
-  const search = input.search.toLowerCase(), filtered = allFiles.filter((f) => (!input.category || f.category === input.category) && f.path.toLowerCase().includes(search));
-  filtered.sort((a, b) => Number(a.status === "unchanged") - Number(b.status === "unchanged") || categories.indexOf(a.category) - categories.indexOf(b.category) || a.path.localeCompare(b.path));
-  const files = filtered.slice(input.offset, input.offset + input.limit);
-  await mapFiles(files, async (f) => {
-    f.revisions = (await fileHistory(root, commit?.hash ?? head, f.historyPath)).length;
-    if (f.status === "unchanged") f.lfs = (await blobInfo(root, head, f.path))?.lfs ?? f.lfs;
-  });
   const notices = [];
   if (pending.notice) notices.push(pending.notice);
   if (input.scope !== "repository" && input.mode === "working") notices.push("工作副本按范围内 Commit 涉及的文件路径筛选；新文件提交后会进入对应范围。");
@@ -230,8 +245,38 @@ export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
     commits: commits.slice(0, 300), missingTitles: selected.missing, selectedCommit: commit,
     unpushedCount: commits.length, repositoryUnpushedCount: all.filter((c) => pending.hashes.has(c.hash)).length,
     workspaceUnpushedCount: selected.tag ? all.filter((c) => pending.hashes.has(c.hash) && extractTag(c.title) === selected.tag).length : null, pushBase: pending.base,
-    baseline: commit ? `${base.slice(0, 8)} → ${commit.hash.slice(0, 8)}` : input.mode === "commit" ? "当前范围没有未 Push 的 Commit" : "HEAD → 工作副本（含暂存与未跟踪文件）",
-    summaries, files, totalFiles: filtered.length, offset: input.offset, hasMore: input.offset + files.length < filtered.length, shallow: shallow.trim() === "true", notices };
+    baseline: commit ? `${base.slice(0, 8)} → ${commit.hash.slice(0, 8)}` : input.mode === "commit" ? "当前范围没有未 Push 的 Commit" : input.mode === "pending" ? "未提交修改 + 已提交未 Push 的净变化" : "HEAD → 未提交修改（含暂存与未跟踪文件）",
+    summaries, files: allFiles, shallow: shallow.trim() === "true", notices };
+}
+export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
+  const data = await getDataset(input), search = input.search.toLowerCase();
+  const categories: Category[] = ["code", "serialized", "binary", "meta", "config", "docs", "other"];
+  const filtered = data.files.filter((f) => (!input.category || f.category === input.category) && f.path.toLowerCase().includes(search));
+  filtered.sort((a, b) => Number(a.status === "unchanged") - Number(b.status === "unchanged") || categories.indexOf(a.category) - categories.indexOf(b.category) || a.path.localeCompare(b.path));
+  const files = filtered.slice(input.offset, input.offset + input.limit).map((f) => ({ ...f }));
+  await mapFiles(files, async (f) => {
+    f.revisions = (await fileHistory(data.root, data.selectedCommit?.hash ?? data.head, f.historyPath)).length;
+    if (f.status === "unchanged") f.lfs = (await blobInfo(data.root, data.head, f.path))?.lfs ?? f.lfs;
+  });
+  return { ...data, files, totalFiles: filtered.length, offset: input.offset, hasMore: input.offset + files.length < filtered.length };
+}
+export async function sidebar(input: { items: Array<{ id: string; name: string; cwd: string }> }) {
+  const items = await mapFiles(input.items, async (item) => {
+    try {
+      const data = await getDataset(requestSchema.parse({ cwd: item.cwd, scope: "repository", mode: "pending" }));
+      const repo = await repositoryCache.get(item.cwd, () => scanRepository(item.cwd));
+      const tag = extractTag(item.name), owned = tag ? await pathsOf(data.root, repo.all.filter((c) => extractTag(c.title) === tag)) : null;
+      const files = data.files.filter((f) => !owned || owned.has(f.path) || !!f.oldPath && owned.has(f.oldPath));
+      const code = files.filter((f) => f.category === "code" && f.status !== "unchanged"), binary = files.filter((f) => f.category === "binary" && f.status !== "unchanged");
+      const complete = binary.every((f) => f.beforeBytes !== null && f.afterBytes !== null);
+      return { id: item.id, codeAdded: code.reduce((n, f) => n + (f.added ?? 0), 0), codeDeleted: code.reduce((n, f) => n + (f.deleted ?? 0), 0),
+        binaryFiles: binary.length, binaryBefore: complete ? binary.reduce((n, f) => n + f.beforeBytes!, 0) : null,
+        binaryAfter: complete ? binary.reduce((n, f) => n + f.afterBytes!, 0) : null,
+        serializedFiles: files.filter((f) => f.category === "serialized" && f.status !== "unchanged").length,
+        unpushed: repo.all.filter((c) => repo.pending.hashes.has(c.hash) && (!tag || extractTag(c.title) === tag)).length, error: null };
+    } catch (error) { return { id: item.id, codeAdded: 0, codeDeleted: 0, binaryFiles: 0, binaryBefore: null, binaryAfter: null, serializedFiles: 0, unpushed: 0, error: (error as Error).message }; }
+  });
+  return { items, sampledAt: new Date().toISOString() };
 }
 export async function history(input: { cwd: string; path: string; ref: string }) {
   const root = await repository(input.cwd); await checkedPath(root, input.path);

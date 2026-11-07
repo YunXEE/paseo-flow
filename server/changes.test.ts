@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentCommitTitles, requestSchema, snapshotSchema } from "../shared/changes";
-import { applyNumstat, classify, diff, history, parseNames, selectCommits, snapshot } from "./changes";
+import { applyNumstat, classify, diff, history, parseNames, selectCommits, snapshot, sidebar } from "./changes";
 import { pointer, safePath } from "./git";
 
 test("ownership uses exact labels and complete titles, preserving plus signs inside a title", () => {
@@ -35,7 +35,7 @@ test("real Git snapshots separate assets, code, LFS and versions without changin
   function run(args: string[]) {
     return execFileSync("git", ["--no-optional-locks", "-c", `safe.directory=${root.replace(/\\/g, "/")}`, "-c", "filter.lfs.process=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false", "-C", root, ...args], { encoding: "utf8", windowsHide: true });
   }
-  const request = (extra = {}) => requestSchema.parse({ cwd: root, scope: "repository", ...extra });
+  const request = (extra = {}) => requestSchema.parse({ cwd: root, scope: "repository", fresh: true, ...extra });
   try {
     run(["init", "-q"]); run(["config", "user.name", "Changes Test"]); run(["config", "user.email", "changes@example.invalid"]); run(["config", "core.autocrlf", "false"]);
     await mkdir(join(root, "Assets"));
@@ -113,7 +113,7 @@ test("real Git snapshots separate assets, code, LFS and versions without changin
 test("only unpublished commits count; a push clears counts without changing HEAD or mislabeling old Agent titles", async () => {
   const root = await mkdtemp(join(tmpdir(), "paseo-changes-push-test-"));
   const run = (args: string[]) => execFileSync("git", ["--no-optional-locks", "-c", `safe.directory=${root.replace(/\\/g, "/")}`, "-C", root, ...args], { encoding: "utf8", windowsHide: true });
-  const request = (extra = {}) => requestSchema.parse({ cwd: root, scope: "workspace", workspaceName: "【玩家】", mode: "commit", ...extra });
+  const request = (extra = {}) => requestSchema.parse({ cwd: root, scope: "workspace", workspaceName: "【玩家】", mode: "commit", fresh: true, ...extra });
   try {
     run(["init", "-q", "-b", "main"]); run(["config", "user.name", "Push Test"]); run(["config", "user.email", "push@example.invalid"]);
     await writeFile(join(root, "Player.cs"), "initial\n"); run(["add", "--all"]); run(["commit", "-qm", "【玩家】feat: 已发布"]);
@@ -127,6 +127,13 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     assert.equal(beforePush.pushBase, "origin/main");
     assert.equal(beforePush.unpushedCount, 1); assert.equal(beforePush.workspaceUnpushedCount, 1); assert.equal(beforePush.repositoryUnpushedCount, 2);
     assert.equal(beforePush.commits[0].hash, selectedHash);
+    const overview = await sidebar({ items: [{ id: "player", name: "【玩家】", cwd: root }, { id: "map", name: "【地图】", cwd: root }] });
+    assert.equal(overview.items.find((i) => i.id === "player")?.codeAdded, 1);
+    assert.equal(overview.items.find((i) => i.id === "player")?.codeDeleted, 1);
+    assert.equal(overview.items.find((i) => i.id === "map")?.codeAdded, 1);
+    const cached = await snapshot(request({ fresh: false }));
+    const filtered = await snapshot(request({ fresh: false, category: "code", search: "Player", limit: 1 }));
+    assert.equal(cached.sampledAt, filtered.sampledAt, "filtering must reuse the scan");
     const agentInput = request({ scope: "agent", agentTitle: "【玩家】fix: 未发布 + 【玩家】feat: 已发布" });
     const agent = await snapshot(agentInput);
     assert.equal(agent.unpushedCount, 1); assert.deepEqual(agent.missingTitles, []);

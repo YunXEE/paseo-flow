@@ -21,6 +21,8 @@ After editing source, typecheck and run `paseo plugin reload paseo-umbra-changes
 
 The final visual check is manual: open the right panel in a wide desktop and compact client, switch theme, select Agent / Workspace / repository, select a commit, search a serialized file, enable unchanged files, and expand its version history.
 
+The desktop/web sidebar adapter is implemented only in `client/web.ts`. It targets the installed 0.15.x workspace-row test IDs and the original two-number diff container, inserts an adjacent presentation node, and restores the original display on teardown. No installed Paseo files are modified. The native mobile client uses the standard sidebar. DOM tests check host isolation, repeated updates, unavailable-data fallback, native-node preservation, and teardown. Scan/cache tests check single-flight behavior and that filtering does not rescan the repository. The smoke test reports cold-scan and cached-filter timing.
+
 ## Repository layout
 
 `client/` contains React Native panels, `server/` contains read-only Git inspection, and `shared/` contains RPC contracts and title matching. The plugin has no Unity Editor dependency and does not modify Unity project files.

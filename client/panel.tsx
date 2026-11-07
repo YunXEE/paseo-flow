@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useAgent, usePaseo, useRpc, useTabState, useWorkspace, type PluginAgentPanelProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { categoryLabels, categorySchema, changesRpc, diffRpc, extractTag, formatBytes, historyRpc, type Category, type ChangedFile, type ChangesRequest } from "../shared/changes";
 import { listWorkspaceAgents } from "./agents";
+import { sameDataset, selectionKey } from "./view-state";
 
 const stateSchema = z.object({ cwd: z.string(), scope: z.enum(["agent", "workspace", "repository"]), mode: z.enum(["working", "commit"]),
   includeUnchanged: z.boolean(), category: categorySchema.nullable() });
@@ -31,21 +32,24 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
     mode: context.agentId || extractTag(context.name) ? "commit" : "working", includeUnchanged: false, category: null });
   const [pathDraft, setPathDraft] = useState(settings.cwd || context.cwd), [editingPath, setEditingPath] = useState(false);
   const [searchDraft, setSearchDraft] = useState(""), [search, setSearch] = useState("");
-  const [offset, setOffset] = useState(0), [selectedCommit, selectCommit] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0), [selectedCommit, selectCommit] = useState<{ key: string; hash: string } | null>(null);
   const [file, selectFile] = useState<string | null>(null), [showCommits, setShowCommits] = useState(false);
   const rpc = useRpc(changesRpc);
+  const forceReload = useRef(false);
   const agents = useQuery({ queryKey: ["changes-workspace-agents", workspaceId], queryFn: () => listWorkspaceAgents((options) => paseo.agents.list(options), workspaceId),
-    enabled: showAgents || settings.scope === "agent", refetchInterval: 10_000, staleTime: 3000, retry: false });
+    enabled: showAgents || settings.scope === "agent", refetchInterval: 15_000, staleTime: 30_000, refetchOnWindowFocus: false, retry: false });
   const cachedAgent = useAgent(chosenAgentId ?? "", ({ title, cwd }) => ({ title, cwd }));
   const listedAgent = agents.data?.find((a) => a.id === chosenAgentId);
   const agentTitle = cachedAgent?.title || listedAgent?.title || (chosenAgentId === context.agentId ? context.agentTitle : "");
   useEffect(() => { const timer = setTimeout(() => { setSearch(searchDraft); setOffset(0); }, 300); return () => clearTimeout(timer); }, [searchDraft]);
   useEffect(() => { setOffset(0); selectFile(null); selectCommit(null); }, [settings.scope, settings.mode, settings.cwd, chosenAgentId, agentTitle]);
   const cwd = settings.cwd || context.cwd;
+  const datasetKey = selectionKey(cwd, settings.scope, settings.mode, context.name, agentTitle);
   const input: ChangesRequest = useMemo(() => ({ cwd, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle,
-    commit: selectedCommit, includeUnchanged: settings.includeUnchanged, category: settings.category, search, offset, limit: 60 }), [cwd, settings, context.name, agentTitle, selectedCommit, search, offset]);
-  const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => rpc(input), enabled: !!cwd && (settings.scope !== "agent" || !!agentTitle),
-    refetchInterval: 10_000, staleTime: 3000, retry: false });
+    commit: selectedCommit?.key === datasetKey ? selectedCommit.hash : null, fresh: false, includeUnchanged: settings.includeUnchanged, category: settings.category, search, offset, limit: 60 }), [cwd, settings, context.name, agentTitle, selectedCommit, datasetKey, search, offset]);
+  const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => { const fresh = forceReload.current; forceReload.current = false; return rpc({ ...input, fresh }); },
+    enabled: !!cwd && (settings.scope !== "agent" || !!agentTitle), refetchInterval: 10_000, staleTime: 30_000, refetchOnWindowFocus: false, retry: false,
+    placeholderData: (previous, previousQuery) => previousQuery && sameDataset(previousQuery.queryKey[1] as ChangesRequest, input) ? previous : undefined });
   const data = query.data;
   const text = { color: c.foreground, fontSize: 12 };
   const muted = { color: c.foregroundMuted, fontSize: 11 };
@@ -56,7 +60,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
       <Text style={{ ...text, color: active ? c.accent : c.foreground }}>{label}</Text>
     </Pressable>;
   }
-  function changeScope(scope: ChangesRequest["scope"]) { save({ ...settings, scope, mode: scope === "repository" ? "working" : "commit" }); if (scope === "agent") setShowAgents(true); }
+  function changeScope(scope: ChangesRequest["scope"]) { setOffset(0); selectCommit(null); selectFile(null); save({ ...settings, scope }); if (scope === "agent") setShowAgents(true); }
   const selected = data?.files.find((f) => f.path === file);
   return <View style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>
     <ScrollView contentContainerStyle={{ padding: layout.compact ? 10 : 12, gap: 10 }}>
@@ -94,10 +98,11 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
         {button("刷新 Agent", () => { void agents.refetch(); }, false, agents.isFetching)}
       </View> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
-        {button("工作副本", () => save({ ...settings, mode: "working" }), settings.mode === "working")}
-        {button("Commit 批次", () => save({ ...settings, mode: "commit" }), settings.mode === "commit")}
-        {button(query.isFetching ? "扫描中…" : "刷新", () => { void query.refetch(); }, false, query.isFetching)}
+        {button("未提交修改", () => save({ ...settings, mode: "working" }), settings.mode === "working")}
+        {button("已提交 · 未 Push", () => save({ ...settings, mode: "commit" }), settings.mode === "commit")}
+        {button("刷新", () => { forceReload.current = true; void query.refetch(); }, false, query.isFetching)}
       </View>
+      <Text style={muted}>{settings.mode === "working" ? "尚未 Commit 的文件修改，包含暂存和新文件。" : "已经 Commit、尚未 Push；下方查看选中的一次提交。"}</Text>
       {query.error ? <View style={box}><Text style={{ ...text, color: c.statusDanger }}>{String(query.error.message)}</Text>
         {data ? <Text style={muted}>下面保留上次成功的结果。</Text> : null}
         {button("选择仓库目录", () => { setPathDraft(cwd); setEditingPath(true); })}</View> : null}
@@ -108,7 +113,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
             <Text style={{ ...text, fontWeight: "600" }}>{showCommits ? "▾" : "▸"} 未 Push Commit · {data.unpushedCount}</Text>
           </Pressable>
           {data.selectedCommit ? <Text style={text}>{data.selectedCommit.title}</Text> : <Text style={muted}>当前范围没有未 Push 的提交</Text>}
-          {showCommits ? data.commits.map((commit) => <Pressable key={commit.hash} accessibilityRole="button" onPress={() => { selectCommit(commit.hash); setOffset(0); selectFile(null); }}
+          {showCommits ? data.commits.map((commit) => <Pressable key={commit.hash} accessibilityRole="button" onPress={() => { selectCommit({ key: datasetKey, hash: commit.hash }); setOffset(0); selectFile(null); }}
             style={{ padding: 8, gap: 3, borderRadius: 5, backgroundColor: data.selectedCommit?.hash === commit.hash ? c.surface2 : c.surface0 }}>
             <Text style={text}>{commit.title}</Text><Text style={muted}>{commit.hash.slice(0, 8)} · {commit.date}</Text>
           </Pressable>) : null}
@@ -143,7 +148,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
             {f.oldPath ? <Text style={muted}>原路径 · {f.oldPath}</Text> : null}
             {f.category === "code" && f.added !== null ? <Text style={{ ...muted, color: c.statusSuccess }}>+{f.added} <Text style={{ color: c.statusDanger }}>−{f.deleted}</Text> 行</Text> : null}
             {f.category === "binary" ? <Text style={muted}>{formatBytes(f.beforeBytes)} → {formatBytes(f.afterBytes)}{f.lfs ? " · LFS" : ""}</Text> : null}
-            <Text style={muted}>{settings.mode === "commit" ? `当前工作副本：${f.workingChanged ? "已更改" : "未更改"}` : f.status === "unchanged" ? "与 HEAD 一致" : "工作副本 · 未提交"}{f.staged ? " · 含暂存" : ""}{f.untracked ? " · 未跟踪" : ""} · {file === f.path ? "收起" : "版本历史 ▸"}</Text>
+            <Text style={muted}>{settings.mode === "commit" ? `当前文件：${f.workingChanged ? "另有未提交修改" : "无未提交修改"}` : f.status === "unchanged" ? "与最后一次 Commit 一致" : "未提交修改"}{f.staged ? " · 含暂存" : ""}{f.untracked ? " · 新文件" : ""} · {file === f.path ? "收起" : "版本历史 ▸"}</Text>
           </Pressable>
           {selected?.path === f.path ? <FileDetails theme={theme} cwd={data.root} file={f} reference={data.selectedCommit?.hash ?? data.head} commit={data.selectedCommit?.hash ?? null} /> : null}
         </View>)}
