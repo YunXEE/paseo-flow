@@ -66,6 +66,7 @@ test("real Git snapshots separate assets, code, LFS and versions without changin
     const beforeHead = run(["rev-parse", "HEAD"]);
     const result = snapshotSchema.parse(await snapshot(request()));
     assert(!result.files.some((f) => f.path === "Assets/Model.fbx"), "clean materialized LFS must not count as changed");
+    assert.equal(result.lfsSummary?.changed, 0, "configured LFS is shown even when its files are clean");
     assert.equal(result.files.find((f) => f.path === "Assets/Terrain.asset")?.category, "binary");
     const binary = result.files.find((f) => f.path === "Assets/Terrain.asset")!;
     assert.equal(binary.beforeBytes, 4); assert.equal(binary.afterBytes, 4); assert.equal(binary.status, "modified");
@@ -88,6 +89,16 @@ test("real Git snapshots separate assets, code, LFS and versions without changin
     await writeFile(join(root, "Assets", "Model.fbx"), Buffer.from([0, 3, 5, 7, 9, 11, 13, 99]));
     const lfs = await snapshot(request({ search: "Model.fbx" }));
     assert.equal(lfs.files[0].beforeBytes, payload.length); assert.equal(lfs.files[0].afterBytes, payload.length); assert(lfs.files[0].workingChanged);
+    assert.equal(lfs.lfsSummary?.editedFiles, 1);
+    await writeFile(join(root, "Assets", "NewLfs.fbx"), Buffer.from([0, 5, 6, 7]));
+    const lfsOnly = await snapshot(request({ lfsOnly: true }));
+    assert.equal(lfsOnly.files.length, 2); assert(lfsOnly.files.every((f) => f.lfs));
+    assert.equal(lfsOnly.lfsSummary?.addedFiles, 1); assert.equal(lfsOnly.lfsSummary?.editedFiles, 1);
+    assert.equal(lfsOnly.files.find((f) => f.path === "Assets/NewLfs.fbx")?.afterBytes, 4);
+    await rm(join(root, "Assets", "Model.fbx"));
+    const lfsDeleted = await snapshot(request({ lfsOnly: true }));
+    assert.equal(lfsDeleted.lfsSummary?.deletedFiles, 1); assert.equal(lfsDeleted.lfsSummary?.addedFiles, 1);
+    assert.equal(lfsDeleted.lfsSummary?.changed, lfsDeleted.lfsSummary!.addedFiles + lfsDeleted.lfsSummary!.deletedFiles + lfsDeleted.lfsSummary!.editedFiles);
     const page = await snapshot(request({ limit: 1 }));
     assert(page.hasMore); assert.equal(page.files.length, 1); assert.deepEqual(page.summaries, (await snapshot(request())).summaries);
     const scoped = await snapshot(request({ scope: "workspace", workspaceName: "【玩家】" }));
@@ -120,7 +131,8 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     await writeFile(join(root, "Removed.png"), Buffer.from([0, 1, 2]));
     await writeFile(join(root, "Edited.png"), Buffer.from([0, 1, 2]));
     run(["add", "--all"]); run(["commit", "-qm", "【玩家】feat: 已发布"]);
-    assert.equal((await snapshot(request())).unpushedCount, 1);
+    const initial = await snapshot(request());
+    assert.equal(initial.unpushedCount, 1); assert.equal(initial.lfsSummary, null);
     const remote = join(root, ".git", "test-remote.git"); run(["init", "--bare", "-q", remote]);
     run(["remote", "add", "origin", remote]); run(["push", "-u", "origin", "main"]);
     await writeFile(join(root, "Player.cs"), "pending\n");
@@ -158,6 +170,11 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     await writeFile(join(root, "Player.cs"), "pending again\n"); run(["add", "--all"]); run(["commit", "-qm", "【玩家】fix: 再次本地修改"]);
     const untrackedBranch = await snapshot(request());
     assert.equal(untrackedBranch.pushBase, "全部远端分支"); assert.equal(untrackedBranch.unpushedCount, 1);
+    await writeFile(join(root, ".gitattributes"), "*.fbx filter=lfs diff=lfs -text\n");
+    const configuredLfs = await snapshot(request());
+    assert.equal(configuredLfs.lfsSummary?.changed, 0, "LFS configuration without matching files still enables the LFS card");
+    await rm(join(root, ".gitattributes"));
+    assert.equal((await snapshot(request())).lfsSummary, null);
   } finally {
     if (!root.startsWith(join(tmpdir(), "paseo-changes-push-test-"))) throw new Error("Unexpected test directory");
     await rm(root, { recursive: true, force: true });

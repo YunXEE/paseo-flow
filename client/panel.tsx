@@ -8,7 +8,7 @@ import { listWorkspaceAgents } from "./agents";
 import { sameDataset, selectionKey } from "./view-state";
 
 const stateSchema = z.object({ cwd: z.string(), scope: z.enum(["agent", "workspace", "repository"]), mode: z.enum(["working", "commit"]),
-  includeUnchanged: z.boolean(), category: categorySchema.nullable() });
+  includeUnchanged: z.boolean(), category: categorySchema.nullable(), lfsOnly: z.boolean().default(false) });
 const statusLabels: Record<ChangedFile["status"], string> = { added: "新增", modified: "已更改", deleted: "删除", renamed: "移动 / 重命名", unchanged: "未更改", conflict: "冲突", typechanged: "类型变化" };
 type Surface = Pick<PluginWorkspacePanelProps, "theme" | "layout" | "workspaceId" | "tab">;
 type Context = { name: string; cwd: string; agentTitle: string; agentId: string | null };
@@ -29,7 +29,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
   const [chosenAgentId, chooseAgent] = useState<string | null>(context.agentId), [showAgents, setShowAgents] = useState(false);
   useEffect(() => { chooseAgent(context.agentId); }, [context.agentId]);
   const [settings, save] = useTabState(tab, stateSchema, { cwd: "", scope: context.agentId ? "agent" : extractTag(context.name) ? "workspace" : "repository",
-    mode: context.agentId || extractTag(context.name) ? "commit" : "working", includeUnchanged: false, category: null });
+    mode: context.agentId || extractTag(context.name) ? "commit" : "working", includeUnchanged: false, category: null, lfsOnly: false });
   const [pathDraft, setPathDraft] = useState(settings.cwd || context.cwd), [editingPath, setEditingPath] = useState(false);
   const [searchDraft, setSearchDraft] = useState(""), [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0), [selectedCommit, selectCommit] = useState<{ key: string; hash: string } | null>(null);
@@ -46,7 +46,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
   const cwd = settings.cwd || context.cwd;
   const datasetKey = selectionKey(cwd, settings.scope, settings.mode, context.name, agentTitle);
   const input: ChangesRequest = useMemo(() => ({ cwd, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle,
-    commit: selectedCommit?.key === datasetKey ? selectedCommit.hash : null, fresh: false, includeUnchanged: settings.includeUnchanged, category: settings.category, search, offset, limit: 60 }), [cwd, settings, context.name, agentTitle, selectedCommit, datasetKey, search, offset]);
+    commit: selectedCommit?.key === datasetKey ? selectedCommit.hash : null, fresh: false, includeUnchanged: settings.includeUnchanged, category: settings.category, lfsOnly: settings.lfsOnly, search, offset, limit: 60 }), [cwd, settings, context.name, agentTitle, selectedCommit, datasetKey, search, offset]);
   const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => { const fresh = forceReload.current; forceReload.current = false; return rpc({ ...input, fresh }); },
     enabled: !!cwd && (settings.scope !== "agent" || !!agentTitle), refetchInterval: 10_000, staleTime: 30_000, refetchOnWindowFocus: false, retry: false,
     placeholderData: (previous, previousQuery) => previousQuery && sameDataset(previousQuery.queryKey[1] as ChangesRequest, input) ? previous : undefined });
@@ -120,12 +120,20 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
           {data.missingTitles.map((title) => <Text key={title} style={muted}>待提交 · {title}</Text>)}
         </View> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          {data.summaries.filter((s) => s.files > 0).map((s) => <Pressable key={s.category} accessibilityRole="button" onPress={() => { save({ ...settings, category: settings.category === s.category ? null : s.category }); setOffset(0); selectFile(null); }}
-            style={{ ...box, minWidth: 105, flexGrow: 1, backgroundColor: settings.category === s.category ? c.surface2 : c.surface1 }}>
-            <Text style={muted}>{categoryLabels[s.category]}</Text>
+          {[...data.summaries.filter((s) => s.category === "code" || s.category === "binary").map((summary) => ({ summary, lfs: false })), ...(data.lfsSummary ? [{ summary: data.lfsSummary, lfs: true }] : [])].map(({ summary: s, lfs }) => <Pressable key={lfs ? "lfs" : s.category} accessibilityRole="button"
+            accessibilityLabel={lfs ? "仅查看 LFS 二进制文件" : `查看${categoryLabels[s.category]}`}
+            onPress={() => { const active = settings.category === s.category && settings.lfsOnly === lfs; save({ ...settings, category: active ? null : s.category, lfsOnly: active ? false : lfs }); setOffset(0); selectFile(null); }}
+            style={{ ...box, minWidth: 105, flexGrow: 1, backgroundColor: settings.category === s.category && settings.lfsOnly === lfs ? c.surface2 : c.surface1 }}>
+            <Text style={muted}>{lfs ? "其中 LFS" : categoryLabels[s.category]}</Text>
             <Text style={{ ...text, fontSize: 16, fontWeight: "600" }}>{s.changed} <Text style={muted}>个更改</Text></Text>
             {s.category === "code" ? <Text style={{ ...text, color: c.statusSuccess }}>+{s.added} <Text style={{ color: c.statusDanger }}>−{s.deleted}</Text> 行</Text> : null}
-            {s.category === "binary" ? <><Text style={muted}>{formatBytes(s.beforeBytes)} → {formatBytes(s.afterBytes)}</Text>
+            {s.category === "binary" ? <>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+                <Text style={{ ...muted, color: c.statusSuccess }}>A {s.addedFiles}</Text>
+                <Text style={{ ...muted, color: c.statusDanger }}>D {s.deletedFiles}</Text>
+                <Text style={{ ...muted, color: "#F59E0B" }}>E {s.editedFiles}</Text>
+              </View>
+              <Text style={muted}>{formatBytes(s.beforeBytes)} → {formatBytes(s.afterBytes)}</Text>
               <Text style={muted}>净体积 {s.beforeBytes !== null && s.afterBytes !== null ? formatBytes(s.afterBytes - s.beforeBytes) : "未知"}{s.measuredFiles < s.changed ? ` · 已测 ${s.measuredFiles}/${s.changed}` : ""}</Text></> : null}
           </Pressable>)}
         </View>
@@ -133,7 +141,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
           style={{ ...text, borderWidth: 1, borderColor: c.border, borderRadius: 5, padding: 9 }} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
           {settings.mode === "working" ? button(settings.includeUnchanged ? "☑ 显示未更改" : "☐ 显示未更改", () => { save({ ...settings, includeUnchanged: !settings.includeUnchanged }); setOffset(0); }) : null}
-          {settings.category ? button(`${categoryLabels[settings.category]} ×`, () => { save({ ...settings, category: null }); setOffset(0); }) : null}
+          {settings.category ? button(`${settings.lfsOnly ? "LFS" : categoryLabels[settings.category]} ×`, () => { save({ ...settings, category: null, lfsOnly: false }); setOffset(0); }) : null}
           <Text style={muted}>{data.totalFiles} 个文件</Text>
         </View>
         {data.notices.map((notice) => <Text key={notice} style={muted}>{notice}</Text>)}

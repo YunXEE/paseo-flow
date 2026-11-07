@@ -11,6 +11,7 @@ export const requestSchema = z.object({
   workspaceName: z.string().default(""), agentTitle: z.string().default(""),
   mode: z.enum(["working", "commit", "pending"]).default("working"), commit: z.string().nullable().default(null), fresh: z.boolean().default(false),
   includeUnchanged: z.boolean().default(false), search: z.string().max(500).default(""),
+  lfsOnly: z.boolean().default(false),
   category: categorySchema.nullable().default(null), offset: z.number().int().min(0).default(0),
   limit: z.number().int().min(1).max(100).default(60),
 });
@@ -27,12 +28,14 @@ export const fileSchema = z.object({
 });
 export type ChangedFile = z.infer<typeof fileSchema>;
 export const summarySchema = z.object({ category: categorySchema, files: z.number(), changed: z.number(), added: z.number(), deleted: z.number(),
+  addedFiles: z.number(), deletedFiles: z.number(), editedFiles: z.number(),
   beforeBytes: z.number().nullable(), afterBytes: z.number().nullable(), measuredFiles: z.number() });
 export const snapshotSchema = z.object({
   root: z.string(), branch: z.string(), head: z.string(), sampledAt: z.string(),
   tag: z.string().nullable(), commits: z.array(commitSchema), missingTitles: z.array(z.string()),
   unpushedCount: z.number(), workspaceUnpushedCount: z.number().nullable(), repositoryUnpushedCount: z.number(), pushBase: z.string().nullable(),
   selectedCommit: commitSchema.nullable(), baseline: z.string(), summaries: z.array(summarySchema),
+  lfsSummary: summarySchema.nullable(),
   files: z.array(fileSchema), totalFiles: z.number(), offset: z.number(), hasMore: z.boolean(),
   shallow: z.boolean(), notices: z.array(z.string()),
 });

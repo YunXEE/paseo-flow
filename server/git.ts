@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, open, realpath, readFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 let running = 0;
@@ -41,6 +41,22 @@ export async function checkedPath(root: string, path: string): Promise<string> {
     if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("不读取指向仓库外的链接。");
   } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
   return target;
+}
+export async function lfsAttributes(root: string, candidates: string[]): Promise<{ paths: Set<string>; enabled: boolean }> {
+  const tracked = (await git(root, ["ls-files", "-z"])).split("\0").filter(Boolean);
+  const paths = [...new Set([...tracked, ...candidates])], lfs = new Set<string>();
+  if (paths.length) {
+    const attributes = (await git(root, ["check-attr", "-z", "--stdin", "filter"], paths.join("\0") + "\0")).split("\0");
+    for (let i = 0; i + 2 < attributes.length; i += 3) if (attributes[i + 2] === "lfs") lfs.add(attributes[i]);
+  }
+  let configured = lfs.size > 0;
+  if (!configured) for (const path of new Set([".gitattributes", ...paths.filter((p) => p.endsWith("/.gitattributes"))])) {
+    try {
+      const contents = await readFile(await checkedPath(root, path), "utf8");
+      if (contents.split(/\r?\n/).some((line) => !/^\s*#/.test(line) && /(?:^|\s)filter=lfs(?:\s|$)/.test(line))) { configured = true; break; }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  return { paths: lfs, enabled: configured };
 }
 export type BlobInfo = { bytes: number; lfs: boolean; oid: string | null };
 export function pointer(text: string): BlobInfo | null {

@@ -28,6 +28,15 @@ try {
   assert.equal(filtered.sampledAt, result.sampledAt, "filtering must reuse repository scan data");
   assert(result.root.length > 0); assert(result.head.length >= 40);
   assert(!result.files.some((f) => f.category === "serialized" && f.added !== null));
+  const binarySummary = result.summaries.find((s) => s.category === "binary")!;
+  assert.equal(binarySummary.changed, binarySummary.addedFiles + binarySummary.deletedFiles + binarySummary.editedFiles);
+  if (result.lfsSummary) {
+    assert.equal(result.lfsSummary.changed, result.lfsSummary.addedFiles + result.lfsSummary.deletedFiles + result.lfsSummary.editedFiles);
+    assert(result.lfsSummary.changed <= binarySummary.changed);
+    const lfsFiles = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", { ...request, fresh: false, category: "binary", lfsOnly: true }));
+    assert(lfsFiles.files.every((f) => f.lfs && f.category === "binary"));
+    assert.equal(lfsFiles.totalFiles, result.lfsSummary.changed);
+  }
   const scope = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", {
     cwd, scope: "workspace", workspaceName: "【玩家】", mode: "commit", limit: 10,
   }));
@@ -56,6 +65,6 @@ try {
   console.log(JSON.stringify({ pluginStatus: plugin.status, clientBundleBytes: Buffer.byteLength(catalog.clientBundle), root: result.root,
     changedFiles: result.totalFiles, categories: result.summaries.filter((s) => s.changed), workspaceUnpushed: scope.unpushedCount,
     repositoryUnpushed: scope.repositoryUnpushedCount, pushBase: scope.pushBase, workspaceAgentCount: workspaceAgents.length,
-    filteringReusedScan: true, coldScanMs: coldMs, cachedFilterMs: hotMs, sidebarStats: sidebar.items,
+    filteringReusedScan: true, coldScanMs: coldMs, cachedFilterMs: hotMs, sidebarStats: sidebar.items, lfsSummary: result.lfsSummary,
     fileRevisionVerified: !!item, invalidRepositoryRejected: true }, null, 2));
 } finally { await client.close(); }
