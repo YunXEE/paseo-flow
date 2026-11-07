@@ -1,4 +1,4 @@
-import type { Snapshot } from "../shared/changes";
+import { agentCommitTitles, type Snapshot } from "../shared/changes";
 
 export type PillToken = { text: string; tone: "added" | "deleted" | "binary" | "muted"; bold?: boolean };
 export function compactCount(n: number): string { return n < 1000 ? String(n) : `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`; }
@@ -12,3 +12,4 @@ export function agentPillTokens(data: Pick<Snapshot, "summaries" | "unpushedCoun
   return tokens;
 }
 export function agentPillLabel(tokens: PillToken[]): string { return tokens.map((token) => token.text).join(" "); }
+export function agentCommitLines(title: string): string { return agentCommitTitles(title).join("\n"); }

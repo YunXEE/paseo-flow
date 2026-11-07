@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAgent, useWorkspace, useRpc, type PluginButtonContentProps, type PluginButtonIconProps, type PluginClientContext, type PluginButtonRegistration } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { changesRpc, requestSchema, formatBytes } from "../shared/changes";
-import { agentPillLabel, agentPillTokens, type PillToken } from "./pill-model";
+import { agentCommitLines, agentPillLabel, agentPillTokens, type PillToken } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
 import { adaptAgentComposerPill, type AgentPillBridge } from "./web";
 
@@ -31,7 +31,7 @@ function AgentPillIndicatorBody(props: Extract<PluginButtonIconProps, { context:
   useEffect(() => {
     if (query.data) {
       const tokens = agentPillTokens(query.data), label = agentPillLabel(tokens);
-      props.publish(label, `当前 Agent：${agent?.title || props.agentId}\n${label}\n未 Push 提交与未提交修改的净变化，点击查看详情${query.error ? "\n更新失败，保留上次结果" : ""}`);
+      props.publish(label, `当前 Agent：\n${agentCommitLines(agent?.title || props.agentId)}\n${label}\n未 Push 提交与未提交修改的净变化，点击查看详情${query.error ? "\n更新失败，保留上次结果" : ""}`);
       bridge.current?.update(label, tokens);
     } else {
       props.publish(query.error ? "更改读取失败" : "更改读取中…", query.error?.message || "当前 Agent 的更改与未 Push Commit");
@@ -49,7 +49,7 @@ function AgentPillDetailsBody(props: Extract<PluginButtonContentProps, { context
   const tones = { added: c.statusSuccess, deleted: c.statusDanger, binary: "#C4B5FD", muted: c.foregroundMuted };
   return <View style={{ gap: 10, minWidth: props.layout.compact ? 0 : 290, maxWidth: 480 }}>
     <Text style={{ ...text, fontWeight: "700" }}>当前 Agent 更改</Text>
-    <Text style={text}>{agent?.title || props.agentId}</Text>
+    <Text style={text}>{agentCommitLines(agent?.title || props.agentId)}</Text>
     <Text style={muted}>未 Push 提交＋未提交修改的净变化</Text>
     {query.error ? <Text style={{ ...muted, color: c.statusDanger }}>{query.error.message}{data ? "（保留上次结果）" : ""}</Text> : null}
     {!data && !query.error ? <Text style={muted}>读取中…</Text> : null}
