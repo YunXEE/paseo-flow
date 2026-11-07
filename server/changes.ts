@@ -270,11 +270,13 @@ export async function sidebar(input: { items: Array<{ id: string; name: string; 
       const code = files.filter((f) => f.category === "code" && f.status !== "unchanged"), binary = files.filter((f) => f.category === "binary" && f.status !== "unchanged");
       const complete = binary.every((f) => f.beforeBytes !== null && f.afterBytes !== null);
       return { id: item.id, codeAdded: code.reduce((n, f) => n + (f.added ?? 0), 0), codeDeleted: code.reduce((n, f) => n + (f.deleted ?? 0), 0),
-        binaryFiles: binary.length, binaryBefore: complete ? binary.reduce((n, f) => n + f.beforeBytes!, 0) : null,
+        binaryFiles: binary.length, binaryAdded: binary.filter((f) => f.status === "added").length, binaryDeleted: binary.filter((f) => f.status === "deleted").length,
+        binaryEdited: binary.filter((f) => f.status !== "added" && f.status !== "deleted").length,
+        binaryBefore: complete ? binary.reduce((n, f) => n + f.beforeBytes!, 0) : null,
         binaryAfter: complete ? binary.reduce((n, f) => n + f.afterBytes!, 0) : null,
         serializedFiles: files.filter((f) => f.category === "serialized" && f.status !== "unchanged").length,
         unpushed: repo.all.filter((c) => repo.pending.hashes.has(c.hash) && (!tag || extractTag(c.title) === tag)).length, error: null };
-    } catch (error) { return { id: item.id, codeAdded: 0, codeDeleted: 0, binaryFiles: 0, binaryBefore: null, binaryAfter: null, serializedFiles: 0, unpushed: 0, error: (error as Error).message }; }
+    } catch (error) { return { id: item.id, codeAdded: 0, codeDeleted: 0, binaryFiles: 0, binaryAdded: 0, binaryDeleted: 0, binaryEdited: 0, binaryBefore: null, binaryAfter: null, serializedFiles: 0, unpushed: 0, error: (error as Error).message }; }
   });
   return { items, sampledAt: new Date().toISOString() };
 }

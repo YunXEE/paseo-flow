@@ -116,11 +116,18 @@ test("only unpublished commits count; a push clears counts without changing HEAD
   const request = (extra = {}) => requestSchema.parse({ cwd: root, scope: "workspace", workspaceName: "【玩家】", mode: "commit", fresh: true, ...extra });
   try {
     run(["init", "-q", "-b", "main"]); run(["config", "user.name", "Push Test"]); run(["config", "user.email", "push@example.invalid"]);
-    await writeFile(join(root, "Player.cs"), "initial\n"); run(["add", "--all"]); run(["commit", "-qm", "【玩家】feat: 已发布"]);
+    await writeFile(join(root, "Player.cs"), "initial\n");
+    await writeFile(join(root, "Removed.png"), Buffer.from([0, 1, 2]));
+    await writeFile(join(root, "Edited.png"), Buffer.from([0, 1, 2]));
+    run(["add", "--all"]); run(["commit", "-qm", "【玩家】feat: 已发布"]);
     assert.equal((await snapshot(request())).unpushedCount, 1);
     const remote = join(root, ".git", "test-remote.git"); run(["init", "--bare", "-q", remote]);
     run(["remote", "add", "origin", remote]); run(["push", "-u", "origin", "main"]);
-    await writeFile(join(root, "Player.cs"), "pending\n"); run(["add", "--all"]); run(["commit", "-qm", "【玩家】fix: 未发布"]);
+    await writeFile(join(root, "Player.cs"), "pending\n");
+    await rm(join(root, "Removed.png"));
+    await writeFile(join(root, "Edited.png"), Buffer.from([0, 9, 2]));
+    await writeFile(join(root, "Added.png"), Buffer.from([0, 3, 4]));
+    run(["add", "--all"]); run(["commit", "-qm", "【玩家】fix: 未发布"]);
     const selectedHash = run(["rev-parse", "HEAD"]).trim();
     await writeFile(join(root, "Map.cs"), "map\n"); run(["add", "--all"]); run(["commit", "-qm", "【地图】feat: 未发布地图"]);
     const beforePush = await snapshot(request());
@@ -131,6 +138,9 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     assert.equal(overview.items.find((i) => i.id === "player")?.codeAdded, 1);
     assert.equal(overview.items.find((i) => i.id === "player")?.codeDeleted, 1);
     assert.equal(overview.items.find((i) => i.id === "map")?.codeAdded, 1);
+    const binaries = overview.items.find((i) => i.id === "player")!;
+    assert.equal(binaries.binaryAdded, 1); assert.equal(binaries.binaryDeleted, 1); assert.equal(binaries.binaryEdited, 1);
+    assert.equal(binaries.binaryFiles, binaries.binaryAdded + binaries.binaryDeleted + binaries.binaryEdited);
     const cached = await snapshot(request({ fresh: false }));
     const filtered = await snapshot(request({ fresh: false, category: "code", search: "Player", limit: 1 }));
     assert.equal(cached.sampledAt, filtered.sampledAt, "filtering must reuse the scan");

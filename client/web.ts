@@ -11,10 +11,13 @@ type Observer = { observe(node: Element, options: { childList: boolean; subtree:
 type ObserverConstructor = new (callback: () => void) => Observer;
 declare const document: Doc;
 declare const MutationObserver: ObserverConstructor;
-export type SidebarStat = { id: string; codeAdded: number; codeDeleted: number; binaryFiles: number; binaryBefore: number | null; binaryAfter: number | null; serializedFiles: number; unpushed: number; error: string | null };
+export type SidebarStat = { id: string; codeAdded: number; codeDeleted: number; binaryFiles: number; binaryAdded: number; binaryDeleted: number; binaryEdited: number; binaryBefore: number | null; binaryAfter: number | null; serializedFiles: number; unpushed: number; error: string | null };
 export type SidebarColors = { foreground: string; foregroundMuted: string; statusSuccess: string; statusDanger: string };
 export type SidebarBridge = { update(items: SidebarStat[]): void; dispose(): void };
 const attribute = "data-categorized-changes";
+// Explicit user-selected colors; addition/deletion reuse the native status colors.
+export const binaryLabelColor = "#C4B5FD";
+export const binaryEditColor = "#F59E0B";
 function count(n: number): string { return n < 1000 ? String(n) : `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`; }
 function originalDiff(row: Element): Element | null {
   for (const child of Array.from(row.querySelectorAll("*"))) {
@@ -52,20 +55,27 @@ export function adaptNativeSidebar(platform: string, hostId: string, colors: Sid
       if (entry && entry.original !== original) { restore(row); entry = undefined; }
       if (!entry) {
         const replacement = doc.createElement("div"); replacement.setAttribute(attribute, id);
-        for (const [key, val] of Object.entries({ display: "flex", "flex-direction": "column", "align-items": "flex-end", "justify-content": "center", "font-size": "9px", "line-height": "10px", height: "20px", "white-space": "nowrap", color: colors.foregroundMuted })) replacement.style.setProperty(key, val);
+        for (const [key, val] of Object.entries({ display: "inline-flex", "flex-direction": "row", "flex-wrap": "nowrap", "align-items": "center", gap: "3px", "flex-shrink": "0", "font-size": "11px", "line-height": "20px", height: "20px", "white-space": "nowrap", color: colors.foregroundMuted })) replacement.style.setProperty(key, val);
         entry = { original, replacement, display: original.style.getPropertyValue("display"), fingerprint: "" };
         original.parentElement.appendChild(replacement); applied.set(row, entry);
       }
       const fingerprint = JSON.stringify(value);
       if (fingerprint !== entry.fingerprint) {
         for (const child of Array.from(entry.replacement.children)) child.remove();
-        const code = doc.createElement("div"), positive = doc.createElement("span"), negative = doc.createElement("span");
-        positive.textContent = `代码 +${count(value.codeAdded)}`; positive.style.setProperty("color", colors.statusSuccess);
-        negative.textContent = ` / −${count(value.codeDeleted)}`; negative.style.setProperty("color", colors.statusDanger);
-        code.appendChild(positive); code.appendChild(negative);
-        const binary = doc.createElement("div"); binary.textContent = `二进制 ${value.binaryFiles} 个`;
-        entry.replacement.appendChild(code); entry.replacement.appendChild(binary);
-        entry.replacement.setAttribute("title", `未提交修改 + 已提交未 Push 的净变化\n代码 +${value.codeAdded} / -${value.codeDeleted} 行\n二进制 ${value.binaryFiles} 个：${formatBytes(value.binaryBefore)} → ${formatBytes(value.binaryAfter)}\nUnity 序列化资产 ${value.serializedFiles} 个\n未 Push 提交 ${value.unpushed} 个`);
+        const tokens = [
+          { text: `+${count(value.codeAdded)}`, color: colors.statusSuccess },
+          { text: `−${count(value.codeDeleted)}`, color: colors.statusDanger },
+          { text: "B：", color: binaryLabelColor, bold: true },
+          { text: `A${value.binaryAdded}`, color: colors.statusSuccess },
+          { text: `D${value.binaryDeleted}`, color: colors.statusDanger },
+          { text: `E${value.binaryEdited}`, color: binaryEditColor },
+        ];
+        tokens.forEach((token, index) => {
+          const span = doc.createElement("span"); span.textContent = `${index && index !== 3 ? " " : ""}${token.text}`;
+          span.style.setProperty("color", token.color); if (token.bold) span.style.setProperty("font-weight", "700");
+          entry!.replacement.appendChild(span);
+        });
+        entry.replacement.setAttribute("title", `未提交修改 + 已提交未 Push 的净变化\n代码 +${value.codeAdded} / -${value.codeDeleted} 行\n二进制：A 新增 ${value.binaryAdded} 个，D 删除 ${value.binaryDeleted} 个，E 修改 ${value.binaryEdited} 个\n二进制 ${value.binaryFiles} 个：${formatBytes(value.binaryBefore)} → ${formatBytes(value.binaryAfter)}\nUnity 序列化资产 ${value.serializedFiles} 个\n未 Push 提交 ${value.unpushed} 个`);
         entry.fingerprint = fingerprint;
       }
       if (original.style.getPropertyValue("display") !== "none") original.style.setProperty("display", "none");

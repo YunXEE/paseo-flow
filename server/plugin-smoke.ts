@@ -45,6 +45,7 @@ try {
     { id: "validation-player", name: "【玩家】", cwd }, { id: "validation-ui", name: "【UI/UX】", cwd },
   ] }));
   assert(sidebar.items.every((i) => i.error === null));
+  assert(sidebar.items.every((i) => i.binaryFiles === i.binaryAdded + i.binaryDeleted + i.binaryEdited));
   assert.equal(sidebar.items[0].unpushed, scope.workspaceUnpushedCount);
   const item = result.files.find((f) => f.revisions > 0);
   if (item) {
