@@ -1,6 +1,6 @@
 {
   "id": "paseo-umbra-changes",
   "name": "分类更改",
-  "description": "按 Workspace、Agent 和 Commit 归属查看代码、Unity 资产、二进制与文件版本。",
+  "description": "按 Workspace 与 Agent 查看代码行差异和二进制资产的 A/D/E 与版本历史。",
   "requirements": { "paseo": ">=0.15.0 <0.16.0" }
 }

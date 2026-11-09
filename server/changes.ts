@@ -9,9 +9,8 @@ type Change = { path: string; oldPath: string | null; status: ChangedFile["statu
 const histories = new Map<string, Promise<Commit[]>>();
 const logs = new Map<string, Promise<LogCommit[]>>();
 const scopePaths = new Map<string, Promise<Set<string>>>();
-const code = new Set([".cs", ".shader", ".hlsl", ".cginc", ".compute", ".raytrace", ".ts", ".tsx", ".js", ".jsx", ".py", ".cpp", ".c", ".h", ".hpp", ".swift", ".rs"]);
-const serialized = new Set([".unity", ".prefab", ".asset", ".mat", ".anim", ".controller", ".overridecontroller", ".terrainlayer", ".mask", ".playable", ".mixer", ".shadergraph", ".shadersubgraph", ".spriteatlas", ".spriteatlasv2", ".rendertexture", ".lighting", ".preset"]);
-const binaries = new Set([".fbx", ".blend", ".obj", ".png", ".tga", ".jpg", ".jpeg", ".webp", ".exr", ".hdr", ".psd", ".tif", ".tiff", ".wav", ".ogg", ".mp3", ".mp4", ".mov", ".dll", ".exe", ".pdb", ".zip", ".7z", ".ttf", ".otf", ".pdf", ".cubemap", ".unitypackage"]);
+const versionedAssets = new Set([".unity", ".prefab", ".asset", ".mat", ".anim", ".controller", ".overridecontroller", ".terrainlayer", ".mask", ".playable", ".mixer", ".shadergraph", ".shadersubgraph", ".spriteatlas", ".spriteatlasv2", ".rendertexture", ".lighting", ".preset", ".guiskin", ".flare", ".physicmaterial", ".physicsmaterial2d", ".giparams", ".signal", ".mesh", ".navmesh"]);
+const binaries = new Set([".fbx", ".blend", ".obj", ".png", ".tga", ".jpg", ".jpeg", ".webp", ".exr", ".hdr", ".psd", ".tif", ".tiff", ".wav", ".ogg", ".mp3", ".mp4", ".mov", ".dll", ".exe", ".pdb", ".zip", ".7z", ".ttf", ".otf", ".pdf", ".cubemap", ".unitypackage", ".svg", ".gif", ".bmp", ".ico", ".bytes", ".bin", ".dat"]);
 async function mapFiles<T, U>(items: T[], fn: (item: T) => Promise<U>): Promise<U[]> {
   const result = new Array<U>(items.length); let cursor = 0;
   await Promise.all(Array.from({ length: Math.min(8, items.length) }, async () => {
@@ -21,14 +20,10 @@ async function mapFiles<T, U>(items: T[], fn: (item: T) => Promise<U>): Promise<
 }
 export function classify(path: string, binary: boolean, lfs = false): Category {
   const ext = extname(path).toLowerCase();
-  if (ext === ".meta") return "meta";
-  if (binary || lfs || binaries.has(ext)) return "binary";
-  if (code.has(ext)) return "code";
-  if (serialized.has(ext)) return "serialized";
-  if ([".md", ".txt", ".rst"].includes(ext)) return "docs";
-  if ([".json", ".yaml", ".yml", ".toml", ".asmdef", ".asmref", ".inputactions", ".xml", ".props", ".csproj"].includes(ext) || /(^|\/)\.(gitignore|gitattributes|editorconfig)$/.test(path)) return "config";
-  return "other";
+  // Review semantics: Unity YAML/JSON assets are versioned as whole assets, without line statistics.
+  return binary || lfs || versionedAssets.has(ext) || binaries.has(ext) ? "binary" : "code";
 }
+
 function changeType(value: string): ChangedFile["status"] {
   return ({ A: "added", D: "deleted", R: "renamed", U: "conflict", T: "typechanged" } as const)[value[0] as "A"] ?? "modified";
 }
@@ -197,8 +192,9 @@ async function collectDataset(input: ScopedRequest): Promise<Dataset> {
     const work = statuses.get(change.path), isWorking = input.mode !== "commit", previousPath = change.oldPath ?? change.path;
     if (isWorking && change.status === "unchanged") {
       const disk = await diskInfo(root, change.path);
-      return { path: change.path, oldPath: null, category: classify(change.path, disk?.binary ?? false, !!disk?.lfs || repositoryState.lfs.paths.has(change.path)),
-        status: "unchanged", workingChanged: false, staged: !!work && work.xy[0] !== " " && work.xy[0] !== "?", untracked: false, added: 0, deleted: 0,
+      const category = classify(change.path, disk?.binary ?? false, !!disk?.lfs || repositoryState.lfs.paths.has(change.path));
+      return { path: change.path, oldPath: null, category,
+        status: "unchanged", workingChanged: false, staged: !!work && work.xy[0] !== " " && work.xy[0] !== "?", untracked: false, added: category === "code" ? 0 : null, deleted: category === "code" ? 0 : null,
         beforeBytes: disk?.bytes ?? null, afterBytes: disk?.bytes ?? null, lfs: !!disk?.lfs || repositoryState.lfs.paths.has(change.path), revisions: 0, historyPath: change.path };
     }
     const before = change.status === "added" ? null : await blobInfo(root, base, previousPath);
@@ -230,7 +226,7 @@ async function collectDataset(input: ScopedRequest): Promise<Dataset> {
       added, deleted, beforeBytes: state === "added" ? 0 : before?.bytes ?? null, afterBytes: state === "deleted" ? 0 : after?.bytes ?? null,
       lfs, revisions: 0, historyPath: change.status === "deleted" || isWorking && !!change.oldPath ? previousPath : change.path };
   })).filter((f): f is ChangedFile => !!f);
-  const categories: Category[] = ["code", "serialized", "binary", "meta", "config", "docs", "other"];
+  const categories: Category[] = ["code", "binary"];
   const summaries = categories.map((category) => summarizeFiles(category, allFiles.filter((f) => f.category === category)));
   const lfsSummary = repositoryState.lfs.enabled || allFiles.some((f) => f.lfs) ? summarizeFiles("binary", allFiles.filter((f) => f.category === "binary" && f.lfs)) : null;
   const workspaceCommits = input.workspaceId ? selectCommits(all, { ...input, scope: "workspace" }).commits : null;
@@ -260,7 +256,7 @@ function summarizeFiles(category: Category, all: ChangedFile[]) {
 }
 export async function snapshot(input: ChangesRequest, workspaceAgentTitles: string[] = []): Promise<Snapshot> {
   const data = await getDataset({ ...input, workspaceAgentTitles }), search = input.search.toLowerCase();
-  const categories: Category[] = ["code", "serialized", "binary", "meta", "config", "docs", "other"];
+  const categories: Category[] = ["code", "binary"];
   const filtered = data.files.filter((f) => (!input.category || f.category === input.category) && (!input.lfsOnly || f.lfs) && f.path.toLowerCase().includes(search));
   filtered.sort((a, b) => Number(a.status === "unchanged") - Number(b.status === "unchanged") || categories.indexOf(a.category) - categories.indexOf(b.category) || a.path.localeCompare(b.path));
   const files = filtered.slice(input.offset, input.offset + input.limit).map((f) => ({ ...f }));
@@ -282,9 +278,8 @@ export async function sidebar(input: { items: Array<{ id: string; name: string; 
         binaryEdited: binary.filter((f) => f.status !== "added" && f.status !== "deleted").length,
         binaryBefore: complete ? binary.reduce((n, f) => n + f.beforeBytes!, 0) : null,
         binaryAfter: complete ? binary.reduce((n, f) => n + f.afterBytes!, 0) : null,
-        serializedFiles: files.filter((f) => f.category === "serialized" && f.status !== "unchanged").length,
         unpushed: data.unpushedCount, error: null };
-    } catch (error) { return { id: item.id, codeAdded: 0, codeDeleted: 0, binaryFiles: 0, binaryAdded: 0, binaryDeleted: 0, binaryEdited: 0, binaryBefore: null, binaryAfter: null, serializedFiles: 0, unpushed: 0, error: (error as Error).message }; }
+    } catch (error) { return { id: item.id, codeAdded: 0, codeDeleted: 0, binaryFiles: 0, binaryAdded: 0, binaryDeleted: 0, binaryEdited: 0, binaryBefore: null, binaryAfter: null, unpushed: 0, error: (error as Error).message }; }
   });
   return { items, sampledAt: new Date().toISOString() };
 }
@@ -300,6 +295,10 @@ export async function diff(input: { cwd: string; path: string; commit: string | 
   const root = await repository(input.cwd); await checkedPath(root, input.path);
   if (input.commit && !/^[a-f0-9]{40,64}$/.test(input.commit)) throw new Error("Commit 无效。");
   if (input.base && !/^[a-f0-9]{40,64}$/.test(input.base)) throw new Error("比较基线无效。");
+  const current = await diskInfo(root, input.path);
+  if (classify(input.path, current?.binary ?? false, current?.lfs ?? false) === "binary") {
+    return { text: "二进制资产按 A/D/E 与版本历史追踪，不显示文本行差异。", truncated: false };
+  }
   let text = input.commit ? await git(root, ["show", "--format=", "--no-ext-diff", "--no-textconv", "--no-renames", input.commit, "--", input.path]) :
     await git(root, ["diff", "--no-ext-diff", "--no-textconv", input.base ?? "HEAD", "--", input.path]);
   if (!text && !input.commit) {

@@ -29,7 +29,8 @@ try {
   const hotMs = Math.round(performance.now() - hotStart);
   assert.equal(filtered.sampledAt, result.sampledAt, "filtering must reuse repository scan data");
   assert(result.root.length > 0); assert(result.head.length >= 40);
-  assert(!result.files.some((f) => f.category === "serialized" && f.added !== null));
+  assert.deepEqual(result.summaries.map((summary) => summary.category), ["code", "binary"]);
+  assert(result.files.filter((file) => file.category === "binary").every((file) => file.added === null && file.deleted === null));
   const binarySummary = result.summaries.find((s) => s.category === "binary")!;
   assert.equal(binarySummary.changed, binarySummary.addedFiles + binarySummary.deletedFiles + binarySummary.editedFiles);
   if (result.lfsSummary) {
@@ -68,6 +69,7 @@ try {
     assert.equal(scope.workspaceUnpushedCount, expected.length);
     assert.equal(scope.repositoryUnpushedCount, hashes.size);
     assert(scope.commits.every((commit) => titles.has(commit.title) && hashes.has(commit.hash)));
+    assert.deepEqual(scope.summaries.map((summary) => summary.category), ["code", "binary"]);
     const left = sidebar.items.find((item) => item.id === workspace.id)!;
     const code = scope.summaries.find((s) => s.category === "code")!, binary = scope.summaries.find((s) => s.category === "binary")!;
     assert.equal(left.unpushed, scope.unpushedCount, workspace.name + " left/right Commit count");
@@ -76,7 +78,7 @@ try {
     assert.equal(left.binaryDeleted, binary.deletedFiles); assert.equal(left.binaryEdited, binary.editedFiles);
     assert.equal(left.binaryBefore, binary.beforeBytes); assert.equal(left.binaryAfter, binary.afterBytes);
     const excludedSameTag = all.filter((commit) => extractTag(workspace.name) && extractTag(commit.title) === extractTag(workspace.name) && !titles.has(commit.title));
-    workspaceAudit.push({ id: workspace.id, workspace: workspace.name, ownedHistory: owned.length, ownedUnpushed: expected.length,
+    workspaceAudit.push({ id: workspace.id, workspace: workspace.name, ownedHistory: owned.length, ownedUnpushed: expected.length, codeAdded: left.codeAdded, codeDeleted: left.codeDeleted, binaryFiles: left.binaryFiles, binaryAdded: left.binaryAdded, binaryDeleted: left.binaryDeleted, binaryEdited: left.binaryEdited,
       excludedSameTagHistory: excludedSameTag.length, sidebarMatchesOverview: true,
       pendingCommits: expected.map((commit) => ({ hash: commit.hash.slice(0, 8), title: commit.title })) });
   }

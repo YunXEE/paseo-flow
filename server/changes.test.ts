@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentCommitTitles, requestSchema, snapshotSchema } from "../shared/changes";
+import { agentCommitTitles, categorySchema, categoryFilterSchema, requestSchema, snapshotSchema } from "../shared/changes";
 import { applyNumstat, classify, diff, history, parseNames, selectCommits, snapshot, sidebar } from "./changes";
 import { pointer, safePath } from "./git";
 
@@ -17,7 +17,7 @@ test("ownership uses Agent commit titles rather than workspace labels, preservin
   assert.deepEqual(selectCommits(all, { scope: "agent", workspaceId: "player", workspaceName: "", agentTitle: title }).commits.map((c) => c.hash), ["a"]);
   assert.throws(() => safePath("D:/Repo", "../private"));
   assert.equal(classify("Terrain.asset", true), "binary");
-  assert.equal(classify("Scene.unity", false), "serialized");
+  assert.equal(classify("Scene.unity", false), "binary");
   assert.equal(classify("Foo.cs", false), "code");
 });
 
@@ -73,8 +73,8 @@ test("real Git snapshots separate assets, code, LFS and versions without changin
     const script = result.files.find((f) => f.path === "Assets/Player.cs")!;
     assert.equal(script.added, 2); assert.equal(script.deleted, 1); assert.equal(script.staged, true);
     assert.equal(script.revisions, 2);
-    assert.equal(result.files.find((f) => f.path === "Assets/Hero.prefab")?.added, null, "serialized lines never count as code");
-    assert.equal(result.files.find((f) => f.path === "Assets/New.prefab")?.category, "serialized");
+    assert.equal(result.files.find((f) => f.path === "Assets/Hero.prefab")?.added, null, "Unity YAML lines never count as code");
+    assert.equal(result.files.find((f) => f.path === "Assets/New.prefab")?.category, "binary");
     assert.equal(result.files.find((f) => f.path === "Assets/新增 [1].cs")?.added, 1);
     assert((await diff({ cwd: root, path: "Assets/新增 [1].cs", commit: null })).text.includes("+class Added {}"));
     const revision = await history({ cwd: root, path: "Assets/Hero.prefab", ref: "HEAD" });
@@ -198,6 +198,53 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     assert.equal((await ownedSnapshot(request())).lfsSummary, null);
   } finally {
     if (!root.startsWith(join(tmpdir(), "paseo-changes-push-test-"))) throw new Error("Unexpected test directory");
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("two review types fold old filters and classify text-backed assets as binary versions", () => {
+  assert.deepEqual(categorySchema.options, ["code", "binary"]);
+  assert.equal(categoryFilterSchema.parse("serialized"), "binary");
+  for (const legacy of ["meta", "config", "docs", "other"]) assert.equal(categoryFilterSchema.parse(legacy), "code");
+  for (const file of ["Scene.unity", "Hero.prefab", "Graph.asset", "Anim.controller", "Idle.anim", "Surface.mat", "Model.obj", "Icon.svg"]) assert.equal(classify(file, false), "binary", file);
+  for (const file of ["Move.cs", "README.md", "Settings.json", "Player.prefab.meta", "Tool.asmdef", "unknown.extension"]) assert.equal(classify(file, false), "code", file);
+  assert.equal(classify("unknown.extension", true), "binary");
+});
+
+test("asset A/D/E, sizes and revisions include Unity YAML; only ordinary text exposes line diffs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-two-review-types-"));
+  const run = (args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", windowsHide: true }).trim();
+  try {
+    run(["init", "-q"]); run(["config", "user.name", "Review Types Test"]); run(["config", "user.email", "review@example.invalid"]); run(["config", "core.autocrlf", "false"]);
+    const textFiles = ["Move.cs", "README.md", "Settings.json", "Hero.prefab.meta"];
+    const yamlAssets = ["Scene.unity", "Hero.prefab", "Surface.mat", "Anim.controller"];
+    for (const file of textFiles) await writeFile(join(root, file), "old\n");
+    for (const file of yamlAssets) await writeFile(join(root, file), "%YAML 1.1\nObject:\n  value: 1\n");
+    await writeFile(join(root, "Model.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    await writeFile(join(root, "Removed.png"), Buffer.from([0,1,2]));
+    run(["add", "--all"]); run(["commit", "-qm", "【玩家】feat: 初始版本"]);
+    for (const file of textFiles) await writeFile(join(root, file), "old\nnew\n");
+    for (const file of yamlAssets) await writeFile(join(root, file), "%YAML 1.1\nObject:\n  value: 2\n  another: 3\n");
+    await rename(join(root, "Model.obj"), join(root, "Renamed.obj"));
+    await rm(join(root, "Removed.png"));
+    await writeFile(join(root, "Added.asset"), "%YAML 1.1\nObject:\n  value: 4\n");
+    run(["add", "--all"]); run(["commit", "-qm", "【玩家】fix: 更新文本与资产"]);
+    const commit = run(["rev-parse", "HEAD"]);
+    const result = await snapshot(requestSchema.parse({ cwd: root, scope: "repository", mode: "commit", commit, fresh: true }));
+    assert.deepEqual(result.summaries.map((summary) => summary.category), ["code", "binary"]);
+    const code = result.summaries[0], binary = result.summaries[1];
+    assert.equal(code.changed, 4); assert.equal(code.added, 4); assert.equal(code.deleted, 0);
+    assert.equal(binary.changed, 7); assert.equal(binary.addedFiles, 1); assert.equal(binary.deletedFiles, 1); assert.equal(binary.editedFiles, 5);
+    assert.equal(binary.added, 0); assert.equal(binary.deleted, 0);
+    assert.equal(binary.measuredFiles, binary.changed);
+    for (const asset of result.files.filter((file) => file.category === "binary")) { assert.equal(asset.added, null); assert.equal(asset.deleted, null); }
+    assert.equal((await history({ cwd: root, path: "Scene.unity", ref: "HEAD" })).total, 2);
+    assert((await diff({ cwd: root, path: "Scene.unity", commit })).text.includes("A/D/E"));
+    assert(!(await diff({ cwd: root, path: "Scene.unity", commit })).text.includes("value: 2"));
+    assert((await diff({ cwd: root, path: "README.md", commit })).text.includes("+new"));
+    assert.equal(run(["status", "--porcelain"]), "");
+  } finally {
+    if (!root.startsWith(join(tmpdir(), "paseo-two-review-types-"))) throw new Error("Unexpected test directory");
     await rm(root, { recursive: true, force: true });
   }
 });

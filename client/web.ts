@@ -12,7 +12,7 @@ type Observer = { observe(node: Element, options: { childList: boolean; subtree:
 type ObserverConstructor = new (callback: () => void) => Observer;
 declare const document: Doc;
 declare const MutationObserver: ObserverConstructor;
-export type SidebarStat = { id: string; name?: string; codeAdded: number; codeDeleted: number; binaryFiles: number; binaryAdded: number; binaryDeleted: number; binaryEdited: number; binaryBefore: number | null; binaryAfter: number | null; serializedFiles: number; unpushed: number; error: string | null };
+export type SidebarStat = { id: string; name?: string; codeAdded: number; codeDeleted: number; binaryFiles: number; binaryAdded: number; binaryDeleted: number; binaryEdited: number; binaryBefore: number | null; binaryAfter: number | null; unpushed: number; error: string | null };
 export type SidebarColors = { foreground: string; foregroundMuted: string; statusSuccess: string; statusDanger: string };
 export type SidebarBridge = { update(items: SidebarStat[]): void; dispose(): void };
 const attribute = "data-categorized-changes";
@@ -90,7 +90,7 @@ export function adaptNativeSidebar(platform: string, hostId: string, colors: Sid
           span.style.setProperty("color", token.color); if (token.bold) span.style.setProperty("font-weight", "700");
           entry!.replacement.appendChild(span);
         });
-        entry.replacement.setAttribute("title", `未提交修改 + 已提交未 Push 的净变化\n代码 +${value.codeAdded} / -${value.codeDeleted} 行\n二进制 ${value.binaryFiles} 个：${formatBytes(value.binaryBefore)} → ${formatBytes(value.binaryAfter)}\nUnity 序列化资产 ${value.serializedFiles} 个\n未 Push 提交 ${value.unpushed} 个\n具体文件增删改请查看分类更改面板`);
+        entry.replacement.setAttribute("title", `未提交修改 + 已提交未 Push 的净变化\n代码 +${value.codeAdded} / -${value.codeDeleted} 行\n二进制 ${value.binaryFiles} 个：${formatBytes(value.binaryBefore)} → ${formatBytes(value.binaryAfter)}\n未 Push 提交 ${value.unpushed} 个\n具体文件增删改请查看分类更改面板`);
         entry.fingerprint = fingerprint;
       }
       if (original && original.style.getPropertyValue("display") !== "none") original.style.setProperty("display", "none");

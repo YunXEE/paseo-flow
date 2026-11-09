@@ -14,7 +14,7 @@ test("sidebar adapter replaces only the correct host's diff slot, preserves nati
   let visible: string[] = [];
   const environment = { document, Observer: window.MutationObserver } as unknown as NonNullable<Parameters<typeof adaptNativeSidebar>[4]>;
   const bridge = adaptNativeSidebar("web", "host", colors, (ids) => { visible = ids; }, environment);
-  const stat: SidebarStat = { id: "w1", codeAdded: 7, codeDeleted: 4, binaryFiles: 7, binaryAdded: 2, binaryDeleted: 1, binaryEdited: 4, binaryBefore: 1024, binaryAfter: 2048, serializedFiles: 2, unpushed: 4, error: null };
+  const stat: SidebarStat = { id: "w1", codeAdded: 7, codeDeleted: 4, binaryFiles: 7, binaryAdded: 2, binaryDeleted: 1, binaryEdited: 4, binaryBefore: 1024, binaryAfter: 2048, unpushed: 4, error: null };
   const native = document.getElementById("native")!, nativeHtml = native.innerHTML;
   bridge.update([stat]);
   assert.deepEqual(visible.sort(), ["w1", "w2", "w3"]);
@@ -61,7 +61,7 @@ test("sidebar stats stay outside the native hidden base and leave room for short
   </body></html>`);
   const bridge = adaptNativeSidebar("web", "host", { foreground: "white", foregroundMuted: "gray", statusSuccess: "green", statusDanger: "red" }, () => {},
     { document, Observer: window.MutationObserver } as unknown as NonNullable<Parameters<typeof adaptNativeSidebar>[4]>);
-  const stat: SidebarStat = { id: "animation", name: "【动画表演】", codeAdded: 926, codeDeleted: 17, binaryFiles: 6, binaryAdded: 6, binaryDeleted: 0, binaryEdited: 0, binaryBefore: 0, binaryAfter: 8927296, serializedFiles: 12, unpushed: 3, error: null };
+  const stat: SidebarStat = { id: "animation", name: "【动画表演】", codeAdded: 926, codeDeleted: 17, binaryFiles: 6, binaryAdded: 6, binaryDeleted: 0, binaryEdited: 0, binaryBefore: 0, binaryAfter: 8927296, unpushed: 3, error: null };
   bridge.update([stat]);
   const display = document.querySelector("[data-categorized-changes]")!;
   assert.equal(display.textContent, "+926 −17 B: 6");
@@ -78,4 +78,18 @@ test("sidebar stats stay outside the native hidden base and leave room for short
   bridge.dispose();
   assert.equal(document.querySelectorAll("[data-categorized-changes]").length, 0);
   assert.equal(document.getElementById("native-slot")?.parentElement?.id, "row-right");
+});
+
+test("six YAML assets render B: 6 in the player sidebar even with zero code lines", () => {
+  const { document, window } = parseHTML(`<html><body><div data-testid="sidebar-workspace-row-host:player">
+    <div><div><span>【玩家】</span><div id="row-right"><span>-</span></div></div><div>main · Umbra</div></div><span id="shortcut">3</span>
+  </div></body></html>`);
+  const bridge = adaptNativeSidebar("web", "host", { foreground: "white", foregroundMuted: "gray", statusSuccess: "green", statusDanger: "red" }, () => {},
+    { document, Observer: window.MutationObserver } as unknown as NonNullable<Parameters<typeof adaptNativeSidebar>[4]>);
+  bridge.update([{ id: "player", name: "【玩家】", codeAdded: 0, codeDeleted: 0, binaryFiles: 6,
+    binaryAdded: 0, binaryDeleted: 0, binaryEdited: 6, binaryBefore: 1000, binaryAfter: 1500, unpushed: 1, error: null }]);
+  assert.equal(document.querySelector("[data-categorized-changes]")?.textContent, "B: 6");
+  assert.equal(document.querySelector("[data-categorized-changes]")?.parentElement?.id, "row-right");
+  assert.equal(document.getElementById("shortcut")?.textContent, "3");
+  bridge.dispose();
 });

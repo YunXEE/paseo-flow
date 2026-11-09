@@ -3,12 +3,12 @@ import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useAgent, usePaseo, useRpc, useTabState, useWorkspace, type PluginAgentPanelProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { z } from "zod";
-import { categoryLabels, categorySchema, changesRpc, diffRpc, formatBytes, historyRpc, type Category, type ChangedFile, type ChangesRequest } from "../shared/changes";
+import { categoryLabels, categoryFilterSchema, changesRpc, diffRpc, formatBytes, historyRpc, type Category, type ChangedFile, type ChangesRequest } from "../shared/changes";
 import { listWorkspaceAgents } from "./agents";
 import { sameDataset, selectionKey } from "./view-state";
 
 const stateSchema = z.object({ cwd: z.string(), scope: z.enum(["agent", "workspace", "repository"]), mode: z.enum(["working", "commit", "pending"]), overviewVersion: z.number().default(0),
-  includeUnchanged: z.boolean(), category: categorySchema.nullable(), lfsOnly: z.boolean().default(false) });
+  includeUnchanged: z.boolean(), category: categoryFilterSchema, lfsOnly: z.boolean().default(false) });
 const statusLabels: Record<ChangedFile["status"], string> = { added: "新增", modified: "已更改", deleted: "删除", renamed: "移动 / 重命名", unchanged: "未更改", conflict: "冲突", typechanged: "类型变化" };
 type Surface = Pick<PluginWorkspacePanelProps, "theme" | "layout" | "workspaceId" | "tab">;
 type Context = { name: string; cwd: string; agentTitle: string; agentId: string | null };
@@ -124,11 +124,11 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
           {data.missingTitles.map((title) => <Text key={title} style={muted}>待提交 · {title}</Text>)}
         </View> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          {[...data.summaries.filter((s) => s.category === "code" || s.category === "binary").map((summary) => ({ summary, lfs: false })), ...(data.lfsSummary ? [{ summary: data.lfsSummary, lfs: true }] : [])].map(({ summary: s, lfs }) => <Pressable key={lfs ? "lfs" : s.category} accessibilityRole="button"
-            accessibilityLabel={lfs ? "仅查看 LFS 二进制文件" : `查看${categoryLabels[s.category]}`}
-            onPress={() => { const active = settings.category === s.category && settings.lfsOnly === lfs; save({ ...settings, category: active ? null : s.category, lfsOnly: active ? false : lfs }); setOffset(0); selectFile(null); }}
-            style={{ ...box, minWidth: 105, flexGrow: 1, backgroundColor: settings.category === s.category && settings.lfsOnly === lfs ? c.surface2 : c.surface1 }}>
-            <Text style={muted}>{lfs ? "其中 LFS" : categoryLabels[s.category]}</Text>
+          {data.summaries.map((s) => <Pressable key={s.category} accessibilityRole="button"
+            accessibilityLabel={`查看${categoryLabels[s.category]}`}
+            onPress={() => { const active = settings.category === s.category && !settings.lfsOnly; save({ ...settings, category: active ? null : s.category, lfsOnly: false }); setOffset(0); selectFile(null); }}
+            style={{ ...box, minWidth: 105, flexGrow: 1, backgroundColor: settings.category === s.category && !settings.lfsOnly ? c.surface2 : c.surface1 }}>
+            <Text style={muted}>{categoryLabels[s.category]}</Text>
             <Text style={{ ...text, fontSize: 16, fontWeight: "600" }}>{s.changed} <Text style={muted}>个更改</Text></Text>
             {s.category === "code" ? <Text style={{ ...text, color: c.statusSuccess }}>+{s.added} <Text style={{ color: c.statusDanger }}>−{s.deleted}</Text> 行</Text> : null}
             {s.category === "binary" ? <>
@@ -139,6 +139,10 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
               </View>
               <Text style={muted}>{formatBytes(s.beforeBytes)} → {formatBytes(s.afterBytes)}</Text>
               <Text style={muted}>净体积 {s.beforeBytes !== null && s.afterBytes !== null ? formatBytes(s.afterBytes - s.beforeBytes) : "未知"}{s.measuredFiles < s.changed ? ` · 已测 ${s.measuredFiles}/${s.changed}` : ""}</Text></> : null}
+            {s.category === "binary" && data.lfsSummary ? <Pressable accessibilityRole="button" accessibilityLabel="仅查看 LFS 二进制文件"
+              onPress={(event) => { event.stopPropagation(); const active = settings.category === "binary" && settings.lfsOnly; save({ ...settings, category: active ? null : "binary", lfsOnly: !active }); setOffset(0); selectFile(null); }}>
+              <Text style={{ ...muted, color: settings.lfsOnly ? c.accent : c.foregroundMuted }}>其中 LFS · {data.lfsSummary.changed} 个</Text>
+            </Pressable> : null}
           </Pressable>)}
         </View>
         <TextInput value={searchDraft} onChangeText={setSearchDraft} placeholder="搜索文件或路径" accessibilityLabel="搜索文件或路径" placeholderTextColor={c.foregroundMuted}
@@ -179,7 +183,7 @@ function FileDetails({ theme, cwd, file, reference, commit, base }: { theme: Sur
   const history = useRpc(historyRpc), diff = useRpc(diffRpc), c = theme.colors;
   const [showDiff, setShowDiff] = useState(false);
   const versions = useQuery({ queryKey: ["change-history", cwd, reference, file.historyPath], queryFn: () => history({ cwd, path: file.historyPath, ref: reference }), retry: false });
-  const patch = useQuery({ queryKey: ["change-diff", cwd, file.path, reference, commit, base], queryFn: () => diff({ cwd, path: file.path, commit, base }), enabled: showDiff, retry: false, staleTime: 0, refetchInterval: commit ? false : 10_000 });
+  const patch = useQuery({ queryKey: ["change-diff", cwd, file.path, reference, commit, base], queryFn: () => diff({ cwd, path: file.path, commit, base }), enabled: showDiff && file.category === "code", retry: false, staleTime: 0, refetchInterval: commit ? false : 10_000 });
   const muted = { color: c.foregroundMuted, fontSize: 11 };
   return <View style={{ backgroundColor: c.surface1, borderRadius: 5, padding: 9, gap: 8 }}>
     <Text style={{ color: c.foreground, fontSize: 12, fontWeight: "600" }}>版本历史 · {versions.data?.total ?? "读取中"}</Text>
@@ -189,10 +193,10 @@ function FileDetails({ theme, cwd, file, reference, commit, base }: { theme: Sur
       <Text style={muted}>{version.hash.slice(0, 8)} · {version.date}</Text>
     </View>)}
     {versions.data && versions.data.total > versions.data.revisions.length ? <Text style={muted}>显示最近 {versions.data.revisions.length} 个版本，共 {versions.data.total} 个。</Text> : null}
-    {file.category === "code" || file.category === "config" || file.category === "docs" ? <Pressable accessibilityRole="button" onPress={() => setShowDiff(!showDiff)}>
+    {file.category === "code" ? <Pressable accessibilityRole="button" onPress={() => setShowDiff(!showDiff)}>
       <Text style={{ ...muted, color: c.accent }}>{showDiff ? "收起文本差异" : "查看文本差异"}</Text>
     </Pressable> : null}
-    {showDiff && patch.error ? <Text style={{ ...muted, color: c.statusDanger }}>{patch.error.message}</Text> : null}
-    {showDiff && patch.data ? <ScrollView horizontal><Text selectable style={{ color: c.foreground, fontSize: 10, fontFamily: "monospace" }}>{patch.data.text}{patch.data.truncated ? "\n…差异较长，仅显示前 80,000 字符。" : ""}</Text></ScrollView> : null}
+    {file.category === "code" && showDiff && patch.error ? <Text style={{ ...muted, color: c.statusDanger }}>{patch.error.message}</Text> : null}
+    {file.category === "code" && showDiff && patch.data ? <ScrollView horizontal><Text selectable style={{ color: c.foreground, fontSize: 10, fontFamily: "monospace" }}>{patch.data.text}{patch.data.truncated ? "\n…差异较长，仅显示前 80,000 字符。" : ""}</Text></ScrollView> : null}
   </View>;
 }
