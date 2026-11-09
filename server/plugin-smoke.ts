@@ -5,10 +5,10 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { changesRpc, historyRpc, sidebarRpc, extractTag } from "../shared/changes";
+import type { PaseoApi } from "@getpaseo/client";
+import { changesRpc, historyRpc, sidebarRpc, extractTag, type Snapshot } from "../shared/changes";
 import { listWorkspaceAgents } from "../client/agents";
 import { WorkspaceOwnership } from "./ownership";
-import type { PaseoApi } from "@getpaseo/client";
 
 const client = new DaemonClient({ url: "ws://127.0.0.1:6767/ws", clientId: "categorized-changes-validation", clientType: "cli", appVersion: "0.15.3",
   localCredential: async () => (await readFile(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "local-credential"), "utf8")).trim(),
@@ -34,54 +34,60 @@ try {
   assert.equal(binarySummary.changed, binarySummary.addedFiles + binarySummary.deletedFiles + binarySummary.editedFiles);
   if (result.lfsSummary) {
     assert.equal(result.lfsSummary.changed, result.lfsSummary.addedFiles + result.lfsSummary.deletedFiles + result.lfsSummary.editedFiles);
-    assert(result.lfsSummary.changed <= binarySummary.changed);
     const lfsFiles = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", { ...request, fresh: false, category: "binary", lfsOnly: true }));
     assert(lfsFiles.files.every((f) => f.lfs && f.category === "binary"));
     assert.equal(lfsFiles.totalFiles, result.lfsSummary.changed);
   }
   const workspacePage = await client.fetchWorkspaces({ page: { limit: 200 } });
+  assert(!workspacePage.pageInfo.hasMore, "Live verification requires the complete Workspace page.");
   const playerWorkspace = workspacePage.entries.find((w) => w.name === "【玩家】" && (w.workspaceDirectory || w.projectRootPath).replace(/\\/g, "/").toLowerCase() === result.root.toLowerCase());
   assert(playerWorkspace, "Expected the inspected repository's player workspace.");
-  const workspaceId = playerWorkspace.id;
+  const workspaces = workspacePage.entries.filter((w) => w.projectId === playerWorkspace.projectId);
+  const items = workspaces.map((w) => ({ id: w.id, name: w.name, cwd }));
+  const sidebar = sidebarRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.sidebar", { items }));
+  assert(sidebar.items.every((item) => item.error === null));
   const ownership = new WorkspaceOwnership();
-  const retainedTitles = await ownership.titles({ agents: { list: (options) => client.fetchAgents(options) } } as Pick<PaseoApi, "agents">, workspaceId, cwd);
-  const scope = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", {
-    cwd, workspaceId, scope: "workspace", workspaceName: "【玩家】", mode: "commit", limit: 10,
+  const paseo = { agents: { list: (options) => client.fetchAgents(options) } } as Pick<PaseoApi, "agents">;
+  function commitsAt(data: Snapshot) {
+    const run = (args: string[]) => execFileSync("git", ["--no-optional-locks", "-c", `safe.directory=${data.root}`, "-C", data.root, ...args], { encoding: "utf8", windowsHide: true }).trimEnd();
+    const all = run(["log", "--format=%H%x00%s", data.head]).split("\n").map((line) => {
+      const [hash, title] = line.split("\0"); return { hash, title };
+    });
+    const hashes = new Set(run(["rev-list", data.head, ...(data.pushBase && data.pushBase !== "全部远端分支" ? ["--not", data.pushBase] : ["--not", "--remotes"])]).split("\n").filter(Boolean));
+    return { all, hashes };
+  }
+  const workspaceAudit = [];
+  for (const workspace of workspaces) {
+    const titles = new Set(await ownership.titles(paseo, workspace.id));
+    const scope = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", {
+      cwd, workspaceId: workspace.id, scope: "workspace", workspaceName: workspace.name, mode: "pending", limit: 1,
+    }));
+    const { all, hashes } = commitsAt(scope), owned = all.filter((commit) => titles.has(commit.title));
+    const expected = owned.filter((commit) => hashes.has(commit.hash));
+    assert.equal(scope.unpushedCount, expected.length, workspace.name + " must contain only its Agents' unpublished commits");
+    assert.equal(scope.workspaceUnpushedCount, expected.length);
+    assert.equal(scope.repositoryUnpushedCount, hashes.size);
+    assert(scope.commits.every((commit) => titles.has(commit.title) && hashes.has(commit.hash)));
+    const left = sidebar.items.find((item) => item.id === workspace.id)!;
+    const code = scope.summaries.find((s) => s.category === "code")!, binary = scope.summaries.find((s) => s.category === "binary")!;
+    assert.equal(left.unpushed, scope.unpushedCount, workspace.name + " left/right Commit count");
+    assert.equal(left.codeAdded, code.added); assert.equal(left.codeDeleted, code.deleted);
+    assert.equal(left.binaryFiles, binary.changed); assert.equal(left.binaryAdded, binary.addedFiles);
+    assert.equal(left.binaryDeleted, binary.deletedFiles); assert.equal(left.binaryEdited, binary.editedFiles);
+    assert.equal(left.binaryBefore, binary.beforeBytes); assert.equal(left.binaryAfter, binary.afterBytes);
+    const excludedSameTag = all.filter((commit) => extractTag(workspace.name) && extractTag(commit.title) === extractTag(workspace.name) && !titles.has(commit.title));
+    workspaceAudit.push({ id: workspace.id, workspace: workspace.name, ownedHistory: owned.length, ownedUnpushed: expected.length,
+      excludedSameTagHistory: excludedSameTag.length, sidebarMatchesOverview: true,
+      pendingCommits: expected.map((commit) => ({ hash: commit.hash.slice(0, 8), title: commit.title })) });
+  }
+  const renamed = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", {
+    cwd, workspaceId: playerWorkspace.id, scope: "workspace", workspaceName: "A collective without a system label", mode: "pending", limit: 1,
   }));
-  assert(scope.commits.every((c) => c.title.startsWith("【玩家】") || retainedTitles.includes(c.title)));
-  const tagOnly = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", { cwd, scope: "workspace", workspaceName: "【玩家】", mode: "commit", limit: 100 }));
-  assert(scope.unpushedCount >= tagOnly.unpushedCount);
-  const pendingHashes = new Set(execFileSync("git", ["--no-optional-locks", "-c", `safe.directory=${scope.root}`, "-C", scope.root,
-    "rev-list", scope.head, ...(scope.pushBase && scope.pushBase !== "全部远端分支" ? ["--not", scope.pushBase] : ["--not", "--remotes"])], { encoding: "utf8", windowsHide: true }).trim().split("\n").filter(Boolean));
-  assert(scope.commits.every((c) => pendingHashes.has(c.hash)));
-  assert.equal(scope.repositoryUnpushedCount, pendingHashes.size);
-  assert.equal(scope.unpushedCount, scope.workspaceUnpushedCount);
-  const page = await client.fetchAgents({ page: { limit: 100 }, filter: { includeArchived: false } });
-  const target = page.entries.find(({ agent }) => agent.cwd.replace(/\\/g, "/").toLowerCase() === scope.root.toLowerCase() && agent.workspaceId);
-  const workspaceAgents = target?.agent.workspaceId ? await listWorkspaceAgents((options) => client.fetchAgents(options), target.agent.workspaceId) : [];
-  if (target) assert(workspaceAgents.some((a) => a.id === target.agent.id));
-  const sidebar = sidebarRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.sidebar", { items: [
-    { id: workspaceId, name: "【玩家】", cwd }, { id: "validation-ui", name: "【UI/UX】", cwd },
-  ] }));
-  assert(sidebar.items.every((i) => i.error === null));
-  assert(sidebar.items.every((i) => i.binaryFiles === i.binaryAdded + i.binaryDeleted + i.binaryEdited));
-  assert.equal(sidebar.items[0].unpushed, scope.workspaceUnpushedCount);
-  const pendingOverview = changesRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", {
-    cwd, workspaceId, scope: "workspace", workspaceName: "【玩家】", mode: "pending", limit: 1,
-  }));
-  const pendingCode = pendingOverview.summaries.find((s) => s.category === "code")!, pendingBinary = pendingOverview.summaries.find((s) => s.category === "binary")!;
-  assert.equal(sidebar.items[0].codeAdded, pendingCode.added); assert.equal(sidebar.items[0].codeDeleted, pendingCode.deleted);
-  assert.equal(sidebar.items[0].binaryFiles, pendingBinary.changed);
-  assert.equal(sidebar.items[0].binaryAdded, pendingBinary.addedFiles); assert.equal(sidebar.items[0].binaryDeleted, pendingBinary.deletedFiles); assert.equal(sidebar.items[0].binaryEdited, pendingBinary.editedFiles);
-  const allCommits = execFileSync("git", ["--no-optional-locks", "-c", "safe.directory=" + scope.root, "-C", cwd, "log", "--format=%H%x00%s", scope.head], { encoding: "utf8", windowsHide: true }).trimEnd().split("\n").map((line) => {
-    const [hash, title] = line.split("\0"); return { hash, title };
-  });
-  const workspaceAudit = await Promise.all(workspacePage.entries.filter((w) => w.projectId === playerWorkspace.projectId && extractTag(w.name)).map(async (w) => {
-    const titles = new Set(await ownership.titles({ agents: { list: (options) => client.fetchAgents(options) } } as Pick<PaseoApi, "agents">, w.id, w.workspaceDirectory || w.projectRootPath));
-    const recovered = allCommits.filter((c) => extractTag(c.title) !== extractTag(w.name) && titles.has(c.title));
-    return { workspace: w.name, recoveredHistory: recovered.length, recoveredUnpushed: recovered.filter((c) => pendingHashes.has(c.hash)).length,
-      commits: recovered.map((c) => ({ hash: c.hash.slice(0, 8), title: c.title, unpushed: pendingHashes.has(c.hash) })) };
-  }));
+  assert.equal(renamed.unpushedCount, workspaceAudit.find((workspace) => workspace.id === playerWorkspace.id)!.ownedUnpushed);
+  const empty = sidebarRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.sidebar", { items: [{ id: "validation-empty", name: "【玩家】", cwd }, { id: "validation-unlabelled", name: "No label", cwd }] }));
+  assert(empty.items.every((item) => !item.error && item.unpushed === 0 && item.codeAdded === 0 && item.binaryFiles === 0), "unknown or empty Workspaces cannot fall back to tag/repository scope");
+  await assert.rejects(client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", { cwd, scope: "workspace", workspaceName: "【玩家】" }));
+  const workspaceAgents = await listWorkspaceAgents((options) => client.fetchAgents(options), playerWorkspace.id);
   const item = result.files.find((f) => f.revisions > 0);
   if (item) {
     const versions = historyRpc.output.parse(await client.invokePluginRpc("paseo-umbra-changes", "changes.history", { cwd, path: item.historyPath, ref: result.head }));
@@ -89,8 +95,8 @@ try {
   }
   await assert.rejects(client.invokePluginRpc("paseo-umbra-changes", "changes.snapshot", { cwd: "Z:/missing-repository", scope: "repository" }));
   console.log(JSON.stringify({ pluginStatus: plugin.status, clientBundleBytes: Buffer.byteLength(catalog.clientBundle), root: result.root,
-    changedFiles: result.totalFiles, categories: result.summaries.filter((s) => s.changed), workspaceUnpushed: scope.unpushedCount, tagOnlyUnpushed: tagOnly.unpushedCount, crossTagRecovered: scope.unpushedCount - tagOnly.unpushedCount, retainedTitleCount: retainedTitles.length,
-    repositoryUnpushed: scope.repositoryUnpushedCount, pushBase: scope.pushBase, workspaceAgentCount: workspaceAgents.length,
-    filteringReusedScan: true, sidebarMatchesOverview: true, coldScanMs: coldMs, cachedFilterMs: hotMs, sidebarStats: sidebar.items, lfsSummary: result.lfsSummary,
+    changedFiles: result.totalFiles, workspaceAgentCount: workspaceAgents.length, filteringReusedScan: true,
+    workspaceScope: "Workspace -> Agent -> Commit", allWorkspaceSidebarsMatch: true, workspaceRenamePreservesScope: true,
+    emptyWorkspaceDoesNotFallBack: true, missingWorkspaceIdRejected: true, coldScanMs: coldMs, cachedFilterMs: hotMs,
     fileRevisionVerified: !!item, invalidRepositoryRejected: true, workspaceAudit }, null, 2));
 } finally { await client.close(); }

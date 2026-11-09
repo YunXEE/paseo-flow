@@ -5,11 +5,11 @@ import { WorkspaceOwnership } from "./server/ownership";
 
 export default function contribute(server: PluginServerContext) {
   const ownership = new WorkspaceOwnership();
-  server.handle(changesRpc, async (input, { paseo }) => snapshot(input, await ownership.titles(paseo, input.workspaceId, input.cwd, input.fresh)));
+  server.handle(changesRpc, async (input, { paseo }) => snapshot(input, await ownership.titles(paseo, input.workspaceId, input.fresh)));
   server.handle(historyRpc, history);
   server.handle(diffRpc, diff);
   server.handle(sidebarRpc, async (input, { paseo }) => {
-    const titles = await Promise.all(input.items.map(async (item) => [item.id, await ownership.titles(paseo, item.id, item.cwd)] as const));
+    const titles = await Promise.all(input.items.map(async (item) => [item.id, await ownership.titles(paseo, item.id)] as const));
     return sidebar(input, Object.fromEntries(titles));
   });
   return () => {};

@@ -1,6 +1,6 @@
 # Paseo categorized changes
 
-Paseo plugin for reviewing code, Unity assets, binary files and file revisions in the right Explorer pane. Workspace ownership combines matching `【label】` commits with exact commit titles retained by its Agents, including archived Agents. Agent scope remains limited to that Agent. Overlapping Workspace scopes are deduplicated by hash within each scope; repository totals stay independent.
+Paseo plugin for reviewing code, Unity assets, binary files and file revisions in the right Explorer pane. Ownership follows Workspace → Agent → Commit. A Workspace contains only commits retained by its own Agents, including archived and internal Agents, regardless of labels or Agent directories. Labels never establish ownership; unlabelled or empty Workspaces never fall back to repository scope. Sidebar and Workspace panel share one dataset; Agent scope remains limited to that Agent. Commits are deduplicated by hash within each scope.
 
 See [OVERVIEW.md](OVERVIEW.md) for user-facing behavior and limits.
 

@@ -65,13 +65,13 @@ async function log(root: string, head: string): Promise<LogCommit[]> {
   }
   return pending;
 }
-export function selectCommits(all: LogCommit[], input: Pick<ChangesRequest, "scope" | "agentTitle" | "workspaceName"> & { workspaceAgentTitles?: string[] }): { commits: LogCommit[]; missing: string[]; tag: string | null } {
+export function selectCommits(all: LogCommit[], input: Pick<ChangesRequest, "scope" | "agentTitle" | "workspaceName" | "workspaceId"> & { workspaceAgentTitles?: string[] }): { commits: LogCommit[]; missing: string[]; tag: string | null } {
   const tag = extractTag(input.workspaceName);
   if (input.scope === "repository") return { commits: all, missing: [], tag };
   if (input.scope === "workspace") {
-    if (!tag) throw new Error("workspace 名称需要包含【系统标签】。");
+    if (!input.workspaceId) throw new Error("请选择 Workspace；提交归属需要 Workspace ID。");
     const titles = new Set(input.workspaceAgentTitles ?? []);
-    return { commits: all.filter((c) => extractTag(c.title) === tag || titles.has(c.title)), missing: [], tag };
+    return { commits: all.filter((c) => titles.has(c.title)), missing: [], tag };
   }
   const titles = agentCommitTitles(input.agentTitle);
   if (!titles.length) throw new Error("请选择 Agent。");
@@ -233,11 +233,10 @@ async function collectDataset(input: ScopedRequest): Promise<Dataset> {
   const categories: Category[] = ["code", "serialized", "binary", "meta", "config", "docs", "other"];
   const summaries = categories.map((category) => summarizeFiles(category, allFiles.filter((f) => f.category === category)));
   const lfsSummary = repositoryState.lfs.enabled || allFiles.some((f) => f.lfs) ? summarizeFiles("binary", allFiles.filter((f) => f.category === "binary" && f.lfs)) : null;
-  const workspaceCommits = selected.tag ? selectCommits(all, { ...input, scope: "workspace" }).commits : null;
-  const crossTagCount = workspaceCommits?.filter((c) => pending.hashes.has(c.hash) && extractTag(c.title) !== selected.tag).length ?? 0;
+  const workspaceCommits = input.workspaceId ? selectCommits(all, { ...input, scope: "workspace" }).commits : null;
   const notices = [];
-  if (input.scope === "workspace" && crossTagCount) notices.push(`通过本 Workspace 的 Agent 反查补入 ${crossTagCount} 条跨标签未 Push 提交，保留原系统标签。`);
-  if (input.scope === "workspace" && input.workspaceId) notices.push("Workspace 范围包含同标签提交与所属 Agent 的提交（含归档会话）；各 Workspace 可以重叠，仓库总数按 Commit 去重。");
+  if (input.scope === "workspace") notices.push("归属按 Workspace → Agent → Commit 汇总，包含归档会话；提交标签仅用于展示。左侧统计与右侧 Workspace 总览使用同一份数据。");
+  if (input.scope === "workspace" && !selected.commits.length) notices.push("当前 Workspace 暂无已关联的 Agent 提交记录。");
   if (pending.notice) notices.push(pending.notice);
   if (input.scope !== "repository" && input.mode === "working") notices.push("工作副本按范围内 Commit 涉及的文件路径筛选；新文件提交后会进入对应范围。");
   if (shallow.trim() === "true") notices.push("浅克隆：版本数只包含本机已获取的历史。");
@@ -274,7 +273,7 @@ export async function snapshot(input: ChangesRequest, workspaceAgentTitles: stri
 export async function sidebar(input: { items: Array<{ id: string; name: string; cwd: string }> }, workspaceTitles: Record<string, string[]> = {}) {
   const items = await mapFiles(input.items, async (item) => {
     try {
-      const data = await getDataset({ ...requestSchema.parse({ cwd: item.cwd, workspaceId: item.id, scope: extractTag(item.name) ? "workspace" : "repository", workspaceName: item.name, mode: "pending" }), workspaceAgentTitles: workspaceTitles[item.id] ?? [] });
+      const data = await getDataset({ ...requestSchema.parse({ cwd: item.cwd, workspaceId: item.id, scope: "workspace", workspaceName: item.name, mode: "pending" }), workspaceAgentTitles: workspaceTitles[item.id] ?? [] });
       const files = data.files;
       const code = files.filter((f) => f.category === "code" && f.status !== "unchanged"), binary = files.filter((f) => f.category === "binary" && f.status !== "unchanged");
       const complete = binary.every((f) => f.beforeBytes !== null && f.afterBytes !== null);

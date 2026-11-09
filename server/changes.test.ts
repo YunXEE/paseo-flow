@@ -9,12 +9,12 @@ import { agentCommitTitles, requestSchema, snapshotSchema } from "../shared/chan
 import { applyNumstat, classify, diff, history, parseNames, selectCommits, snapshot, sidebar } from "./changes";
 import { pointer, safePath } from "./git";
 
-test("ownership uses exact labels and complete titles, preserving plus signs inside a title", () => {
+test("ownership uses Agent commit titles rather than workspace labels, preserving plus signs inside a title", () => {
   const title = "【玩家】fix: A + B + 【项目整理】docs: 规范";
   assert.deepEqual(agentCommitTitles(title), ["【玩家】fix: A + B", "【项目整理】docs: 规范"]);
   const all = [{ hash: "a", date: "", title: "【玩家】fix: A + B", parents: [] }, { hash: "b", date: "", title: "【地图】feat: C", parents: [] }];
-  assert.deepEqual(selectCommits(all, { scope: "workspace", workspaceName: "【玩家】", agentTitle: "" }).commits.map((c) => c.hash), ["a"]);
-  assert.deepEqual(selectCommits(all, { scope: "agent", workspaceName: "", agentTitle: title }).commits.map((c) => c.hash), ["a"]);
+  assert.deepEqual(selectCommits(all, { scope: "workspace", workspaceId: "player", workspaceName: "【玩家】", agentTitle: "", workspaceAgentTitles: ["【玩家】fix: A + B"] }).commits.map((c) => c.hash), ["a"]);
+  assert.deepEqual(selectCommits(all, { scope: "agent", workspaceId: "player", workspaceName: "", agentTitle: title }).commits.map((c) => c.hash), ["a"]);
   assert.throws(() => safePath("D:/Repo", "../private"));
   assert.equal(classify("Terrain.asset", true), "binary");
   assert.equal(classify("Scene.unity", false), "serialized");
@@ -79,7 +79,8 @@ test("real Git snapshots separate assets, code, LFS and versions without changin
     assert((await diff({ cwd: root, path: "Assets/新增 [1].cs", commit: null })).text.includes("+class Added {}"));
     const revision = await history({ cwd: root, path: "Assets/Hero.prefab", ref: "HEAD" });
     assert.equal(revision.total, 2); assert.equal(revision.revisions[1].hash, first);
-    const workspace = await snapshot(request({ scope: "workspace", workspaceName: "【玩家】", mode: "commit" }));
+    const retainedTitles = ["【玩家】feat: 初始资产", "【玩家】fix: 调整数值", "【玩家】refactor: 重命名资产"];
+    const workspace = await snapshot(request({ scope: "workspace", workspaceId: "player", workspaceName: "【玩家】", mode: "commit" }), retainedTitles);
     assert.equal(workspace.commits.length, 3); assert(workspace.commits.every((c) => c.title.startsWith("【玩家】")));
     assert(workspace.files.some((f) => f.oldPath === "Assets/Player.prefab"));
     const agent = await snapshot(request({ scope: "agent", agentTitle: "【玩家】fix: 调整数值 + 【玩家】feat: 初始资产", mode: "commit" }));
@@ -101,7 +102,7 @@ test("real Git snapshots separate assets, code, LFS and versions without changin
     assert.equal(lfsDeleted.lfsSummary?.changed, lfsDeleted.lfsSummary!.addedFiles + lfsDeleted.lfsSummary!.deletedFiles + lfsDeleted.lfsSummary!.editedFiles);
     const page = await snapshot(request({ limit: 1 }));
     assert(page.hasMore); assert.equal(page.files.length, 1); assert.deepEqual(page.summaries, (await snapshot(request())).summaries);
-    const scoped = await snapshot(request({ scope: "workspace", workspaceName: "【玩家】" }));
+    const scoped = await snapshot(request({ scope: "workspace", workspaceId: "player", workspaceName: "【玩家】" }), retainedTitles);
     assert(scoped.files.some((f) => f.path === "Assets/Player.cs")); assert(!scoped.files.some((f) => f.path === "Assets/New.prefab"));
     assert.deepEqual(await readFile(join(root, ".git", "index")), beforeIndex);
     assert.equal(run(["rev-parse", "HEAD"]), beforeHead);
@@ -125,13 +126,15 @@ test("only unpublished commits count; a push clears counts without changing HEAD
   const root = await mkdtemp(join(tmpdir(), "paseo-changes-push-test-"));
   const run = (args: string[]) => execFileSync("git", ["--no-optional-locks", "-c", `safe.directory=${root.replace(/\\/g, "/")}`, "-C", root, ...args], { encoding: "utf8", windowsHide: true });
   const request = (extra = {}) => requestSchema.parse({ cwd: root, workspaceId: "player", scope: "workspace", workspaceName: "【玩家】", mode: "commit", fresh: true, ...extra });
+  const retainedTitles = ["【玩家】feat: 已发布", "【玩家】fix: 未发布", "【玩家】fix: 再次本地修改"];
+  const ownedSnapshot = (input: ReturnType<typeof request>) => snapshot(input, retainedTitles);
   try {
     run(["init", "-q", "-b", "main"]); run(["config", "user.name", "Push Test"]); run(["config", "user.email", "push@example.invalid"]);
     await writeFile(join(root, "Player.cs"), "initial\n");
     await writeFile(join(root, "Removed.png"), Buffer.from([0, 1, 2]));
     await writeFile(join(root, "Edited.png"), Buffer.from([0, 1, 2]));
     run(["add", "--all"]); run(["commit", "-qm", "【玩家】feat: 已发布"]);
-    const initial = await snapshot(request());
+    const initial = await ownedSnapshot(request());
     assert.equal(initial.unpushedCount, 1); assert.equal(initial.lfsSummary, null);
     const remote = join(root, ".git", "test-remote.git"); run(["init", "--bare", "-q", remote]);
     run(["remote", "add", "origin", remote]); run(["push", "-u", "origin", "main"]);
@@ -142,11 +145,11 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     run(["add", "--all"]); run(["commit", "-qm", "【玩家】fix: 未发布"]);
     const selectedHash = run(["rev-parse", "HEAD"]).trim();
     await writeFile(join(root, "Map.cs"), "map\n"); run(["add", "--all"]); run(["commit", "-qm", "【地图】feat: 未发布地图"]);
-    const beforePush = await snapshot(request());
+    const beforePush = await ownedSnapshot(request());
     assert.equal(beforePush.pushBase, "origin/main");
     assert.equal(beforePush.unpushedCount, 1); assert.equal(beforePush.workspaceUnpushedCount, 1); assert.equal(beforePush.repositoryUnpushedCount, 2);
     assert.equal(beforePush.commits[0].hash, selectedHash);
-    const overview = await sidebar({ items: [{ id: "player", name: "【玩家】", cwd: root }, { id: "map", name: "【地图】", cwd: root }] });
+    const overview = await sidebar({ items: [{ id: "player", name: "【玩家】", cwd: root }, { id: "map", name: "【地图】", cwd: root }] }, { player: retainedTitles, map: ["【地图】feat: 未发布地图"] });
     assert.equal(overview.items.find((i) => i.id === "player")?.codeAdded, 1);
     assert.equal(overview.items.find((i) => i.id === "player")?.codeDeleted, 1);
     assert.equal(overview.items.find((i) => i.id === "map")?.codeAdded, 1);
@@ -154,8 +157,8 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     assert.equal(binaries.binaryAdded, 1); assert.equal(binaries.binaryDeleted, 1); assert.equal(binaries.binaryEdited, 1);
     assert.equal(binaries.binaryFiles, binaries.binaryAdded + binaries.binaryDeleted + binaries.binaryEdited);
     await writeFile(join(root, "Player.cs"), "pending\nuncommitted\n");
-    const net = await snapshot(request({ mode: "pending" }));
-    const netSidebar = (await sidebar({ items: [{ id: "player", name: "【玩家】", cwd: root }] })).items[0];
+    const net = await ownedSnapshot(request({ mode: "pending" }));
+    const netSidebar = (await sidebar({ items: [{ id: "player", name: "【玩家】", cwd: root }] }, { player: retainedTitles })).items[0];
     const netCode = net.summaries.find((s) => s.category === "code")!, netBinary = net.summaries.find((s) => s.category === "binary")!;
     assert.equal(netCode.added, 2); assert.equal(netCode.deleted, 1);
     assert.equal(netSidebar.codeAdded, netCode.added); assert.equal(netSidebar.codeDeleted, netCode.deleted);
@@ -163,7 +166,7 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     assert.equal(netSidebar.binaryAdded, netBinary.addedFiles); assert.equal(netSidebar.binaryDeleted, netBinary.deletedFiles); assert.equal(netSidebar.binaryEdited, netBinary.editedFiles);
     assert.equal(netSidebar.unpushed, net.unpushedCount);
     assert.equal(net.files.some((f) => f.path === "Map.cs"), false);
-    const agentNet = await snapshot(request({ mode: "pending", scope: "agent", agentTitle: "【玩家】fix: 未发布" }));
+    const agentNet = await ownedSnapshot(request({ mode: "pending", scope: "agent", agentTitle: "【玩家】fix: 未发布" }));
     assert.equal(agentNet.unpushedCount, 1); assert.equal(agentNet.summaries.find((s) => s.category === "code")?.added, 2);
     assert.equal(agentNet.summaries.find((s) => s.category === "binary")?.changed, 3);
     assert.equal(agentNet.files.some((f) => f.path === "Map.cs"), false, "Agent pill must exclude a different Agent's commit files");
@@ -171,28 +174,28 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     assert(patch.text.includes("+pending") && patch.text.includes("+uncommitted"), "overview diff must include committed and uncommitted lines");
     await assert.rejects(diff({ cwd: root, path: "Player.cs", commit: null, base: "--output=bad" }));
     await writeFile(join(root, "Player.cs"), "pending\n");
-    const cached = await snapshot(request({ fresh: false }));
-    const filtered = await snapshot(request({ fresh: false, category: "code", search: "Player", limit: 1 }));
+    const cached = await ownedSnapshot(request({ fresh: false }));
+    const filtered = await ownedSnapshot(request({ fresh: false, category: "code", search: "Player", limit: 1 }));
     assert.equal(cached.sampledAt, filtered.sampledAt, "filtering must reuse the scan");
     const agentInput = request({ scope: "agent", agentTitle: "【玩家】fix: 未发布 + 【玩家】feat: 已发布" });
-    const agent = await snapshot(agentInput);
+    const agent = await ownedSnapshot(agentInput);
     assert.equal(agent.unpushedCount, 1); assert.deepEqual(agent.missingTitles, []);
     const sameHead = run(["rev-parse", "HEAD"]);
     run(["push", "origin", "main"]);
     assert.equal(run(["rev-parse", "HEAD"]), sameHead);
-    const afterPush = await snapshot({ ...agentInput, commit: selectedHash });
+    const afterPush = await ownedSnapshot({ ...agentInput, commit: selectedHash });
     assert.equal(afterPush.unpushedCount, 0); assert.equal(afterPush.workspaceUnpushedCount, 0); assert.equal(afterPush.repositoryUnpushedCount, 0);
     assert.equal(afterPush.selectedCommit, null); assert.deepEqual(afterPush.commits, []); assert.deepEqual(afterPush.missingTitles, []);
     run(["branch", "--unset-upstream"]);
-    assert.equal((await snapshot(request())).unpushedCount, 0);
+    assert.equal((await ownedSnapshot(request())).unpushedCount, 0);
     await writeFile(join(root, "Player.cs"), "pending again\n"); run(["add", "--all"]); run(["commit", "-qm", "【玩家】fix: 再次本地修改"]);
-    const untrackedBranch = await snapshot(request());
+    const untrackedBranch = await ownedSnapshot(request());
     assert.equal(untrackedBranch.pushBase, "全部远端分支"); assert.equal(untrackedBranch.unpushedCount, 1);
     await writeFile(join(root, ".gitattributes"), "*.fbx filter=lfs diff=lfs -text\n");
-    const configuredLfs = await snapshot(request());
+    const configuredLfs = await ownedSnapshot(request());
     assert.equal(configuredLfs.lfsSummary?.changed, 0, "LFS configuration without matching files still enables the LFS card");
     await rm(join(root, ".gitattributes"));
-    assert.equal((await snapshot(request())).lfsSummary, null);
+    assert.equal((await ownedSnapshot(request())).lfsSummary, null);
   } finally {
     if (!root.startsWith(join(tmpdir(), "paseo-changes-push-test-"))) throw new Error("Unexpected test directory");
     await rm(root, { recursive: true, force: true });

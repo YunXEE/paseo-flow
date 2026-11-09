@@ -3,7 +3,7 @@ import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useAgent, usePaseo, useRpc, useTabState, useWorkspace, type PluginAgentPanelProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { z } from "zod";
-import { categoryLabels, categorySchema, changesRpc, diffRpc, extractTag, formatBytes, historyRpc, type Category, type ChangedFile, type ChangesRequest } from "../shared/changes";
+import { categoryLabels, categorySchema, changesRpc, diffRpc, formatBytes, historyRpc, type Category, type ChangedFile, type ChangesRequest } from "../shared/changes";
 import { listWorkspaceAgents } from "./agents";
 import { sameDataset, selectionKey } from "./view-state";
 
@@ -28,7 +28,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
   const paseo = usePaseo();
   const [chosenAgentId, chooseAgent] = useState<string | null>(context.agentId), [showAgents, setShowAgents] = useState(false);
   useEffect(() => { chooseAgent(context.agentId); }, [context.agentId]);
-  const [stored, save] = useTabState(tab, stateSchema, { cwd: "", scope: context.agentId ? "agent" : extractTag(context.name) ? "workspace" : "repository",
+  const [stored, save] = useTabState(tab, stateSchema, { cwd: "", scope: context.agentId ? "agent" : "workspace",
     mode: "pending", overviewVersion: 1, includeUnchanged: false, category: null, lfsOnly: false });
   const settings = useMemo(() => stored.overviewVersion === 1 ? stored : { ...stored, mode: "pending" as const, overviewVersion: 1 }, [stored]);
   useEffect(() => { if (stored.overviewVersion !== 1) save(settings); }, [stored.overviewVersion, settings, save]);
@@ -75,7 +75,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
           <Text style={{ ...muted, color: c.accent }}>{data?.root ?? (cwd || "选择仓库")}</Text>
         </Pressable>
         {data ? <Text style={muted}>{data.branch} · {data.head.slice(0, 8)} · {data.baseline}</Text> : null}
-        {data ? <Text style={{ ...text, fontWeight: "600" }}>Workspace 未 Push · {data.workspaceUnpushedCount ?? "无标签"}　仓库 · {data.repositoryUnpushedCount}</Text> : null}
+        {data ? <Text style={{ ...text, fontWeight: "600" }}>Workspace 未 Push · {data.workspaceUnpushedCount ?? "未关联"}　仓库 · {data.repositoryUnpushedCount}</Text> : null}
         {data ? <Text style={muted}>Push 对比 · {data.pushBase || "尚无远端跟踪记录"}</Text> : null}
       </View>
       {editingPath ? <View style={box}>
@@ -86,7 +86,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
       </View> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
         {button("Agent", () => changeScope("agent"), settings.scope === "agent")}
-        {button("Workspace", () => changeScope("workspace"), settings.scope === "workspace", !extractTag(context.name))}
+        {button("Workspace", () => changeScope("workspace"), settings.scope === "workspace", !workspaceId)}
         {button("整个仓库", () => changeScope("repository"), settings.scope === "repository")}
       </View>
       {settings.scope === "agent" && (showAgents || !chosenAgentId) ? <View style={box}>
