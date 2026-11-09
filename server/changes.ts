@@ -4,6 +4,7 @@ import { blobInfo, checkedPath, diskInfo, git, lfsAttributes, repository } from 
 import { AsyncCache } from "./cache";
 
 type LogCommit = Commit & { parents: string[] };
+type ScopedRequest = ChangesRequest & { workspaceAgentTitles?: string[] };
 type Change = { path: string; oldPath: string | null; status: ChangedFile["status"]; added: number | null; deleted: number | null };
 const histories = new Map<string, Promise<Commit[]>>();
 const logs = new Map<string, Promise<LogCommit[]>>();
@@ -64,12 +65,13 @@ async function log(root: string, head: string): Promise<LogCommit[]> {
   }
   return pending;
 }
-export function selectCommits(all: LogCommit[], input: Pick<ChangesRequest, "scope" | "agentTitle" | "workspaceName">): { commits: LogCommit[]; missing: string[]; tag: string | null } {
+export function selectCommits(all: LogCommit[], input: Pick<ChangesRequest, "scope" | "agentTitle" | "workspaceName"> & { workspaceAgentTitles?: string[] }): { commits: LogCommit[]; missing: string[]; tag: string | null } {
   const tag = extractTag(input.workspaceName);
   if (input.scope === "repository") return { commits: all, missing: [], tag };
   if (input.scope === "workspace") {
     if (!tag) throw new Error("workspace 名称需要包含【系统标签】。");
-    return { commits: all.filter((c) => extractTag(c.title) === tag), missing: [], tag };
+    const titles = new Set(input.workspaceAgentTitles ?? []);
+    return { commits: all.filter((c) => extractTag(c.title) === tag || titles.has(c.title)), missing: [], tag };
   }
   const titles = agentCommitTitles(input.agentTitle);
   if (!titles.length) throw new Error("请选择 Agent。");
@@ -152,11 +154,11 @@ async function scanRepository(cwd: string) {
 const repositoryCache = new AsyncCache<Awaited<ReturnType<typeof scanRepository>>>(8000, 12);
 type Dataset = Omit<Snapshot, "totalFiles" | "offset" | "hasMore">;
 const datasetCache = new AsyncCache<Dataset>(8000, 40);
-function getDataset(input: ChangesRequest): Promise<Dataset> {
-  const key = JSON.stringify([input.cwd, input.scope, input.workspaceName, input.agentTitle, input.mode, input.commit, input.includeUnchanged]);
+function getDataset(input: ScopedRequest): Promise<Dataset> {
+  const key = JSON.stringify([input.cwd, input.workspaceId, input.workspaceAgentTitles, input.scope, input.workspaceName, input.agentTitle, input.mode, input.commit, input.includeUnchanged]);
   return datasetCache.get(key, () => collectDataset(input), input.fresh);
 }
-async function collectDataset(input: ChangesRequest): Promise<Dataset> {
+async function collectDataset(input: ScopedRequest): Promise<Dataset> {
   const repositoryState = await repositoryCache.get(input.cwd, () => scanRepository(input.cwd), input.fresh);
   const { root, head, all, branch, shallow, statuses, pending } = repositoryState;
   const currentChanges = new Map([...repositoryState.currentChanges].map(([path, change]) => [path, { ...change }]));
@@ -231,7 +233,11 @@ async function collectDataset(input: ChangesRequest): Promise<Dataset> {
   const categories: Category[] = ["code", "serialized", "binary", "meta", "config", "docs", "other"];
   const summaries = categories.map((category) => summarizeFiles(category, allFiles.filter((f) => f.category === category)));
   const lfsSummary = repositoryState.lfs.enabled || allFiles.some((f) => f.lfs) ? summarizeFiles("binary", allFiles.filter((f) => f.category === "binary" && f.lfs)) : null;
+  const workspaceCommits = selected.tag ? selectCommits(all, { ...input, scope: "workspace" }).commits : null;
+  const crossTagCount = workspaceCommits?.filter((c) => pending.hashes.has(c.hash) && extractTag(c.title) !== selected.tag).length ?? 0;
   const notices = [];
+  if (input.scope === "workspace" && crossTagCount) notices.push(`通过本 Workspace 的 Agent 反查补入 ${crossTagCount} 条跨标签未 Push 提交，保留原系统标签。`);
+  if (input.scope === "workspace" && input.workspaceId) notices.push("Workspace 范围包含同标签提交与所属 Agent 的提交（含归档会话）；各 Workspace 可以重叠，仓库总数按 Commit 去重。");
   if (pending.notice) notices.push(pending.notice);
   if (input.scope !== "repository" && input.mode === "working") notices.push("工作副本按范围内 Commit 涉及的文件路径筛选；新文件提交后会进入对应范围。");
   if (shallow.trim() === "true") notices.push("浅克隆：版本数只包含本机已获取的历史。");
@@ -240,7 +246,7 @@ async function collectDataset(input: ChangesRequest): Promise<Dataset> {
   return { root, branch: branch.trim(), head, sampledAt: new Date().toISOString(), tag: selected.tag,
     commits: commits.slice(0, 300), missingTitles: selected.missing, selectedCommit: commit,
     unpushedCount: commits.length, repositoryUnpushedCount: all.filter((c) => pending.hashes.has(c.hash)).length,
-    workspaceUnpushedCount: selected.tag ? all.filter((c) => pending.hashes.has(c.hash) && extractTag(c.title) === selected.tag).length : null, pushBase: pending.base,
+    workspaceUnpushedCount: workspaceCommits ? workspaceCommits.filter((c) => pending.hashes.has(c.hash)).length : null, pushBase: pending.base,
     baseline: commit ? `${base.slice(0, 8)} → ${commit.hash.slice(0, 8)}` : input.mode === "commit" ? "当前范围没有未 Push 的 Commit" : input.mode === "pending" ? "未提交修改 + 已提交未 Push 的净变化" : "HEAD → 未提交修改（含暂存与未跟踪文件）",
     baseRef: base, summaries, lfsSummary, files: allFiles, shallow: shallow.trim() === "true", notices };
 }
@@ -253,8 +259,8 @@ function summarizeFiles(category: Category, all: ChangedFile[]) {
     beforeBytes: measured.length ? measured.reduce((a, f) => a + f.beforeBytes!, 0) : files.length ? null : 0,
     afterBytes: measured.length ? measured.reduce((a, f) => a + f.afterBytes!, 0) : files.length ? null : 0, measuredFiles: measured.length };
 }
-export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
-  const data = await getDataset(input), search = input.search.toLowerCase();
+export async function snapshot(input: ChangesRequest, workspaceAgentTitles: string[] = []): Promise<Snapshot> {
+  const data = await getDataset({ ...input, workspaceAgentTitles }), search = input.search.toLowerCase();
   const categories: Category[] = ["code", "serialized", "binary", "meta", "config", "docs", "other"];
   const filtered = data.files.filter((f) => (!input.category || f.category === input.category) && (!input.lfsOnly || f.lfs) && f.path.toLowerCase().includes(search));
   filtered.sort((a, b) => Number(a.status === "unchanged") - Number(b.status === "unchanged") || categories.indexOf(a.category) - categories.indexOf(b.category) || a.path.localeCompare(b.path));
@@ -265,10 +271,10 @@ export async function snapshot(input: ChangesRequest): Promise<Snapshot> {
   });
   return { ...data, files, totalFiles: filtered.length, offset: input.offset, hasMore: input.offset + files.length < filtered.length };
 }
-export async function sidebar(input: { items: Array<{ id: string; name: string; cwd: string }> }) {
+export async function sidebar(input: { items: Array<{ id: string; name: string; cwd: string }> }, workspaceTitles: Record<string, string[]> = {}) {
   const items = await mapFiles(input.items, async (item) => {
     try {
-      const data = await getDataset(requestSchema.parse({ cwd: item.cwd, scope: extractTag(item.name) ? "workspace" : "repository", workspaceName: item.name, mode: "pending" }));
+      const data = await getDataset({ ...requestSchema.parse({ cwd: item.cwd, workspaceId: item.id, scope: extractTag(item.name) ? "workspace" : "repository", workspaceName: item.name, mode: "pending" }), workspaceAgentTitles: workspaceTitles[item.id] ?? [] });
       const files = data.files;
       const code = files.filter((f) => f.category === "code" && f.status !== "unchanged"), binary = files.filter((f) => f.category === "binary" && f.status !== "unchanged");
       const complete = binary.every((f) => f.beforeBytes !== null && f.afterBytes !== null);

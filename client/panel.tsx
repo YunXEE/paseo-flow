@@ -44,12 +44,12 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId }: Surfa
   const listedAgent = agents.data?.find((a) => a.id === chosenAgentId);
   const agentTitle = cachedAgent?.title || listedAgent?.title || (chosenAgentId === context.agentId ? context.agentTitle : "");
   useEffect(() => { const timer = setTimeout(() => { setSearch(searchDraft); setOffset(0); }, 300); return () => clearTimeout(timer); }, [searchDraft]);
-  useEffect(() => { setOffset(0); selectFile(null); selectCommit(null); }, [settings.scope, settings.cwd, chosenAgentId, agentTitle]);
+  useEffect(() => { setOffset(0); selectFile(null); selectCommit(null); }, [workspaceId, settings.scope, settings.cwd, chosenAgentId, agentTitle]);
   useEffect(() => { setOffset(0); selectFile(null); }, [settings.mode]);
   const cwd = settings.cwd || context.cwd;
-  const datasetKey = selectionKey(cwd, settings.scope, "commit", context.name, agentTitle);
-  const input: ChangesRequest = useMemo(() => ({ cwd, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle,
-    commit: settings.mode === "commit" && selectedCommit?.key === datasetKey ? selectedCommit.hash : null, fresh: false, includeUnchanged: settings.mode === "working" && settings.includeUnchanged, category: settings.category, lfsOnly: settings.lfsOnly, search, offset, limit: 60 }), [cwd, settings, context.name, agentTitle, selectedCommit, datasetKey, search, offset]);
+  const datasetKey = selectionKey(cwd, settings.scope, "commit", context.name, agentTitle, workspaceId);
+  const input: ChangesRequest = useMemo(() => ({ cwd, workspaceId, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle,
+    commit: settings.mode === "commit" && selectedCommit?.key === datasetKey ? selectedCommit.hash : null, fresh: false, includeUnchanged: settings.mode === "working" && settings.includeUnchanged, category: settings.category, lfsOnly: settings.lfsOnly, search, offset, limit: 60 }), [cwd, workspaceId, settings, context.name, agentTitle, selectedCommit, datasetKey, search, offset]);
   const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => { const fresh = forceReload.current; forceReload.current = false; return rpc({ ...input, fresh }); },
     enabled: !!cwd && (settings.scope !== "agent" || !!agentTitle), refetchInterval: 10_000, staleTime: 30_000, refetchOnWindowFocus: false, retry: false,
     placeholderData: (previous, previousQuery) => previousQuery && sameDataset(previousQuery.queryKey[1] as ChangesRequest, input) ? previous : undefined });

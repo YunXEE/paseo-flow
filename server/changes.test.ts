@@ -124,7 +124,7 @@ test("real Git snapshots separate assets, code, LFS and versions without changin
 test("only unpublished commits count; a push clears counts without changing HEAD or mislabeling old Agent titles", async () => {
   const root = await mkdtemp(join(tmpdir(), "paseo-changes-push-test-"));
   const run = (args: string[]) => execFileSync("git", ["--no-optional-locks", "-c", `safe.directory=${root.replace(/\\/g, "/")}`, "-C", root, ...args], { encoding: "utf8", windowsHide: true });
-  const request = (extra = {}) => requestSchema.parse({ cwd: root, scope: "workspace", workspaceName: "【玩家】", mode: "commit", fresh: true, ...extra });
+  const request = (extra = {}) => requestSchema.parse({ cwd: root, workspaceId: "player", scope: "workspace", workspaceName: "【玩家】", mode: "commit", fresh: true, ...extra });
   try {
     run(["init", "-q", "-b", "main"]); run(["config", "user.name", "Push Test"]); run(["config", "user.email", "push@example.invalid"]);
     await writeFile(join(root, "Player.cs"), "initial\n");

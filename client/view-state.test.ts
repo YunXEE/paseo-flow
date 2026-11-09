@@ -8,6 +8,8 @@ test("filtering and paging can retain the displayed dataset, scope changes canno
   assert(sameDataset(a, { ...a, category: "code", search: "Player", offset: 60 }));
   assert(sameDataset(a, { ...a, category: "binary", lfsOnly: true }));
   assert(!sameDataset(a, { ...a, scope: "repository" }));
+  assert(!sameDataset(a, { ...a, workspaceId: "another-workspace" }));
+  assert.notEqual(selectionKey(a.cwd, "workspace", "commit", a.workspaceName, "", "one"), selectionKey(a.cwd, "workspace", "commit", a.workspaceName, "", "two"));
   assert(!sameDataset(a, { ...a, agentTitle: "different" }));
   assert.notEqual(selectionKey(a.cwd, "agent", "commit", a.workspaceName, "A"), selectionKey(a.cwd, "workspace", "commit", a.workspaceName, "A"));
 });
