@@ -1,5 +1,5 @@
 {
-  "name": "paseo-flow",
+  "name": "coco-workbench",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -15,7 +15,9 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test server/flow.test.ts server/changes.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/web.test.ts client/pill.test.ts client/flow-geometry.test.ts server/pulse/processes.test.ts server/pulse/status.test.ts",
+    "test": "node --import tsx --test server/flow.test.ts server/changes.test.ts server/project-mode.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/pill.test.ts client/flow-geometry.test.ts server/pulse/processes.test.ts server/pulse/status.test.ts",
+    "preview": "node preview/build.mjs --serve",
+    "preview:build": "node preview/build.mjs",
     "smoke": "node --import tsx server/plugin-smoke.ts"
   },
   "devDependencies": {
@@ -24,9 +26,13 @@
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^26.6.6",
     "@types/react": "~19.2.0",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
     "linkedom": "0.16.11",
     "react": "19.1.0",
+    "react-dom": "19.1.0",
     "react-native": "0.81.5",
+    "react-native-web": "0.21.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "zod": "^4.4.3"

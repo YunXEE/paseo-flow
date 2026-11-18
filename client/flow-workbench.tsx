@@ -7,7 +7,7 @@ import { z } from "zod";
 import { catalogRpc, drawingSchema, listFlows, profilesRpc, saveFlow, startFlow, validateDrawing, type Drawing } from "../shared/flow";
 import { blank, FlowEditor } from "./flow-editor";
 import { PulseCard } from "./pulse-card";
-import { gitAvailableRpc } from "../shared/changes";
+import { useProjectMode } from "./project-mode";
 import { RunRoom } from "./flow-run";
 import { Button, Field, Label, Row, key, runLabels } from "./flow-ui";
 
@@ -28,8 +28,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   const [chosen,choose]=useState(workspaceId||params.workspace||""),[picker,pick]=useState(false);
   const current=(ws.data||[]).find(w=>w.id===chosen)??ws.data?.[0],project=current?.project||"";
   const choices=(ws.data||[]).filter(w=>w.project===project);
-  const gitAvailable=useRpc(gitAvailableRpc);
-  const git=useQuery({queryKey:["flow-git-available",host.id,current?.cwd],enabled:!!current?.cwd,queryFn:()=>gitAvailable({cwd:current!.cwd}),refetchInterval:45000,retry:false});
+  const mode=useProjectMode(host.id,current?.cwd??"",current?.id??"");
   const q=useQuery({queryKey:["flow-index",host.id,project],enabled:!!project,queryFn:()=>list({project}),refetchInterval:12000});
   const [section,where]=useState<"flows"|"pulse">("flows"),[run,room]=useState<string|null>(params.run||null);
   const [graph,setGraph]=useState<Drawing|null>(null),[dirty,mark]=useState(false),[working,busy]=useState(false),[error,fail]=useState("");
@@ -78,7 +77,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   return <View style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
     <View style={{padding:10,borderBottomWidth:1,borderColor:c.border,gap:7}}>
       <Row><Button c={c} title="Flow" active={section==="flows"} onPress={()=>where("flows")}/>
-      {git.data===true&&<Button c={c} title="分类更改" onPress={()=>changes()}/>}
+      {mode.isSuccess&&mode.data.aggregateCommits&&<Button c={c} title="分类更改" onPress={()=>changes()}/>}
       <Button c={c} title="主机性能" active={section==="pulse"} onPress={()=>where("pulse")}/></Row>
       {section==="flows"&&<Row><Button c={c} title={current?current.projectName+" / "+current.name:"选择 Workspace"} onPress={()=>pick(!picker)}/>
         {(graph||run)&&<Button c={c} title="Flow 列表" onPress={()=>guard(()=>{load(null);})}/>}
@@ -87,6 +86,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
         onPress={()=>guard(()=>{choose(w.id);pick(false);load(null);})}/>)}</Row></ScrollView>}
       {next&&<Row><Label c={c} muted>画布有未保存的修改。</Label><Button c={c} title="保留并返回" onPress={()=>setNext(null)}/><Button c={c} title="放弃本次修改" onPress={()=>{setNext(null);next();}}/></Row>}
       {(ws.error||error)&&<Text selectable style={{color:c.statusDanger}}>{error||ws.error?.message}</Text>}
+      {!!mode.data?.configError&&<Text selectable style={{color:c.statusWarning}}>{mode.data.configError}</Text>}
     </View>
     {section==="pulse"?<PulseCard c={c} host={host.id}/>:
     run?<RunRoom key={run} c={c} runId={run} host={host.id} openAgent={agentId=>navigation?.openAgent({agentId,serverId:host.id})} openChanges={changes}/>:

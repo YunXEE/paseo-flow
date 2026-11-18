@@ -6,17 +6,31 @@ import { diff, history, snapshot, sidebar } from "./server/changes";
 import { WorkspaceOwnership } from "./server/ownership";
 import { contributeFlow } from "./server/flow-plugin";
 import registerPulse from "./server/pulse/register";
+import { projectModeRpc } from "./shared/project-mode";
+import { projectMode, requireAggregate } from "./server/project-mode";
 
 export default function contribute(server: PluginServerContext) {
   const ownership = new WorkspaceOwnership();
   const available=new AsyncCache<boolean>(15000,128);
   server.handle(gitAvailableRpc,({cwd})=>available.get(cwd,()=>inGitWorkTree(cwd)));
-  server.handle(changesRpc, async (input, { paseo }) => snapshot(input, await ownership.titles(paseo, input.workspaceId, input.fresh)));
-  server.handle(historyRpc, history);
-  server.handle(diffRpc, diff);
+  server.handle(projectModeRpc, ({cwd, workspaceId}, {paseo}) => projectMode(paseo, cwd, workspaceId));
+  server.handle(changesRpc, async (input, { paseo }) => {
+    await requireAggregate(paseo, input.cwd, input.workspaceId);
+    return snapshot(input, await ownership.titles(paseo, input.workspaceId, input.fresh));
+  });
+  server.handle(historyRpc, async (input, { paseo }) => {
+    await requireAggregate(paseo, input.cwd, input.workspaceId);
+    return history(input);
+  });
+  server.handle(diffRpc, async (input, { paseo }) => {
+    await requireAggregate(paseo, input.cwd, input.workspaceId);
+    return diff(input);
+  });
   server.handle(sidebarRpc, async (input, { paseo }) => {
-    const titles = await Promise.all(input.items.map(async (item) => [item.id, await ownership.titles(paseo, item.id)] as const));
-    return sidebar(input, Object.fromEntries(titles));
+    const modes = await Promise.all(input.items.map(item => projectMode(paseo, item.cwd, item.id)));
+    const items = input.items.filter((_, index) => modes[index].aggregateCommits);
+    const titles = await Promise.all(items.map(async item => [item.id, await ownership.titles(paseo, item.id)] as const));
+    return sidebar({items}, Object.fromEntries(titles));
   });
   const stopPulse = registerPulse(server);
   const stopFlow = contributeFlow(server);

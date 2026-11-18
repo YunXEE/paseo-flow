@@ -65,6 +65,22 @@ test("普通目录不登记更改徽标，多个 Agent 共用探测，迁移和�
   controller.remove("a");controller.dispose();
 });
 type List = Parameters<typeof observePillTargets>[0];
+test("shared Git directories respect per-workspace opt-in and restore the native pill after config changes", async () => {
+  let configured = true;
+  const shown = new Set<string>();
+  const targets = gitPillTargets(async (_cwd, workspace) => configured && workspace === "a",
+    t => shown.add(t.id), id => { shown.delete(id); });
+  targets.check({ id:"one", workspaceId:"a", cwd:"repo" });
+  targets.check({ id:"two", workspaceId:"b", cwd:"repo" });
+  await new Promise(setImmediate);
+  assert.deepEqual([...shown], ["one"]);
+  configured = false;
+  targets.refresh();
+  await new Promise(setImmediate);
+  assert.equal(shown.size, 0);
+  targets.dispose();
+});
+
 type Page = Awaited<ReturnType<List>>;
 type Observer = Parameters<Page["subscription"]["subscribe"]>[0];
 test("pill directory paginates, follows Agent moves/archives/reconnects and releases owned observations", async () => {

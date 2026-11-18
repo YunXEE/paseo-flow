@@ -47,9 +47,9 @@ export const changesRpc = defineRpc({ name: "changes.snapshot", input: requestSc
 export const gitAvailableRpc=defineRpc({name:"changes.available",input:z.object({cwd:z.string().min(1)}),output:z.boolean()});
 export const sidebarRpc = defineRpc({ name: "changes.sidebar", input: z.object({ items: z.array(z.object({ id: z.string(), name: z.string(), cwd: z.string() })).max(60) }),
   output: z.object({ items: z.array(z.object({ id: z.string(), codeAdded: z.number(), codeDeleted: z.number(), binaryFiles: z.number(), binaryAdded: z.number(), binaryDeleted: z.number(), binaryEdited: z.number(), binaryBefore: z.number().nullable(), binaryAfter: z.number().nullable(), unpushed: z.number(), error: z.string().nullable() })), sampledAt: z.string() }) });
-export const historyRpc = defineRpc({ name: "changes.history", input: z.object({ cwd: z.string(), path: z.string(), ref: z.string().default("HEAD") }),
+export const historyRpc = defineRpc({ name: "changes.history", input: z.object({ cwd: z.string(), workspaceId: z.string().default(""), path: z.string(), ref: z.string().default("HEAD") }),
   output: z.object({ revisions: z.array(commitSchema.extend({ revision: z.number() })), total: z.number(), shallow: z.boolean() }) });
-export const diffRpc = defineRpc({ name: "changes.diff", input: z.object({ cwd: z.string(), path: z.string(), commit: z.string().nullable().default(null), base: z.string().nullable().default(null) }),
+export const diffRpc = defineRpc({ name: "changes.diff", input: z.object({ cwd: z.string(), workspaceId: z.string().default(""), path: z.string(), commit: z.string().nullable().default(null), base: z.string().nullable().default(null) }),
   output: z.object({ text: z.string(), truncated: z.boolean() }) });
 
 export function extractTag(value: string): string | null { return value.match(/【[^】\r\n]+】/)?.[0] ?? null; }

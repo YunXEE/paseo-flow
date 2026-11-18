@@ -3,7 +3,8 @@ import { Text, View, Pressable } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useAgent, useWorkspace, useRpc, type PluginButtonContentProps, type PluginButtonIconProps, type PluginClientContext, type PluginButtonRegistration } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { changesRpc, gitAvailableRpc, requestSchema, formatBytes } from "../shared/changes";
+import { changesRpc, requestSchema, formatBytes } from "../shared/changes";
+import { projectModeRpc } from "../shared/project-mode";
 import { gitPillTargets } from "./pill-eligibility";
 import { agentCommitLines, agentPillLabel, agentPillTokens, type PillToken } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
@@ -76,7 +77,7 @@ function AgentPillDetailsBody(props: Extract<PluginButtonContentProps, { context
 export function contributeAgentPills(client: PluginClientContext) {
   const pills = new Map<string, { workspaceId: string; registration: PluginButtonRegistration }>();
   const remove = (id: string) => { pills.get(id)?.registration.remove(); pills.delete(id); };
-  const eligible = gitPillTargets(cwd=>client.rpc(gitAvailableRpc,{cwd}), (agent) => {
+  const eligible = gitPillTargets(async (cwd, workspaceId) => (await client.rpc(projectModeRpc, {cwd, workspaceId})).aggregateCommits, (agent) => {
     if (!agent.workspaceId || pills.get(agent.id)?.workspaceId === agent.workspaceId) return;
     remove(agent.id);
     const workspaceId = agent.workspaceId, agentId = agent.id;

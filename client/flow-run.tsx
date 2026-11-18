@@ -1,24 +1,33 @@
 import { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, useAgent, useWorkspace, useRpc } from "@getpaseo/plugin/client";
 import { getRun, humanAction, closeRun, sendChat, type Artifact } from "../shared/flow";
 import { Preview } from "./flow-preview";
 import { changesRpc, historyRpc, diffRpc } from "../shared/changes";
+import { useProjectMode } from "./project-mode";
 import { Button, Field, Label, Row, phaseLabels, runLabels, type Colors } from "./flow-ui";
 
-type Commit={hash:string;cwd:string};
+type Commit={hash:string;cwd:string;workspaceId:string};
 function webLink(value:string){
   const target=value.match(/^\[[^\]]*\]\((.+)\)$/s)?.[1]??value;
   try{const url=new URL(target);return url.protocol==="http:"||url.protocol==="https:"?url.href:null;}catch{return null;}
 }
-function CommitReview({c,record}:{c:Colors;record:Commit}) {
+function NodeChangesButton({c,host,workspaceId,agentId,open}:{c:Colors;host:string;workspaceId:string;agentId:string;open:()=>void}) {
+  const directory=useWorkspace(workspaceId,w=>w.directory);
+  const cwd=useAgent(agentId,a=>a.cwd);
+  const mode=useProjectMode(host,cwd||directory||"",workspaceId);
+  return mode.isSuccess && mode.data.aggregateCommits ? <Button c={c} title="Agent 分类更改" onPress={open}/> : null;
+}
+function CommitReview({c,record,host}:{c:Colors;record:Commit;host:string}) {
   const rpc=useRpc(changesRpc), history=useRpc(historyRpc), diff=useRpc(diffRpc);
   const [offset,page]=useState(0),[path,select]=useState("");
-  const q=useQuery({queryKey:["flow-commit",record,offset],queryFn:()=>rpc({cwd:record.cwd,scope:"repository",mode:"commit",pinned:true,commit:record.hash,offset,limit:30}),staleTime:60000});
+  const mode=useProjectMode(host,record.cwd,record.workspaceId), enabled=mode.isSuccess&&mode.data.aggregateCommits;
+  const q=useQuery({queryKey:["flow-commit",host,record,offset],enabled,queryFn:()=>rpc({cwd:record.cwd,workspaceId:record.workspaceId,scope:"repository",mode:"commit",pinned:true,commit:record.hash,offset,limit:30}),staleTime:60000});
   const file=q.data?.files.find(f=>f.path===path);
-  const h=useQuery({queryKey:["flow-history",record,path],enabled:!!file,queryFn:()=>history({cwd:record.cwd,path:file!.historyPath,ref:record.hash})});
-  const d=useQuery({queryKey:["flow-diff",record,path],enabled:file?.category==="code",queryFn:()=>diff({cwd:record.cwd,path,commit:record.hash})});
+  const h=useQuery({queryKey:["flow-history",host,record,path],enabled:enabled&&!!file,queryFn:()=>history({cwd:record.cwd,workspaceId:record.workspaceId,path:file!.historyPath,ref:record.hash})});
+  const d=useQuery({queryKey:["flow-diff",host,record,path],enabled:enabled&&file?.category==="code",queryFn:()=>diff({cwd:record.cwd,workspaceId:record.workspaceId,path,commit:record.hash})});
+  if(!enabled)return <Text selectable style={{color:c.foreground}}>{record.hash}</Text>;
   return <View style={{gap:6,padding:10,backgroundColor:c.surface1,borderRadius:6}}>
     <Label c={c}>{q.data?.selectedCommit?.title||record.hash.slice(0,10)}</Label>
     {q.error&&<Text style={{color:c.statusDanger}}>{q.error.message}</Text>}
@@ -49,7 +58,7 @@ export function RunRoom({c,runId,host,openAgent,openChanges}:Props) {
       <Label c={c}>{n.kind==="agent"?"":"◇ "}{n.name}　{phaseLabels[s.phase]}</Label>
       {n.kind==="agent" && r.profiles?.some(p=>p.id===n.profileId)&&<Label c={c} muted>Agent Profile · {r.profiles.find(p=>p.id===n.profileId)?.name}</Label>}
       {n.kind==="agent"&&s.agentId&&<Row><Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!)}/>
-        <Button c={c} title="Agent 分类更改" onPress={()=>openChanges(n.workspaceId,s.agentId!)}/></Row>}
+        <NodeChangesButton c={c} host={host} workspaceId={n.workspaceId} agentId={s.agentId} open={()=>openChanges(n.workspaceId,s.agentId!)}/></Row>}
       {!!(s.reason||s.result)&&<Text selectable style={{color:s.reason?c.statusWarning:c.foregroundMuted,fontSize:12}}>{s.reason||s.result}</Text>}
       {n.kind==="agent"&&n.deliverables?.map(item=>{
         const entries=s.receipts.filter(v=>v.itemId===item.id);
@@ -67,11 +76,11 @@ export function RunRoom({c,runId,host,openAgent,openChanges}:Props) {
       })}
       {s.phase==="blocked"&&!closed&&(n.kind==="human"?<Row>{(["yes","no"] as const).map(v=><Button key={v} c={c} disabled={busy} title={v==="yes"?"是 · 我认为 OK":"否 · 走否分支"} onPress={()=>void command(()=>act({run:runId,node:n.id,visit:s.visit,action:v}))}/>)}</Row>:
         s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:runId,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
-      {s.commits.map(v=><Button key={v.visit+v.hash} c={c} title={"第 "+v.visit+" 次交付 · "+v.hash.slice(0,10)} onPress={()=>review(v)}/>)}
+      {s.commits.map(v=><Button key={v.visit+v.hash} c={c} title={"第 "+v.visit+" 次交付 · "+v.hash.slice(0,10)} onPress={()=>review({...v,workspaceId:n.kind==="agent"?n.workspaceId:""})}/>)}
       {s.artifacts.filter(v=>!s.receipts.some(entry=>entry.value===v.path&&entry.visit===v.visit&&entry.sha256===v.sha)).map(v=><Button key={v.visit+v.path} c={c} title={"预览 "+v.name+" · v"+v.visit} onPress={()=>showPreview(v)}/>)}
     </View>})}
     {preview&&<><Button c={c} title="收起预览" onPress={()=>showPreview(null)}/><Preview run={runId} a={preview} c={c}/></>}
-    {record&&<><Button c={c} title="收起提交" onPress={()=>review(null)}/><CommitReview key={record.hash+record.cwd} c={c} record={record}/></>}
+    {record&&<><Button c={c} title="收起提交" onPress={()=>review(null)}/><CommitReview key={record.hash+record.cwd} c={c} record={record} host={host}/></>}
     <Label c={c}>Flow 群聊</Label>
     {r.messages.length>60&&<Button c={c} title={all?"仅看最近消息":"展开全部消息"} onPress={()=>showAll(!all)}/>}
     {(all?r.messages:r.messages.slice(-60)).map(m=><View key={m.seq} style={{padding:7,borderRadius:5,backgroundColor:m.actor==="system"?c.surface0:c.surface1,gap:3}}>

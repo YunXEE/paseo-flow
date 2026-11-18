@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    "sidebar-preview": {
+      "type": "service",
+      "command": "node preview/build.mjs --serve"
+    }
+  }
+}
