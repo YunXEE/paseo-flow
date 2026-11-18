@@ -1,25 +1,36 @@
 /// <reference lib="dom" />
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { PluginTheme } from "@getpaseo/plugin";
+import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, CircleX } from "lucide-react";
+import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import { SidebarAgent, SidebarFrame, SidebarGroup, SidebarWorkspace, type Grouping } from "../client/sidebar-rows";
-import { defaultSidebarStyle, sidebarStyleSchema, type SidebarStyle } from "../client/sidebar-style";
+import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleSchema, type SidebarStyle } from "../client/sidebar-style";
+import { statusLabels, type SidebarIcon } from "../client/sidebar-status";
 
 type Colors = PluginTheme["colors"];
 const light: Colors = { surface0:"#ffffff",surface1:"#f1f3f1",surface2:"#e3eae7",border:"#dce2df",foreground:"#1d302c",foregroundMuted:"#586963",accent:"#136957",accentForeground:"#ffffff",statusSuccess:"#237254",statusWarning:"#93651a",statusDanger:"#b04745" };
 const dark: Colors = { surface0:"#202826",surface1:"#2a3431",surface2:"#35423e",border:"#46534f",foreground:"#edf3ef",foregroundMuted:"#b7c4bd",accent:"#86d9bc",accentForeground:"#142c23",statusSuccess:"#86d3a8",statusWarning:"#efbf76",statusDanger:"#e69892" };
 const samples = [
-  { name:"【玩法开发】",project:"Umbra",branch:"dev",group:"运行中",native:[48,12],aggregate:[122,19,3,2],agent:"定位输入争抢",tag:"输入仲裁",round:3,phase:"进行中",action:"" },
-  { name:"【动画系统】",project:"Umbra",branch:"dev",group:"需要输入",native:[8,4],aggregate:[18,6,2,1],agent:"确认过渡姿态",tag:"动作衔接",round:2,phase:"阻断",action:"选定预览" },
-  { name:"【框架开发】",project:"CoCoFlow",branch:"main",group:"运行中",native:[14,3],aggregate:[62,7,0,1],agent:"追踪 Tick 顺序",tag:"Tick 调度",round:1,phase:"进行中",action:"" },
-];
+  { name:"【玩法开发】",project:"Umbra",branch:"dev",status:"running",native:[48,12],aggregate:[122,19,3,2],agent:"定位输入争抢",tag:"输入仲裁",round:3,phase:"进行中",action:"" },
+  { name:"【动画系统】",project:"Umbra",branch:"dev",status:"needs_input",native:[8,4],aggregate:[18,6,2,1],agent:"确认过渡姿态",tag:"动作衔接",round:2,phase:"阻断",action:"选定预览" },
+  { name:"【框架开发】",project:"CoCoFlow",branch:"main",status:"running",native:[14,3],aggregate:[62,7,0,1],agent:"追踪 Tick 顺序",tag:"Tick 调度",round:1,phase:"进行中",action:"" },
+] as const;
+const icons = { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, CircleX };
+const PreviewIcon: SidebarIcon = ({name, size, color}) => {
+  const Glyph = icons[name];
+  return <Glyph size={size} color={color} aria-hidden="true"/>;
+};
 const controls = [
   {key:"fontSize",name:"字号",min:11,max:18}, {key:"padding",name:"行内留白",min:4,max:16},
   {key:"indent",name:"会话缩进",min:12,max:36}, {key:"radius",name:"圆角",min:0,max:16},
 ] as const;
-const styleKey = "coco.sidebar.preview.v1";
+const styleKey = "coco.sidebar.preview.v2";
 function readDraft(): SidebarStyle {
-  try { return sidebarStyleSchema.parse(JSON.parse(localStorage.getItem(styleKey) ?? "{}")); }
+  try {
+    const saved = localStorage.getItem(styleKey);
+    if (saved !== null) return sidebarStyleSchema.parse(JSON.parse(saved));
+    return migrateSidebarStyle(JSON.parse(localStorage.getItem("coco.sidebar.preview.v1") ?? "{}"));
+  }
   catch { return defaultSidebarStyle; }
 }
 function Slider({ name, value, min, max, change }: {name:string;value:number;min:number;max:number;change:(n:number)=>void}) {
@@ -28,11 +39,11 @@ function Slider({ name, value, min, max, change }: {name:string;value:number;min
   </label>;
 }
 function App() {
-  const [style, setStyle] = useState(readDraft), [width, setWidth] = useState(340);
+  const [style, setStyle] = useState(readDraft), [width, setWidth] = useState(426);
   const [theme, setTheme] = useState("light"), [mode, setMode] = useState("aggregate");
   const [grouping, setGrouping] = useState<Grouping>("status");
   const [expanded, setExpanded] = useState<string[]>([samples[0].name, samples[1].name]);
-  const [selected, select] = useState(samples[0].name), [agent, selectAgent] = useState("");
+  const [selected, select] = useState<string>(samples[0].name), [agent, selectAgent] = useState("");
   const [message, setMessage] = useState(""), [feedback, setFeedback] = useState("");
   const form = useRef<HTMLElement>(null), stage = useRef<HTMLElement>(null);
   const [actualWidth, setActualWidth] = useState(width);
@@ -46,7 +57,7 @@ function App() {
     observer.observe(stage.current); return () => observer.disconnect();
   }, []);
   const c = theme === "light" ? light : dark;
-  const sections = grouping === "status" ? ["需要输入","运行中"] : ["Umbra","CoCoFlow"];
+  const sections = grouping === "status" ? ["needs_input","running"] : ["Umbra","CoCoFlow"];
   const json = JSON.stringify(style, null, 2);
   const set = <K extends keyof SidebarStyle>(key: K, value: SidebarStyle[K]) => setStyle(old => ({...old, [key]:value}));
   const toggle = (name:string) => setExpanded(old => old.includes(name) ? old.filter(v=>v!==name) : [...old,name]);
@@ -72,14 +83,15 @@ function App() {
             <button key={key} aria-pressed={theme===key} onClick={()=>setTheme(key)}>{key==="light"?"浅色":"深色"}</button>)}</div></div>
           <div className="stage">
             <article ref={stage} className="live-sidebar" style={{width,background:c.surface0}}>
-              <SidebarFrame colors={c} style={style} grouping={grouping} onGroup={setGrouping}
+              <SidebarFrame colors={c} Icon={PreviewIcon} style={style} grouping={grouping} onGroup={setGrouping}
                 onWorkbench={()=>setMessage("示例导航 · Flow 工作台")}
                 onSettings={()=>{form.current?.scrollIntoView({block:"nearest"}); form.current?.focus();}}>
-                {sections.map(title => {
-                  const rows = samples.filter(w=>(grouping==="status"?w.group:w.project)===title);
-                  return <SidebarGroup key={title} title={title} count={rows.length}
-                    color={grouping==="status" ? title==="需要输入"?c.statusWarning:c.statusSuccess : undefined}>
+                {sections.map(key => {
+                  const rows = samples.filter(w=>(grouping==="status"?w.status:w.project)===key);
+                  const status = grouping === "status" ? key as WorkspaceIndicator : undefined;
+                  return <SidebarGroup key={key} title={status ? statusLabels[status] : key} count={rows.length} status={status}>
                     {rows.map(w => <SidebarWorkspace key={w.name} name={w.name} detail={w.project+" · "+w.branch}
+                      projectName={w.project} status={w.status}
                       expandable={mode!=="native"} expanded={expanded.includes(w.name)} selected={selected===w.name}
                       counts={mode==="aggregate" ? {added:w.aggregate[0],deleted:w.aggregate[1],binary:w.aggregate[2],commits:w.aggregate[3]} : {added:w.native[0],deleted:w.native[1]}}
                       onToggle={()=>toggle(w.name)} onOpen={()=>{select(w.name);selectAgent("");setMessage("示例工作区 · "+w.name);}}>

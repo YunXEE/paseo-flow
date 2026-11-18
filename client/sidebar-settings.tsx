@@ -3,9 +3,11 @@ import { ScrollView, Text } from "react-native";
 import { defineSettings } from "@getpaseo/plugin";
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Button, Field } from "./flow-ui";
-import { sidebarStyleSchema } from "./sidebar-style";
+import { migrateSidebarStyle, sidebarStyleSchema } from "./sidebar-style";
 
-export const sidebarSettings = defineSettings({ id: "sidebar-style", scope: "device", version: 1, schema: sidebarStyleSchema });
+export const sidebarSettings = defineSettings({
+  id: "sidebar-style", scope: "device", version: 2, schema: sidebarStyleSchema, migrate: migrateSidebarStyle,
+});
 
 export function SidebarSettings({ theme }: PluginSurfaceProps) {
   const settings = useSettings(sidebarSettings), c = theme.colors;

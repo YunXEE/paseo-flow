@@ -1,20 +1,23 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import type { PluginTheme } from "@getpaseo/plugin";
+import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import type { SidebarStyle } from "./sidebar-style";
+import { groupIcons, statusLabels, statusPalette, WorkspaceStatusMark, type SidebarIcon } from "./sidebar-status";
 
 type Colors = PluginTheme["colors"];
 export type Grouping = "status" | "project";
 export type DiffCounts = { added: number; deleted: number; binary?: number; commits?: number };
-const appearance = createContext<{ c: Colors; style: SidebarStyle } | null>(null);
+const appearance = createContext<{
+  c: Colors; style: SidebarStyle; Icon: SidebarIcon; statusColors: ReturnType<typeof statusPalette>; grouping: Grouping;
+} | null>(null);
 function useLook() { return useContext(appearance)!; }
 
-export function SidebarFrame({ colors, style, grouping, onGroup, onWorkbench, onSettings, children }: {
-  colors: Colors; style: SidebarStyle; grouping: Grouping; onGroup: (value: Grouping) => void;
+export function SidebarFrame({ colors, style, grouping, Icon, onGroup, onWorkbench, onSettings, children }: {
+  colors: Colors; style: SidebarStyle; grouping: Grouping; Icon: SidebarIcon; onGroup: (value: Grouping) => void;
   onWorkbench: () => void; onSettings: () => void; children: ReactNode;
 }) {
   const c = style.accent ? { ...colors, accent: style.accent } : colors;
-  return <appearance.Provider value={{ c, style }}>
+  return <appearance.Provider value={{ c, style, Icon, statusColors: statusPalette(colors), grouping }}>
     <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: c.surface0 }}>
       <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 9, gap: 12, borderBottomWidth: 1, borderColor: c.border }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -38,15 +41,22 @@ export function SidebarFrame({ colors, style, grouping, onGroup, onWorkbench, on
   </appearance.Provider>;
 }
 
-export function SidebarGroup({ title, count, color, children }: { title: string; count: number; color?: string; children: ReactNode }) {
-  const { c } = useLook();
+export function SidebarGroup({ title, count, status, children }: { title: string; count: number; status?: WorkspaceIndicator; children: ReactNode }) {
+  const { c, Icon, statusColors } = useLook();
+  const [collapsed, setCollapsed] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const heading = <>
+    <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{title}</Text>
+    <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{count}</Text>
+  </>;
+  const headerStyle = { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 7, marginBottom: 4 } as const;
   return <View style={{ marginTop: 12, gap: 2 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 7, marginBottom: 4 }}>
-      {!!color && <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }}/>}
-      <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{title}</Text>
-      <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{count}</Text>
-    </View>
-    {children}
+    {status ? <Pressable accessibilityRole="button" accessibilityLabel={title + "分组"} accessibilityState={{ expanded: !collapsed }}
+      onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)} onPress={() => setCollapsed(value => !value)} style={headerStyle}>
+      <Icon name={hovered ? (collapsed ? "ChevronRight" : "ChevronDown") : groupIcons[status]}
+        size={14} color={hovered ? c.foregroundMuted : statusColors[status]}/>{heading}
+    </Pressable> : <View style={headerStyle}>{heading}</View>}
+    {(!status || !collapsed) && children}
   </View>;
 }
 
@@ -62,24 +72,38 @@ function DiffLabel({ counts }: { counts: DiffCounts }) {
   </Text>;
 }
 
-export function SidebarWorkspace({ name, detail, selected, expandable, expanded, onToggle, onOpen, counts, diffError, children }: {
-  name: string; detail: string; selected: boolean; expandable: boolean; expanded: boolean; onToggle: () => void;
+export function SidebarWorkspace({ name, detail, projectName, status, statusLabel, selected, expandable, expanded, onToggle, onOpen, counts, diffError, children }: {
+  name: string; detail: string; projectName: string; status: WorkspaceIndicator; statusLabel?: string | null;
+  selected: boolean; expandable: boolean; expanded: boolean; onToggle: () => void;
   onOpen: () => void; counts?: DiffCounts | null; diffError?: boolean; children?: ReactNode;
 }) {
-  const { c, style: s } = useLook();
+  const { c, style: s, grouping, Icon, statusColors } = useLook();
+  const backdrop = selected ? c.surface1 : c.surface0;
+  const mark = <WorkspaceStatusMark status={status} label={statusLabel || statusLabels[status]}
+    color={statusColors[status]} backdrop={backdrop} Icon={Icon}/>;
   return <View>
-    <View style={{ flexDirection: "row", alignItems: "center", borderRadius: s.radius, backgroundColor: selected ? c.surface1 : c.surface0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", borderRadius: s.radius, backgroundColor: backdrop }}>
       {expandable ? <Pressable accessibilityRole="button" accessibilityLabel={(expanded ? "收起" : "展开") + name}
         accessibilityState={{ expanded }} onPress={onToggle} style={{ width: 28, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}>
         <View style={{ width: 7, height: 7, borderRightWidth: 1.5, borderBottomWidth: 1.5, borderColor: c.foregroundMuted, transform: [{rotate: expanded ? "45deg" : "-45deg"}] }}/>
       </Pressable> : <View style={{ width: 12 }}/>}
       <Pressable accessibilityRole="button" accessibilityLabel={"打开工作区 " + name} accessibilityState={{ selected }} onPress={onOpen}
-        style={{ flex: 1, minWidth: 0, paddingVertical: s.padding, paddingRight: 8, gap: 3 }}>
-        <Text numberOfLines={1} style={{ color: c.foreground, fontWeight: "600", fontSize: s.fontSize }}>{name}</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 4 }}>
-          {!!detail && <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, flexShrink: 1 }}>{detail}</Text>}
-          {counts && <DiffLabel counts={counts}/>}
-          {diffError && <Text style={{ color: c.statusWarning, fontSize: 11 }}>更改读取失败</Text>}
+        style={{ flex: 1, minWidth: 0, paddingVertical: s.padding, paddingRight: 8, flexDirection: "row", gap: 8 }}>
+        <View style={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
+          {grouping === "status" && projectName ? <>
+            <View style={{ width: 16, height: 16, borderRadius: 4, alignItems: "center", justifyContent: "center", backgroundColor: c.surface2 }}>
+              <Text style={{ fontSize: 10, fontWeight: "600", color: c.foregroundMuted }}>{Array.from(projectName.trim())[0]?.toUpperCase()}</Text>
+            </View>
+            {status !== "done" && <View style={{ position: "absolute", right: -3, bottom: -2 }}>{mark}</View>}
+          </> : mark}
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text numberOfLines={1} style={{ color: c.foreground, fontWeight: "600", fontSize: s.fontSize, lineHeight: 20 }}>{name}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 4 }}>
+            {!!detail && <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, flexShrink: 1 }}>{detail}</Text>}
+            {counts && <DiffLabel counts={counts}/>}
+            {diffError && <Text style={{ color: c.statusWarning, fontSize: 11 }}>更改读取失败</Text>}
+          </View>
         </View>
       </Pressable>
     </View>

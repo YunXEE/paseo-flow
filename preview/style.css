@@ -37,7 +37,7 @@ h1,h2,h3,p { margin: 0; }
 .theme-switch { background: #edf0ec; border-radius: 7px; padding: 3px; display: flex; }
 .theme-switch button { border: 0; border-radius: 5px; font-size: 12px; padding: 4px 12px; background: transparent; }
 .theme-switch button[aria-pressed=true] { background: white; box-shadow: 0 1px 3px #192b2420; }
-.stage { display: grid; justify-items: center; padding: 28px 16px; background-color: #edf1ed;
+.stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 28px 16px; background-color: #edf1ed;
   background-image: radial-gradient(#cbd3cb 0.8px, transparent 0.9px); background-size: 13px 13px; }
 .live-sidebar { display: flex; flex-direction: column; max-width: 100%; min-width: 0; height: 525px; overflow: hidden;
   border-radius: 11px; box-shadow: 0 12px 34px -12px #293f3840, 0 0 0 1px #29473822; }

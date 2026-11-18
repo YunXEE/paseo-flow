@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Text } from "react-native";
 import { useQuery } from "@tanstack/react-query";
+import type { WorkspaceIndicator } from "@getpaseo/plugin";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useAgent, useAgents, useHosts, useRpc, useSettings, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type WorkspaceRef } from "@getpaseo/plugin/client";
 import { sidebarRpc } from "../shared/changes";
@@ -11,10 +13,10 @@ import { phaseLabels } from "./flow-ui";
 import { SidebarAgent, SidebarFrame, SidebarGroup, SidebarWorkspace, type DiffCounts, type Grouping } from "./sidebar-rows";
 import { defaultSidebarStyle } from "./sidebar-style";
 import { sidebarSettings } from "./sidebar-settings";
+import { statusLabels } from "./sidebar-status";
 
 type Props = PluginSidebarViewProps & { client: PluginClientContext };
-const groups = { needs_input: "需要输入", failed: "失败", attention: "待查看", running: "运行中", done: "已完成" } as const;
-const groupOrder = Object.keys(groups);
+const groupOrder = Object.keys(statusLabels);
 const statuses = { initializing: "启动中", running: "运行中", idle: "空闲", error: "出错", closed: "已关闭" };
 
 export function FlowSidebar(p: Props) {
@@ -32,11 +34,10 @@ export function FlowSidebar(p: Props) {
     where: w => !w.background && !w.archivingAt,
     orderBy: (a, b) => (grouping === "status" ? (b.lastPromptAt ?? "").localeCompare(a.lastPromptAt ?? "") : 0)
       || (a.title || a.name).localeCompare(b.title || b.name),
-    groupBy: w => grouping === "status" ? { key: w.indicator, title: groups[w.indicator] } : { key: w.project.key, title: w.projectDisplayName },
+    groupBy: w => grouping === "status" ? { key: w.indicator, title: w.indicatorLabel || statusLabels[w.indicator] } : { key: w.project.key, title: w.projectDisplayName },
   });
   const sections = grouping === "status" ? [...source].sort((a,b) => groupOrder.indexOf(a.key) - groupOrder.indexOf(b.key)) : source;
   const c = p.theme.colors;
-  const colors: Record<string,string> = { needs_input: c.statusWarning, failed: c.statusDanger, attention: c.accent, running: c.statusSuccess, done: c.foregroundMuted };
   function toggle(key: string) {
     setExpanded(previous => {
       const next = new Set(previous);
@@ -44,10 +45,10 @@ export function FlowSidebar(p: Props) {
       return next;
     });
   }
-  return <SidebarFrame colors={c} style={settings.status === "ready" ? settings.values : defaultSidebarStyle} grouping={grouping} onGroup={setGrouping}
+  return <SidebarFrame colors={c} Icon={Icon} style={settings.status === "ready" ? settings.values : defaultSidebarStyle} grouping={grouping} onGroup={setGrouping}
     onWorkbench={() => { p.client.openScreen({ screenId: "flow" }); p.dismiss(); }}
     onSettings={() => { p.client.openSettings("sidebar-style"); p.dismiss(); }}>
-    {sections.map(section => <SidebarGroup key={section.key} title={section.title ?? section.key} count={section.items.length} color={grouping === "status" ? colors[section.key] : undefined}>
+    {sections.map(section => <SidebarGroup key={section.key} title={section.title ?? section.key} count={section.items.length} status={grouping === "status" ? section.key as WorkspaceIndicator : undefined}>
       {section.items.map(w => <WorkspaceRow key={w.key} {...p} w={w} local={w.hostId === host} expanded={expanded.has(w.key)} toggle={() => toggle(w.key)}
         hostLabel={hosts.length > 1 ? hosts.find(h => h.serverId === w.hostId)?.label : undefined}/>)}
     </SidebarGroup>)}
@@ -74,6 +75,7 @@ function WorkspaceRow(p: Props & { w: WorkspaceRef; local: boolean; expanded: bo
   const diff = stats.data;
   if (aggregate) counts = diff && !diff.error ? { added: diff.codeAdded, deleted: diff.codeDeleted, binary: diff.binaryFiles, commits: diff.unpushed } : null;
   return <SidebarWorkspace name={ws.title || ws.name} detail={[ws.projectDisplayName, ws.branch, p.hostLabel].filter(Boolean).join(" · ")}
+    projectName={ws.projectDisplayName} status={ws.indicator} statusLabel={ws.indicatorLabel}
     expanded={p.expanded} expandable={enhanced} selected={p.active.workspace?.key === p.w.key} counts={counts}
     diffError={aggregate && !!(stats.error || diff?.error)}
     onToggle={p.toggle} onOpen={() => p.navigation.openWorkspace(p.w)}>
