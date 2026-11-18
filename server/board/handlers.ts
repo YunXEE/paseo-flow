@@ -7,7 +7,7 @@ import {
   boardSaveRpc,
   boardSettingsDefinition,
   boardTurnsRpc,
-} from "../shared/board";
+} from "../../shared/board";
 import {
   importWorkspaces,
   loadSnapshot,

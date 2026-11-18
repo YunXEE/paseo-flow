@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Text, View } from "react-native";
-import { monitorRpc } from "../pulse/shared/monitor";
+import { monitorRpc } from "../shared/monitor";
 import { Button, Label, Row, type Colors } from "./flow-ui";
 const pct=(v:number|null)=>v===null?"采样中":Math.round(v)+"%";
 const gib=(v:number)=>(v/1073741824).toFixed(1);

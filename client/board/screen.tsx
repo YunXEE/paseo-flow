@@ -3,7 +3,7 @@ import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Loading, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { Board, BoardSnapshot, BoardSystem, Stage, Turn } from "../shared/board";
+import type { Board, BoardSnapshot, BoardSystem, Stage, Turn } from "../../shared/board";
 import {
   STAGES,
   STAGE_LABELS,
@@ -13,7 +13,7 @@ import {
   boardSaveRpc,
   boardSettingsDefinition,
   boardTurnsRpc,
-} from "../shared/board";
+} from "../../shared/board";
 import { EdgeLine, MetricChip, SystemCard } from "./components";
 import { SystemEditor } from "./detail";
 import { repoName, systemAgents } from "./helpers";

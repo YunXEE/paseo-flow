@@ -1,5 +1,5 @@
 import type { PaseoApi } from "@getpaseo/client";
-import type { Turn, TurnsResult } from "../shared/board";
+import type { Turn, TurnsResult } from "../../shared/board";
 
 function preview(text: string): string {
   return text.replace(/\s+/g, " ").trim().slice(0, 140);

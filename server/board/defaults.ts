@@ -1,4 +1,4 @@
-import type { Board, BoardSystem, WorkspaceDto } from "../shared/board";
+import type { Board, BoardSystem, WorkspaceDto } from "../../shared/board";
 
 export function buildDefaultBoard(
   workspaces: WorkspaceDto[],

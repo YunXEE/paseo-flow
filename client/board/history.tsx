@@ -3,8 +3,8 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Modal } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
-import type { BoardSnapshot, GitHistory } from "../shared/board";
-import { boardHistoryRpc } from "../shared/board";
+import type { BoardSnapshot, GitHistory } from "../../shared/board";
+import { boardHistoryRpc } from "../../shared/board";
 import { repoName } from "./helpers";
 
 export function GitHistoryModal({

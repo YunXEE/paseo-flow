@@ -3,9 +3,9 @@ import { changesRpc, diffRpc, historyRpc, sidebarRpc } from "./shared/changes";
 import { diff, history, snapshot, sidebar } from "./server/changes";
 import { WorkspaceOwnership } from "./server/ownership";
 import { contributeFlow } from "./server/flow-plugin";
-import { boardSettingsDefinition } from "./board/shared/board";
-import { registerHandlers } from "./board/server/handlers";
-import registerPulse from "./pulse/register";
+import { boardSettingsDefinition } from "./shared/board";
+import { registerHandlers } from "./server/board/handlers";
+import registerPulse from "./server/pulse/register";
 
 export default function contribute(server: PluginServerContext) {
   const ownership = new WorkspaceOwnership();

@@ -1,5 +1,5 @@
 import type { PaseoApi } from "@getpaseo/client";
-import type { AgentDto, ProjectDto, WorkspaceDto } from "../shared/board";
+import type { AgentDto, ProjectDto, WorkspaceDto } from "../../shared/board";
 
 async function listWorkspaces(paseo: PaseoApi) {
   const entries = [];

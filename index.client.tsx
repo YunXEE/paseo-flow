@@ -5,7 +5,7 @@ import { contributeAgentPills } from "./client/pill";
 import { Workbench } from "./client/flow-workbench";
 import { FlowSidebar } from "./client/flow-sidebar";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { SettingsScreen } from "./board/client/settings";
+import { SettingsScreen } from "./client/board/settings";
 
 export default function contribute(client: PluginClientContext) {
   client.addScreen({ id:"flow",title:"Flow 工作台",Component:p=><Workbench {...p} client={client}/> });

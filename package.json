@@ -11,13 +11,11 @@
     "index.server.ts",
     "client/",
     "server/",
-    "shared/",
-    "board/",
-    "pulse/"
+    "shared/"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test server/flow.test.ts server/changes.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/web.test.ts client/pill.test.ts pulse/server/processes.test.ts pulse/server/status.test.ts",
+    "test": "node --import tsx --test server/flow.test.ts server/changes.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/web.test.ts client/pill.test.ts server/pulse/processes.test.ts server/pulse/status.test.ts",
     "smoke": "node --import tsx server/plugin-smoke.ts"
   },
   "devDependencies": {

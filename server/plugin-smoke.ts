@@ -7,8 +7,8 @@ import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { badgesRpc,catalogRpc,listFlows } from "../shared/flow";
 import { changesRpc,historyRpc } from "../shared/changes";
-import { boardGetRpc } from "../board/shared/board";
-import { monitorRpc } from "../pulse/shared/monitor";
+import { boardGetRpc } from "../shared/board";
+import { monitorRpc } from "../shared/monitor";
 
 const client=new DaemonClient({url:process.env.PASEO_URL||"ws://127.0.0.1:6767/ws",clientId:"flow-smoke",clientType:"cli",appVersion:"0.16.1",
   localCredential:async()=>(await readFile(join(process.env.PASEO_HOME||join(homedir(),".paseo"),"local-credential"),"utf8")).trim(),reconnect:{enabled:false},connectTimeoutMs:10000});

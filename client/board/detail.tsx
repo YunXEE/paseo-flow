@@ -2,8 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import React from "react";
 import { Alert, Pressable, Text, View } from "react-native";
-import type { BoardSnapshot, BoardSystem, Priority, Stage } from "../shared/board";
-import { PRIORITIES, PRIORITY_LABELS, STAGES, STAGE_LABELS } from "../shared/board";
+import type { BoardSnapshot, BoardSystem, Priority, Stage } from "../../shared/board";
+import { PRIORITIES, PRIORITY_LABELS, STAGES, STAGE_LABELS } from "../../shared/board";
 import { priorityColor, stageColor, workspaceLabel } from "./helpers";
 
 function cloneSystem(system: BoardSystem): BoardSystem {

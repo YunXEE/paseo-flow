@@ -11,7 +11,7 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Text } from "react-native";
-import { boardSettingsDefinition, DEFAULT_BOARD_REPO } from "../shared/board";
+import { boardSettingsDefinition, DEFAULT_BOARD_REPO } from "../../shared/board";
 
 const REFRESH_OPTIONS = [
   { label: "15 秒", value: "15" },

@@ -1,7 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import type { AgentSession } from "./shared/monitor";
-import { monitorRpc } from "./shared/monitor";
-import { WindowsCollector } from "./server/collector";
+import type { AgentSession } from "../../shared/monitor";
+import { monitorRpc } from "../../shared/monitor";
+import { WindowsCollector } from "./collector";
 
 export default function contribute(server: PluginServerContext) {
   const collector = new WindowsCollector();

@@ -1,4 +1,4 @@
-import type { ProcessGroup } from "../shared/monitor";
+import type { ProcessGroup } from "../../shared/monitor";
 
 export interface RawProcess {
   pid: number; parentPid: number; name: string; command: string; path: string;

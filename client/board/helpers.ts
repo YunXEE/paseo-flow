@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { AgentDto, BoardSystem, Priority, Stage, WorkspaceDto } from "../shared/board";
+import type { AgentDto, BoardSystem, Priority, Stage, WorkspaceDto } from "../../shared/board";
 
 export function stageColor(theme: PluginTheme, stage: Stage): string {
   switch (stage) {

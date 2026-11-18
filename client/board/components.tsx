@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Pressable, Text, View } from "react-native";
-import type { AgentDto, BoardSystem, Stage, WorkspaceDto } from "../shared/board";
-import { PRIORITY_LABELS, STAGE_LABELS } from "../shared/board";
+import type { AgentDto, BoardSystem, Stage, WorkspaceDto } from "../../shared/board";
+import { PRIORITY_LABELS, STAGE_LABELS } from "../../shared/board";
 import {
   formatRelative,
   priorityColor,

@@ -13,7 +13,7 @@ import {
   type GitHistory,
   type GitState,
   type SaveBoardResult,
-} from "../shared/board";
+} from "../../shared/board";
 import { buildDefaultBoard } from "./defaults";
 import {
   commitBoard,

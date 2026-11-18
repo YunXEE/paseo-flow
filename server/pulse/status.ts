@@ -1,4 +1,4 @@
-import type { PowerState, AsusSensors } from "../shared/monitor";
+import type { PowerState, AsusSensors } from "../../shared/monitor";
 
 export interface RawPower { acLineStatus: number; batteryFlag: number; percent: number }
 export interface RawAsus { cpuTemperatureRaw: number; cpuFanRaw: number; gpuFanRaw: number }

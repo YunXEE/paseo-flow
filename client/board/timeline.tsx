@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
-import type { AgentDto, BoardSnapshot, BoardSystem, Turn, WorkspaceDto } from "../shared/board";
+import type { AgentDto, BoardSnapshot, BoardSystem, Turn, WorkspaceDto } from "../../shared/board";
 import { PriorityBadge, StageBadge } from "./components";
 import { formatRelative, stageColor, systemAgents, systemWorkspaces } from "./helpers";
 
