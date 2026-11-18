@@ -17,6 +17,16 @@ declare const MutationObserver: ObserverConstructor;
 export type SidebarStat = { id: string; name?: string; codeAdded: number; codeDeleted: number; binaryFiles: number; binaryAdded: number; binaryDeleted: number; binaryEdited: number; binaryBefore: number | null; binaryAfter: number | null; unpushed: number; error: string | null };
 export type SidebarColors = { foreground: string; foregroundMuted: string; statusSuccess: string; statusDanger: string };
 export type SidebarBridge = { update(items: SidebarStat[]): void; dispose(): void };
+/** Measure the textarea itself so wrapped lines use the same font, padding and width as the caret. */
+export function fitDescriptionInput(platform:string,view:unknown):void {
+  if(platform!=="web"||!view)return;
+  const input=view as {style:Style;scrollHeight:number;offsetHeight:number;clientHeight:number};
+  input.style.setProperty("overflow-y","hidden");
+  input.style.setProperty("field-sizing","content");
+  if(input.style.getPropertyValue("field-sizing")==="content")return;
+  input.style.setProperty("height","auto");
+  input.style.setProperty("height",Math.ceil(input.scrollHeight+input.offsetHeight-input.clientHeight)+"px");
+}
 const attribute = "data-categorized-changes";
 // Explicit user-selected colors; addition/deletion reuse the native status colors.
 export const binaryLabelColor = "#C4B5FD";
@@ -59,14 +69,16 @@ export function adaptNativeSidebar(platform: string, hostId: string, colors: Sid
   };
   function render() {
     if (disposed || !doc) return;
-    const prefix = `sidebar-workspace-row-${hostId}:`, visible = new Set<string>(), connected = new Set<Element>();
-    for (const row of Array.from(doc.querySelectorAll('[data-testid^="sidebar-workspace-row-"]'))) {
+    const prefix = `sidebar-workspace-row-${hostId}:`, flowSlot = `flow-workspace-changes-${hostId}:`;
+    const visible = new Set<string>(), connected = new Set<Element>();
+    for (const row of Array.from(doc.querySelectorAll('[data-testid^="sidebar-workspace-row-"],[data-testid^="flow-workspace-changes-"]'))) {
       const testId = row.getAttribute("data-testid") ?? "";
-      if (!testId.startsWith(prefix)) continue;
+      const isFlowSlot = testId.startsWith(flowSlot);
+      if (!isFlowSlot && !testId.startsWith(prefix)) continue;
       connected.add(row);
-      const id = testId.slice(prefix.length); visible.add(id);
-      const value = values.get(id), original = originalDiff(row);
-      const parent = titleTrailingSlot(row, value?.name) ?? original?.parentElement;
+      const id = testId.slice(isFlowSlot ? flowSlot.length : prefix.length); visible.add(id);
+      const value = values.get(id), original = isFlowSlot ? null : originalDiff(row);
+      const parent = isFlowSlot ? row : titleTrailingSlot(row, value?.name) ?? original?.parentElement;
       if (!value || value.error || !parent) { restore(row); continue; }
       let entry = applied.get(row);
       if (entry && (entry.original !== original || entry.parent !== parent)) { restore(row); entry = undefined; }

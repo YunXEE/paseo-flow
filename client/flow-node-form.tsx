@@ -19,7 +19,7 @@ export function WorkFields({c,node,edit,profiles,workspaces}:{c:Colors;node:Work
   const chosen=profiles.choices.find(p=>p.id===node.profileId);
   const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
   return <>
-    <Field c={c} title="任务说明" value={node.prompt} maxLength={14000} multi heading hint="说明 Agent 要完成什么，以及应遵守的约束" onChange={prompt=>edit({prompt})}/>
+    <Field c={c} title="任务说明" value={node.prompt} maxLength={14000} autoGrow heading hint="说明 Agent 要完成什么，以及应遵守的约束" onChange={prompt=>edit({prompt})}/>
     <Deliverables c={c} items={node.deliverables??[]} change={deliverables=>edit({deliverables})}/>
     <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
       <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}>

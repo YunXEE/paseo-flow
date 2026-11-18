@@ -72,7 +72,7 @@ export function Deliverables({c,items,change}:{c:Colors;items:DeliveryItem[];cha
         </View>
         {active&&<>
           <Field c={c} title="交付项名称" maxLength={160} value={item.name} hint="例如：文档、演示录像或设计稿链接" onChange={name=>update(item.id,{name})}/>
-          <Field c={c} title="交付说明" maxLength={4000} value={item.des} multi hint="告诉 Agent 应该交什么、以什么形式提交" onChange={des=>update(item.id,{des})}/>
+          <Field c={c} title="交付说明" maxLength={4000} value={item.des} autoGrow hint="告诉 Agent 应该交什么、以什么形式提交" onChange={des=>update(item.id,{des})}/>
           <View style={{flexDirection:"row",alignItems:"flex-start",gap:7}}>
             <View style={{flex:1,minWidth:0}}><CheckFields c={c} check={item.check} change={check=>update(item.id,{check})}/></View>
             <Pressable accessibilityRole="button" accessibilityLabel={"移除交付项 "+(index+1)} hitSlop={4}

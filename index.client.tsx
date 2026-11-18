@@ -11,6 +11,7 @@ export default function contribute(client: PluginClientContext) {
   client.addScreen({ id:"flow",title:name,Component:p=><Workbench {...p} client={client}/> });
   client.addSidebarHeaderItem({id:"flow",title:name,Component:({openScreen,currentScreen})=><SidebarRow icon="Workflow" label={name} active={currentScreen?.screenId==="flow"} onPress={()=>openScreen({screenId:"flow"})}/>});
   client.addSidebarView({id:"flow-workspaces",title:"Flow · Workspace 与 Agent",Component:p=><FlowSidebar {...p} client={client}/>});
+  client.addSidebarView({id:"flow-workspace-status",title:"CoCo工作台 · 按状态展开工作区",Component:p=><FlowSidebar {...p} client={client} byStatus/>});
   client.addWorkspacePanel({id:"workbench",title:name,icon:"Workflow",locations:["workspace","explorer"],Component:p=><Workbench {...p} client={client} params={{}}/>});
   client.addCommandCenterItem({id:"flow",title:"打开 "+name,icon:"Workflow",context:"global",onSelect:({openScreen})=>openScreen({screenId:"flow"})});
   client.addSidebarFooterItem({ id: "categorized-native-stats", title: "Workspace 分类统计", Component: NativeSidebarStats });

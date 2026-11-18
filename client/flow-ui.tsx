@@ -1,6 +1,7 @@
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, Text, TextInput, View, type TextInputProps } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { fitDescriptionInput } from "./web";
 
 export type Colors=PluginTheme["colors"];
 export type WorkspaceChoice={id:string; project:string; projectName:string; name:string};
@@ -11,10 +12,27 @@ export function Button({c,title,onPress,active=false,disabled=false}:{c:Colors;t
 }
 export function Row({children}:{children:ReactNode}){return <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:6}}>{children}</View>}
 export function Label({c,children,muted=false}:{c:Colors;children:ReactNode;muted?:boolean}){return <Text style={{color:muted?c.foregroundMuted:c.foreground,fontSize:muted?12:14,fontWeight:muted?"400":"600"}}>{children}</Text>}
-export function Field({c,title,value,onChange,multi=false,hint,heading=false,maxLength}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;hint?:string;heading?:boolean;maxLength?:number}) {
-  return <View style={{gap:6}}><Label c={c} muted={!heading}>{title}</Label><TextInput accessibilityLabel={title}
-    value={value} onChangeText={onChange} multiline={multi} maxLength={maxLength} placeholder={hint} placeholderTextColor={c.foregroundMuted}
-    style={{backgroundColor:c.surface0,borderWidth:1,borderColor:c.border,borderRadius:6,padding:8,color:c.foreground,fontSize:13,minHeight:multi?70:34,textAlignVertical:multi?"top":"center"}}/></View>;
+export function Field({c,title,value,onChange,multi=false,autoGrow=false,hint,heading=false,maxLength}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;autoGrow?:boolean;hint?:string;heading?:boolean;maxLength?:number}) {
+  const multiline=multi||autoGrow;
+  const props:TextInputProps={accessibilityLabel:title,value,onChangeText:onChange,multiline,maxLength,placeholder:hint,placeholderTextColor:c.foregroundMuted,
+    style:{backgroundColor:c.surface0,borderWidth:1,borderColor:c.border,borderRadius:6,padding:8,color:c.foreground,fontSize:13,
+      minHeight:multiline?70:34,textAlignVertical:multiline?"top":"center"}};
+  return <View style={{gap:6}}>
+    <Label c={c} muted={!heading}>{title}</Label>
+    {autoGrow?<DescriptionInput {...props}/>:<TextInput {...props}/>}
+  </View>;
+}
+function DescriptionInput(props:TextInputProps) {
+  const input=useRef<TextInput>(null), lastWidth=useRef(0);
+  const [nativeHeight,setNativeHeight]=useState<number>();
+  useLayoutEffect(()=>fitDescriptionInput(Platform.OS,input.current),[props.value]);
+  return <TextInput {...props} ref={input} multiline scrollEnabled={false}
+    onLayout={event=>{
+      const width=event.nativeEvent.layout.width;
+      if(width!==lastWidth.current){lastWidth.current=width;fitDescriptionInput(Platform.OS,input.current);}
+    }}
+    onContentSizeChange={Platform.OS==="web"?undefined:event=>setNativeHeight(Math.ceil(event.nativeEvent.contentSize.height)+2)}
+    style={[props.style,{lineHeight:20,flexShrink:0},nativeHeight!==undefined&&{height:nativeHeight}]}/>;
 }
 export const phaseLabels={pending:"未开始",running:"进行中",blocked:"阻断",done:"已完成"} as const;
 export const runLabels={active:"进行中",ready:"待你结束",closing:"正在归档",closed:"已归档"} as const;

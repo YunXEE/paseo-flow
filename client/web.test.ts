@@ -47,6 +47,23 @@ test("sidebar adapter replaces only the correct host's diff slot, preserves nati
   assert.equal(document.querySelectorAll("[data-categorized-changes]").length, 0);
 });
 
+test("status-grouped workspace rows share the host's classified counts and release their slot on teardown", () => {
+  const { document, window } = parseHTML('<div data-testid="flow-workspace-changes-laptop:w1"></div><div data-testid="flow-workspace-changes-remote:w1"></div>');
+  const roots = document.querySelectorAll("div");
+  const visible: string[][] = [];
+  const bridge = adaptNativeSidebar("web", "laptop", { foreground:"white", foregroundMuted:"gray", statusSuccess:"green", statusDanger:"red" }, ids => visible.push(ids),
+    { document, Observer: window.MutationObserver } as unknown as NonNullable<Parameters<typeof adaptNativeSidebar>[4]>);
+  const stat: SidebarStat = { id:"w1",codeAdded:8,codeDeleted:2,binaryFiles:0,binaryAdded:0,binaryDeleted:0,binaryEdited:0,binaryBefore:0,binaryAfter:0,unpushed:1,error:null };
+  bridge.update([stat]);
+  assert.deepEqual(visible,[["w1"]]);
+  assert.equal(roots[0].textContent,"+8 −2");
+  assert.equal(roots[1].textContent,"");
+  bridge.update([{...stat,codeAdded:9}]);
+  assert.equal(roots[0].textContent,"+9 −2");
+  bridge.dispose();
+  assert.equal(roots[0].textContent,"");
+});
+
 test("sidebar stats stay outside the native hidden base and leave room for shortcut badges and menus", () => {
   const { document, window } = parseHTML(`<html><body>
     <div data-testid="sidebar-workspace-row-host:animation">
