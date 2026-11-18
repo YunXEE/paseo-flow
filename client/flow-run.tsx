@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { getRun, humanAction, closeRun, sendChat, type Artifact } from "../shared/flow";
 import { Preview } from "./flow-preview";
 import { changesRpc, historyRpc, diffRpc } from "../shared/changes";
 import { Button, Field, Label, Row, phaseLabels, runLabels, type Colors } from "./flow-ui";
 
 type Commit={hash:string;cwd:string};
+function webLink(value:string){
+  const target=value.match(/^\[[^\]]*\]\((.+)\)$/s)?.[1]??value;
+  try{const url=new URL(target);return url.protocol==="http:"||url.protocol==="https:"?url.href:null;}catch{return null;}
+}
 function CommitReview({c,record}:{c:Colors;record:Commit}) {
   const rpc=useRpc(changesRpc), history=useRpc(historyRpc), diff=useRpc(diffRpc);
   const [offset,page]=useState(0),[path,select]=useState("");
@@ -43,13 +47,28 @@ export function RunRoom({c,runId,host,openAgent,openChanges}:Props) {
     <Label c={c} muted>图 v{r.graph.revision}　·　{r.graph.nodes.filter(n=>r.states[n.id].phase==="done").length}/{r.graph.nodes.length} 节点已完成</Label>
     {r.graph.nodes.map(n=>{const s=r.states[n.id];return <View key={n.id} style={{borderLeftWidth:3,borderColor:s.phase==="blocked"?c.statusWarning:s.phase==="done"?c.statusSuccess:c.border,padding:8,gap:5}}>
       <Label c={c}>{n.kind==="agent"?"":"◇ "}{n.name}　{phaseLabels[s.phase]}</Label>
+      {n.kind==="agent" && r.profiles?.some(p=>p.id===n.profileId)&&<Label c={c} muted>Agent Profile · {r.profiles.find(p=>p.id===n.profileId)?.name}</Label>}
       {n.kind==="agent"&&s.agentId&&<Row><Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!)}/>
         <Button c={c} title="Agent 分类更改" onPress={()=>openChanges(n.workspaceId,s.agentId!)}/></Row>}
       {!!(s.reason||s.result)&&<Text selectable style={{color:s.reason?c.statusWarning:c.foregroundMuted,fontSize:12}}>{s.reason||s.result}</Text>}
+      {n.kind==="agent"&&n.deliverables?.map(item=>{
+        const entries=s.receipts.filter(v=>v.itemId===item.id);
+        return <View key={item.id} style={{gap:2}}>
+          <Label c={c}>{item.name}{entries.some(v=>v.visit===s.visit)?"":"　待交付"}</Label>
+          {!!item.des && <Label c={c} muted>{item.des}</Label>}
+          {entries.map(v=>{
+            const url=webLink(v.value),file=s.artifacts.find(a=>a.path===v.value&&a.sha===v.sha256&&a.visit===v.visit);
+            if(file)return <Button c={c} key={v.visit} title={"打开 "+file.path+" · 第 "+v.visit+" 次"} onPress={()=>showPreview(file)}/>;
+            if(url)return <Text key={v.visit} accessibilityRole="link" style={{color:c.accent,fontSize:13,textDecorationLine:"underline"}}
+              onPress={()=>void openExternalUrl(url).catch(e=>setError(String(e)))}>{url}　·　第 {v.visit} 次</Text>;
+            return <Text selectable key={v.visit} style={{color:c.foreground,fontSize:12}}>{v.value}　·　第 {v.visit} 次</Text>;
+          })}
+        </View>;
+      })}
       {s.phase==="blocked"&&!closed&&(n.kind==="human"?<Row>{(["yes","no"] as const).map(v=><Button key={v} c={c} disabled={busy} title={v==="yes"?"是 · 我认为 OK":"否 · 走否分支"} onPress={()=>void command(()=>act({run:runId,node:n.id,visit:s.visit,action:v}))}/>)}</Row>:
         s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:runId,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
       {s.commits.map(v=><Button key={v.visit+v.hash} c={c} title={"第 "+v.visit+" 次交付 · "+v.hash.slice(0,10)} onPress={()=>review(v)}/>)}
-      {s.artifacts.map(v=><Button key={v.visit+v.path} c={c} title={"预览 "+v.name+" · v"+v.visit} onPress={()=>showPreview(v)}/>)}
+      {s.artifacts.filter(v=>!s.receipts.some(entry=>entry.value===v.path&&entry.visit===v.visit&&entry.sha256===v.sha)).map(v=><Button key={v.visit+v.path} c={c} title={"预览 "+v.name+" · v"+v.visit} onPress={()=>showPreview(v)}/>)}
     </View>})}
     {preview&&<><Button c={c} title="收起预览" onPress={()=>showPreview(null)}/><Preview run={runId} a={preview} c={c}/></>}
     {record&&<><Button c={c} title="收起提交" onPress={()=>review(null)}/><CommitReview key={record.hash+record.cwd} c={c} record={record}/></>}

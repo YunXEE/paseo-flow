@@ -15,7 +15,31 @@ export type Evidence = z.infer<typeof evidenceSchema>;
 
 const coordinate = z.number().int().min(-1_000_000).max(1_000_000);
 const common = { id, name: z.string().trim().min(1).max(100), x: coordinate, y: coordinate };
-const workSchema = z.object({ ...common, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180),
+const suffixes=z.array(z.string().min(1).max(64)).max(64).optional();
+export const deliveryCheckSchema=z.discriminatedUnion("type",[
+  z.object({type:z.literal("file"),extensions:suffixes,text:z.boolean().optional()}).strict(),
+  z.object({type:z.literal("url"),extensions:suffixes}).strict(),
+  z.object({type:z.literal("commit")}).strict(),
+  z.object({type:z.literal("command"),program:z.string().max(512),args:z.array(z.string().max(2048)).max(64).default([])}).strict(),
+]);
+export type DeliveryCheck=z.infer<typeof deliveryCheckSchema>;
+export const checkLabels={file:"本地文件",url:"网页链接",commit:"Git Commit",command:"命令行"} as const;
+export const newItemId=()=>"item-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,11);
+export const deliveryItemSchema = z.object({ id:id.default(newItemId), name:z.string().max(160), des:z.string().max(4000).default(""),
+  check:deliveryCheckSchema.optional() }).strict();
+export type DeliveryItem = z.infer<typeof deliveryItemSchema>;
+export const submittedItemSchema = z.object({ itemId:id, value:z.string().trim().min(1).max(8000) });
+export type SubmittedItem = z.infer<typeof submittedItemSchema>;
+const receiptSchema = z.object({ itemId:id, visit:z.number().int(), value:z.string(), sha256:z.string().optional(), bytes:z.number().optional() });
+export type Receipt = z.infer<typeof receiptSchema>;
+const profileChoiceSchema = z.object({ id:z.string(), name:z.string(), provider:z.string(), model:z.string().optional(),
+  modeId:z.string().optional(), thinkingOptionId:z.string().optional() });
+export type ProfileChoice = z.infer<typeof profileChoiceSchema>;
+const launchProfileSchema = profileChoiceSchema.extend({ model:z.string(), options:z.record(z.string(),z.unknown()).optional() });
+export type LaunchProfile = z.infer<typeof launchProfileSchema>;
+// Older drawings and in-flight runs contain only provider. New drawings bind a native profile ID.
+const workSchema = z.object({ ...common, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180).optional(),
+  profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(),
   prompt: z.string().max(14000), skill: z.string().max(240), join: z.enum(["any", "all"]), next: z.array(id).max(64) });
 const decision = { ...common, yes: id.nullable(), no: id.nullable() };
 export const nodeSchema = z.discriminatedUnion("kind", [
@@ -30,18 +54,19 @@ export type Message = { seq: number; at: string; by: string; actor: "user" | "ag
 const messageSchema = z.object({ seq: z.number().int(), at: z.string(), by: z.string(), actor: z.enum(["user", "agent", "system"]), text: z.string(), node: z.string().nullable() });
 export const artifactSchema=z.object({sha:z.string().regex(/^[0-9a-f]{64}$/),name:z.string(),path:z.string(),mime:z.string(),bytes:z.number().int().nonnegative(),visit:z.number().int()});
 export type Artifact=z.infer<typeof artifactSchema>;
-const executionSchema = z.object({ artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
+const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
   reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
   from: z.string().nullable(), archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
-export const runSchema = z.object({ id, graph: drawingSchema, workspaceId: z.string(), cwd: z.string(), started: z.string(),
+export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(launchProfileSchema).optional(), workspaceId: z.string(), cwd: z.string(), started: z.string(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string() });
 export type Run = z.infer<typeof runSchema>;
 export const dbSchema = z.object({ version: z.literal(1), drawings: z.array(drawingSchema), runs: z.array(runSchema) });
 export type Database = z.infer<typeof dbSchema>;
+export const profilesRpc = defineRpc({ name:"flow.profiles", input:z.object({}), output:z.array(profileChoiceSchema) });
 export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string(), cwd:z.string()})) });
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(z.object({ id, flow:id, name:z.string(), status:runSchema.shape.status, started:z.string() })) }) });
@@ -69,7 +94,17 @@ export function validateDrawing(g: Drawing, runnable = false): void {
     const edges = outputs(n);
     if (edges.some(target => !ids.has(target))) throw Error(n.name + " 有无效连接");
     if (n.kind === "agent" && new Set(edges).size !== edges.length) throw Error(n.name + " 有重复后继");
-    if (runnable && n.kind === "agent" && (!n.workspaceId || !n.provider.trim() || !n.prompt.trim())) throw Error("请为「" + n.name + "」选择 Workspace、模型和任务说明");
+    if (n.kind === "agent") {
+      const items=n.deliverables ?? [];
+      if (new Set(items.map(item=>item.id)).size !== items.length) throw Error("「"+n.name+"」有重复的交付项 ID");
+      if (runnable) {
+        if (!n.prompt.trim()) throw Error("请填写「"+n.name+"」的任务说明");
+        if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
+        const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
+        if(incomplete)throw Error("请填写交付项「"+incomplete.name+"」的校验命令");
+        if (!n.workspaceId || !n.profileId) throw Error("请为「"+n.name+"」选择 Workspace 和 Paseo Agent Profile");
+      }
+    }
     if (runnable && n.kind === "metric" && !n.rule.file.trim()) throw Error("请为「" + n.name + "」填写测试结果 JSON 的相对路径");
   }
   if (!runnable) return;

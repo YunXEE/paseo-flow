@@ -13,17 +13,24 @@ export function Preview({run,a,c}:{run:string;a:Artifact;c:Colors}) {
       if(part.next<=offset||part.total!==a.bytes)throw Error("预览内容不完整");chunks.push(part.chunk);offset=part.next;}
     return chunks.join("");
   }});
+  const decoded=useMemo(()=>{
+    if(!q.data||!a.mime.startsWith("text/"))return "";
+    const bytes=Uint8Array.from(atob(q.data),ch=>ch.charCodeAt(0));
+    const encoding=bytes[0]===255&&bytes[1]===254?"utf-16le":bytes[0]===254&&bytes[1]===255?"utf-16be":"utf-8";
+    return new TextDecoder(encoding).decode(bytes);
+  },[q.data,a.mime]);
   const html=useMemo(()=>{
-    if(!q.data||a.mime!=="text/html"||Platform.OS!=="web")return "";
-    const decoded=new TextDecoder().decode(Uint8Array.from(atob(q.data),ch=>ch.charCodeAt(0)));
+    if(!decoded||a.mime!=="text/html"||Platform.OS!=="web")return "";
     const policy="default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'";
     return "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\""+policy+"\">"+decoded;
-  },[q.data,a.mime]);
+  },[decoded,a.mime]);
   return <View style={{padding:8,gap:5,backgroundColor:c.surface1}}>
     <Label c={c}>{a.name}　·　第 {a.visit} 次交付</Label>
     {q.isLoading&&<Label c={c} muted>正在读取预览…</Label>}{q.error&&<Text style={{color:c.statusDanger}}>{q.error.message}</Text>}
     {q.data&&(a.mime.startsWith("image/")?<Image accessibilityLabel={a.name} resizeMode="contain" source={{uri:"data:"+a.mime+";base64,"+q.data}} style={{width:"100%",height:320}}/>:
+      a.mime.startsWith("text/")&&a.mime!=="text/html"?<Text selectable style={{color:c.foreground,fontSize:13,lineHeight:21}}>{decoded}</Text>:
       html?createElement("iframe",{title:a.name,sandbox:"allow-scripts",referrerPolicy:"no-referrer",srcDoc:html,style:{border:0,width:"100%",height:430,backgroundColor:"white"}}):
-      <Label c={c} muted>此 HTML 预览可在桌面或网页版查看。</Label>)}
+      a.mime.startsWith("video/")&&Platform.OS==="web"?createElement("video",{controls:true,preload:"metadata",src:"data:"+a.mime+";base64,"+q.data,style:{width:"100%",maxHeight:430}}):
+      <Label c={c} muted>此格式可在桌面或网页版预览。</Label>)}
   </View>;
 }

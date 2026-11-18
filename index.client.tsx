@@ -7,11 +7,12 @@ import { FlowSidebar } from "./client/flow-sidebar";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 
 export default function contribute(client: PluginClientContext) {
-  client.addScreen({ id:"flow",title:"Flow 工作台",Component:p=><Workbench {...p} client={client}/> });
-  client.addSidebarHeaderItem({id:"flow",title:"Flow 工作台",Component:({openScreen,currentScreen})=><SidebarRow icon="Workflow" label="Flow 工作台" active={currentScreen?.screenId==="flow"} onPress={()=>openScreen({screenId:"flow"})}/>});
+  const name="CoCo工作台";
+  client.addScreen({ id:"flow",title:name,Component:p=><Workbench {...p} client={client}/> });
+  client.addSidebarHeaderItem({id:"flow",title:name,Component:({openScreen,currentScreen})=><SidebarRow icon="Workflow" label={name} active={currentScreen?.screenId==="flow"} onPress={()=>openScreen({screenId:"flow"})}/>});
   client.addSidebarView({id:"flow-workspaces",title:"Flow · Workspace 与 Agent",Component:p=><FlowSidebar {...p} client={client}/>});
-  client.addWorkspacePanel({id:"workbench",title:"Flow 工作台",icon:"Workflow",locations:["workspace","explorer"],Component:p=><Workbench {...p} params={{}} client={client}/>});
-  client.addCommandCenterItem({id:"flow",title:"打开 Flow 工作台",icon:"Workflow",context:"global",onSelect:({openScreen})=>openScreen({screenId:"flow"})});
+  client.addWorkspacePanel({id:"workbench",title:name,icon:"Workflow",locations:["workspace","explorer"],Component:p=><Workbench {...p} client={client} params={{}}/>});
+  client.addCommandCenterItem({id:"flow",title:"打开 "+name,icon:"Workflow",context:"global",onSelect:({openScreen})=>openScreen({screenId:"flow"})});
   client.addSidebarFooterItem({ id: "categorized-native-stats", title: "Workspace 分类统计", Component: NativeSidebarStats });
   client.addWorkspacePanel({ id: "workspace-changes", title: "分类更改", icon: "Files", locations: ["explorer"], Component: WorkspaceChangesPanel });
   client.addAgentPanel({ id: "agent-changes", title: "Agent 更改", icon: "GitCompareArrows", locations: ["explorer"], Component: AgentChangesPanel });

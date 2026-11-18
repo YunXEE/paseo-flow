@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc, type PluginClientContext, type PluginScreenProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { catalogRpc, drawingSchema, listFlows, saveFlow, startFlow, validateDrawing, type Drawing } from "../shared/flow";
+import { useRpc, useSettings, type PluginClientContext, type PluginScreenProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { defineSettings } from "@getpaseo/plugin";
+import { z } from "zod";
+import { catalogRpc, drawingSchema, listFlows, profilesRpc, saveFlow, startFlow, validateDrawing, type Drawing } from "../shared/flow";
 import { blank, FlowEditor } from "./flow-editor";
 import { PulseCard } from "./pulse-card";
 import { gitAvailableRpc } from "../shared/changes";
@@ -17,6 +19,8 @@ export function openRun(client:PluginClientContext,workspace:string,run:string) 
   for(const callback of listeners)callback(workspace,run);
 }
 type Props=PluginScreenProps & {workspaceId?:string; client:PluginClientContext; tab?:PluginWorkspacePanelProps["tab"]};
+const editorSettings=defineSettings({id:"flow-editor",scope:"device",version:1,
+  schema:z.object({inspectorWidth:z.number().int().min(280).default(484)})});
 export function Workbench({client,workspaceId,tab,...props}:Props) {
   const {theme,host,params,navigation}=props,c=theme.colors;
   const catalog=useRpc(catalogRpc),list=useRpc(listFlows),save=useRpc(saveFlow),start=useRpc(startFlow);
@@ -29,6 +33,9 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   const q=useQuery({queryKey:["flow-index",host.id,project],enabled:!!project,queryFn:()=>list({project}),refetchInterval:12000});
   const [section,where]=useState<"flows"|"pulse">("flows"),[run,room]=useState<string|null>(params.run||null);
   const [graph,setGraph]=useState<Drawing|null>(null),[dirty,mark]=useState(false),[working,busy]=useState(false),[error,fail]=useState("");
+  const settings=useSettings(editorSettings),getProfiles=useRpc(profilesRpc);
+  const profiles=useQuery({queryKey:["flow-native-profiles",host.id],queryFn:()=>getProfiles({}),enabled:!!graph,
+    staleTime:15000,refetchOnWindowFocus:true,retry:false});
   const [io,showIo]=useState(false),[json,source]=useState("");
   const [next,setNext]=useState<null|(()=>void)>(null);
   const launchKey=useRef("");
@@ -47,6 +54,8 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
     if(!graph||!current||working)return;
     busy(true);fail("");
     try{
+      if(!graph.name.trim())throw Error("请在画布顶部填写 Flow 名称");
+      if(graph.nodes.some(n=>!n.name.trim()))throw Error("请填写节点名");
       const checked=drawingSchema.parse(graph);validateDrawing(checked,launch);
       const request=launch?(launchKey.current||=key()):"";
       const saved=dirty||!checked.revision?await save(checked):checked;
@@ -82,13 +91,16 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
     {section==="pulse"?<PulseCard c={c} host={host.id}/>:
     run?<RunRoom key={run} c={c} runId={run} host={host.id} openAgent={agentId=>navigation?.openAgent({agentId,serverId:host.id})} openChanges={changes}/>:
     current&&graph?<View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:6}}>
-      <FlowEditor key={graph.id} c={c} drawing={graph} update={edit} workspaces={choices} workspaceId={current.id} actions={<>
-          <Button c={c} title={dirty?"保存画布 · 有修改":"保存画布"} active={dirty} disabled={working} onPress={()=>void commit(false)}/>
+      <FlowEditor key={graph.id} c={c} drawing={graph} update={edit} workspaces={choices} workspaceId={current.id}
+        dirty={dirty} saving={working} onSave={()=>void commit(false)} preferredWidth={settings.status==="ready"?settings.values.inspectorWidth:484}
+        rememberWidth={width=>{if(settings.status==="ready")void settings.save({inspectorWidth:width},settings.revision);}}
+        profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}} actions={<>
           <Button c={c} title="运行此 Flow" disabled={working||!graph.nodes.length} onPress={()=>void commit(true)}/>
-          <Button c={c} title="图定义 JSON" active={io} onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/></>}/>
+          <Button c={c} title="图定义 JSON" active={io} onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/></>}>
       {io&&<ScrollView keyboardShouldPersistTaps="handled" style={{maxHeight:"30%",flexGrow:0}} contentContainerStyle={{gap:5}}>
         <Field c={c} title="可复制到项目仓库的图定义" multi value={json} onChange={source}/>
         <Button c={c} title="从 JSON 更新当前画布" onPress={()=>{try {const g=drawingSchema.parse({...JSON.parse(json),id:graph.id,revision:graph.revision,project});validateDrawing(g);edit(g);showIo(false);}catch(e){fail(String(e));}}}/></ScrollView>}
+      </FlowEditor>
     </View>:
     <ScrollView contentContainerStyle={{padding:14,gap:13}}>
       {!current?<Label c={c} muted>{ws.isLoading?"读取 Workspace…":"此主机暂无 Workspace"}</Label>:<>

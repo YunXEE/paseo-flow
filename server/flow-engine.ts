@@ -6,7 +6,7 @@ export function append(run: Run, actor: Message["actor"], by: string, text: stri
 }
 function fresh(): Execution {
   return { phase:"pending", visit:0, agentId:null, turns:[], nullTurnOpen:false, launch:"none", delivery:0,
-    reason:"", result:"", arrivals:{}, queued:0, from:null, archived:false, commits:[], artifacts:[] };
+    reason:"", result:"", arrivals:{}, queued:0, from:null, archived:false, commits:[], artifacts:[], receipts:[] };
 }
 export function makeRun(graph: Drawing, workspaceId: string, cwd: string, key: string): Run {
   const r: Run = { id:randomUUID(), graph:structuredClone(graph), workspaceId, cwd, started:new Date().toISOString(), status:"active",

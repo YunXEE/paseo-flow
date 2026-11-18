@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { badgesRpc,catalogRpc,listFlows } from "../shared/flow";
+import { badgesRpc,catalogRpc,listFlows,profilesRpc } from "../shared/flow";
 import { changesRpc,gitAvailableRpc,historyRpc } from "../shared/changes";
 import { monitorRpc } from "../shared/monitor";
 
@@ -20,6 +20,9 @@ try{
   const bundle=(await client.getPluginCatalog()).find(p=>p.id===pluginId)?.clientBundle;
   assert(bundle&&bundle.length>100);
   const ws=catalogRpc.output.parse(await rpc(catalogRpc.name,{}));
+  const profiles=profilesRpc.output.parse(await rpc(profilesRpc.name,{}));
+  const native=(await client.getDaemonConfig()).config.agentProfiles??[];
+  assert.deepEqual(profiles.map(p=>[p.id,p.name]),native.map(p=>[p.id,p.name]));
   assert(ws.length);const project=process.env.FLOW_PROJECT||ws[0].project;
   const index=listFlows.output.parse(await rpc(listFlows.name,{project}));
   const badges=badgesRpc.output.parse(await rpc(badgesRpc.name,{}));
@@ -35,6 +38,6 @@ try{
   if(host)assert(host.memoryTotal>0 && host.processCount>0 && host.sampledAt>Date.now()-60000);
   const absent=await client.fetchAgent(randomUUID()).catch((e:Error)=>String(e.message));
   console.log(JSON.stringify({plugin:"running",clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
-    savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
+    nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
     gitHead:changes.head,commitFiles:commit.totalFiles,host:host&&{name:host.hostname,cpu:host.cpu,gpus:host.gpus.length,processCount:host.processCount,memoryTotal:host.memoryTotal},absentAgentResponse:absent===null?"null":typeof absent==="string"?absent:"record"},null,2));
 }finally{await client.close();}

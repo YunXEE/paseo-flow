@@ -11,10 +11,10 @@ export function Button({c,title,onPress,active=false,disabled=false}:{c:Colors;t
 }
 export function Row({children}:{children:ReactNode}){return <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:6}}>{children}</View>}
 export function Label({c,children,muted=false}:{c:Colors;children:ReactNode;muted?:boolean}){return <Text style={{color:muted?c.foregroundMuted:c.foreground,fontSize:muted?12:14,fontWeight:muted?"400":"600"}}>{children}</Text>}
-export function Field({c,title,value,onChange,multi=false,hint}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;hint?:string}) {
-  return <View style={{gap:4}}><Text style={{color:c.foregroundMuted,fontSize:12}}>{title}</Text><TextInput accessibilityLabel={title}
-    value={value} onChangeText={onChange} multiline={multi} placeholder={hint} placeholderTextColor={c.foregroundMuted}
-    style={{backgroundColor:c.surface0,borderWidth:1,borderColor:c.border,borderRadius:6,padding:8,color:c.foreground,fontSize:13,minHeight:multi?70:34}}/></View>;
+export function Field({c,title,value,onChange,multi=false,hint,heading=false,maxLength}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;hint?:string;heading?:boolean;maxLength?:number}) {
+  return <View style={{gap:6}}><Label c={c} muted={!heading}>{title}</Label><TextInput accessibilityLabel={title}
+    value={value} onChangeText={onChange} multiline={multi} maxLength={maxLength} placeholder={hint} placeholderTextColor={c.foregroundMuted}
+    style={{backgroundColor:c.surface0,borderWidth:1,borderColor:c.border,borderRadius:6,padding:8,color:c.foreground,fontSize:13,minHeight:multi?70:34,textAlignVertical:multi?"top":"center"}}/></View>;
 }
 export const phaseLabels={pending:"未开始",running:"进行中",blocked:"阻断",done:"已完成"} as const;
 export const runLabels={active:"进行中",ready:"待你结束",closing:"正在归档",closed:"已归档"} as const;

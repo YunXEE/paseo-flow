@@ -1,0 +1,48 @@
+import { useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import type { ProfileChoice, WorkNode } from "../shared/flow";
+import { Button, Field, Label, Row, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Deliverables } from "./flow-deliverables";
+
+export interface ProfileList {
+  choices:ProfileChoice[]; loading:boolean; error?:string; refresh:()=>void;
+}
+function Selector({c,label,value,expanded,toggle}:{c:Colors;label:string;value:string;expanded:boolean;toggle:()=>void}){
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded}} onPress={toggle}
+    style={{backgroundColor:c.surface0,borderColor:expanded?c.accent:c.border,borderWidth:1,borderRadius:7,paddingHorizontal:10,paddingVertical:8,flexDirection:"row",alignItems:"center",gap:8}}>
+    <Text numberOfLines={1} style={{flex:1,color:c.foreground,fontSize:13}}>{value}</Text>
+    <Text style={{color:c.foregroundMuted}}>{expanded?"▴":"▾"}</Text>
+  </Pressable>;
+}
+export function WorkFields({c,node,edit,profiles,workspaces}:{c:Colors;node:WorkNode;edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
+  const [menu,setMenu]=useState<"workspace"|"profile"|null>(null);
+  const chosen=profiles.choices.find(p=>p.id===node.profileId);
+  const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
+  return <>
+    <Field c={c} title="任务说明" value={node.prompt} maxLength={14000} multi heading hint="说明 Agent 要完成什么，以及应遵守的约束" onChange={prompt=>edit({prompt})}/>
+    <Deliverables c={c} items={node.deliverables??[]} change={deliverables=>edit({deliverables})}/>
+    <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
+      <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}>
+        <Label c={c}>Agent Profile</Label>
+        <Pressable accessibilityRole="button" accessibilityLabel="刷新 Agent Profiles" disabled={profiles.loading} onPress={profiles.refresh} hitSlop={5}>
+          <Text style={{fontSize:12,color:c.accent}}>{profiles.loading?"读取中…":"刷新"}</Text>
+        </Pressable>
+      </View>
+      {!!profiles.choices.length&&<Selector c={c} label="选择 Agent Profile" value={chosen?.name??"选择 Paseo Agent Profile"} expanded={menu==="profile"} toggle={()=>setMenu(menu==="profile"?null:"profile")}/>}
+      {menu==="profile"&&profiles.choices.map(p=><Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.name} onPress={()=>{
+        edit({profileId:p.id,provider:undefined});setMenu(null);
+      }} style={{gap:3,padding:9,borderRadius:5,backgroundColor:p.id===node.profileId?c.surface2:c.surface0}}>
+        <Text style={{color:c.foreground,fontSize:13,fontWeight:"600"}}>{p.name}</Text><Label c={c} muted>{describe(p)}</Label>
+      </Pressable>)}
+      {chosen && menu!=="profile" && <Label c={c} muted>{describe(chosen)}</Label>}
+      {!profiles.loading&&!profiles.error&&node.profileId&&!chosen&&<Text style={{color:c.statusWarning,fontSize:12}}>原 Profile 在此主机已不可用，请重新选择。</Text>}
+      {profiles.error?<Text style={{color:c.statusDanger,fontSize:12}}>{profiles.error}</Text>:
+        !profiles.choices.length&&<Label c={c} muted>{profiles.loading?"正在读取主机配置…":"此主机暂无 Agent Profile。在 Paseo 设置的 Agent Profiles 中新建后，点刷新。"}</Label>}
+    </View>
+    <View style={{gap:6}}><Label c={c}>Workspace</Label>
+      <Selector c={c} label="选择节点 Workspace" value={workspaces.find(w=>w.id===node.workspaceId)?.name??"选择 Workspace"} expanded={menu==="workspace"} toggle={()=>setMenu(menu==="workspace"?null:"workspace")}/>
+      {menu==="workspace"&&<Row>{workspaces.map(w=><Button key={w.id} c={c} title={w.name} active={w.id===node.workspaceId}
+        onPress={()=>{edit({workspaceId:w.id});setMenu(null);}}/>)}</Row>}
+    </View>
+  </>;
+}

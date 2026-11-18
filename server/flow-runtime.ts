@@ -4,9 +4,11 @@ import { type Badge, type Drawing, type FlowNode, type Run, type WorkNode, valid
 import { append, finish, makeRun, retry, validateCurrent } from "./flow-engine";
 import { readMetric } from "./flow-metric";
 import { FlowStore } from "./flow-store";
-import { git, repository } from "./git";
-import { captureArtifact } from "./flow-artifacts";
-import type { Artifact } from "../shared/flow";
+import { repository } from "./git";
+import { canPreview, captureArtifact } from "./flow-artifacts";
+import type { Artifact, Receipt, SubmittedItem } from "../shared/flow";
+import { launchConfig, snapshotProfiles } from "./flow-profiles";
+import { collectDeliveries, resolveCommit } from "./flow-deliveries";
 
 function messageId(key: string) {
   const h=createHash("sha256").update(key).digest("hex");
@@ -63,6 +65,7 @@ export class FlowRuntime {
         if (!w.directory || w.projectId!==d.project) throw Error("节点所选 Workspace 已失效或属于其他项目");
       }
       const r=makeRun(d,ws,workspace.directory,key);
+      r.profiles=await snapshotProfiles(this.api!,d.nodes.filter(n=>n.kind==="agent"),workspace.directory);
       this.store.change(db=>db.runs.push(r));
       await this.locked(r.id,()=>this.pump(r.id));
       return r.id;
@@ -85,31 +88,53 @@ export class FlowRuntime {
     // Running participants receive a steer; dormant and unrelated sessions are left alone.
     void this.locked(id,()=>this.deliver(id)).catch(e=>console.error("Flow group delivery",errorText(e)));
   }
-  async report(agent: string, visit: number, result: string, block: boolean, hashes: string[] = [], paths: string[] = []) {
+  async report(agent: string, visit: number, result: string, block: boolean, hashes: string[] = [], paths: string[] = [], deliveries:SubmittedItem[] = []) {
     const a=this.required(agent);
     await this.locked(a.run,async()=>{
       const run=this.store.run(a.run);
       validateCurrent(run,a.node,visit,agent);
       const commits: {hash:string;cwd:string;visit:number}[]=[];
       const previews:Artifact[]=[];
-      if (hashes.length || paths.length) {
-        const node=run.graph.nodes.find(n=>n.id===a.node) as WorkNode;
-        const ws=this.api!.workspaces.ref(node.workspaceId);
-        await ws.refresh();
-        for(const path of new Set(paths))previews.push(await captureArtifact(this.store.evidenceDirectory,ws.directory||"",path,visit));
-        const cwd=hashes.length ? await repository(ws.directory || "") : "";
+      const receipts:Receipt[]=[];
+      const node=run.graph.nodes.find(n=>n.id===a.node) as WorkNode;
+      if (hashes.length || paths.length || (!block && (node.deliverables?.length || deliveries.length))) {
+        let directory="";
+        const needsWorkspace=hashes.length||paths.length||node.deliverables?.some(item=>item.check&&item.check.type!=="url");
+        if(needsWorkspace){
+          const ws=this.api!.workspaces.ref(node.workspaceId);
+          await ws.refresh();if(!ws.directory)throw Error("此节点的 Workspace 目录不可用");
+          directory=ws.directory;
+        }
+        if(!block) {
+          const checked=await collectDeliveries(directory,node.deliverables??[],deliveries,visit);
+          receipts.push(...checked.receipts);commits.push(...checked.commits);
+        }
+        const files=new Set(paths);
+        for(const receipt of receipts)if(receipt.sha256 && receipt.bytes!=null && canPreview(receipt.value,receipt.bytes))files.add(receipt.value);
+        for(const path of files){
+          const preview=await captureArtifact(this.store.evidenceDirectory,directory,path,visit);
+          if(receipts.some(v=>v.value===path&&v.sha256&&v.sha256!==preview.sha))throw Error("交付文件在生成预览时发生修改，请重试");
+          if(!previews.some(p=>p.path===preview.path))previews.push(preview);
+        }
+        const cwd=hashes.length ? await repository(directory) : "";
         for(const ref of new Set(hashes)) {
-          if(!/^[a-f\d]{7,64}$/i.test(ref)) throw Error("无效的提交哈希");
-          const hash=(await git(cwd,["rev-parse","--verify",ref+"^{commit}"])).trim();
-          commits.push({hash,cwd,visit});
+          const hash=await resolveCommit(cwd,ref);
+          if(!commits.some(commit=>commit.hash===hash))commits.push({hash,cwd,visit});
         }
       }
       this.store.update(a.run,r=>{
         validateCurrent(r,a.node,visit,agent);
+        r.states[a.node].receipts.push(...receipts);
         r.states[a.node].commits.push(...commits);
         r.states[a.node].artifacts.push(...previews);
-        if (block) {const s=r.states[a.node];s.phase="blocked";s.reason=result;append(r,"system",r.graph.nodes.find(n=>n.id===a.node)!.name,"阻断 · "+result,a.node);}
-        else finish(r,a.node,visit,result);
+        if (block) {const s=r.states[a.node];s.phase="blocked";s.reason=result;append(r,"system",node.name,"阻断 · "+result,a.node);}
+        else {
+          if(receipts.length){
+            const manifest=receipts.map(v=>node.deliverables!.find(item=>item.id===v.itemId)!.name+" · "+v.value);
+            append(r,"system",node.name,["已交付清单 · 第 "+visit+" 次 · Workspace "+node.workspaceId,...manifest].join("\n"),a.node);
+          }
+          finish(r,a.node,visit,result);
+        }
       });
       await this.pump(a.run);
     });
@@ -149,12 +174,15 @@ export class FlowRuntime {
     const seen=await handle.refresh();
     if (seen?.agent.archivedAt) throw Error("绑定会话已经归档");
     if (!seen) {
-      const h=await this.api!.workspaces.ref(n.workspaceId).agents.create({agentId,idempotencyKey:agentId,config:{provider:n.provider},
+      const config=await launchConfig(this.api!,r.profiles,n,r.cwd);
+      const h=await this.api!.workspaces.ref(n.workspaceId).agents.create({agentId,idempotencyKey:agentId,config,
         title:n.name,labels:{"flow.run":r.id,"flow.node":n.id}});
       if(h.id!==agentId)throw Error("Paseo 返回了不同的 Agent ID");
     }
     const previous=r.messages.filter(m=>m.actor!=="system" || m.text.startsWith("已交付") || m.text.startsWith("是") || m.text.startsWith("否")).slice(-16);
+    const items=(n.deliverables??[]).map(item=>JSON.stringify(item));
     const brief=["Flow「"+r.graph.name+"」 / "+n.name+" / 第 "+s.visit+" 次进入。",n.prompt,n.skill?"节点 Skill："+n.skill:"",
+      items.length?"本轮必交内容：按每项 name、des 提供实际结果或链接。flow_finish 的 deliveries 用 itemId 对应 id，value 填交付值。定义中如有 check，工作台会自动执行校验。\n"+items.join("\n"):"",
       "Flow 是共享群聊。可调用 flow_read_chat 和 flow_post_message 与其他节点和用户交流。已有授权范围内持续推进。",
       "完成后调用 flow_finish，visit="+s.visit+"。commits 填本节点的 Git 提交，artifacts 可填本 Workspace 内 PNG、GIF 或自包含 HTML 等预览相对路径。真正无法继续时才用 flow_block。人工判断由用户操作。",
       ...previous.map(m=>"["+m.by+"] "+m.text)].filter(Boolean).join("\n");

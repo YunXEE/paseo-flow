@@ -3,16 +3,19 @@ import { mkdir, open, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative } from "node:path";
 import { checkedPath } from "./git";
 import type { Artifact } from "../shared/flow";
-const media:Record<string,string>={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".gif":"image/gif",".webp":"image/webp",".html":"text/html",".htm":"text/html"};
+const media:Record<string,string>={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".gif":"image/gif",".webp":"image/webp",
+  ".html":"text/html",".htm":"text/html",".md":"text/markdown",".markdown":"text/markdown",".txt":"text/plain",".mp4":"video/mp4",".webm":"video/webm"};
+const previewLimit=32*1024*1024;
+export function canPreview(name:string,bytes:number){return !!media[extname(name).toLowerCase()]&&bytes<=previewLimit;}
 export async function captureArtifact(directory:string,base:string,name:string,visit:number):Promise<Artifact> {
   const mime=media[extname(name).toLowerCase()];
-  if(!mime)throw Error("支持的预览格式为 HTML、PNG、JPEG、GIF、WebP");
+  if(!mime)throw Error("此格式没有内置预览");
   const repo=await realpath(base);
   const path=await checkedPath(repo,name),rel=relative(repo,path).replaceAll("\\","/");
   if(!rel || isAbsolute(name) || rel.startsWith("../"))throw Error("请使用 Workspace 内的相对路径");
   const file=await open(path,"r");let contents:Buffer;
   try{
-    const stat=await file.stat();if(!stat.isFile()||stat.size>32*1024*1024)throw Error("单个 Flow 预览最多 32 MiB");
+    const stat=await file.stat();if(!stat.isFile()||stat.size>previewLimit)throw Error("单个 Flow 预览最多 32 MiB");
     contents=await file.readFile();
   }finally{await file.close();}
   const sha=createHash("sha256").update(contents).digest("hex");

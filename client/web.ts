@@ -127,6 +127,28 @@ export interface CanvasInput {
   drop(kind:FlowNode["kind"],p:Point):void;
 }
 const shapeFormat = "application/x-paseo-flow-shape";
+// Scope pointer capture to this panel so a drag can continue over the canvas.
+export function inspectorResizeInput(platform:string,view:unknown,read:()=>number,move:(width:number)=>void,finish:()=>void) {
+  if(platform!=="web"||!view)return ()=>{};
+  const el=view as CanvasElement;
+  let drag:{id:number;x:number;width:number}|null=null;
+  const handlers:Record<string,(e:CanvasInputEvent)=>void>={
+    pointerdown(e){
+      if(e.button!==0 || drag)return;
+      e.preventDefault();el.focus({preventScroll:true});
+      drag={id:e.pointerId,x:e.clientX,width:read()};el.setPointerCapture(e.pointerId);
+    },
+    pointermove(e){if(drag?.id===e.pointerId)move(drag.width+drag.x-e.clientX);},
+    lostpointercapture(){if(drag){drag=null;finish();}},
+    keydown(e){
+      if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;
+      e.preventDefault();move(read()+(e.key==="ArrowLeft"?24:-24));finish();
+    },
+  };
+  el.tabIndex=0;el.style.setProperty("cursor","col-resize");el.style.setProperty("touch-action","none");
+  for(const [name,handler] of Object.entries(handlers))el.addEventListener(name,handler);
+  return ()=>{for(const [name,handler] of Object.entries(handlers))el.removeEventListener(name,handler);};
+}
 export function canvasDesktopInput(platform:string, view:unknown, current:()=>CanvasInput) {
   if (platform !== "web" || !view) return () => {};
   const el = view as CanvasElement;
