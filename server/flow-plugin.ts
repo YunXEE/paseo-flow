@@ -17,7 +17,7 @@ export function contributeFlow(server: PluginServerContext) {
     do {
       const page=await paseo.workspaces.list({page:{limit:200,cursor}});
       for(const w of page.entries) if(!w.internal && !w.archivingAt) list.push({id:w.id,project:w.projectId,
-        projectName:w.projectCustomName || w.projectDisplayName || w.projectId,name:w.title || w.name});
+        projectName:w.projectCustomName || w.projectDisplayName || w.projectId,name:w.title || w.name,cwd:w.workspaceDirectory || w.projectRootPath});
       cursor=page.pageInfo.hasMore ? page.pageInfo.nextCursor || undefined : undefined;
     } while(cursor);
     return list;

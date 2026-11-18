@@ -4,6 +4,7 @@ import { parseHTML } from "linkedom";
 import { adaptAgentComposerPill } from "./web";
 import { agentPillLabel, agentPillTokens } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
+import { gitPillTargets } from "./pill-eligibility";
 import type { Snapshot } from "../shared/changes";
 
 const stats = (added: number, deleted: number, binary: number, commits: number): Pick<Snapshot, "summaries" | "unpushedCount"> => {
@@ -50,6 +51,19 @@ test("Agent pill colors its own label, replaces only its track's Workspace pill,
   nativeBridge.update(label, tokens); nativeBridge.dispose();
 });
 
+test("普通目录不登记更改徽标，多个 Agent 共用探测，迁移和过期结果不会串会话",async()=>{
+  const shown=new Set<string>(),hits:string[]=[];
+  let confirmed=false,late!:(ok:boolean)=>void;
+  const controller=gitPillTargets(cwd=>{hits.push(cwd);return cwd==="slow"?new Promise(resolve=>{late=resolve;}):Promise.resolve(cwd==="repo"||confirmed);},
+    t=>shown.add(t.id),id=>{shown.delete(id);});
+  const agent=(id:string,cwd:string)=>({id,cwd,workspaceId:"ws"});
+  controller.check(agent("a","plain"));controller.check(agent("b","plain"));await new Promise(setImmediate);
+  assert.equal(shown.size,0);assert.deepEqual(hits,["plain"]);
+  controller.check(agent("a","slow"));controller.check(agent("a","plain"));late(true);await new Promise(setImmediate);assert(!shown.has("a"));
+  controller.check(agent("a","repo"));await new Promise(setImmediate);assert(shown.has("a"));assert(!shown.has("b"));
+  confirmed=true;controller.refresh();await new Promise(setImmediate);assert(shown.has("b"));
+  controller.remove("a");controller.dispose();
+});
 type List = Parameters<typeof observePillTargets>[0];
 type Page = Awaited<ReturnType<List>>;
 type Observer = Parameters<Page["subscription"]["subscribe"]>[0];

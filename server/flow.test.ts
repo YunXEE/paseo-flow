@@ -9,7 +9,7 @@ import { finish, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowRuntime } from "./flow-runtime";
 import { readMetric } from "./flow-metric";
-import { git } from "./git";
+import { git, inGitWorkTree } from "./git";
 import { snapshot } from "./changes";
 import { requestSchema } from "../shared/changes";
 import { captureArtifact, readArtifact } from "./flow-artifacts";
@@ -62,7 +62,9 @@ function native(cwd:string){
 test("节点、群聊、分支与人工归档在重启后保持身份；关联已推送提交仍能按确切版本审阅",async t=>{
   const cwd=await mkdtemp(join(tmpdir(),"flow-test-"));
   t.after(()=>rm(cwd,{force:true,recursive:true}));
+  assert.equal(await inGitWorkTree(cwd),false);
   const repo=join(cwd,"repo");await mkdir(repo);await git(repo,["init","-b","main"]);await writeFile(join(repo,"demo.cs"),"one\n");
+  const sub=join(repo,"nested");await mkdir(sub);assert.equal(await inGitWorkTree(repo),true);assert.equal(await inGitWorkTree(sub),true);
   await git(repo,["add","demo.cs"]);await git(repo,["-c","user.name=Test","-c","user.email=test@localhost","commit","-m","fixture"]);
   const hash=(await git(repo,["rev-parse","HEAD"])).trim();await git(repo,["update-ref","refs/remotes/origin/main",hash]);
   const mock=native(repo),file=join(cwd,"state.json");

@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { badgesRpc,catalogRpc,listFlows } from "../shared/flow";
-import { changesRpc,historyRpc } from "../shared/changes";
+import { changesRpc,gitAvailableRpc,historyRpc } from "../shared/changes";
 import { boardGetRpc } from "../shared/board";
 import { monitorRpc } from "../shared/monitor";
 
@@ -33,6 +33,8 @@ try{
     assert.equal(board.revision,previous.revision);assert.deepEqual(previous.board,board.board);
   }
   const cwd=process.env.CHANGES_REPO||process.cwd();
+  assert.equal(await rpc(gitAvailableRpc.name,{cwd}),true);
+  if(process.env.FLOW_NON_GIT)assert.equal(await rpc(gitAvailableRpc.name,{cwd:process.env.FLOW_NON_GIT}),false);
   const changes=changesRpc.output.parse(await rpc(changesRpc.name,{cwd,scope:"repository",mode:"working"}));
   assert.deepEqual(changes.summaries.map(v=>v.category),["code","binary"]);
   const commit=changesRpc.output.parse(await rpc(changesRpc.name,{cwd,scope:"repository",mode:"commit",commit:changes.head,pinned:true,limit:1}));

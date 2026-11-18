@@ -18,7 +18,7 @@ export function git(root: string, args: string[], input?: string): Promise<strin
       // Avoid LFS clean-filter writes during inspection. Pointer equivalence is checked below.
       "-c", "filter.lfs.process=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false",
       "-C", root, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000,
-      windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_LFS_SKIP_SMUDGE: "1" } },
+windowsHide: true, env: { ...process.env, LC_ALL:"C", GIT_OPTIONAL_LOCKS: "0", GIT_LFS_SKIP_SMUDGE: "1" } },
       (error, stdout, stderr) => error ? fail(new Error((stderr || error.message).trim())) : done(stdout));
     // Git may reject a request before consuming its complete stdin. Surface the command error without terminating the plugin host.
     child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
@@ -26,6 +26,14 @@ export function git(root: string, args: string[], input?: string): Promise<strin
     });
     child.stdin?.end(input);
   }));
+}
+export async function inGitWorkTree(cwd:string):Promise<boolean>{
+  if(!isAbsolute(cwd)) return false;
+  try { return (await git(cwd,["rev-parse","--is-inside-work-tree"])).trim()==="true"; }
+  catch(error) {
+    if(error instanceof Error && /not a git repository/i.test(error.message))return false;
+    throw error;
+  }
 }
 export async function repository(cwd: string): Promise<string> {
   if (!isAbsolute(cwd)) throw new Error("请选择仓库的绝对路径。");

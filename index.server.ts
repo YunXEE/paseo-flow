@@ -1,5 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { changesRpc, diffRpc, historyRpc, sidebarRpc } from "./shared/changes";
+import { changesRpc, diffRpc, gitAvailableRpc, historyRpc, sidebarRpc } from "./shared/changes";
+import { inGitWorkTree } from "./server/git";
+import { AsyncCache } from "./server/cache";
 import { diff, history, snapshot, sidebar } from "./server/changes";
 import { WorkspaceOwnership } from "./server/ownership";
 import { contributeFlow } from "./server/flow-plugin";
@@ -9,6 +11,8 @@ import registerPulse from "./server/pulse/register";
 
 export default function contribute(server: PluginServerContext) {
   const ownership = new WorkspaceOwnership();
+  const available=new AsyncCache<boolean>(15000,128);
+  server.handle(gitAvailableRpc,({cwd})=>available.get(cwd,()=>inGitWorkTree(cwd)));
   server.handle(changesRpc, async (input, { paseo }) => snapshot(input, await ownership.titles(paseo, input.workspaceId, input.fresh)));
   server.handle(historyRpc, history);
   server.handle(diffRpc, diff);

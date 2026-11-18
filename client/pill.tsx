@@ -3,7 +3,8 @@ import { Text, View, Pressable } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useAgent, useWorkspace, useRpc, type PluginButtonContentProps, type PluginButtonIconProps, type PluginClientContext, type PluginButtonRegistration } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { changesRpc, requestSchema, formatBytes } from "../shared/changes";
+import { changesRpc, gitAvailableRpc, requestSchema, formatBytes } from "../shared/changes";
+import { gitPillTargets } from "./pill-eligibility";
 import { agentCommitLines, agentPillLabel, agentPillTokens, type PillToken } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
 import { adaptAgentComposerPill, type AgentPillBridge } from "./web";
@@ -75,7 +76,7 @@ function AgentPillDetailsBody(props: Extract<PluginButtonContentProps, { context
 export function contributeAgentPills(client: PluginClientContext) {
   const pills = new Map<string, { workspaceId: string; registration: PluginButtonRegistration }>();
   const remove = (id: string) => { pills.get(id)?.registration.remove(); pills.delete(id); };
-  const stop = observePillTargets((options) => client.paseo.agents.list(options), (agent) => {
+  const eligible = gitPillTargets(cwd=>client.rpc(gitAvailableRpc,{cwd}), (agent) => {
     if (!agent.workspaceId || pills.get(agent.id)?.workspaceId === agent.workspaceId) return;
     remove(agent.id);
     const workspaceId = agent.workspaceId, agentId = agent.id;
@@ -89,5 +90,7 @@ export function contributeAgentPills(client: PluginClientContext) {
     } });
     pills.set(agentId, { workspaceId, registration });
   }, remove);
-  return () => { stop(); for (const id of [...pills.keys()]) remove(id); };
+  const stop = observePillTargets((options)=>client.paseo.agents.list(options),eligible.check,eligible.remove);
+  const timer=setInterval(eligible.refresh,45000);
+  return () => { clearInterval(timer); stop(); eligible.dispose(); for (const id of [...pills.keys()]) remove(id); };
 }

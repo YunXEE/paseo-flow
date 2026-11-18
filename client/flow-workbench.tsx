@@ -7,6 +7,7 @@ import { SystemBoardScreen } from "./board/screen";
 import type { BoardSystem } from "../shared/board";
 import { blank, FlowEditor } from "./flow-editor";
 import { PulseCard } from "./pulse-card";
+import { gitAvailableRpc } from "../shared/changes";
 import { RunRoom } from "./flow-run";
 import { Button, Field, Label, Row, key, runLabels } from "./flow-ui";
 
@@ -25,6 +26,8 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   const [chosen,choose]=useState(workspaceId||params.workspace||""),[picker,pick]=useState(false);
   const current=(ws.data||[]).find(w=>w.id===chosen)??ws.data?.[0],project=current?.project||"";
   const choices=(ws.data||[]).filter(w=>w.project===project);
+  const gitAvailable=useRpc(gitAvailableRpc);
+  const git=useQuery({queryKey:["flow-git-available",host.id,current?.cwd],enabled:!!current?.cwd,queryFn:()=>gitAvailable({cwd:current!.cwd}),refetchInterval:45000,retry:false});
   const q=useQuery({queryKey:["flow-index",host.id,project],enabled:!!project,queryFn:()=>list({project}),refetchInterval:12000});
   const [section,where]=useState<"flows"|"board"|"pulse">("flows"),[run,room]=useState<string|null>(params.run||null);
   const [graph,setGraph]=useState<Drawing|null>(null),[dirty,mark]=useState(false),[working,busy]=useState(false),[error,fail]=useState("");
@@ -65,7 +68,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
     <View style={{padding:10,borderBottomWidth:1,borderColor:c.border,gap:7}}>
       <Row><Button c={c} title="Flow" active={section==="flows"} onPress={()=>where("flows")}/>
       <Button c={c} title="系统画板" active={section==="board"} onPress={()=>{viewBoard("");where("board");}}/>
-      <Button c={c} title="分类更改" disabled={!current} onPress={()=>changes()}/>
+      {git.data===true&&<Button c={c} title="分类更改" onPress={()=>changes()}/>}
       <Button c={c} title="主机性能" active={section==="pulse"} onPress={()=>where("pulse")}/></Row>
       {section==="flows"&&<Row><Button c={c} title={current?current.projectName+" / "+current.name:"选择 Workspace"} onPress={()=>pick(!picker)}/>
         {system&&<Button c={c} title={"系统 · "+system.name+" ×"} onPress={()=>filterSystem(null)}/>}

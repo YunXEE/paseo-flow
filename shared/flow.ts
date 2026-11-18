@@ -41,7 +41,7 @@ export const runSchema = z.object({ id, graph: drawingSchema, workspaceId: z.str
 export type Run = z.infer<typeof runSchema>;
 export const dbSchema = z.object({ version: z.literal(1), drawings: z.array(drawingSchema), runs: z.array(runSchema) });
 export type Database = z.infer<typeof dbSchema>;
-export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string()})) });
+export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string(), cwd:z.string()})) });
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(z.object({ id, flow:id, systemId:z.string().nullable(), name:z.string(), status:runSchema.shape.status, started:z.string() })) }) });
 export const saveFlow = defineRpc({ name:"flow.save", input:drawingSchema, output:drawingSchema });

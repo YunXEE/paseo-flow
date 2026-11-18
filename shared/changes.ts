@@ -44,6 +44,7 @@ export const snapshotSchema = z.object({
 });
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export const changesRpc = defineRpc({ name: "changes.snapshot", input: requestSchema, output: snapshotSchema });
+export const gitAvailableRpc=defineRpc({name:"changes.available",input:z.object({cwd:z.string().min(1)}),output:z.boolean()});
 export const sidebarRpc = defineRpc({ name: "changes.sidebar", input: z.object({ items: z.array(z.object({ id: z.string(), name: z.string(), cwd: z.string() })).max(60) }),
   output: z.object({ items: z.array(z.object({ id: z.string(), codeAdded: z.number(), codeDeleted: z.number(), binaryFiles: z.number(), binaryAdded: z.number(), binaryDeleted: z.number(), binaryEdited: z.number(), binaryBefore: z.number().nullable(), binaryAfter: z.number().nullable(), unpushed: z.number(), error: z.string().nullable() })), sampledAt: z.string() }) });
 export const historyRpc = defineRpc({ name: "changes.history", input: z.object({ cwd: z.string(), path: z.string(), ref: z.string().default("HEAD") }),
