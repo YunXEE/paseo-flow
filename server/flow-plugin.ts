@@ -25,7 +25,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(listFlows,({project},{paseo})=>{
     const db=attach(paseo).store.current;
     return {drawings:db.drawings.filter(d=>d.project===project),runs:db.runs.filter(r=>r.graph.project===project).slice().reverse()
-      .map(r=>({id:r.id,flow:r.graph.id,systemId:r.graph.systemId??null,name:r.graph.name,status:r.status,started:r.started}))};
+      .map(r=>({id:r.id,flow:r.graph.id,name:r.graph.name,status:r.status,started:r.started}))};
   });
   server.handle(saveFlow,(graph,{paseo})=>attach(paseo).save(graph));
   server.handle(startFlow,async({flow:id,revision,workspaceId,request},{paseo})=>({id:await attach(paseo).start(id,revision,workspaceId,request)}));

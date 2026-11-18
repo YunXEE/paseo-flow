@@ -5,8 +5,6 @@ import { AsyncCache } from "./server/cache";
 import { diff, history, snapshot, sidebar } from "./server/changes";
 import { WorkspaceOwnership } from "./server/ownership";
 import { contributeFlow } from "./server/flow-plugin";
-import { boardSettingsDefinition } from "./shared/board";
-import { registerHandlers } from "./server/board/handlers";
 import registerPulse from "./server/pulse/register";
 
 export default function contribute(server: PluginServerContext) {
@@ -20,7 +18,6 @@ export default function contribute(server: PluginServerContext) {
     const titles = await Promise.all(input.items.map(async (item) => [item.id, await ownership.titles(paseo, item.id)] as const));
     return sidebar(input, Object.fromEntries(titles));
   });
-  registerHandlers(server, server.registerSettings(boardSettingsDefinition));
   const stopPulse = registerPulse(server);
   const stopFlow = contributeFlow(server);
   return () => { stopFlow(); stopPulse(); };

@@ -7,7 +7,6 @@ import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { badgesRpc,catalogRpc,listFlows } from "../shared/flow";
 import { changesRpc,gitAvailableRpc,historyRpc } from "../shared/changes";
-import { boardGetRpc } from "../shared/board";
 import { monitorRpc } from "../shared/monitor";
 
 const client=new DaemonClient({url:process.env.PASEO_URL||"ws://127.0.0.1:6767/ws",clientId:"flow-smoke",clientType:"cli",appVersion:"0.16.1",
@@ -24,14 +23,6 @@ try{
   assert(ws.length);const project=process.env.FLOW_PROJECT||ws[0].project;
   const index=listFlows.output.parse(await rpc(listFlows.name,{project}));
   const badges=badgesRpc.output.parse(await rpc(badgesRpc.name,{}));
-  const board=boardGetRpc.output.parse(await rpc(boardGetRpc.name,{}));
-  const disk=JSON.parse(await readFile(join(board.git.repoPath,board.git.dataPath),"utf8"));
-  assert.deepEqual(board.board.systems.map(x=>x.id),disk.systems.map((x:{id:string})=>x.id));
-  assert.deepEqual(board.board.edges,disk.edges||[]);
-  if(installed.some(p=>p.id==="system-board"&&p.status==="running")){
-    const previous=boardGetRpc.output.parse(await client.invokePluginRpc("system-board",boardGetRpc.name,{}));
-    assert.equal(board.revision,previous.revision);assert.deepEqual(previous.board,board.board);
-  }
   const cwd=process.env.CHANGES_REPO||process.cwd();
   assert.equal(await rpc(gitAvailableRpc.name,{cwd}),true);
   if(process.env.FLOW_NON_GIT)assert.equal(await rpc(gitAvailableRpc.name,{cwd:process.env.FLOW_NON_GIT}),false);
@@ -45,6 +36,5 @@ try{
   const absent=await client.fetchAgent(randomUUID()).catch((e:Error)=>String(e.message));
   console.log(JSON.stringify({plugin:"running",clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
     savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
-    boardSystems:board.board.systems.length,boardEdges:board.board.edges.length,boardRevision:board.revision,boardHead:board.git.head,boardDirty:board.git.dirty,
     gitHead:changes.head,commitFiles:commit.totalFiles,host:host&&{name:host.hostname,cpu:host.cpu,gpus:host.gpus.length,processCount:host.processCount,memoryTotal:host.memoryTotal},absentAgentResponse:absent===null?"null":typeof absent==="string"?absent:"record"},null,2));
 }finally{await client.close();}

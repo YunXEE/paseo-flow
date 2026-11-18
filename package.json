@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Flow workbench with a state chart editor, agent group chat, system board, Git review and host performance",
+  "description": "Flow workbench with a state chart editor, agent group chat, Git review and host performance",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",

@@ -16,13 +16,12 @@
 
 | 入口 | 使用方式 |
 |---|---|
-| 系统画板 | 读取既有系统、依赖、里程碑与 Git 历史。在系统详情点「打开此系统的 Flow」，可查看关联项或创建关联的空图。长期系统进度由原画板维护。 |
 | 分类更改 | 在当前 Workspace、Agent 或仓库查看代码、二进制资产、LFS、未推送提交与文件历史。从节点打开交付的哈希能查看确切版本。原有 Workspace 归属筛选仍沿用会话标题和提交标题的匹配规则。 |
 | 主机性能 | 打开后显示 Windows 主机 CPU、内存、GPU 与主要进程组。离开后停止轮询，采集器会在空闲后退出。 |
 | 图定义 JSON | 从画布复制定义到项目仓库，或将已有定义读入当前画布。项目规范和节点 Skill 可继续跟随代码库。 |
 
-Flow 运行与草图保存在本机 Paseo home 的 flow-workbench 目录。系统画板可通过插件设置指向既有 Git 数据仓库，在原 Windows 主机自动识别既有数据目录。
+Flow 运行与草图保存在本机 Paseo home 的 flow-workbench 目录。
 
 ## 本地验证
 
-使用 Paseo 0.16.1。安装开发依赖后运行 npm run typecheck 和 npm test。在本机安装插件后运行 npm run smoke，可核对真实画板、Git 文件历史和 Windows 主机采样。测试中的会话与人工判断使用隔离夹具。
+使用 Paseo 0.16.1。安装开发依赖后运行 npm run typecheck 和 npm test。在本机安装插件后运行 npm run smoke，可核对 Flow 列表、Git 文件历史和 Windows 主机采样。测试中的会话与人工判断使用隔离夹具。

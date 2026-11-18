@@ -23,7 +23,7 @@ export const nodeSchema = z.discriminatedUnion("kind", [
 export type FlowNode = z.infer<typeof nodeSchema>;
 export type WorkNode = z.infer<typeof workSchema>;
 export const drawingSchema = z.object({ id, project: id, name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),
-  systemId: z.string().max(180).nullable().optional(), entry: id.nullable(), nodes: z.array(nodeSchema).max(100) });
+  entry: id.nullable(), nodes: z.array(nodeSchema).max(100) });
 export type Drawing = z.infer<typeof drawingSchema>;
 export type Message = { seq: number; at: string; by: string; actor: "user" | "agent" | "system"; text: string; node: string | null };
 const messageSchema = z.object({ seq: z.number().int(), at: z.string(), by: z.string(), actor: z.enum(["user", "agent", "system"]), text: z.string(), node: z.string().nullable() });
@@ -43,7 +43,7 @@ export const dbSchema = z.object({ version: z.literal(1), drawings: z.array(draw
 export type Database = z.infer<typeof dbSchema>;
 export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string(), cwd:z.string()})) });
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string() }), output:z.object({
-  drawings:z.array(drawingSchema), runs:z.array(z.object({ id, flow:id, systemId:z.string().nullable(), name:z.string(), status:runSchema.shape.status, started:z.string() })) }) });
+  drawings:z.array(drawingSchema), runs:z.array(z.object({ id, flow:id, name:z.string(), status:runSchema.shape.status, started:z.string() })) }) });
 export const saveFlow = defineRpc({ name:"flow.save", input:drawingSchema, output:drawingSchema });
 export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id, revision:z.number().int(), workspaceId:z.string(), request:id }), output:z.object({ id }) });
 export const getRun = defineRpc({ name:"flow.run", input:z.object({ run:id }), output:runSchema });

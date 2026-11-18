@@ -17,7 +17,7 @@ const rule:Rule={mode:"decrease",threshold:30,unit:"ms",file:"metrics.json"};
 const work=(id:string,...next:string[]):WorkNode=>({id,name:id,x:0,y:0,kind:"agent",join:"any",workspaceId:"ws",provider:"codex",prompt:id,skill:"",next});
 const human=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"human",yes,no});
 const metric=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"metric",rule,yes,no});
-const graph=(...nodes:FlowNode[]):Drawing=>({id:"flow",project:"project",name:"示例",revision:0,entry:nodes[0]?.id??null,nodes,systemId:"board-key"});
+const graph=(...nodes:FlowNode[]):Drawing=>({id:"flow",project:"project",name:"示例",revision:0,entry:nodes[0]?.id??null,nodes});
 test("度量使用同维单位和包含边界的阈值",()=>{
   const baseline={value:16,unit:"ms"} as const;
   assert.equal(evaluate(rule,{baseline,current:{unit:"ms",value:10}}).yes,true);
@@ -70,7 +70,7 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   const mock=native(repo),file=join(cwd,"state.json");
   let runtime=new FlowRuntime(new FlowStore(file));t.after(()=>runtime.dispose());runtime.attach(mock.api);
   const g=runtime.save(graph(work("split","A","B"),work("A","user"),work("B"),human("user","metric","A"),metric("metric",null,"A")));
-  assert.throws(()=>runtime.save({...g,revision:0}));assert.equal(g.systemId,"board-key");
+  assert.throws(()=>runtime.save({...g,revision:0}));
   const id=await runtime.start(g.id,g.revision,"ws","launch-once");
   assert.equal(await runtime.start(g.id,g.revision,"ws","launch-once"),id);
   const state=()=>runtime.store.run(id).states;

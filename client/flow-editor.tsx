@@ -5,8 +5,8 @@ import { units } from "../shared/flow";
 import { FlowCanvas } from "./flow-canvas";
 import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 
-export function blank(project:string,systemId?:string|null):Drawing {
-  return {id:key(),project,name:"新 Flow",revision:0,entry:null,systemId:systemId??null,nodes:[]};
+export function blank(project:string):Drawing {
+  return {id:key(),project,name:"新 Flow",revision:0,entry:null,nodes:[]};
 }
 export function unlink(graph:Drawing,remove:string):Drawing {
   const nodes=graph.nodes.filter(n=>n.id!==remove).map(n=>n.kind==="agent"?{...n,next:n.next.filter(k=>k!==remove)}:
