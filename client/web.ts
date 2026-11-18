@@ -2,6 +2,8 @@
 // React-owned children stay intact: hide their diff container and insert a sibling, then restore on cleanup.
 import { formatBytes } from "../shared/changes";
 import type { PillToken } from "./pill-model";
+import type { Point } from "./flow-geometry";
+import type { FlowNode } from "../shared/flow";
 
 type Style = { getPropertyValue(name: string): string; setProperty(name: string, value: string): void; removeProperty(name: string): void };
 type Element = { textContent: string | null; children: ArrayLike<Element>; parentElement: Element | null; style: Style;
@@ -108,6 +110,70 @@ export function adaptNativeSidebar(platform: string, hostId: string, colors: Sid
 }
 
 export type AgentPillBridge = { update(label: string | null, tokens: PillToken[]): void; dispose(): void };
+
+// Desktop input stays on this particular canvas, including inside split-pane workspaces.
+type CanvasTransfer = { types: ArrayLike<string>; effectAllowed: string; dropEffect: string;
+  getData(type:string):string; setData(type:string,value:string):void };
+type CanvasInputEvent = { pointerId:number; button:number; clientX:number; clientY:number; deltaY:number; deltaMode:number;
+  key:string; repeat:boolean; ctrlKey:boolean; metaKey:boolean; shiftKey:boolean; dataTransfer?:CanvasTransfer;
+  preventDefault():void; stopPropagation():void };
+type CanvasElement = { style:Style; tabIndex:number; draggable:boolean; focus(options?:{preventScroll:boolean}):void;
+  getBoundingClientRect():{left:number;top:number}; setPointerCapture(id:number):void;
+  addEventListener(name:string,fn:(e:CanvasInputEvent)=>void,options?:{passive:boolean}):void;
+  removeEventListener(name:string,fn:(e:CanvasInputEvent)=>void):void };
+export interface CanvasInput {
+  down(id:number,p:Point,pan:boolean):void; move(id:number,p:Point):void; up(id:number,p:Point):void;
+  cancel():void; wheel(p:Point,delta:number):void; key(key:string,command:boolean,shift:boolean):boolean;
+  drop(kind:FlowNode["kind"],p:Point):void;
+}
+const shapeFormat = "application/x-paseo-flow-shape";
+export function canvasDesktopInput(platform:string, view:unknown, current:()=>CanvasInput) {
+  if (platform !== "web" || !view) return () => {};
+  const el = view as CanvasElement;
+  const oldTab = el.tabIndex, oldTouch = el.style.getPropertyValue("touch-action");
+  const local = (e:CanvasInputEvent):Point => { const r=el.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}; };
+  const consume = (e:CanvasInputEvent) => {e.preventDefault();e.stopPropagation();};
+  const active = new Set<number>();
+  let space = false;
+  const handlers: Record<string,(e:CanvasInputEvent)=>void> = {
+    pointerdown(e) {
+      if (e.button!==0 && e.button!==1) return;
+      consume(e);el.focus({preventScroll:true});active.add(e.pointerId);el.setPointerCapture(e.pointerId);
+      current().down(e.pointerId,local(e),space || e.button===1);
+    },
+    pointermove(e) {current().move(e.pointerId,local(e));},
+    pointerup(e) {if (active.delete(e.pointerId)) current().up(e.pointerId,local(e));},
+    lostpointercapture(e) {if (active.has(e.pointerId)) handlers.pointercancel(e);},
+    pointercancel() {active.clear();current().cancel();},
+    blur() {space=false;active.clear();current().cancel();},
+    wheel(e) {consume(e);current().wheel(local(e),e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?400:1));},
+    keydown(e) {
+      if (e.key===" ") {space=true;consume(e);return;}
+      if (current().key(e.key.toLowerCase(),e.ctrlKey||e.metaKey,e.shiftKey)) consume(e);
+    },
+    keyup(e) {if(e.key===" ") {space=false;consume(e);}},
+    dragover(e) {
+      if(!e.dataTransfer || !Array.from(e.dataTransfer.types).includes(shapeFormat)) return;
+      consume(e);e.dataTransfer.dropEffect="copy";
+    },
+    drop(e) {
+      const kind=e.dataTransfer?.getData(shapeFormat);
+      if (kind!=="agent" && kind!=="human" && kind!=="metric") return;
+      consume(e);el.focus({preventScroll:true});current().drop(kind,local(e));
+    }
+  };
+  el.tabIndex=0;el.style.setProperty("touch-action","none");
+  for (const [name,fn] of Object.entries(handlers)) el.addEventListener(name,fn,{passive:false});
+  return ()=>{for(const [name,fn] of Object.entries(handlers)) el.removeEventListener(name,fn);
+    el.tabIndex=oldTab;if(oldTouch)el.style.setProperty("touch-action",oldTouch);else el.style.removeProperty("touch-action");};
+}
+export function canvasPaletteDrag(platform:string,view:unknown,kind:FlowNode["kind"]) {
+  if(platform!=="web" || !view)return ()=>{};
+  const el=view as CanvasElement, previous=el.draggable;
+  const start=(e:CanvasInputEvent)=>{if(e.dataTransfer){e.dataTransfer.effectAllowed="copy";e.dataTransfer.setData(shapeFormat,kind);}};
+  el.draggable=true;el.addEventListener("dragstart",start);
+  return ()=>{el.draggable=previous;el.removeEventListener("dragstart",start);};
+}
 // The official contribution owns the trigger, popover, routing and lifetime.
 // On desktop/web, color its label and suppress only its own track's old Workspace pill.
 export function adaptAgentComposerPill(platform: string, markerId: string, colors: SidebarColors,

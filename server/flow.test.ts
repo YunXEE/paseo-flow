@@ -59,6 +59,20 @@ function native(cwd:string){
     workspaces:{ref:()=>({directory:cwd,projectId:"project",refresh:async()=>{},agents:{create:async(o:{agentId:string;labels:Record<string,string>})=>{member(o.agentId,o.labels);created.push(o.agentId);return agentRef(o.agentId);}}})}} as unknown as PaseoApi;
   return {api,member,created,archived,sent};
 }
+test("重开旧草图和运行记录，编辑后的坐标和两条判断出口按新图版本保存",async t=>{
+  const cwd=await mkdtemp(join(tmpdir(),"flow-canvas-"));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const file=join(cwd,"state.json");
+  const old={...graph(work("start","look"),human("look","end","start"),work("end")),revision:7,systemId:"old"};
+  const previous=makeRun(old,"ws",cwd,"previous");
+  await writeFile(file,JSON.stringify({version:1,drawings:[old],runs:[previous]}));
+  const runtime=new FlowRuntime(new FlowStore(file));t.after(()=>runtime.dispose());
+  const g=runtime.store.current.drawings[0];
+  const changed=runtime.save({...g,nodes:g.nodes.map(n=>n.id==="look"?{...n,x:-600,y:720}:n)});
+  const reopened=new FlowStore(file).current;
+  assert.equal(changed.revision,8);assert.deepEqual(reopened.drawings,[changed]);
+  assert.equal(reopened.runs[0].graph.revision,7);assert.deepEqual(reopened.runs[0].graph.nodes,old.nodes);
+});
 test("节点、群聊、分支与人工归档在重启后保持身份；关联已推送提交仍能按确切版本审阅",async t=>{
   const cwd=await mkdtemp(join(tmpdir(),"flow-test-"));
   t.after(()=>rm(cwd,{force:true,recursive:true}));

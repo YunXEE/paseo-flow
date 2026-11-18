@@ -1,44 +1,182 @@
-import { useMemo, useRef } from "react";
-import { PanResponder, Pressable, ScrollView, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
 import type { Drawing, FlowNode } from "../shared/flow";
-import type { Colors } from "./flow-ui";
+import { Button, Row, type Colors } from "./flow-ui";
+import { contains, distance, fitCamera, lineHit, middle, nodeHeight, nodeWidth, outputPorts, place, portAt,
+  route, routedLinks, toWorld, zoomAt, type Camera, type Link, type Output, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
+import { FlowSurface, kindName } from "./flow-surface";
+import { canvasDesktopInput, canvasPaletteDrag, type CanvasInput } from "./web";
 
-const width=158, height=68;
-type CanvasProps={drawing:Drawing;c:Colors;selected:string|null;pick:(id:string)=>void;move:(id:string,x:number,y:number)=>void};
-function Edge({x,y,u,v,c,label}:{x:number;y:number;u:number;v:number;c:Colors;label:string}) {
-  const dx=u-x,dy=v-y,len=Math.hypot(dx,dy);
-  if(len===0) return <View pointerEvents="none" style={{position:"absolute",left:x-36,top:y-52,width:72,height:35,borderRadius:9,borderColor:c.accent,borderWidth:1}}><Text style={{color:c.foregroundMuted,fontSize:10}}>{label} ↻</Text></View>;
-  const deg=Math.atan2(dy,dx)*180/Math.PI,px=dx/len,py=dy/len;
-  const endInset=Math.min(Math.abs((width/2+2)/(px||.001)),Math.abs((height/2+2)/(py||.001)),len/2);
-  const ax=u-endInset*px,ay=v-endInset*py;
-  return <View pointerEvents="none" style={{position:"absolute",top:0,left:0}}>
-    <View style={{position:"absolute",left:(x+u-len)/2,top:(y+v)/2,width:len,height:1.5,backgroundColor:c.foregroundMuted,transform:[{rotate:deg+"deg"}]}}/>
-    <View style={{position:"absolute",left:ax-5,top:ay-4,width:8,height:8,borderTopWidth:2,borderRightWidth:2,borderColor:c.accent,transform:[{rotate:(deg+45)+"deg"}]}}/>
-    {!!label && <Text style={{position:"absolute",left:(x+u)/2-8,top:(y+v)/2-15,color:c.accent,backgroundColor:c.surface0,fontSize:10,width:20,textAlign:"center"}}>{label}</Text>}
-  </View>;
+type Kind = FlowNode["kind"];
+type Wire = {source:string;port:Output};
+type Gesture =
+  | {kind:"pan";id:number;start:Point;camera:Camera}
+  | {kind:"pinch";start:Point;span:number;camera:Camera}
+  | {kind:"move";id:number;node:FlowNode;start:Point}
+  | {kind:"wire";id:number;start:Point;wire:Wire}
+  | {kind:"place";id:number;shape:Kind;start:Point};
+interface Props {
+  drawing:Drawing; c:Colors; selection:Selection; select:(s:Selection)=>void;
+  add:(kind:Kind,position:Point)=>void; move:(id:string,position:Point)=>void; connect:(e:Link)=>void;
+  remove:()=>void; undo:()=>void; redo:()=>void; canUndo:boolean; canRedo:boolean;
 }
-function Tile({n,c,selected,entry,pick,move}:{n:FlowNode;c:Colors;selected:boolean;entry:boolean;pick:(id:string)=>void;move:CanvasProps["move"]}) {
-  const props=useRef({n,move});props.current={n,move};
-  const origin=useRef({x:n.x,y:n.y});
-  const drag=useMemo(()=>PanResponder.create({onStartShouldSetPanResponder:()=>true,
-    onPanResponderGrant:()=>{origin.current={x:props.current.n.x,y:props.current.n.y};},
-    onPanResponderMove:(_,d)=>props.current.move(props.current.n.id,Math.max(0,Math.min(5000,Math.round(origin.current.x+d.dx))),Math.max(0,Math.min(5000,Math.round(origin.current.y+d.dy))))}),[]);
-  const decision=n.kind!=="agent";
-  return <View style={{position:"absolute",left:n.x,top:n.y,width,height,backgroundColor:decision?"transparent":c.surface1,borderColor:selected?c.accent:c.border,borderWidth:decision?0:selected?2:1,borderRadius:8,flexDirection:"row",alignItems:"center"}}>
-    {decision&&<View pointerEvents="none" style={{position:"absolute",left:55,top:10,width:48,height:48,transform:[{scaleX:2.25}]}}><View style={{width:48,height:48,backgroundColor:c.surface1,borderColor:selected?c.accent:c.foregroundMuted,borderWidth:selected?2:1,transform:[{rotate:"45deg"}]}}/></View>}
-    <Pressable accessibilityRole="button" accessibilityLabel={n.name} onPress={()=>pick(n.id)} style={{flex:1,padding:decision?0:8,gap:3,alignItems:decision?"center":"stretch",marginLeft:decision?18:0}}>
-      <Text style={{color:n.kind==="agent"?c.foregroundMuted:c.accent,fontSize:10}}>{entry?"起点 · ":""}{n.kind==="agent"?"▭ Agent":n.kind==="human"?"◆ 我判断":"◆ 指标判断"}</Text>
-      <Text numberOfLines={2} style={{color:c.foreground,fontWeight:"600",fontSize:13}}>{n.name}</Text>
-    </Pressable><View {...drag.panHandlers} accessibilityLabel="拖动节点" style={{padding:6,alignSelf:"stretch",justifyContent:"center"}}><Text style={{color:c.foregroundMuted}}>⠿</Text></View>
-  </View>;
+function ShapeTool({kind,active,c,onPress}:{kind:Kind;active:boolean;c:Colors;onPress:()=>void}) {
+  const ref=useRef<View>(null);
+  useEffect(()=>canvasPaletteDrag(Platform.OS,ref.current,kind),[kind]);
+  const tone=kind==="agent"?c.accent:kind==="human"?c.statusWarning:c.statusSuccess;
+  return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={"放置"+kindName[kind]} accessibilityState={{selected:active}}
+    onPress={onPress} style={{flexDirection:"row",alignItems:"center",gap:6,paddingHorizontal:10,height:32,
+      borderWidth:1,borderColor:active?c.accent:c.border,borderRadius:5,backgroundColor:active?c.surface2:c.surface1}}>
+    <View style={{width:kind==="agent"?14:10,height:10,borderColor:tone,borderWidth:1.5,borderRadius:kind==="agent"?2:0,
+      transform:[{rotate:kind==="agent"?"0deg":"45deg"}]}}/><Text style={{fontSize:12,color:c.foreground}}>{kindName[kind]}</Text>
+  </Pressable>;
 }
-export function FlowCanvas({drawing,c,selected,pick,move}:CanvasProps){
-  const w=Math.max(500,...drawing.nodes.map(n=>n.x+width+55)),h=Math.max(225,...drawing.nodes.map(n=>n.y+height+60));
-  return <ScrollView horizontal style={{borderWidth:1,borderColor:c.border,borderRadius:8,flexGrow:0}}><View style={{width:w,height:h,backgroundColor:c.surface0}}>
-    {drawing.nodes.flatMap(n=>(n.kind==="agent"?n.next.map(id=>({id,l:""})):[{id:n.yes,l:"是"},{id:n.no,l:"否"}]).map(({id,l})=>{
-      const target=drawing.nodes.find(t=>t.id===id);return target?<Edge key={n.id+"-"+l+"-"+id} x={n.x+width/2} y={n.y+height/2} u={target.x+width/2} v={target.y+height/2} c={c} label={l}/>:null;
-    }))}
-    {drawing.nodes.map(n=><Tile key={n.id} n={n} c={c} selected={selected===n.id} entry={drawing.entry===n.id} pick={pick} move={move}/>)}
-    {!drawing.nodes.length && <Text style={{position:"absolute",left:18,top:24,color:c.foregroundMuted,fontSize:13}}>添加第一个节点开始画图。</Text>}
-  </View></ScrollView>;
+export function FlowCanvas(props:Props) {
+  const {drawing:g,c,selection,select}=props;
+  const stage=useRef<View>(null),sizeRef=useRef<Size>({width:0,height:0});
+  const [size,setSize]=useState(sizeRef.current);
+  const cameraRef=useRef<Camera>({x:0,y:0,zoom:1});
+  const [camera,drawCamera]=useState(cameraRef.current);
+  function view(v:Camera){cameraRef.current=v;drawCamera(v);}
+  const [tool,setTool]=useState<Tool>("select"),[snap,snapping]=useState(true);
+  const points=useRef(new Map<number,Point>()),gesture=useRef<Gesture|null>(null);
+  const [ghost,setGhost]=useState<({id:string}&Point)|null>(null);
+  const [wire,setWire]=useState<Wire|null>(null),wireRef=useRef<Wire|null>(null);
+  const [cursor,setCursor]=useState<Point|null>(null);
+  const graphId=useRef<string|null>(null);
+  const nodes=useMemo(()=>ghost?g.nodes.map(n=>n.id===ghost.id?{...n,x:ghost.x,y:ghost.y}:n):g.nodes,[g.nodes,ghost]);
+  const lookup=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
+  const edges=useMemo(()=>routedLinks(nodes),[nodes]);
+  function wiring(w:Wire|null){wireRef.current=w;setWire(w);if(!w)setCursor(null);}
+  function reset(){gesture.current=null;points.current.clear();setGhost(null);wiring(null);}
+  function choose(t:Tool){reset();setTool(t);}
+  function frame(){view(fitCamera(g.nodes,sizeRef.current));}
+  function resize(s:Size){
+    const old=sizeRef.current;
+    if(!s.width||!s.height||(s.width===old.width&&s.height===old.height))return;
+    sizeRef.current=s;setSize(s);
+    if(graphId.current!==g.id){graphId.current=g.id;view(fitCamera(g.nodes,s));}
+    else view({...cameraRef.current,x:cameraRef.current.x+(s.width-old.width)/2,y:cameraRef.current.y+(s.height-old.height)/2});
+  }
+  function nodeAt(p:Point){return nodes.slice().reverse().find(n=>contains(n,p)||distance(portAt(n,"in"),p)<=10/cameraRef.current.zoom);}
+  function outputAt(p:Point):Wire|null {
+    const radius=10/cameraRef.current.zoom;
+    for(const n of nodes.slice().reverse())for(const port of outputPorts(n))if(distance(portAt(n,port),p)<=radius)return {source:n.id,port};
+    return null;
+  }
+  function drop(kind:Kind,p:Point){
+    const world=toWorld(p,cameraRef.current);
+    reset();setTool("select");props.add(kind,place({x:world.x-nodeWidth/2,y:world.y-nodeHeight({kind})/2},snap));
+  }
+  function begin(id:number,p:Point,pan:boolean){
+    points.current.set(id,p);
+    if(points.current.size>1){
+      const [a,b]=points.current.values();
+      gesture.current={kind:"pinch",start:middle(a,b),span:Math.max(1,distance(a,b)),camera:cameraRef.current};
+      setGhost(null);wiring(null);return;
+    }
+    const world=toWorld(p,cameraRef.current);
+    if(pan||tool==="pan"){gesture.current={kind:"pan",id,start:p,camera:cameraRef.current};return;}
+    if(tool!=="select"){gesture.current={kind:"place",id,shape:tool,start:p};return;}
+    const sticky=wireRef.current;
+    if(sticky){
+      const hit=nodeAt(world);
+      if(hit)props.connect({...sticky,target:hit.id});
+      wiring(null);return;
+    }
+    const output=outputAt(world);
+    if(output){
+      select({node:output.source});gesture.current={kind:"wire",id,start:p,wire:output};
+      wiring(output);setCursor(world);return;
+    }
+    const n=nodeAt(world);
+    if(n){select({node:n.id});gesture.current={kind:"move",id,node:n,start:p};return;}
+    const edge=edges.slice().reverse().find(e=>lineHit(e.points,world,6/cameraRef.current.zoom));
+    select(edge?{source:edge.source,port:edge.port,target:edge.target}:null);
+    if(!edge)gesture.current={kind:"pan",id,start:p,camera:cameraRef.current};
+  }
+  function nodePosition(action:Extract<Gesture,{kind:"move"}>,p:Point) {
+    return place({x:action.node.x+(p.x-action.start.x)/cameraRef.current.zoom,
+      y:action.node.y+(p.y-action.start.y)/cameraRef.current.zoom},snap);
+  }
+  function motion(id:number,p:Point){
+    if(points.current.has(id))points.current.set(id,p);
+    const active=gesture.current;
+    if(!active){if(wireRef.current)setCursor(toWorld(p,cameraRef.current));return;}
+    if(active.kind==="pinch"){
+      if(points.current.size>=2){const [a,b]=points.current.values();
+        view(zoomAt(active.camera,active.start,active.camera.zoom*distance(a,b)/active.span,middle(a,b)));}
+      return;
+    }
+    if(active.id!==id)return;
+    if(active.kind==="pan")view({...active.camera,x:active.camera.x+p.x-active.start.x,y:active.camera.y+p.y-active.start.y});
+    if(active.kind==="wire")setCursor(toWorld(p,cameraRef.current));
+    if(active.kind==="move"&&distance(p,active.start)>=3)setGhost({id:active.node.id,...nodePosition(active,p)});
+  }
+  function end(id:number,p:Point){
+    points.current.delete(id);
+    const active=gesture.current;
+    if(!active)return;
+    if(active.kind==="pinch"){if(points.current.size<2)gesture.current=null;return;}
+    if(active.id!==id)return;
+    gesture.current=null;
+    if(active.kind==="move"){
+      if(distance(p,active.start)>=3)props.move(active.node.id,nodePosition(active,p));
+      setGhost(null);
+    }else if(active.kind==="wire"&&distance(p,active.start)>4){
+      const hit=nodeAt(toWorld(p,cameraRef.current));
+      if(hit)props.connect({...active.wire,target:hit.id});
+      wiring(null);
+    }else if(active.kind==="place")drop(active.shape,p);
+    else if(active.kind==="pan")view({...active.camera,x:active.camera.x+p.x-active.start.x,y:active.camera.y+p.y-active.start.y});
+  }
+  function zoom(factor:number,p={x:size.width/2,y:size.height/2}) { const v=cameraRef.current;view(zoomAt(v,p,v.zoom*factor)); }
+  const input=useRef<CanvasInput>(null!);
+  input.current={down:begin,move:motion,up:end,cancel:reset,drop,wheel:(p,delta)=>zoom(Math.exp(-Math.max(-800,Math.min(800,delta))*.0017),p),
+    key(k,cmd,shift){
+      if(cmd && (k==="z"||k==="y")){reset();if(k==="y"||shift)props.redo();else props.undo();return true;}
+      if(cmd)return false;
+      switch(k){
+        case "escape":choose("select");select(null);break;
+        case "delete":case "backspace":props.remove();break;
+        case "v":choose("select");break;case "h":choose("pan");break;case "a":choose("agent");break;
+        case "f":frame();break;case "+":case "=":zoom(1.25);break;case "-":zoom(.8);break;
+        default:return false;
+      }return true;
+    }};
+  useEffect(()=>canvasDesktopInput(Platform.OS,stage.current,()=>input.current),[]);
+  const dispatchTouches=(e:GestureResponderEvent,phase:"down"|"move"|"up")=>{
+    for(const t of e.nativeEvent.changedTouches){
+      const p={x:t.locationX,y:t.locationY},id=Number(t.identifier);
+      if(phase==="down")begin(id,p,false);else if(phase==="move")motion(id,p);else end(id,p);
+    }
+  };
+  const native=Platform.OS==="web"?{}:{onStartShouldSetResponder:()=>true,
+    onTouchStart:(e:GestureResponderEvent)=>dispatchTouches(e,"down"),onTouchMove:(e:GestureResponderEvent)=>dispatchTouches(e,"move"),
+    onTouchEnd:(e:GestureResponderEvent)=>dispatchTouches(e,"up"),onTouchCancel:reset,onResponderTerminate:reset};
+  const origin=wire&&lookup.get(wire.source);
+  const candidate=wire&&cursor?nodeAt(cursor):undefined;
+  const preview=origin&&wire&&cursor?{port:wire.port,points:route(origin,wire.port,candidate?portAt(candidate,"in"):cursor,candidate)}:null;
+  return <View style={{flex:1,minWidth:0,minHeight:215,borderColor:c.border,borderWidth:1,borderRadius:8,overflow:"hidden"}}>
+    <View style={{backgroundColor:c.surface1,padding:6,borderBottomWidth:1,borderColor:c.border}}>
+      <Row><Button c={c} title="选择" active={tool==="select"} onPress={()=>choose("select")}/>
+        <Button c={c} title="平移" active={tool==="pan"} onPress={()=>choose("pan")}/>
+        {(["agent","human","metric"] as const).map(k=><ShapeTool key={k} kind={k} c={c} active={tool===k} onPress={()=>choose(tool===k?"select":k)}/>)}
+        <Button c={c} title="撤销" disabled={!props.canUndo} onPress={()=>{reset();props.undo();}}/>
+        <Button c={c} title="重做" disabled={!props.canRedo} onPress={()=>{reset();props.redo();}}/></Row>
+    </View>
+    <View ref={stage} testID="flow-drawing-surface" accessibilityLabel="Flow 绘图画布" {...native}
+      onLayout={e=>resize(e.nativeEvent.layout)} style={{flex:1,minHeight:140,overflow:"hidden",backgroundColor:c.surface0}}>
+      <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={selection}
+        entry={g.entry} preview={preview} target={candidate?.id??null}/>
+      {!g.nodes.length&&tool==="select"&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,top:"46%",alignItems:"center"}}>
+        <Text style={{color:c.foregroundMuted,backgroundColor:c.surface0,fontSize:13,padding:6}}>把节点拖到这里，或选择形状后点画布放置</Text></View>}
+    </View>
+    <View style={{paddingHorizontal:8,paddingVertical:4,borderTopWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
+      <Row><Button c={c} title="−" onPress={()=>zoom(.8)}/><Text style={{color:c.foreground,minWidth:38,textAlign:"center",fontSize:12}}>{camera.zoom<.01?"<1":Math.round(camera.zoom*100)}%</Text>
+        <Button c={c} title="＋" onPress={()=>zoom(1.25)}/><Button c={c} title="适合画面" onPress={frame}/>
+        <Button c={c} title="网格吸附" active={snap} onPress={()=>snapping(!snap)}/>
+        {(wire||tool!=="select")&&<Text style={{fontSize:12,color:c.foregroundMuted}}>{wire?"松开或点目标节点":tool==="pan"?"拖动画布":tool!=="select"?"点画布放置"+kindName[tool]:""}</Text>}</Row>
+    </View>
+  </View>;
 }

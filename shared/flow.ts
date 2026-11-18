@@ -13,7 +13,8 @@ export const evidenceSchema = z.object({ baseline: sampleSchema.optional(), curr
 export type Rule = z.infer<typeof ruleSchema>;
 export type Evidence = z.infer<typeof evidenceSchema>;
 
-const common = { id, name: z.string().trim().min(1).max(100), x: z.number().int().min(0).max(5000), y: z.number().int().min(0).max(5000) };
+const coordinate = z.number().int().min(-1_000_000).max(1_000_000);
+const common = { id, name: z.string().trim().min(1).max(100), x: coordinate, y: coordinate };
 const workSchema = z.object({ ...common, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180),
   prompt: z.string().max(14000), skill: z.string().max(240), join: z.enum(["any", "all"]), next: z.array(id).max(64) });
 const decision = { ...common, yes: id.nullable(), no: id.nullable() };

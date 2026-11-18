@@ -1,65 +1,83 @@
-import { useState } from "react";
-import { Text, View } from "react-native";
+import { useRef, useState, type ReactNode } from "react";
+import { ScrollView, Text, View } from "react-native";
 import type { Drawing, FlowNode, Rule, WorkNode } from "../shared/flow";
 import { units } from "../shared/flow";
 import { FlowCanvas } from "./flow-canvas";
+import { links, removeNode, sameLink, setLink, type Link, type Point, type Selection } from "./flow-geometry";
+import { kindName, outletName } from "./flow-surface";
 import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 
 export function blank(project:string):Drawing {
   return {id:key(),project,name:"新 Flow",revision:0,entry:null,nodes:[]};
 }
-export function unlink(graph:Drawing,remove:string):Drawing {
-  const nodes=graph.nodes.filter(n=>n.id!==remove).map(n=>n.kind==="agent"?{...n,next:n.next.filter(k=>k!==remove)}:
-    {...n,yes:n.yes===remove?null:n.yes,no:n.no===remove?null:n.no});
-  return {...graph,nodes,entry:graph.entry===remove?null:graph.entry};
-}
 const modeNames={decrease:"降低百分比",increase:"提高百分比",atMost:"最多",atLeast:"至少"} as const;
-type Port="next"|"yes"|"no";
-interface Props { c:Colors; drawing:Drawing; update:(g:Drawing)=>void; workspaces:WorkspaceChoice[]; workspaceId:string }
-export function FlowEditor({c,drawing:g,update,workspaces,workspaceId}:Props) {
-  const [selected,select]=useState<string|null>(null),[wire,connect]=useState<{id:string;port:Port}|null>(null);
-  const [pickWs,chooseWs]=useState(false);
-  const n=g.nodes.find(n=>n.id===selected);
-  function modify(id:string,fn:(n:FlowNode)=>FlowNode) {update({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)});}
+interface Props { c:Colors; drawing:Drawing; update:(g:Drawing)=>void; workspaces:WorkspaceChoice[]; workspaceId:string; actions?:ReactNode }
+export function FlowEditor({c,drawing:g,update,workspaces,workspaceId,actions}:Props) {
+  const [selection,select]=useState<Selection>(null);
+  const [width,setWidth]=useState(0),[details,showDetails]=useState(false),[pickWs,chooseWs]=useState(false);
+  const wide=width>=800;
+  const past=useRef<Drawing[]>([]),future=useRef<Drawing[]>([]);
+  const allLinks=links(g.nodes);
+  const n=selection&&"node" in selection?g.nodes.find(x=>x.id===selection.node):undefined;
+  const edge=selection&&"source" in selection?allLinks.find(e=>sameLink(e,selection)):undefined;
+  const selected:Selection=n?{node:n.id}:edge??null;
+  const publish=(d:Drawing)=>update({...d,revision:g.revision});
+  function change(d:Drawing){
+    if(d===g)return;
+    past.current=[...past.current.slice(-79),g];future.current=[];publish(d);
+  }
+  function undo(){const previous=past.current.pop();if(previous){future.current.push(g);publish(previous);}}
+  function redo(){const next=future.current.pop();if(next){past.current.push(g);publish(next);}}
+  function modify(id:string,fn:(v:FlowNode)=>FlowNode){change({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)});}
   function edit(v:Partial<FlowNode>){if(n)modify(n.id,old=>({...old,...v} as FlowNode));}
-  function add(kind:FlowNode["kind"]){
-    const base={id:key(),name:kind==="agent"?"新 Agent":kind==="human"?"我认为 OK？":"指标达标？",x:24+(g.nodes.length%3)*194,y:30+Math.floor(g.nodes.length/3)*112};
-    let added:FlowNode;
-    if(kind==="agent")added={...base,kind,workspaceId,provider:"codex",prompt:"",skill:"",join:"any",next:[]};
-    else if(kind==="human")added={...base,kind,yes:null,no:null};
-    else added={...base,kind,yes:null,no:null,rule:{mode:"atMost",threshold:0,unit:"ms",file:""}};
-    update({...g,entry:g.entry??added.id,nodes:[...g.nodes,added]});select(added.id);connect(null);chooseWs(false);
+  function pick(s:Selection){select(s);chooseWs(false);}
+  function add(kind:FlowNode["kind"],position:Point) {
+    const base={id:key(),name:kind==="agent"?"新 Agent":kind==="human"?"我认为 OK？":"指标达标？",...position};
+    let node:FlowNode;
+    if(kind==="agent")node={...base,kind,workspaceId,provider:"codex",prompt:"",skill:"",join:"any",next:[]};
+    else if(kind==="human")node={...base,kind,yes:null,no:null};
+    else node={...base,kind,yes:null,no:null,rule:{mode:"atMost",threshold:0,unit:"ms",file:""}};
+    change({...g,entry:g.entry??node.id,nodes:[...g.nodes,node]});pick({node:node.id});
   }
-  function pick(id:string){
-    if(!wire){select(id);chooseWs(false);return;}
-    modify(wire.id,origin=>origin.kind==="agent"?{...origin,next:[...new Set([...origin.next,id])]}:{...origin,[wire.port]:id});
-    connect(null);
+  function connect(e:Link){change(setLink(g,e));pick(e);}
+  function remove(){
+    if(n)change(removeNode(g,n.id));else if(edge)change(setLink(g,edge,true));else return;
+    pick(null);
   }
-  function port(id:string,p:Port,label:string) {return <Button key={p} c={c} title={label} active={wire?.id===id&&wire.port===p} onPress={()=>connect(wire?.id===id&&wire.port===p?null:{id,port:p})}/>;}
-  function edgeName(id:string){return g.nodes.find(x=>x.id===id)?.name||id;}
-  return <View style={{gap:10}}>
-    <Field c={c} title="Flow 名称" value={g.name} onChange={name=>update({...g,name})}/>
-    <Row><Button c={c} title="＋ Agent" onPress={()=>add("agent")}/><Button c={c} title="◇ 我判断" onPress={()=>add("human")}/><Button c={c} title="◇ 量化判断" onPress={()=>add("metric")}/></Row>
-    {wire && <Row><Label c={c}>点击目标节点连接{wire.port==="next"?"后继":wire.port==="yes"?"「是」":"「否」"}出口</Label><Button c={c} title="取消连线" onPress={()=>connect(null)}/></Row>}
-    <FlowCanvas drawing={g} c={c} selected={selected} pick={pick} move={(id,x,y)=>modify(id,n=>({...n,x,y}))}/>
-    {n && <View style={{backgroundColor:c.surface1,borderRadius:8,padding:12,gap:9}}>
+  const nameOf=(id:string)=>g.nodes.find(v=>v.id===id)?.name??id;
+  const inspector=<ScrollView keyboardShouldPersistTaps="handled" style={{flex:1}} contentContainerStyle={{padding:12,gap:11}}>
+    {n?<><Label c={c}>{kindName[n.kind]} · 属性</Label>
       <Field c={c} title="节点名称" value={n.name} onChange={name=>edit({name})}/>
-      <Row><Button c={c} title={g.entry===n.id?"当前起点":"设为起点"} active={g.entry===n.id} onPress={()=>update({...g,entry:n.id})}/>
-        <Button c={c} title="移除节点" onPress={()=>{update(unlink(g,n.id));select(null);connect(null);}}/></Row>
+      <Row><Button c={c} title={g.entry===n.id?"当前起点":"设为起点"} active={g.entry===n.id} onPress={()=>{if(g.entry!==n.id)change({...g,entry:n.id});}}/></Row>
       {n.kind==="agent"?<>
         <Button c={c} title={"Workspace · "+(workspaces.find(w=>w.id===n.workspaceId)?.name||"选择")} onPress={()=>chooseWs(!pickWs)}/>
         {pickWs&&<Row>{workspaces.map(w=><Button key={w.id} c={c} title={w.name} active={w.id===n.workspaceId} onPress={()=>{edit({workspaceId:w.id});chooseWs(false);}}/>)}</Row>}
         <Field c={c} title="Provider" value={n.provider} onChange={provider=>edit({provider})}/>
         <Field c={c} title="节点任务与交付物" multi value={n.prompt} onChange={prompt=>edit({prompt})}/>
-        <Field c={c} title="节点 Skill（可选）" value={n.skill} hint="仓库中的 Skill 名称或路径" onChange={skill=>edit({skill})}/>
-        <Row>{(["any","all"] as WorkNode["join"][]).map(v=><Button key={v} c={c} title={v==="any"?"每次到达即启动":"等所有前驱汇合"} active={n.join===v} onPress={()=>edit({join:v})}/>)}</Row>
-        <Row>{port(n.id,"next","连接后继")}{n.next.map(id=><Button key={id} c={c} title={edgeName(id)+" ×"} onPress={()=>edit({next:n.next.filter(k=>k!==id)})}/>)}</Row>
-      </>:<>
-        {n.kind==="metric" && <MetricFields key={n.id} c={c} rule={n.rule} update={rule=>edit({rule})}/>}
-        {(["yes","no"] as const).map(p=><Row key={p}>{port(n.id,p,(p==="yes"?"是":"否")+" → "+(n[p]?edgeName(n[p]!):"路径结束"))}
-          {n[p]&&<Button c={c} title="断开" onPress={()=>edit({[p]:null})}/>}</Row>)}
-      </>}
-    </View>}
+        <Field c={c} title="节点 Skill（可选）" value={n.skill} hint="仓库中的名称或路径" onChange={skill=>edit({skill})}/>
+        <Label c={c} muted>多个前驱到达时</Label>
+        <Row>{(["any","all"] as WorkNode["join"][]).map(v=><Button key={v} c={c} title={v==="any"?"分别启动":"等待汇合"} active={n.join===v} onPress={()=>edit({join:v})}/>)}</Row>
+      </>:n.kind==="metric"?<MetricFields key={n.id} c={c} rule={n.rule} update={rule=>edit({rule})}/>:null}
+      <Label c={c} muted>出线</Label>
+      {allLinks.filter(e=>e.source===n.id).map(e=><Button key={e.port+":"+e.target} c={c} title={outletName[e.port]+" → "+nameOf(e.target)} onPress={()=>pick(e)}/>)}
+      {!allLinks.some(e=>e.source===n.id)&&<Label c={c} muted>从节点的出口拖到目标节点。</Label>}
+      <Button c={c} title="删除节点" onPress={remove}/>
+    </>:edge?<><Label c={c}>连线属性</Label><Label c={c}>{nameOf(edge.source)} → {nameOf(edge.target)}</Label>
+      <Label c={c} muted>{"出口 · "+outletName[edge.port]}</Label><Button c={c} title="删除连线" onPress={remove}/></>:
+      <><Label c={c}>Flow 属性</Label><Field c={c} title="Flow 名称" value={g.name} onChange={name=>change({...g,name})}/>
+        <Label c={c} muted>{"起点 · "+(g.entry?nameOf(g.entry):"待添加")}</Label>
+        <Label c={c} muted>{g.nodes.length+" 个节点 · "+allLinks.length+" 条连线"}</Label>
+        <Label c={c} muted>拖动节点改变位置。拖动空白处平移，滚轮或双指缩放。从圆点拉出连线，选中节点或线可编辑属性。</Label></>}
+  </ScrollView>;
+  return <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{flex:1,minHeight:285,minWidth:0,gap:7}}>
+    <Row><Text numberOfLines={1} style={{color:c.foreground,fontSize:16,fontWeight:"600",marginRight:4}}>{g.name||"未命名 Flow"}</Text>
+      {actions}{!wide&&<Button c={c} title={details?"收起属性":"属性"} active={details} onPress={()=>showDetails(!details)}/>}</Row>
+    <View style={{flex:1,minWidth:0,minHeight:0,flexDirection:wide?"row":"column",gap:8}}>
+      <FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove}
+        move={(id,p)=>modify(id,v=>({...v,...p}))} undo={undo} redo={redo} canUndo={!!past.current.length} canRedo={!!future.current.length}/>
+      {(wide||details)&&<View style={{width:wide?242:"100%",height:wide?undefined:"36%",minHeight:wide?0:72,
+        borderWidth:1,borderColor:c.border,borderRadius:8,backgroundColor:c.surface1}}>{inspector}</View>}
+    </View>
   </View>;
 }
 function MetricFields({c,rule,update}:{c:Colors;rule:Rule;update:(r:Rule)=>void}){

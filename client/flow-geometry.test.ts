@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
+import { contains, fitCamera, lineHit, links, nodeHeight, nodeWidth, place, portAt, removeNode, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
+
+const actor=(id:string,x=0,y=0):WorkNode=>({id,x,y,name:id,kind:"agent",workspaceId:"ws",provider:"codex",skill:"",prompt:"",next:[],join:"any"});
+const gate:FlowNode={id:"gate",x:-450,y:100,name:"Gate",kind:"human",yes:null,no:null};
+const graph:Drawing={id:"g",project:"p",revision:3,name:"G",entry:"a",nodes:[actor("a"),gate]};
+test("旧图兼容，节点可保存在原点四周，网格吸附按世界坐标计算",()=>{
+  assert.deepEqual(drawingSchema.parse({...graph,systemId:"old-link"}),graph);
+  assert.deepEqual(place({x:-124.4,y:127.8},true),{x:-120,y:132});
+  assert.deepEqual(place({x:-124.4,y:127.8},false),{x:-124,y:128});
+});
+test("适合画面包含所有节点，滚轮与双指以指定屏幕位置为锚",()=>{
+  const size={width:780,height:450},cam=fitCamera(graph.nodes,size);
+  for(const n of graph.nodes){
+    const start=toScreen(n,cam),end=toScreen({x:n.x+nodeWidth,y:n.y+nodeHeight(n)},cam);
+    assert(start.x>=0&&start.y>=0&&end.x<=size.width&&end.y<=size.height);
+  }
+  const before={x:200,y:170},after={x:240,y:180},changed=zoomAt(cam,before,2,after);
+  const a=toWorld(before,cam),b=toWorld(after,changed);
+  assert(Math.abs(a.x-b.x)<1e-8&&Math.abs(a.y-b.y)<1e-8);
+  const distant=[actor("west",-1_000_000,0),actor("east",1_000_000,0)];
+  const entire=fitCamera(distant,size);
+  assert(toScreen(distant[0],entire).x>=0 && toScreen({x:distant[1].x+nodeWidth,y:0},entire).x<=size.width);
+});
+test("端口连线区分两条判断分支，换线、断线和删除节点维持可执行拓扑",()=>{
+  const yes={source:"gate",port:"yes",target:"a"} as const,no={...yes,port:"no"} as const;
+  let g=setLink(setLink(graph,yes),no);assert.equal(links(g.nodes).length,2);
+  assert.equal(setLink(g,no),g);
+  g=setLink(g,{...yes,target:"gate"});assert(links(g.nodes).some(e=>e.port==="yes"&&e.target==="gate"));
+  assert.equal(setLink(g,yes,true),g);
+  g=setLink(g,no,true);assert.equal(links(g.nodes).length,1);
+  g=setLink(g,{source:"a",port:"next",target:"gate"});
+  assert.deepEqual(links(removeNode(g,"gate").nodes),[]);assert.equal(removeNode(g,"a").entry,null);
+});
+test("回路和回退连线均有正交路径可选中，菱形角落的空白保持可平移",()=>{
+  for(const port of ["yes","no"] as const){
+    const points=route(gate,port,portAt(gate,"in"),gate);
+    assert.deepEqual(points[0],portAt(gate,port));assert.deepEqual(points.at(-1),portAt(gate,"in"));
+    for(let i=1;i<points.length;i++){assert(points[i].x===points[i-1].x||points[i].y===points[i-1].y);assert(lineHit(points,points[i],1));}
+    assert(points.some(p=>p.y>gate.y+nodeHeight(gate)));
+  }
+  assert(!contains(gate,gate));assert(contains(gate,{x:gate.x+84,y:gate.y+50}));
+  const first={...gate,id:"first",x:300,yes:"left"},second={...gate,id:"second",x:100,no:"left"};
+  const paths=routedLinks([first,second,actor("left",-300,30)]);
+  assert.notEqual(Math.max(...paths[0].points.map(p=>p.y)),Math.max(...paths[1].points.map(p=>p.y)));
+});

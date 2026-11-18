@@ -32,9 +32,10 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   const [io,showIo]=useState(false),[json,source]=useState("");
   const [next,setNext]=useState<null|(()=>void)>(null);
   const launchKey=useRef("");
+  const latestGraph=useRef<Drawing|null>(null);
   const guard=(action:()=>void)=>{if(dirty)setNext(()=>action);else action();};
-  function edit(d:Drawing){setGraph(d);mark(true);fail("");launchKey.current="";}
-  function load(d:Drawing|null){setGraph(d);mark(false);fail("");showIo(false);room(null);launchKey.current="";}
+  function edit(d:Drawing){latestGraph.current=d;setGraph(d);mark(true);fail("");launchKey.current="";}
+  function load(d:Drawing|null){latestGraph.current=d;setGraph(d);mark(false);fail("");showIo(false);room(null);launchKey.current="";}
   useEffect(()=>{tab?.setModified(dirty);return ()=>tab?.setModified(false);},[tab,dirty]);
   useEffect(()=>{
     const cb=(w:string,id:string)=>{if(workspaceId!==w)return;pending=null;choose(w);where("flows");room(id);};
@@ -47,9 +48,19 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
     busy(true);fail("");
     try{
       const checked=drawingSchema.parse(graph);validateDrawing(checked,launch);
+      const request=launch?(launchKey.current||=key()):"";
       const saved=dirty||!checked.revision?await save(checked):checked;
-      setGraph(saved);mark(false);
-      if(launch){launchKey.current||=key();const r=await start({flow:saved.id,revision:saved.revision,workspaceId:current.id,request:launchKey.current});room(r.id);launchKey.current="";}
+      const latest=latestGraph.current;
+      if(latest?.id===saved.id){
+        const editedDuringSave=latest!==graph;
+        const nextGraph=editedDuringSave?{...latest,revision:saved.revision}:saved;
+        latestGraph.current=nextGraph;setGraph(nextGraph);mark(editedDuringSave);
+      }
+      if(launch){
+        const r=await start({flow:saved.id,revision:saved.revision,workspaceId:current.id,request});
+        if(latestGraph.current===saved)room(r.id);
+        if(launchKey.current===request)launchKey.current="";
+      }
       await q.refetch();
     }catch(e){fail(e instanceof Error?e.message:String(e));}finally{busy(false);}
   }
@@ -70,15 +81,17 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
     </View>
     {section==="pulse"?<PulseCard c={c} host={host.id}/>:
     run?<RunRoom key={run} c={c} runId={run} host={host.id} openAgent={agentId=>navigation?.openAgent({agentId,serverId:host.id})} openChanges={changes}/>:
-    <ScrollView contentContainerStyle={{padding:14,gap:13}}>
-      {!current?<Label c={c} muted>{ws.isLoading?"读取 Workspace…":"此主机暂无 Workspace"}</Label>:
-      graph?<><FlowEditor key={graph.id} c={c} drawing={graph} update={edit} workspaces={choices} workspaceId={current.id}/>
-        <Row><Button c={c} title={dirty?"保存画布 · 有修改":"保存画布"} active={dirty} disabled={working} onPress={()=>void commit(false)}/>
+    current&&graph?<View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:6}}>
+      <FlowEditor key={graph.id} c={c} drawing={graph} update={edit} workspaces={choices} workspaceId={current.id} actions={<>
+          <Button c={c} title={dirty?"保存画布 · 有修改":"保存画布"} active={dirty} disabled={working} onPress={()=>void commit(false)}/>
           <Button c={c} title="运行此 Flow" disabled={working||!graph.nodes.length} onPress={()=>void commit(true)}/>
-          <Button c={c} title="图定义 JSON" onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/></Row>
-        {io&&<><Field c={c} title="可复制到项目仓库的图定义" multi value={json} onChange={source}/>
-        <Button c={c} title="从 JSON 更新当前画布" onPress={()=>{try {const g=drawingSchema.parse({...JSON.parse(json),id:graph.id,revision:graph.revision,project});validateDrawing(g);edit(g);showIo(false);}catch(e){fail(String(e));}}}/></>}
-      </>:<>
+          <Button c={c} title="图定义 JSON" active={io} onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/></>}/>
+      {io&&<ScrollView keyboardShouldPersistTaps="handled" style={{maxHeight:"30%",flexGrow:0}} contentContainerStyle={{gap:5}}>
+        <Field c={c} title="可复制到项目仓库的图定义" multi value={json} onChange={source}/>
+        <Button c={c} title="从 JSON 更新当前画布" onPress={()=>{try {const g=drawingSchema.parse({...JSON.parse(json),id:graph.id,revision:graph.revision,project});validateDrawing(g);edit(g);showIo(false);}catch(e){fail(String(e));}}}/></ScrollView>}
+    </View>:
+    <ScrollView contentContainerStyle={{padding:14,gap:13}}>
+      {!current?<Label c={c} muted>{ws.isLoading?"读取 Workspace…":"此主机暂无 Workspace"}</Label>:<>
         <Row><Label c={c}>流程图</Label><Button c={c} title="＋ 新建空白 Flow" onPress={()=>{load(blank(project));mark(true);}}/></Row>
         {q.error&&<Text style={{color:c.statusDanger}}>{q.error.message}</Text>}
         {drawings.map(d=><Button key={d.id} c={c} title={d.name+"　·　v"+d.revision+"　·　"+d.nodes.length+" 个节点"} onPress={()=>load(d)}/>)}

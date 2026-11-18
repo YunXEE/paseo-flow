@@ -1,0 +1,78 @@
+import { Fragment } from "react";
+import { Text, View } from "react-native";
+import type { FlowNode } from "../shared/flow";
+import type { Colors } from "./flow-ui";
+import { nodeHeight, nodeWidth, outputPorts, portAt, sameLink, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
+
+export const kindName = {agent:"Agent",human:"人工判断",metric:"量化判断"} as const;
+export const outletName = {next:"后继",yes:"是",no:"否"} as const;
+export const outletColor = (c:Colors,port:Link["port"]) => port==="yes"?c.statusSuccess:port==="no"?c.statusWarning:c.accent;
+const absolute = "absolute" as const;
+
+function Grid({camera,size,c}:{camera:Camera;size:Size;c:Colors}) {
+  let spacing=24*camera.zoom;
+  while(spacing<14)spacing*=2;
+  const axis=(vertical:boolean)=>{
+    const limit=vertical?size.width:size.height, origin=vertical?camera.x:camera.y;
+    const lines=[];
+    for(let i=Math.ceil(-origin/spacing);origin+i*spacing<limit;i++){
+      const value=Math.round(origin+i*spacing);
+      lines.push(<View key={(vertical?"x":"y")+i} style={{position:absolute,backgroundColor:c.border,opacity:i%4===0?.42:.21,
+        ...(vertical?{left:value,top:0,bottom:0,width:1}:{top:value,left:0,right:0,height:1})}}/>);
+    }
+    return lines;
+  };
+  return <>{axis(true)}{axis(false)}</>;
+}
+function Wire({points,tone,weight,preview=false}:{points:Point[];tone:string;weight:number;preview?:boolean}) {
+  const end=points[points.length-1];
+  if(!end)return null;
+  return <>
+    {points.slice(1).map((b,i)=>{const a=points[i];return <View key={i} style={{position:absolute,
+      left:Math.min(a.x,b.x)-weight/2,top:Math.min(a.y,b.y)-weight/2,
+      width:Math.abs(a.x-b.x)+weight,height:Math.abs(a.y-b.y)+weight,borderRadius:weight,backgroundColor:tone}}/>;})}
+    {!preview&&<View style={{position:absolute,left:end.x-12,top:end.y-4,width:8,height:8,
+      borderRightWidth:2,borderTopWidth:2,borderColor:tone,transform:[{rotate:"45deg"}]}}/>}
+  </>;
+}
+function Tile({n,c,v,selected,entry,hover}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean}){
+  const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
+  const color=hover||selected?c.accent:c.border,tone=n.kind==="agent"?c.accent:n.kind==="human"?c.statusWarning:c.statusSuccess;
+  const line=selected||hover?2:1, diamond=h/Math.SQRT2;
+  return <>
+    {n.kind==="agent"?<View style={{position:absolute,left:x,top:y,width:w,height:h,backgroundColor:c.surface1,
+      borderColor:color,borderWidth:line,borderRadius:8*z,overflow:"hidden"}}>
+      <View style={{position:absolute,left:0,top:7*z,bottom:7*z,width:3*z,backgroundColor:tone,borderRadius:3}}/></View>:
+      <View style={{position:absolute,left:x+(w-diamond)/2,top:y+(h-diamond)/2,width:diamond,height:diamond,transform:[{scaleX:w/h}]}}>
+        <View style={{width:diamond,height:diamond,backgroundColor:c.surface1,borderColor:color,borderWidth:line,transform:[{rotate:"45deg"}]}}/></View>}
+    {entry&&<Text numberOfLines={1} style={{position:absolute,left:x+9*z,top:y-17*z,color:c.accent,fontSize:10*z,fontWeight:"600"}}>起点</Text>}
+    {z>=.28&&<View style={{position:absolute,left:x+(n.kind==="agent"?14:21)*z,top:y,
+      width:w-(n.kind==="agent"?26:42)*z,height:h,justifyContent:"center",alignItems:n.kind==="agent"?"flex-start":"center"}}>
+      <Text numberOfLines={1} style={{color:tone,fontSize:10*z,fontWeight:"600"}}>{kindName[n.kind]}</Text>
+      <Text numberOfLines={2} style={{color:c.foreground,fontSize:14*z,fontWeight:"600",textAlign:n.kind==="agent"?"left":"center"}}>{n.name}</Text>
+    </View>}
+    {(["in",...outputPorts(n)] as const).map(port=>{
+      const p=toScreen(portAt(n,port),v),radius=Math.max(3,5*z);
+      const tint=port==="in"?c.foregroundMuted:outletColor(c,port);
+      return <Fragment key={port}><View testID={"flow-port-"+n.id+"-"+port} style={{position:absolute,left:p.x-radius,top:p.y-radius,width:radius*2,height:radius*2,
+        borderWidth:Math.max(1,1.5*z),borderRadius:radius,backgroundColor:c.surface0,borderColor:tint}}/>
+        {(port==="yes"||port==="no")&&z>.45&&<Text style={{position:absolute,left:p.x+8*z,top:p.y+(port==="yes"?-19:2)*z,color:tint,
+          backgroundColor:c.surface0,fontSize:10*z,fontWeight:"700"}}>{outletName[port]}</Text>}
+      </Fragment>;
+    })}
+  </>;
+}
+export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
+  routes:RoutedLink[];selection:Selection;entry:string|null;preview:{points:Point[];port:Link["port"]}|null;target:string|null}) {
+  return <View pointerEvents="none" style={{position:absolute,left:0,right:0,top:0,bottom:0,overflow:"hidden"}}>
+    <Grid c={c} size={size} camera={camera}/>
+    {routes.map(e=>{const active=selection&&"source" in selection&&sameLink(selection,e);
+      return <Wire key={JSON.stringify([e.source,e.port,e.target])} points={e.points.map(p=>toScreen(p,camera))}
+        tone={active?c.accent:e.port==="next"?c.foregroundMuted:outletColor(c,e.port)} weight={active?3:1.7}/>;})}
+    {preview&&<Wire points={preview.points.map(p=>toScreen(p,camera))} tone={outletColor(c,preview.port)} weight={2.5} preview/>}
+    {nodes.map(n=>{const p=toScreen(n,camera);
+      if(p.x+nodeWidth*camera.zoom < -20||p.y+nodeHeight(n)*camera.zoom < -20||p.x>size.width+20||p.y>size.height+20)return null;
+      return <Tile key={n.id} n={n} c={c} v={camera} selected={!!selection&&"node" in selection&&selection.node===n.id}
+        entry={entry===n.id} hover={target===n.id}/>;})}
+  </View>;
+}
