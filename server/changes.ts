@@ -150,7 +150,7 @@ const repositoryCache = new AsyncCache<Awaited<ReturnType<typeof scanRepository>
 type Dataset = Omit<Snapshot, "totalFiles" | "offset" | "hasMore">;
 const datasetCache = new AsyncCache<Dataset>(8000, 40);
 function getDataset(input: ScopedRequest): Promise<Dataset> {
-  const key = JSON.stringify([input.cwd, input.workspaceId, input.workspaceAgentTitles, input.scope, input.workspaceName, input.agentTitle, input.mode, input.commit, input.includeUnchanged]);
+  const key = JSON.stringify([input.cwd, input.workspaceId, input.workspaceAgentTitles, input.scope, input.workspaceName, input.agentTitle, input.mode, input.commit, input.includeUnchanged, input.pinned]);
   return datasetCache.get(key, () => collectDataset(input), input.fresh);
 }
 async function collectDataset(input: ScopedRequest): Promise<Dataset> {
@@ -160,9 +160,16 @@ async function collectDataset(input: ScopedRequest): Promise<Dataset> {
   const selected = selectCommits(all, input), commits = selected.commits.filter((c) => pending.hashes.has(c.hash));
   let commit: LogCommit | null = null, base = head, changes = currentChanges;
   if (input.mode === "commit") {
-    if (input.commit && !selected.commits.some((c) => c.hash === input.commit)) throw new Error("该 Commit 不在当前查看范围内，请重新选择。");
-    // A selected commit may just have been pushed; move to the next pending commit without a stale-selection error.
-    commit = commits.find((c) => c.hash === input.commit) ?? commits[0] ?? null;
+    if (input.pinned) {
+      if (input.scope !== "repository" || !input.commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.commit)) throw Error("无效的 Flow 提交记录");
+      const line = await git(root, ["show", "-s", "--format=%H%x00%P%x00%cs%x00%s", input.commit]);
+      const [hash, parents, date, title] = line.trimEnd().split("\0");
+      if (hash !== input.commit) throw Error("提交身份不匹配");
+      commit = {hash, parents:parents.split(" ").filter(Boolean), date, title};
+    } else {
+      if (input.commit && !selected.commits.some((c) => c.hash === input.commit)) throw new Error("该 Commit 不在当前查看范围内，请重新选择。");
+      commit = commits.find((c) => c.hash === input.commit) ?? commits[0] ?? null;
+    }
     if (commit) {
       base = commit.parents[0] ?? (await git(root, ["hash-object", "-t", "tree", "--stdin"], "")).trim();
       changes = await diffChanges(root, base, commit.hash);

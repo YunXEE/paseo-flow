@@ -1,0 +1,247 @@
+import { createHash } from "node:crypto";
+import type { PaseoApi } from "@getpaseo/client";
+import { type Badge, type Drawing, type FlowNode, type Run, type WorkNode, validateDrawing } from "../shared/flow";
+import { append, finish, makeRun, retry, validateCurrent } from "./flow-engine";
+import { readMetric } from "./flow-metric";
+import { FlowStore } from "./flow-store";
+import { git, repository } from "./git";
+import { captureArtifact } from "./flow-artifacts";
+import type { Artifact } from "../shared/flow";
+
+function messageId(key: string) {
+  const h=createHash("sha256").update(key).digest("hex");
+  return [h.slice(0,8),h.slice(8,12),"4"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
+}
+function errorText(e: unknown) {return e instanceof Error?e.message:String(e);}
+export class FlowRuntime {
+  private locks=new Map<string,Promise<unknown>>();
+  private api?: PaseoApi;
+  private timer?: ReturnType<typeof setInterval>;
+  private busy=false;
+  constructor(readonly store: FlowStore) {}
+  attach(api: PaseoApi) {
+    this.api=api;
+    if (!this.timer) { this.timer=setInterval(()=>void this.tick(),5000); this.timer.unref(); }
+  }
+  dispose() { if (this.timer) clearInterval(this.timer); }
+  private async locked<T>(id: string, fn:()=>Promise<T>): Promise<T> {
+    const p=(this.locks.get(id)??Promise.resolve()).catch(()=>{}).then(fn);
+    this.locks.set(id,p);
+    try { return await p; } finally { if (this.locks.get(id)===p) this.locks.delete(id); }
+  }
+  async tick() {
+    if (!this.api || this.busy) return;
+    this.busy=true;
+    try {
+      await Promise.all(this.store.current.runs.filter(r=>r.status==="active"||r.status==="closing").map(r=>
+        this.locked(r.id,async()=>{ if (this.store.run(r.id).status==="closing") await this.archive(r.id); else await this.pump(r.id); })
+          .catch(e=>console.error("Flow",r.id,errorText(e)))));
+    } finally {this.busy=false;}
+  }
+  save(d: Drawing) {
+    validateDrawing(d);
+    return this.store.change(db=>{
+      const old=db.drawings.find(x=>x.id===d.id);
+      if ((old?.revision??0)!==d.revision || (old && old.project!==d.project)) throw Error("另一处已更新此图，请重新载入");
+      const saved={...d,revision:d.revision+1};
+      if (old) db.drawings[db.drawings.indexOf(old)]=saved; else db.drawings.push(saved);
+      return saved;
+    });
+  }
+  async start(flow: string, rev: number, ws: string, key: string) {
+    return this.locked("start:"+key,async()=>{
+      const existing=this.store.current.runs.find(r=>r.launchKey===key);
+      if(existing)return existing.id;
+      const d=this.store.current.drawings.find(x=>x.id===flow);
+      if (!d || d.revision!==rev) throw Error("请先保存当前画布");
+      validateDrawing(d,true);
+      const workspace=this.api!.workspaces.ref(ws);
+      await workspace.refresh();
+      if (!workspace.directory || workspace.projectId!==d.project) throw Error("启动入口与 Flow 项目不一致");
+      for (const other of new Set(d.nodes.filter(n=>n.kind==="agent").map(n=>n.workspaceId))) {
+        const w=this.api!.workspaces.ref(other);await w.refresh();
+        if (!w.directory || w.projectId!==d.project) throw Error("节点所选 Workspace 已失效或属于其他项目");
+      }
+      const r=makeRun(d,ws,workspace.directory,key);
+      this.store.change(db=>db.runs.push(r));
+      await this.locked(r.id,()=>this.pump(r.id));
+      return r.id;
+    });
+  }
+  find(agentId: string) {
+    for(const r of this.store.current.runs){
+      if(r.status==="closed")continue;
+      const n=r.graph.nodes.find(n=>r.states[n.id].agentId===agentId);
+      if(n)return {run:r.id,node:n.id};
+    }
+    return null;
+  }
+  required(agent: string) {const a=this.find(agent);if (!a) throw Error("当前会话没有绑定 Flow 节点");return a;}
+  async chat(id: string, by: string, actor: "agent"|"user", text: string, node: string|null) {
+    this.store.update(id,r=>{
+      if(r.status==="closing"||r.status==="closed")throw Error("本次运行已关闭");
+      append(r,actor,by,text,node);
+    });
+    // Running participants receive a steer; dormant and unrelated sessions are left alone.
+    void this.locked(id,()=>this.deliver(id)).catch(e=>console.error("Flow group delivery",errorText(e)));
+  }
+  async report(agent: string, visit: number, result: string, block: boolean, hashes: string[] = [], paths: string[] = []) {
+    const a=this.required(agent);
+    await this.locked(a.run,async()=>{
+      const run=this.store.run(a.run);
+      validateCurrent(run,a.node,visit,agent);
+      const commits: {hash:string;cwd:string;visit:number}[]=[];
+      const previews:Artifact[]=[];
+      if (hashes.length || paths.length) {
+        const node=run.graph.nodes.find(n=>n.id===a.node) as WorkNode;
+        const ws=this.api!.workspaces.ref(node.workspaceId);
+        await ws.refresh();
+        for(const path of new Set(paths))previews.push(await captureArtifact(this.store.evidenceDirectory,ws.directory||"",path,visit));
+        const cwd=hashes.length ? await repository(ws.directory || "") : "";
+        for(const ref of new Set(hashes)) {
+          if(!/^[a-f\d]{7,64}$/i.test(ref)) throw Error("无效的提交哈希");
+          const hash=(await git(cwd,["rev-parse","--verify",ref+"^{commit}"])).trim();
+          commits.push({hash,cwd,visit});
+        }
+      }
+      this.store.update(a.run,r=>{
+        validateCurrent(r,a.node,visit,agent);
+        r.states[a.node].commits.push(...commits);
+        r.states[a.node].artifacts.push(...previews);
+        if (block) {const s=r.states[a.node];s.phase="blocked";s.reason=result;append(r,"system",r.graph.nodes.find(n=>n.id===a.node)!.name,"阻断 · "+result,a.node);}
+        else finish(r,a.node,visit,result);
+      });
+      await this.pump(a.run);
+    });
+  }
+  async action(id: string, node: string, visit: number, action: "yes"|"no"|"retry") {
+    await this.locked(id,async()=>{
+      this.store.update(id,r=>{
+        const n=r.graph.nodes.find(n=>n.id===node);
+        if(!n)throw Error("节点已不存在");
+        if(action==="retry")retry(r,n,visit);
+        else {if(n.kind!=="human")throw Error("这个判断由指标驱动");finish(r,node,visit,"用户选择「"+(action==="yes"?"是":"否")+"」",action==="yes");}
+      });
+      await this.pump(id);
+    });
+  }
+  private async pump(id: string) {
+    for (;;) {
+      const r=this.store.run(id);
+      if (r.status!=="active")return;
+      const n=r.graph.nodes.find(n=>r.states[n.id].phase==="running" && r.states[n.id].launch!=="none");
+      if (!n) break;
+      try {
+        if(n.kind==="agent")await this.launch(r,n);
+        else if(n.kind==="metric"){
+          const result=await readMetric(r.cwd,n.rule);
+          this.store.update(id,v=>finish(v,n.id,r.states[n.id].visit,result.detail+" · "+n.rule.file,result.yes));
+        }
+      } catch(e) {
+        this.store.update(id,v=>{const s=v.states[n.id];s.phase="blocked";s.launch="none";s.reason=errorText(e);append(v,"system",n.name,"阻断 · "+s.reason,n.id);});
+      }
+    }
+    await this.deliver(id);
+  }
+  private async launch(r: Run,n: WorkNode) {
+    const s=r.states[n.id], agentId=s.agentId!;
+    const handle=this.api!.agents.ref(agentId);
+    const seen=await handle.refresh();
+    if (seen?.agent.archivedAt) throw Error("绑定会话已经归档");
+    if (!seen) {
+      const h=await this.api!.workspaces.ref(n.workspaceId).agents.create({agentId,idempotencyKey:agentId,config:{provider:n.provider},
+        title:n.name,labels:{"flow.run":r.id,"flow.node":n.id}});
+      if(h.id!==agentId)throw Error("Paseo 返回了不同的 Agent ID");
+    }
+    const previous=r.messages.filter(m=>m.actor!=="system" || m.text.startsWith("已交付") || m.text.startsWith("是") || m.text.startsWith("否")).slice(-16);
+    const brief=["Flow「"+r.graph.name+"」 / "+n.name+" / 第 "+s.visit+" 次进入。",n.prompt,n.skill?"节点 Skill："+n.skill:"",
+      "Flow 是共享群聊。可调用 flow_read_chat 和 flow_post_message 与其他节点和用户交流。已有授权范围内持续推进。",
+      "完成后调用 flow_finish，visit="+s.visit+"。commits 填本节点的 Git 提交，artifacts 可填本 Workspace 内 PNG、GIF 或自包含 HTML 等预览相对路径。真正无法继续时才用 flow_block。人工判断由用户操作。",
+      ...previous.map(m=>"["+m.by+"] "+m.text)].filter(Boolean).join("\n");
+    this.store.update(r.id,v=>{v.states[n.id].launch="sending";});
+    await handle.send(brief,{messageId:messageId(r.id+"/"+n.id+"/"+s.visit),activeTurnBehavior:"steer"});
+    this.store.update(r.id,v=>{v.states[n.id].launch="none";v.states[n.id].delivery=r.messages.length;});
+  }
+  private async deliver(id: string) {
+    const r=this.store.run(id);
+    if(r.status!=="active")return;
+    for(const n of r.graph.nodes) {
+      const s=r.states[n.id];
+      if(!s.agentId || s.phase!=="running" || s.launch!=="none")continue;
+      const messages=r.messages.filter(m=>m.seq>s.delivery && m.actor!=="system" && m.node!==n.id);
+      if(!messages.length)continue;
+      const h=this.api!.agents.ref(s.agentId);
+      const current=await h.refresh();
+      if(!current || current.agent.archivedAt || !["idle","running"].includes(current.agent.status))continue;
+      const end=messages[messages.length-1].seq;
+      const text=messages.slice(-12).map(m=>m.by+" · "+m.text).join("\n").slice(-14000);
+      await h.send("Flow 群聊有新消息，可通过 flow_read_chat 查看完整上下文。\n"+text,
+        {messageId:messageId(id+"/chat/"+s.agentId+"/"+end),activeTurnBehavior:"steer"});
+      this.store.update(id,v=>{v.states[n.id].delivery=end;});
+    }
+  }
+  onTurn(agent: string, turn: string|null, start: boolean) {
+    const a=this.find(agent);if(!a)return;
+    const s=this.store.run(a.run).states[a.node];
+    if(start && ((turn && s.turns.includes(turn))||(!turn&&s.nullTurnOpen)))return;
+    if(!start && !s.nullTurnOpen)return;
+    this.store.update(a.run,r=>{
+      const x=r.states[a.node];
+      if(start){x.turns.push(turn||"unidentified-"+(x.turns.length+1));x.nullTurnOpen=!turn;}else x.nullTurnOpen=false;
+    });
+  }
+  noteChild(id: string,parent: string|null) {
+    if(!parent)return;
+    const r=this.store.current.runs.find(r=>r.status!=="closed" && (Object.values(r.states).some(s=>s.agentId===parent) || r.descendants.includes(parent)));
+    if(r && !r.descendants.includes(id))this.store.update(r.id,v=>{v.descendants.push(id);if(v.status==="closing"&&!v.archivePending.includes(id))v.archivePending.unshift(id);});
+  }
+  badges(): Badge[] {
+    const rows: Badge[]=[];
+    for(const r of this.store.current.runs.filter(r=>r.status!=="closed"))for(const n of r.graph.nodes) {
+      const s=r.states[n.id];
+      if(n.kind!=="agent"||!s.agentId)continue;
+      const gate=r.graph.nodes.find(g=>g.kind==="human" && r.states[g.id].phase==="blocked" && r.states[g.id].from===n.id);
+      rows.push({agent:s.agentId,node:n.name,tag:r.graph.name,run:r.id,round:s.turns.length,phase:s.phase,workspace:n.workspaceId,
+        action:gate?gate.name:s.phase==="blocked"?"查看阻断":""});
+    }
+    return rows;
+  }
+  async close(id: string) {
+    await this.locked(id,async()=>{
+      const r=this.store.run(id);
+      if(r.status==="closed")return;
+      if(r.status!=="closing")this.store.update(id,v=>{v.status="closing";append(v,"user","你","手动结束本次运行");});
+      await this.archive(id);
+    });
+  }
+  private async archive(id: string) {
+    let r=this.store.run(id);
+    try {
+      if(!r.archiveScanned){
+        const owned=new Set([...Object.values(r.states).flatMap(s=>s.agentId?[s.agentId]:[]),...r.descendants]);
+        const children=new Map<string,string[]>(), cursors=new Set<string>();
+        let cursor:string|undefined;
+        do {
+          const page=await this.api!.agents.list({includeBackground:true,filter:{includeArchived:true,includeInternal:true},page:{limit:200,cursor}});
+          for(const {agent} of page.entries){
+            const p=agent.labels?.["paseo.parent-agent-id"];
+            if(p){const list=children.get(p)??[];list.push(agent.id);children.set(p,list);}
+          }
+          cursor=page.pageInfo.hasMore?page.pageInfo.nextCursor??undefined:undefined;
+          if(page.pageInfo.hasMore&&(!cursor||cursors.has(cursor)))throw Error("会话分页异常");
+          if(cursor)cursors.add(cursor);
+        }while(cursor);
+        const order:string[]=[],seen=new Set<string>();
+        const walk=(key:string)=>{if(seen.has(key))return;seen.add(key);for(const c of children.get(key)??[])walk(c);order.push(key);};
+        for(const key of owned)walk(key);
+        this.store.update(id,v=>{v.archiveScanned=true;v.archivePending=Array.from(new Set([...order,...v.archivePending,...v.descendants]));});
+      }
+      while((r=this.store.run(id)).archivePending.length){
+        const agent=r.archivePending[0],h=this.api!.agents.ref(agent);const record=await h.refresh();
+        if(record&&!record.agent.archivedAt){const ack=await h.archive();if(!ack.archivedAt)throw Error("尚未确认归档 "+agent);}
+        this.store.update(id,v=>{v.archivePending=v.archivePending.filter(k=>k!==agent);});
+      }
+      this.store.update(id,v=>{v.status="closed";v.ended=new Date().toISOString();v.error="";append(v,"system","Flow","本次运行会话已归档");});
+    }catch(e){this.store.update(id,v=>{v.error=errorText(e);});}
+  }
+}

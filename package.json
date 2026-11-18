@@ -1,18 +1,28 @@
 {
-  "name": "paseo-umbra-changes",
-  "version": "0.1.7",
+  "name": "paseo-flow",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Categorized repository changes and asset revisions for Paseo",
-  "files": ["paseo-plugin.json", "OVERVIEW.md", "index.client.tsx", "index.server.ts", "client/", "server/", "shared/"],
+  "description": "Flow workbench with a state chart editor, agent group chat, system board, Git review and host performance",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/",
+    "board/",
+    "pulse/"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test server/changes.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/web.test.ts client/pill.test.ts",
+    "test": "node --import tsx --test server/flow.test.ts server/changes.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/web.test.ts client/pill.test.ts pulse/server/processes.test.ts pulse/server/status.test.ts",
     "smoke": "node --import tsx server/plugin-smoke.ts"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.15.0",
-    "@getpaseo/client": "0.15.0",
+    "@getpaseo/client": "0.16.1",
+    "@getpaseo/plugin": "0.16.1",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^26.6.6",
     "@types/react": "~19.2.0",

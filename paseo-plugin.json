@@ -1,6 +1,6 @@
 {
-  "id": "paseo-umbra-changes",
-  "name": "分类更改",
-  "description": "按 Workspace 与 Agent 查看代码行差异和二进制资产的 A/D/E 与版本历史。",
-  "requirements": { "paseo": ">=0.15.0 <0.16.0" }
+  "id": "paseo-flow",
+  "name": "Flow 工作台",
+  "description": "绘制 Flow、安排节点 Agent、群聊与判断。关联既有系统画板，审阅 Git 更改，查看主机性能。",
+  "requirements": { "paseo": ">=0.16.1 <0.17.0" }
 }

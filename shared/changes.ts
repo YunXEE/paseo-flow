@@ -13,7 +13,7 @@ export const requestSchema = z.object({
   cwd: z.string().min(1), scope: z.enum(["agent", "workspace", "repository"]),
   workspaceId: z.string().default(""), workspaceName: z.string().default(""), agentTitle: z.string().default(""),
   mode: z.enum(["working", "commit", "pending"]).default("working"), commit: z.string().nullable().default(null), fresh: z.boolean().default(false),
-  includeUnchanged: z.boolean().default(false), search: z.string().max(500).default(""),
+  pinned: z.boolean().optional(), includeUnchanged: z.boolean().default(false), search: z.string().max(500).default(""),
   lfsOnly: z.boolean().default(false),
   category: categoryFilterSchema.default(null), offset: z.number().int().min(0).default(0),
   limit: z.number().int().min(1).max(100).default(60),

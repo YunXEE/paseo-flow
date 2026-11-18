@@ -1,0 +1,63 @@
+import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
+import type { PaseoApi } from "@getpaseo/client";
+import { z } from "zod";
+import { artifactRpc } from "../shared/flow";
+import { readArtifact } from "./flow-artifacts";
+import { badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
+import { FlowRuntime } from "./flow-runtime";
+import { FlowStore } from "./flow-store";
+
+export function contributeFlow(server: PluginServerContext) {
+  const flow=new FlowRuntime(new FlowStore());
+  const attach=(api:PaseoApi)=>{flow.attach(api);return flow;};
+  server.handle(catalogRpc,async(_,{paseo})=>{
+    attach(paseo);
+    const list=[];
+    let cursor: string|undefined;
+    do {
+      const page=await paseo.workspaces.list({page:{limit:200,cursor}});
+      for(const w of page.entries) if(!w.internal && !w.archivingAt) list.push({id:w.id,project:w.projectId,
+        projectName:w.projectCustomName || w.projectDisplayName || w.projectId,name:w.title || w.name});
+      cursor=page.pageInfo.hasMore ? page.pageInfo.nextCursor || undefined : undefined;
+    } while(cursor);
+    return list;
+  });
+  server.handle(listFlows,({project},{paseo})=>{
+    const db=attach(paseo).store.current;
+    return {drawings:db.drawings.filter(d=>d.project===project),runs:db.runs.filter(r=>r.graph.project===project).slice().reverse()
+      .map(r=>({id:r.id,flow:r.graph.id,systemId:r.graph.systemId??null,name:r.graph.name,status:r.status,started:r.started}))};
+  });
+  server.handle(saveFlow,(graph,{paseo})=>attach(paseo).save(graph));
+  server.handle(startFlow,async({flow:id,revision,workspaceId,request},{paseo})=>({id:await attach(paseo).start(id,revision,workspaceId,request)}));
+  server.handle(getRun,({run},{paseo})=>attach(paseo).store.run(run));
+  server.handle(artifactRpc,({run,sha,offset},{paseo})=>{const store=attach(paseo).store;const artifact=Object.values(store.run(run).states).flatMap(s=>s.artifacts).find(a=>a.sha===sha);if(!artifact)throw Error("预览不属于本次运行");return readArtifact(store.evidenceDirectory,artifact,offset);});
+  server.handle(humanAction,async(i,{paseo})=>{await attach(paseo).action(i.run,i.node,i.visit,i.action);return true;});
+  server.handle(sendChat,async({run,text},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null);return true;});
+  server.handle(closeRun,async({run},{paseo})=>{await attach(paseo).close(run);return true;});
+  server.handle(badgesRpc,(_,{paseo})=>attach(paseo).badges());
+  const messages=defineAgentTool({name:"flow_read_chat",title:"读取 Flow 群聊",description:"Read the shared messages and the current node visit for your Flow. Use after=0 for the start, or the last returned sequence.",
+    input:z.object({after:z.number().int().nonnegative().default(0)}),async execute({after},{agent,paseo}){
+      attach(paseo);const a=flow.required(agent.id),r=flow.store.run(a.run);
+      const page=r.messages.filter(m=>m.seq>after).slice(0,100);
+      return {text:JSON.stringify({run:a.run,node:a.node,visit:r.states[a.node].visit,messages:page,more:(page.at(-1)?.seq??after)<r.messages.length})};
+    }});
+  const chat=defineAgentTool({name:"flow_post_message",title:"发送到 Flow 群聊",description:"Post to everyone in this run, including the user. Use for coordination, questions or handoff. Posting leaves the node running.",
+    input:z.object({text:z.string().trim().min(1).max(8000)}),async execute({text},{agent,paseo}){
+      attach(paseo);const a=flow.required(agent.id),r=flow.store.run(a.run);
+      await flow.chat(a.run,r.graph.nodes.find(n=>n.id===a.node)!.name,"agent",text,a.node);return {text:"已发到本次 Flow 群聊"};
+    }});
+  const report=z.object({visit:z.number().int().positive(),summary:z.string().trim().min(1).max(8000),commits:z.array(z.string().regex(/^[0-9a-f]{7,64}$/i)).max(32).default([]),artifacts:z.array(z.string().min(1).max(512)).max(8).default([])});
+  const deliver=(block:boolean)=>defineAgentTool({name:block?"flow_block":"flow_finish",title:block?"报告节点阻断":"交付节点结果",
+    description:block?"Report an actual blocker for your current node visit.":"Hand off an actual result from this node visit. Include usable output, commit or artifact references. The engine routes the next node.",
+    input:report,async execute({visit,summary,commits,artifacts},{agent,paseo}){await attach(paseo).report(agent.id,visit,summary,block,commits,artifacts);return {text:block?"阻断已记录":"交付已记录"};}});
+  const tools=[messages,chat,deliver(false),deliver(true)];
+  server.before("agent.session_open",({request},{paseo})=>{
+    attach(paseo);
+    if(request.purpose==="history"||!flow.find(request.agentId))return;
+    return {...request,tools:[...request.tools,...tools]};
+  });
+  server.on("agent.turn_started",({agent,turnId},{paseo})=>attach(paseo).onTurn(agent.id,turnId,true));
+  server.on("agent.turn_ended",({agent,turnId},{paseo})=>attach(paseo).onTurn(agent.id,turnId,false));
+  server.on("agent.created",({agent},{paseo})=>attach(paseo).noteChild(agent.id,agent.parentAgentId));
+  return ()=>flow.dispose();
+}

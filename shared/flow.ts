@@ -1,0 +1,106 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+
+const id = z.string().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/);
+export const units = ["ns", "us", "ms", "s", "B", "KiB", "MiB", "GiB", "count", "fps", "%"] as const;
+export const unitSchema = z.enum(units);
+export const ruleSchema = z.object({
+  mode: z.enum(["decrease", "increase", "atMost", "atLeast"]),
+  threshold: z.number().finite(), unit: unitSchema, file: z.string().max(512),
+});
+export const sampleSchema = z.object({ value: z.number().finite(), unit: unitSchema });
+export const evidenceSchema = z.object({ baseline: sampleSchema.optional(), current: sampleSchema });
+export type Rule = z.infer<typeof ruleSchema>;
+export type Evidence = z.infer<typeof evidenceSchema>;
+
+const common = { id, name: z.string().trim().min(1).max(100), x: z.number().int().min(0).max(5000), y: z.number().int().min(0).max(5000) };
+const workSchema = z.object({ ...common, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180),
+  prompt: z.string().max(14000), skill: z.string().max(240), join: z.enum(["any", "all"]), next: z.array(id).max(64) });
+const decision = { ...common, yes: id.nullable(), no: id.nullable() };
+export const nodeSchema = z.discriminatedUnion("kind", [
+  workSchema, z.object({ ...decision, kind: z.literal("human") }), z.object({ ...decision, kind: z.literal("metric"), rule: ruleSchema }),
+]);
+export type FlowNode = z.infer<typeof nodeSchema>;
+export type WorkNode = z.infer<typeof workSchema>;
+export const drawingSchema = z.object({ id, project: id, name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),
+  systemId: z.string().max(180).nullable().optional(), entry: id.nullable(), nodes: z.array(nodeSchema).max(100) });
+export type Drawing = z.infer<typeof drawingSchema>;
+export type Message = { seq: number; at: string; by: string; actor: "user" | "agent" | "system"; text: string; node: string | null };
+const messageSchema = z.object({ seq: z.number().int(), at: z.string(), by: z.string(), actor: z.enum(["user", "agent", "system"]), text: z.string(), node: z.string().nullable() });
+export const artifactSchema=z.object({sha:z.string().regex(/^[0-9a-f]{64}$/),name:z.string(),path:z.string(),mime:z.string(),bytes:z.number().int().nonnegative(),visit:z.number().int()});
+export type Artifact=z.infer<typeof artifactSchema>;
+const executionSchema = z.object({ artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
+  turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
+  reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
+  from: z.string().nullable(), archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
+export type Execution = z.infer<typeof executionSchema>;
+export const runSchema = z.object({ id, graph: drawingSchema, workspaceId: z.string(), cwd: z.string(), started: z.string(),
+  status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
+  messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
+  error: z.string(), launchKey: z.string() });
+export type Run = z.infer<typeof runSchema>;
+export const dbSchema = z.object({ version: z.literal(1), drawings: z.array(drawingSchema), runs: z.array(runSchema) });
+export type Database = z.infer<typeof dbSchema>;
+export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string()})) });
+export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string() }), output:z.object({
+  drawings:z.array(drawingSchema), runs:z.array(z.object({ id, flow:id, systemId:z.string().nullable(), name:z.string(), status:runSchema.shape.status, started:z.string() })) }) });
+export const saveFlow = defineRpc({ name:"flow.save", input:drawingSchema, output:drawingSchema });
+export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id, revision:z.number().int(), workspaceId:z.string(), request:id }), output:z.object({ id }) });
+export const getRun = defineRpc({ name:"flow.run", input:z.object({ run:id }), output:runSchema });
+export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
+export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
+  action:z.enum(["yes","no","retry"]) }), output:z.boolean() });
+export const sendChat = defineRpc({ name:"flow.chat", input:z.object({ run:id, text:z.string().trim().min(1).max(8000) }), output:z.boolean() });
+export const closeRun = defineRpc({ name:"flow.close", input:z.object({ run:id }), output:z.boolean() });
+export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), output:z.array(z.object({ agent:z.string(), node:z.string(),
+  tag:z.string(), run:z.string(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string() })) });
+export type Badge = z.infer<typeof badgesRpc.output>[number];
+
+export function outputs(node: FlowNode): string[] {
+  return node.kind === "agent" ? node.next : [node.yes, node.no].filter((s): s is string => s !== null);
+}
+
+export function validateDrawing(g: Drawing, runnable = false): void {
+  const ids = new Set(g.nodes.map(n => n.id));
+  if (ids.size !== g.nodes.length || [...ids].some(k => Object.prototype.hasOwnProperty.call(Object.prototype,k))) throw Error("节点 ID 重复或无效");
+  if (g.entry !== null && !ids.has(g.entry)) throw Error("起点已不存在");
+  for (const n of g.nodes) {
+    const edges = outputs(n);
+    if (edges.some(target => !ids.has(target))) throw Error(n.name + " 有无效连接");
+    if (n.kind === "agent" && new Set(edges).size !== edges.length) throw Error(n.name + " 有重复后继");
+    if (runnable && n.kind === "agent" && (!n.workspaceId || !n.provider.trim() || !n.prompt.trim())) throw Error("请为「" + n.name + "」选择 Workspace、模型和任务说明");
+    if (runnable && n.kind === "metric" && !n.rule.file.trim()) throw Error("请为「" + n.name + "」填写测试结果 JSON 的相对路径");
+  }
+  if (!runnable) return;
+  if (!g.entry || !g.nodes.some(n => n.kind === "agent")) throw Error("请添加 Agent 节点并指定起点");
+  const seen = new Set<string>();
+  function visit(k: string) { if (!seen.has(k)) { seen.add(k); outputs(g.nodes.find(n => n.id === k)!).forEach(visit); } }
+  visit(g.entry);
+  if (seen.size !== ids.size) throw Error("画布有从起点无法到达的节点");
+  const checked = new Set<string>();
+  function metricLoop(n: FlowNode, path: Set<string>) {
+    if (n.kind !== "metric" || checked.has(n.id)) return;
+    if (path.has(n.id)) throw Error("自动判断回路需要经过 Agent 或人工判断");
+    path.add(n.id); for (const k of outputs(n)) metricLoop(g.nodes.find(i => i.id === k)!, path);
+    path.delete(n.id); checked.add(n.id);
+  }
+  g.nodes.forEach(n => metricLoop(n, new Set()));
+}
+
+const scales: Record<z.infer<typeof unitSchema>, [string, number]> = {
+  ns:["time",0.000001], us:["time",0.001], ms:["time",1], s:["time",1000], B:["bytes",1], KiB:["bytes",1024],
+  MiB:["bytes",1048576], GiB:["bytes",1073741824], count:["count",1], fps:["fps",1], "%":["percent",1],
+};
+export function evaluate(rule: Rule, data: Evidence): { yes: boolean; detail: string } {
+  const { current, baseline } = data;
+  const percent = rule.mode === "decrease" || rule.mode === "increase";
+  const targetUnit = percent ? baseline?.unit : rule.unit;
+  if (!targetUnit || scales[targetUnit][0] !== scales[current.unit][0]) throw Error("需要基线，且计量单位必须可换算");
+  const value = current.value * scales[current.unit][1] / scales[targetUnit][1];
+  if (!percent) return { yes: rule.mode === "atMost" ? value <= rule.threshold : value >= rule.threshold,
+    detail: value.toFixed(3) + " " + targetUnit + (rule.mode === "atMost" ? " ≤ " : " ≥ ") + rule.threshold + " " + targetUnit };
+  if (!baseline || baseline.value <= 0 || rule.threshold < 0) throw Error("百分比判断需要正基线与非负阈值");
+  const change = (value - baseline.value) / baseline.value * 100 * (rule.mode === "decrease" ? -1 : 1);
+  return { yes: change >= rule.threshold, detail: baseline.value + baseline.unit + " → " + current.value + current.unit + "，" +
+    (rule.mode === "decrease" ? "降低 " : "提高 ") + change.toFixed(2) + "%，目标 ≥ " + rule.threshold + "%" };
+}

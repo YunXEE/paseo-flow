@@ -20,7 +20,11 @@ export function git(root: string, args: string[], input?: string): Promise<strin
       "-C", root, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000,
       windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_LFS_SKIP_SMUDGE: "1" } },
       (error, stdout, stderr) => error ? fail(new Error((stderr || error.message).trim())) : done(stdout));
-    if (input !== undefined) child.stdin?.end(input); else child.stdin?.end();
+    // Git may reject a request before consuming its complete stdin. Surface the command error without terminating the plugin host.
+    child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE" && error.code !== "EOF" && error.code !== "ERR_STREAM_DESTROYED") fail(error);
+    });
+    child.stdin?.end(input);
   }));
 }
 export async function repository(cwd: string): Promise<string> {

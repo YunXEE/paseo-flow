@@ -1,32 +1,28 @@
-# Paseo categorized changes
+# Flow 工作台
 
-Paseo plugin for reviewing code, Unity assets, binary files and file revisions in the right Explorer pane. Ownership follows Workspace → Agent → Commit. A Workspace contains only commits retained by its own Agents, including archived and internal Agents, regardless of labels or Agent directories. Labels never establish ownership; unlabelled or empty Workspaces never fall back to repository scope. Sidebar and Workspace panel share one dataset; Agent scope remains limited to that Agent. Commits are deduplicated by hash within each scope.
+在 Paseo 侧栏打开 **Flow 工作台**。选择项目和 Workspace，点击 **新建空白 Flow**。添加 Agent 节点或菱形判断符，在节点下选「连接后继」「是」或「否」，再点目标节点。通过右侧把手拖放位置。保存只产生画布版本，点击「运行此 Flow」才开始派发。也可以从当前 Workspace 的面板菜单打开工作台。
 
-See [OVERVIEW.md](OVERVIEW.md) for user-facing behavior and limits.
+## 工作机制
 
-## Local development
+- 一个工作节点在每次 Flow 运行中绑定一个真实 Paseo Agent ID。退回同一节点时继续原会话。节点可选 Workspace、Provider、任务和节点 Skill。选片可以填 animation-visualize，地图制图可以填 game-map-topo。
+- 普通后继自动启动。多条普通后继并行。可以选择「等所有前驱汇合」或「每次到达即启动」。节点记录未开始、进行中、阻断和已完成。Flow 固定启动时的图版本。
+- 「我判断」把是／否交给用户。量化判断读取启动 Workspace 内的 JSON 结果文件，支持同维单位换算、上下限和增减百分比。配置错误或证据缺失保留阻断原因，其他分支继续。百分比示例：基线 16 ms，当前 10 ms，降低 37.5%。当前 10 s 时走否分支。
+- 在运行记录打开群聊。节点通过 flow_post_message、flow_read_chat 协作，普通问题可边问边做。节点通过 flow_finish 交付，flow_block 报告实际阻断。用户判断和归档由工作台交互驱动。
+- 节点交付可附 commits 和 artifacts。提交按工作目录解析为完整 Git 哈希。PNG、GIF、JPEG、WebP 或自包含 HTML 以交付时的内容保存，可以对照多轮候选并在群聊给出反馈。HTML 在桌面与网页版的隔离预览区打开。
+- 执行路径走完显示「待你结束」。用户手动结束后才会归档本次节点 Agent 和可由 Paseo 识别的子孙会话。关闭失败会显示原因并继续重试。运行记录、群聊和交付物可回看。
+- 在 Paseo 的设置 → 侧边栏 → 侧栏视图选 **Flow · Workspace 与 Agent**，可以逐项展开并直达会话。Flow 标签、真实对话轮次、节点名称、待处理操作由运行记录与 Paseo 事件生成。独立会话继续按原方式使用。
 
-```sh
-npm install
-npm run typecheck
-npm test
-paseo plugin install /absolute/path/to/paseo-umbra-changes
-```
+## 工作台入口
 
-After editing source, typecheck and run `paseo plugin reload paseo-umbra-changes`. No daemon restart is needed. In a conversation, use `/changes`, or open Command Center and select the agent or workspace changes command.
+| 入口 | 使用方式 |
+|---|---|
+| 系统画板 | 读取既有系统、依赖、里程碑与 Git 历史。在系统详情点「打开此系统的 Flow」，可查看关联项或创建关联的空图。长期系统进度由原画板维护。 |
+| 分类更改 | 在当前 Workspace、Agent 或仓库查看代码、二进制资产、LFS、未推送提交与文件历史。从节点打开交付的哈希能查看确切版本。原有 Workspace 归属筛选仍沿用会话标题和提交标题的匹配规则。 |
+| 主机性能 | 打开后显示 Windows 主机 CPU、内存、GPU 与主要进程组。离开后停止轮询，采集器会在空闲后退出。 |
+| 图定义 JSON | 从画布复制定义到项目仓库，或将已有定义读入当前画布。项目规范和节点 Skill 可继续跟随代码库。 |
 
-## Verification
+Flow 运行与草图保存在本机 Paseo home 的 flow-workbench 目录。系统画板可通过插件设置指向既有 Git 数据仓库，在原 Windows 主机自动识别既有数据目录。
 
-`npm test` builds isolated temporary Git histories and local bare remotes. It checks scope matching, file types, same-size binary edits, LFS payload sizes, renames, untracked files, code line counts, file revisions, pagination, repository immutability, workspace Agent selection and push filtering. It also verifies that a push clears pending counts while HEAD stays unchanged. Set `CHANGES_REPO` to the inspected repository and run `npm run smoke` to check the installed plugin, client compilation, live repository RPCs and error handling without controlling the app UI.
+## 本地验证
 
-The final visual check is manual: open the right panel in a wide desktop and compact client, compare the default Workspace pending overview with its sidebar row, verify stats remain visible beside shortcut hints and menus, switch theme, select Agent / Workspace / repository, drill into one commit and return to the overview, search a Unity asset under Binary, enable unchanged files in the working view, and expand its version history.
-
-The desktop/web sidebar adapter is implemented only in `client/web.ts`. It targets the installed 0.15.x workspace-row test IDs and the original two-number diff container, inserts an adjacent presentation node, and restores the original display on teardown. No installed Paseo files are modified. The native mobile client uses the standard sidebar. DOM tests check host isolation, repeated updates, unavailable-data fallback, native-node preservation, and teardown. Scan/cache tests check single-flight behavior and that filtering does not rescan the repository. The smoke test reports cold-scan and cached-filter timing. All files use exactly two review types: ordinary text exposes line diffs, while binary and Unity YAML/JSON assets use A/D/E, sizes and whole-file revisions. LFS remains a subset inside the Binary card.
-
-The Agent composer pill uses `addComposerPill`, mounted icon hooks and an owned paginated Agent directory subscription. It shows Agent-scoped code/binary net changes and unpublished Commit count; its popover lists binary A/D/E, sizes, LFS and commits, with a link to the Agent panel. Desktop/web presentation adapts only that pill's own composer track, hides the old Workspace diff pill and restores it on errors or teardown. Native clients retain the host's Workspace pill alongside the official Agent contribution. Verify switching Agents, opening the popover, pushing and count updates, and plugin disable/reload manually. Regression tests cover per-pane isolation, zero formatting, directory pagination/reconnect/moves/archives and cleanup during pending bootstrap.
-
-## Repository layout
-
-`client/` contains React Native panels, `server/` contains read-only Git inspection, and `shared/` contains RPC contracts and title matching. The plugin has no Unity Editor dependency and does not modify Unity project files.
-
-No GitHub remote or public release is created by local installation. Before publishing, choose the target repository and license, review repository contents, and push the local commits using the intended GitHub account.
+使用 Paseo 0.16.1。安装开发依赖后运行 npm run typecheck 和 npm test。在本机安装插件后运行 npm run smoke，可核对真实画板、Git 文件历史和 Windows 主机采样。测试中的会话与人工判断使用隔离夹具。
