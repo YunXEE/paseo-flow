@@ -2,6 +2,37 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { adaptNativeSidebar, binaryLabelColor, type SidebarStat } from "./web";
+import { watchNativeWorkspaceRows, type NativeWorkspaceBranch } from "./native-workspace-tree";
+
+test("native workspace disclosures preserve their group, navigation and fold state across row replacements", async () => {
+  const { document, window } = parseHTML('<html><body><main><div data-testid="sidebar-workspace-row-laptop:game" aria-label="【玩法开发】"></div><div data-testid="sidebar-workspace-row-laptop:qa" aria-label="【QA】"></div><div data-testid="sidebar-workspace-row-remote:game"></div></main></body></html>');
+  let opened: NativeWorkspaceBranch[] = [];
+  const stop = watchNativeWorkspaceRows("laptop", "gray", items => { opened = items; }, document, window.MutationObserver);
+  const arrow = (label: string) => document.querySelector<HTMLButtonElement>('button[aria-label="' + label + '"]')!;
+  const row = document.querySelector<HTMLElement>('[aria-label="【玩法开发】"]')!;
+  let navigations = 0;
+  row.onclick = () => { navigations++; };
+  assert.equal(document.querySelectorAll("button").length, 2);
+  arrow("展开【玩法开发】").click();
+  assert.deepEqual(opened.map(item => item.id), ["game"]);
+  assert.equal(arrow("收起【玩法开发】").getAttribute("aria-expanded"), "true");
+  assert.equal(navigations, 0);
+  row.click();
+  assert.equal(navigations, 1);
+  arrow("展开【QA】").click();
+  const oldList = opened[0].list;
+  const replacement = row.cloneNode(true) as HTMLElement;
+  row.replaceWith(replacement);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(document.querySelectorAll("button").length, 2);
+  assert.equal(oldList.isConnected, false);
+  assert.notEqual(opened.find(item => item.id === "game")!.list, oldList);
+  arrow("收起【玩法开发】").click();
+  assert.deepEqual(opened.map(item => item.id), ["qa"]);
+  stop();
+  assert.equal(document.querySelectorAll("button,[role=group]").length, 0);
+  assert.equal(row.style.getPropertyValue("margin-inline-start") || "", "");
+});
 
 test("sidebar adapter replaces only the correct host's diff slot, preserves native nodes and restores on teardown", () => {
   const { document, window } = parseHTML(`<html><body>

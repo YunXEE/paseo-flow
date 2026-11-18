@@ -9,7 +9,10 @@ import { phaseLabels } from "./flow-ui";
 type Props=PluginSidebarViewProps & {client:PluginClientContext;byStatus?:boolean};
 const groupLabels={needs_input:"需要输入",failed:"失败",attention:"待查看",running:"运行中",done:"已完成"} as const;
 const groupOrder=Object.keys(groupLabels);
-const agentStatuses={initializing:"启动中",running:"运行中",idle:"空闲",error:"出错",closed:"已关闭"} as const;
+export const agentStatuses={initializing:"启动中",running:"运行中",idle:"空闲",error:"出错",closed:"已关闭"} as const;
+export function sidebarAction(reason:string|null, badge?:Badge) {
+  return reason==="permission"?"需授权":badge?.action?"需你 · "+badge.action:reason==="error"?"需查看错误":"";
+}
 export function FlowSidebar(p:Props){
   const rpc=useRpc(badgesRpc);
   const hosts=useHosts();
@@ -61,7 +64,7 @@ function WorkspaceRow(p:Props & {w:WorkspaceRef;badges:Badge[];open:boolean;togg
 function AgentRow(p:Props & {reference:AgentRef;badge?:Badge}){
   const a=useAgent(p.reference),{badge:b,theme:{colors:c}}=p;
   if(!a)return null;
-  const action=a.attentionReason==="permission"?"需授权":b?.action?("需你 · "+b.action):a.attentionReason==="error"?"需查看错误":"";
+  const action=sidebarAction(a.attentionReason,b);
   return <View style={{marginLeft:18,padding:5,borderLeftWidth:2,borderColor:action?c.statusWarning:p.active.agent?.key===p.reference.key?c.accent:c.border,gap:4}}>
     <Pressable accessibilityRole="button" accessibilityState={{selected:p.active.agent?.key===p.reference.key}} accessibilityLabel={b?b.tag+" "+b.node:a.title||a.id} onPress={()=>p.navigation.openAgent(p.reference)}>
       {b?<><Text style={{color:c.accent,fontSize:10}}>{b.tag}　·　第 {b.round} 轮</Text><Text numberOfLines={2} style={{color:c.foreground,fontSize:12}}>{b.node}　<Text style={{color:c.foregroundMuted,fontSize:10}}>{phaseLabels[b.phase]}</Text></Text></>:
