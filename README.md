@@ -29,11 +29,11 @@
 - 侧栏和更改面板每 15 秒检查配置，Agent 徽标每 45 秒检查一次。桌面连接多台主机时，已安装 CoCo 的主机各自读取本机仓库的配置和更改，Flow 任务也在所属主机打开。其他主机的 Workspace 显示 Paseo 提供的原生 diff。
 - 分组和 Workspace 行共用项目图标。同一项目在多台主机上有副本时，可以使用其他副本已有的图标。项目按 Paseo 的项目标识匹配，同名的独立仓库各自取图。
 
-## 侧栏调样网页
+## 侧栏样式
 
-运行 `npm run preview:build`，打开 [.artifacts/sidebar-preview.html](.artifacts/sidebar-preview.html)。这是可离线打开的单文件网页，与插件共用侧栏组件。远程使用 Paseo 时，可在项目文件中打开该 HTML，选择「侧栏调样」面板，由工作区传送页面。
+在 CoCo 侧栏右上角点「显示偏好 → 侧栏样式」。拖动字号、行内留白、会话缩进和圆角滑块，或选择强调色，左侧工作区会立即更新。样式自动保存在当前设备。点「恢复默认样式」可还原。
 
-网页支持调字号、行内留白、缩进、圆角和强调色，还可对照宽窄、明暗主题，以及三种项目配置。编辑使用示例数据。选「复制样式 JSON」，从 CoCo 侧栏右上角的「显示偏好」进入「侧栏样式」，粘贴后点「应用到本机」。
+运行 `npm run preview:build` 可生成离线[示例网页](.artifacts/sidebar-preview.html)。在 Paseo 打开这个文件时，「侧栏实时调样」直接调整当前设备的工作台，「HTML — Paseo」打开示例网页，可对照不同宽度、主题和仓库配置。网页导出的 JSON 也可在「侧栏样式 → 导入样式 JSON」中使用。
 
 本地开发也可以运行 `npm run preview`，或从本项目 Workspace 的 Scripts 启动 `sidebar-preview`。服务使用 Paseo 分配的端口，独立启动时默认监听本机 4173。
 
@@ -74,7 +74,7 @@ paseo plugin install git:YunXEE/CoCoWorkbench --ref main
 paseo plugin ls paseo-flow --json
 ```
 
-看到 `"status": "running"` 后，在 Paseo 的侧栏视图中选择「CoCo工作台」。以后运行一条命令即可更新到 GitHub 上的最新版。
+看到 `"status": "running"` 后，在 Paseo 的侧栏视图中选择「CoCo工作台」。每台通过 Git 安装的主机分别执行下面的命令更新。同一客户端连接多台主机时，侧栏会使用其中一台提供的界面代码，保持版本一致可让它读取各台主机的项目图标和工作区配置。
 
 ```sh
 paseo plugin update paseo-flow --ref main

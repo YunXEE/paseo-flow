@@ -10,6 +10,13 @@ export const sidebarStyleSchema = z.strictObject({
 export type SidebarStyle = z.infer<typeof sidebarStyleSchema>;
 export const defaultSidebarStyle = sidebarStyleSchema.parse({});
 
+export const sidebarStyleControls = [
+  { key: "fontSize", name: "字号", min: 11, max: 18 },
+  { key: "padding", name: "行内留白", min: 4, max: 16 },
+  { key: "indent", name: "会话缩进", min: 12, max: 36 },
+  { key: "radius", name: "圆角", min: 0, max: 16 },
+] as const;
+
 // Version 1 also saved the untouched preview as a full document. Carry actual customizations forward.
 export function migrateSidebarStyle(values: unknown, fromVersion = 1): SidebarStyle {
   const s = sidebarStyleSchema.parse(values);

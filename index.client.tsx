@@ -6,16 +6,16 @@ import { TaskPanel } from "./client/flow-task-panel";
 import { agentTaskPanelId } from "./client/flow-task-layout";
 import { FlowSidebar } from "./client/flow-sidebar";
 import { SidebarSettings } from "./client/sidebar-settings";
-import { SidebarPreviewPanel } from "./client/sidebar-preview-panel";
 import { contributeHostRpc } from "./client/host-rpc";
 
 export default function contribute(client: PluginClientContext) {
   const name="CoCo工作台";
   client.addScreen({ id:"flow",title:name,Component:p=><WorkbenchScreen {...p} client={client}/> });
   client.addSidebarView({id:"flow-workspace-status",title:name,Component:p=><FlowSidebar {...p} client={client}/>});
+  client.addScreen({id:"sidebar-style",title:"侧栏实时调样",Component:SidebarSettings});
   client.addSettingsScreen({id:"sidebar-style",title:"侧栏样式",icon:"SlidersHorizontal",Component:SidebarSettings});
-  client.addFilePanel({ id:"sidebar-preview", title:"侧栏调样", icon:"SlidersHorizontal",
-    files:{ extensions:[], filenames:["sidebar-preview.html"] }, Component:SidebarPreviewPanel });
+  client.addFilePanel({ id:"sidebar-preview", title:"侧栏实时调样", icon:"SlidersHorizontal",
+    files:{ extensions:[], filenames:["sidebar-preview.html"] }, Component:SidebarSettings });
   client.addWorkspacePanel({id:"workbench",title:name,icon:"Workflow",locations:["workspace","explorer"],Component:p=><Workbench {...p} client={client} params={{}}/>});
   client.addAgentPanel({id:agentTaskPanelId,title:"Flow 任务",icon:"Workflow",locations:["explorer"],Component:p=><TaskPanel {...p} client={client}/>});
   // Existing workspaces can have a saved workspace-scoped tab from older versions.

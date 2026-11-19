@@ -7,7 +7,7 @@ import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import { SidebarAgent, SidebarFrame, SidebarWorkspace } from "../client/sidebar-rows";
 import { ProjectImage, SidebarDirectory } from "../client/sidebar-directory";
 import { defaultDisplay, displaySchema, projectCatalog, sidebarSections, type SidebarDisplay, type SidebarProject } from "../client/sidebar-display";
-import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleSchema, type SidebarStyle } from "../client/sidebar-style";
+import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleControls, sidebarStyleSchema, type SidebarStyle } from "../client/sidebar-style";
 import type { SidebarIcon, RowStatus } from "../client/sidebar-status";
 
 import umbraIcon from "./umbra.png";
@@ -49,10 +49,6 @@ const PreviewIcon: SidebarIcon = ({name, size, color}) => {
   const Glyph = icons[name || "Circle"];
   return <Glyph size={size} color={color} aria-hidden="true"/>;
 };
-const controls = [
-  {key:"fontSize",name:"字号",min:11,max:18}, {key:"padding",name:"行内留白",min:4,max:16},
-  {key:"indent",name:"会话缩进",min:12,max:36}, {key:"radius",name:"圆角",min:0,max:16},
-] as const;
 const styleKey = "coco.sidebar.preview.v3";
 const displayKey = "coco.sidebar.preview.display.v1";
 function readDisplay() {
@@ -161,7 +157,7 @@ function App() {
         </section>
         <aside className="inspector" ref={form} tabIndex={-1} aria-label="样式参数">
           <div className="inspector-title"><h2>样式参数</h2><button className="reset" onClick={()=>setStyle({...defaultSidebarStyle})}>重置样式</button></div>
-          <div className="control-grid">{controls.map(v=><Slider key={v.key} name={v.name} min={v.min} max={v.max} value={style[v.key]} change={n=>set(v.key,n)}/>)}</div>
+          <div className="control-grid">{sidebarStyleControls.map(v=><Slider key={v.key} name={v.name} min={v.min} max={v.max} value={style[v.key]} change={n=>set(v.key,n)}/>)}</div>
           <div className="accent-row"><label htmlFor="accent">强调色</label><input id="accent" type="color" value={style.accent??c.accent} onChange={e=>set("accent",e.currentTarget.value)}/>
             <button className="tone-reset" aria-pressed={!style.accent} onClick={()=>set("accent",null)}>跟随主题</button></div>
           <div className="scenario"><h3>预览条件</h3>
@@ -169,7 +165,7 @@ function App() {
               <option value="aggregate">COCO.json · 聚合 Commit</option><option value="workspace">COCO.json · 仅展开会话</option><option value="native">无配置 · Paseo 原生 diff</option></select></label>
             <Slider name="预览宽度" min={250} max={480} value={width} change={setWidth}/>
           </div>
-          <div className="export"><h3>应用到 CoCo工作台</h3><p>复制后，从侧栏右上角的显示选项打开「侧栏样式」，粘贴 JSON。</p>
+          <div className="export"><h3>应用到 CoCo工作台</h3><p>在 CoCo 侧栏的「显示偏好 → 侧栏样式」中可直接调节，也可导入下方 JSON。</p>
             <textarea aria-label="样式 JSON" ref={jsonField} value={json} readOnly spellCheck={false}/>
             <button className="copy" onClick={()=>void copy()}>复制样式 JSON <span aria-hidden="true">↗</span></button>
             {feedback&&<small role="status">{feedback}</small>}

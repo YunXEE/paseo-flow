@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PluginWorkspaceSnapshot, WorkspaceIndicator } from "@getpaseo/plugin";
 import { Icon, copyText } from "@getpaseo/plugin/client/ui";
-import { useAgent, useAgents, useHosts, useProjects, useRpc, useSettings, useWorkspace, useWorkspaces,
+import { useAgent, useAgents, useHosts, useProjects, useRpc, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type WorkspaceRef } from "@getpaseo/plugin/client";
 import type { PaseoWorkspace } from "@getpaseo/client";
 import { sidebarRpc } from "../shared/changes";
@@ -13,8 +13,7 @@ import { openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, si
 import { phaseLabels } from "./flow-ui";
 import { SidebarAgent, SidebarAgentNotice, SidebarFrame, SidebarWorkspace } from "./sidebar-rows";
 import { sidebarChangeCounts, type DiffCounts } from "./pill-model";
-import { defaultSidebarStyle } from "./sidebar-style";
-import { useDisplayPreferences, sidebarSettings } from "./sidebar-settings";
+import { useDisplayPreferences, useSidebarStyle } from "./sidebar-settings";
 import type { RowStatus, SidebarIcon } from "./sidebar-status";
 import { projectIconRpc } from "../shared/project-icon";
 import { useAgentChanges } from "./agent-changes";
@@ -49,7 +48,7 @@ export function FlowSidebar(p: Props) {
     void p.client.paseo.hosts.list().then(({ self }) => { if (mounted) setHost(self.serverId); }, () => {});
     return () => { mounted = false; };
   }, [p.client]);
-  const settings = useSettings(sidebarSettings);
+  const { style } = useSidebarStyle();
   const projectGroups = useProjects({ groupBy: project => ({ key: project.ref.key, title: project.displayName }) });
   const refs = new Map(projectGroups.flatMap(g => g.items.map(ref => [ref.key, ref] as const)));
   const projects = projectCatalog(projectGroups.flatMap(g => g.items.map(ref => {
@@ -99,7 +98,7 @@ export function FlowSidebar(p: Props) {
       return next;
     });
   }
-  return <SidebarFrame colors={c} Icon={SidebarGlyph} style={settings.status === "ready" ? settings.values : defaultSidebarStyle} compact={p.layout.compact}
+  return <SidebarFrame colors={c} Icon={SidebarGlyph} style={style} compact={p.layout.compact}
     {...preferences}
     projects={projects} hosts={hosts.map(h => ({ key: h.serverId, name: h.label, online: h.status === "online" }))} renderProjectIcon={renderIcon}
     onWorkbench={() => {
@@ -107,7 +106,7 @@ export function FlowSidebar(p: Props) {
       openSidebarWorkbench(p.client, current, owner);
       p.dismiss();
     }}
-    onSettings={() => { p.client.openSettings("sidebar-style"); p.dismiss(); }}>
+    onSettings={() => { p.client.openScreen({ screenId: "sidebar-style" }); p.dismiss(); }}>
     <SidebarDirectory sections={sections} onDisplay={onDisplay}
       renderIcon={renderIcon}
       onCreate={project => { const ref = target(project); return ref ? () => p.navigation.openProject(ref) : undefined; }}

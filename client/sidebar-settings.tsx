@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { ScrollView, Text } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ScrollView, Text, TextInput, View } from "react-native";
 import { defineSettings } from "@getpaseo/plugin";
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { Button, Field } from "./flow-ui";
-import { migrateSidebarStyle, sidebarStyleSchema } from "./sidebar-style";
+import { Button, Field, Row } from "./flow-ui";
+import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleControls, sidebarStyleSchema, type SidebarStyle } from "./sidebar-style";
+import { SidebarStyleEdits } from "./sidebar-style-edits";
 import { defaultDisplay, displaySchema, type SidebarDisplay } from "./sidebar-display";
 
 export const displaySettings = defineSettings({ id: "sidebar-display", scope: "device", version: 1, schema: displaySchema });
@@ -35,32 +36,83 @@ export const sidebarSettings = defineSettings({
   id: "sidebar-style", scope: "device", version: 3, schema: sidebarStyleSchema, migrate: migrateSidebarStyle,
 });
 
-export function SidebarSettings({ theme }: PluginSurfaceProps) {
-  const settings = useSettings(sidebarSettings), c = theme.colors;
-  const [draft, setDraft] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState("");
-  const current = settings.status === "ready" ? JSON.stringify(settings.values, null, 2) : "";
-  async function apply() {
-    if (settings.status !== "ready") return;
-    try {
-      const style = sidebarStyleSchema.parse(JSON.parse(draft ?? current));
-      if (await settings.save(style, settings.revision)) {
-        setDraft(null);
-        setFeedback("已应用到这台设备");
-      }
-    } catch {
-      setFeedback("请粘贴调样网页导出的样式 JSON");
-    }
+const styleEdits = new SidebarStyleEdits();
+
+export function useSidebarStyle() {
+  const settings = useSettings(sidebarSettings);
+  const edits = useSyncExternalStore(styleEdits.subscribe, styleEdits.getSnapshot);
+  const ready = settings.status === "ready";
+  useEffect(() => { if (ready) void styleEdits.flush(settings); }, [settings, ready, edits]);
+  function change(patch: Partial<SidebarStyle>) {
+    if (!ready) return;
+    styleEdits.change(patch);
+    void styleEdits.flush(settings);
   }
-  return <ScrollView contentContainerStyle={{ padding: 16, gap: 12, maxWidth: 560 }}>
-    <Field c={c} title="侧栏样式 JSON" value={draft ?? current} multi
-      onChange={value => {setDraft(value); setFeedback("");}}/>
-    <Button c={c} title="应用到本机" onPress={() => void apply()} disabled={settings.status !== "ready" || settings.saving}/>
-    <Button c={c} title="恢复默认样式" onPress={async () => {
-      if (await settings.reset()) { setDraft(null); setFeedback("已恢复默认样式"); }
-    }} disabled={settings.saving || settings.status === "loading"}/>
-    <Text accessibilityLiveRegion="polite" style={{ color: c.foregroundMuted }}>
-      {settings.saveError || (settings.status === "error" || settings.status === "invalid" ? settings.error : feedback)}
-    </Text>
+  return { settings, edits, change, style: { ...(ready ? settings.values : defaultSidebarStyle), ...edits.patch } };
+}
+
+export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {
+  const { settings, edits, change, style } = useSidebarStyle();
+  const c = theme.colors;
+  const [json, setJson] = useState<string | null>(null);
+  const [jsonError, setJsonError] = useState("");
+  const [hex, setHex] = useState<string | null>(null);
+  const accent = style.accent ?? c.accent;
+  function importStyle() {
+    try {
+      change(sidebarStyleSchema.parse(JSON.parse(json ?? "")));
+      setJson(null);
+      setJsonError("");
+      setHex(null);
+    } catch { setJsonError("请输入有效的侧栏样式 JSON"); }
+  }
+  if (settings.status !== "ready") return <View style={{ padding: 16, gap: 10 }}>
+    <Text style={{ color: c.foregroundMuted }}>{settings.status === "loading" ? "正在读取本机侧栏样式…" : settings.error}</Text>
+    {settings.status === "error" && <Button c={c} title="重新读取" onPress={() => void settings.reload()}/>}
+    {settings.status === "invalid" && <Button c={c} title="恢复默认样式" onPress={() => void settings.reset()}/>}
+  </View>;
+  return <ScrollView contentContainerStyle={{ padding: 16, gap: 16, width: "100%", maxWidth: 560 }}>
+    <Text style={{ color: c.foregroundMuted }}>调整会实时显示在 CoCo 侧栏，并保存到这台设备。</Text>
+    {sidebarStyleControls.map(({ key, name, min, max }) => <View key={key} style={{ gap: 6 }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        <Text style={{ color: c.foreground }}>{name}</Text>
+        <Text style={{ color: c.foregroundMuted }}>{style[key]} px</Text>
+      </View>
+      {layout.platform === "web"
+        ? <input type="range" aria-label={name} value={style[key]} min={min} max={max} step={1}
+            style={{ width: "100%", margin: 0, accentColor: accent }} onChange={event => change({ [key]: event.currentTarget.valueAsNumber })}/>
+        : <Row>
+            <Button c={c} title={"减小" + name} disabled={style[key] <= min} onPress={() => change({ [key]: style[key] - 1 })}/>
+            <Button c={c} title={"增大" + name} disabled={style[key] >= max} onPress={() => change({ [key]: style[key] + 1 })}/>
+          </Row>}
+    </View>)}
+    <View style={{ gap: 6 }}>
+      <Text style={{ color: c.foreground }}>强调色</Text>
+      <Row>
+        {layout.platform === "web"
+          ? <input type="color" aria-label="强调色" value={accent} onChange={event => change({ accent: event.currentTarget.value })}
+              style={{ cursor: "pointer", width: 48, height: 32, border: 0, backgroundColor: "transparent" }}/>
+          : <TextInput accessibilityLabel="强调色" value={hex ?? accent} maxLength={7} autoCapitalize="none" autoCorrect={false}
+              onChangeText={value => { setHex(value); if (/^#[0-9a-f]{6}$/i.test(value)) change({ accent: value }); }}
+              onBlur={() => setHex(null)} style={{ color: c.foreground, padding: 6, borderWidth: 1, borderColor: c.border }}/>}
+        <Button c={c} title="跟随主题" active={style.accent === null} onPress={() => { setHex(null); change({ accent: null }); }}/>
+      </Row>
+    </View>
+    <Row>
+      <Button c={c} title="恢复默认样式" onPress={() => { setHex(null); change(defaultSidebarStyle); }}/>
+      <Button c={c} title={json === null ? "导入样式 JSON" : "收起 JSON"} onPress={() => {
+        setJson(json === null ? JSON.stringify(style, null, 2) : null);
+        setJsonError("");
+      }}/>
+    </Row>
+    {json !== null && <>
+      <Field c={c} title="侧栏样式 JSON" value={json} multi onChange={value => { setJson(value); setJsonError(""); }}/>
+      <Button c={c} title="应用到本机" onPress={importStyle}/>
+      {!!jsonError && <Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{jsonError}</Text>}
+    </>}
+    {edits.failed && <View style={{ gap: 6 }}>
+      <Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{settings.saveError || "本机侧栏样式保存失败"}</Text>
+      <Button c={c} title="重试保存" onPress={() => change({})}/>
+    </View>}
   </ScrollView>;
 }
