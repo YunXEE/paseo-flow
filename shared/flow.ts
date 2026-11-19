@@ -47,19 +47,25 @@ export const nodeSchema = z.discriminatedUnion("kind", [
 ]);
 export type FlowNode = z.infer<typeof nodeSchema>;
 export type WorkNode = z.infer<typeof workSchema>;
+export const maxFlowNodes = 100;
+const outputSchema = z.enum(["next", "yes", "no"]);
+export type OutputPort = z.infer<typeof outputSchema>;
+const attachmentSchema = z.object({ source:id, port:outputSchema });
+export type Attachment = z.infer<typeof attachmentSchema>;
 export const drawingSchema = z.object({ id, project: id, name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),
-  entry: id.nullable(), nodes: z.array(nodeSchema).max(100) });
+  entry: id.nullable(), nodes: z.array(nodeSchema).max(maxFlowNodes) });
 export type Drawing = z.infer<typeof drawingSchema>;
-export type Message = { seq: number; at: string; by: string; actor: "user" | "agent" | "system"; text: string; node: string | null };
-const messageSchema = z.object({ seq: z.number().int(), at: z.string(), by: z.string(), actor: z.enum(["user", "agent", "system"]), text: z.string(), node: z.string().nullable() });
+const messageSchema = z.object({ seq: z.number().int(), at: z.string(), by: z.string(), actor: z.enum(["user", "agent", "system"]), text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional() });
+export type Message = z.infer<typeof messageSchema>;
 export const artifactSchema=z.object({sha:z.string().regex(/^[0-9a-f]{64}$/),name:z.string(),path:z.string(),mime:z.string(),bytes:z.number().int().nonnegative(),visit:z.number().int()});
 export type Artifact=z.infer<typeof artifactSchema>;
 const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
   reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
-  from: z.string().nullable(), archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
+  from: z.string().nullable(), lastExit:outputSchema.optional(), archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
 export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(launchProfileSchema).optional(), workspaceId: z.string(), cwd: z.string(), started: z.string(),
+  extensions:z.array(attachmentSchema.extend({node:id})).optional(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string() });
@@ -68,11 +74,15 @@ export const dbSchema = z.object({ version: z.literal(1), drawings: z.array(draw
 export type Database = z.infer<typeof dbSchema>;
 export const profilesRpc = defineRpc({ name:"flow.profiles", input:z.object({}), output:z.array(profileChoiceSchema) });
 export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string(), cwd:z.string()})) });
-export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string() }), output:z.object({
-  drawings:z.array(drawingSchema), runs:z.array(z.object({ id, flow:id, name:z.string(), status:runSchema.shape.status, started:z.string() })) }) });
+const runSummarySchema = z.object({ id, flow:id, project:z.string(), workspaceId:z.string(), name:z.string(), status:runSchema.shape.status,
+  started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int() });
+export type RunSummary = z.infer<typeof runSummarySchema>;
+export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional() }), output:z.object({
+  drawings:z.array(drawingSchema), runs:z.array(runSummarySchema) }) });
 export const saveFlow = defineRpc({ name:"flow.save", input:drawingSchema, output:drawingSchema });
 export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id, revision:z.number().int(), workspaceId:z.string(), request:id }), output:z.object({ id }) });
 export const getRun = defineRpc({ name:"flow.run", input:z.object({ run:id }), output:runSchema });
+export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSchema.extend({run:id,node:nodeSchema}).strict(), output:z.object({node:id}) });
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
 export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
   action:z.enum(["yes","no","retry"]) }), output:z.boolean() });
@@ -86,6 +96,38 @@ export function outputs(node: FlowNode): string[] {
   return node.kind === "agent" ? node.next : [node.yes, node.no].filter((s): s is string => s !== null);
 }
 
+export function freeOutputs(node: FlowNode): OutputPort[] {
+  if (node.kind === "agent") return node.next.length ? [] : ["next"];
+  return (["yes", "no"] as const).filter(port => node[port] === null);
+}
+
+export function completedOutput(run: Run, source: FlowNode): OutputPort | undefined {
+  const state=run.states[source.id];
+  if (state.phase!=="done") return;
+  if (source.kind==="agent") return "next";
+  if (state.lastExit) return state.lastExit;
+  // Runs saved before lastExit recorded the chosen port in the system handoff.
+  for (let i=run.messages.length-1;i>=0;i--) {
+    const m=run.messages[i];
+    if (m.node!==source.id || m.actor!=="system" || (m.visit!==undefined && m.visit!==state.visit)) continue;
+    if (m.text.startsWith("是 · ")) return "yes";
+    if (m.text.startsWith("否 · ")) return "no";
+  }
+}
+
+export function validateNodeSettings(n: FlowNode, runnable: boolean) {
+  if (n.kind === "metric" && runnable && !n.rule.file.trim()) throw Error("请为「" + n.name + "」填写测试结果 JSON 的相对路径");
+  if (n.kind !== "agent") return;
+  const items=n.deliverables ?? [];
+  if (new Set(items.map(item=>item.id)).size !== items.length) throw Error("「"+n.name+"」有重复的交付项 ID");
+  if (!runnable) return;
+  if (!n.prompt.trim()) throw Error("请填写「"+n.name+"」的任务说明");
+  if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
+  const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
+  if(incomplete)throw Error("请填写交付项「"+incomplete.name+"」的校验命令");
+  if (!n.workspaceId || !n.profileId) throw Error("请为「"+n.name+"」选择 Workspace 和 Paseo Agent Profile");
+}
+
 export function validateDrawing(g: Drawing, runnable = false): void {
   const ids = new Set(g.nodes.map(n => n.id));
   if (ids.size !== g.nodes.length || [...ids].some(k => Object.prototype.hasOwnProperty.call(Object.prototype,k))) throw Error("节点 ID 重复或无效");
@@ -94,18 +136,7 @@ export function validateDrawing(g: Drawing, runnable = false): void {
     const edges = outputs(n);
     if (edges.some(target => !ids.has(target))) throw Error(n.name + " 有无效连接");
     if (n.kind === "agent" && new Set(edges).size !== edges.length) throw Error(n.name + " 有重复后继");
-    if (n.kind === "agent") {
-      const items=n.deliverables ?? [];
-      if (new Set(items.map(item=>item.id)).size !== items.length) throw Error("「"+n.name+"」有重复的交付项 ID");
-      if (runnable) {
-        if (!n.prompt.trim()) throw Error("请填写「"+n.name+"」的任务说明");
-        if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
-        const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
-        if(incomplete)throw Error("请填写交付项「"+incomplete.name+"」的校验命令");
-        if (!n.workspaceId || !n.profileId) throw Error("请为「"+n.name+"」选择 Workspace 和 Paseo Agent Profile");
-      }
-    }
-    if (runnable && n.kind === "metric" && !n.rule.file.trim()) throw Error("请为「" + n.name + "」填写测试结果 JSON 的相对路径");
+    validateNodeSettings(n,runnable);
   }
   if (!runnable) return;
   if (!g.entry || !g.nodes.some(n => n.kind === "agent")) throw Error("请添加 Agent 节点并指定起点");

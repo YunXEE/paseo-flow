@@ -8,9 +8,12 @@ import { contributeFlow } from "./server/flow-plugin";
 import registerPulse from "./server/pulse/register";
 import { projectModeRpc } from "./shared/project-mode";
 import { projectMode, requireAggregate } from "./server/project-mode";
+import { projectIconRpc } from "./shared/project-icon";
+import { sidebarProjectIcon } from "./server/sidebar-project-icon";
 
 export default function contribute(server: PluginServerContext) {
   const ownership = new WorkspaceOwnership();
+  server.handle(projectIconRpc, ({ host, project }) => sidebarProjectIcon(host, project));
   const available=new AsyncCache<boolean>(15000,128);
   server.handle(gitAvailableRpc,({cwd})=>available.get(cwd,()=>inGitWorkTree(cwd)));
   server.handle(projectModeRpc, ({cwd, workspaceId}, {paseo}) => projectMode(paseo, cwd, workspaceId));

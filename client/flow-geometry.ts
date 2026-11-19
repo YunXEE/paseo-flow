@@ -1,33 +1,45 @@
-import type { Drawing, FlowNode } from "../shared/flow";
+import type { Drawing, FlowNode, OutputPort } from "../shared/flow";
+import {nodeHeight, nodeWidth} from "../shared/flow-layout";
 
 export interface Point { x: number; y: number }
 export interface Size { width: number; height: number }
 export interface Camera extends Point { zoom: number }
-export type Output = "next" | "yes" | "no";
+export type Output = OutputPort;
 export interface Link { source: string; port: Output; target: string }
 export type RoutedLink = Link & {points:Point[]};
 export type Selection = { node: string } | Link | null;
 export type Tool = "select" | "pan" | FlowNode["kind"];
 
-export const nodeWidth = 168;
-export const nodeHeight = (n: Pick<FlowNode, "kind">) => n.kind === "agent" ? 68 : 100;
+export {nodeWidth, nodeHeight};
 export const toScreen = (p: Point, v: Camera): Point => ({x: p.x * v.zoom + v.x, y: p.y * v.zoom + v.y});
 export const toWorld = (p: Point, v: Camera): Point => ({x: (p.x - v.x) / v.zoom, y: (p.y - v.y) / v.zoom});
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 export const middle = (a: Point, b: Point): Point => ({x:(a.x + b.x)/2, y:(a.y + b.y)/2});
+export function arrowAtMidpoint(points:Point[]) {
+  let length=0;
+  for(let i=1;i<points.length;i++) length+=distance(points[i-1],points[i]);
+  let remaining=length/2;
+  for(let i=1;i<points.length;i++) {
+    const a=points[i-1], b=points[i], segment=distance(a,b);
+    if (remaining>=segment) {remaining-=segment;continue;}
+    const dx=(b.x-a.x)/segment, dy=(b.y-a.y)/segment;
+    return {x:a.x+remaining*dx,y:a.y+remaining*dy,dx,dy};
+  }
+  return null;
+}
 const clampZoom = (value: number) => Math.max(.00001, Math.min(3, value));
 export function zoomAt(camera: Camera, previous: Point, desired: number, anchor = previous): Camera {
   const world = toWorld(previous, camera), zoom = clampZoom(desired);
   return { x:anchor.x-world.x*zoom, y:anchor.y-world.y*zoom, zoom };
 }
-export function fitCamera(nodes: FlowNode[], size: Size): Camera {
+export function fitCamera(nodes: FlowNode[], size: Size, padding=50): Camera {
   if (!nodes.length) return {x:size.width / 2, y:size.height / 2, zoom:1};
   let left = Math.min(...nodes.map(n=>n.x)), top = Math.min(...nodes.map(n=>n.y));
   let right = Math.max(...nodes.map(n=>n.x+nodeWidth)), bottom = Math.max(...nodes.map(n=>n.y+nodeHeight(n)));
   for(const line of routedLinks(nodes))for(const p of line.points){
     left=Math.min(left,p.x);right=Math.max(right,p.x);top=Math.min(top,p.y);bottom=Math.max(bottom,p.y);
   }
-  const zoom = clampZoom(Math.min(1.2,(Math.max(64,size.width-100))/(right-left),(Math.max(64,size.height-100))/(bottom-top)));
+  const zoom = clampZoom(Math.min(1.2,(Math.max(64,size.width-padding*2))/(right-left),(Math.max(64,size.height-padding*2))/(bottom-top)));
   return {x:(size.width-(right+left)*zoom)/2, y:(size.height-(bottom+top)*zoom)/2, zoom};
 }
 export function place(p: Point, snap: boolean): Point {

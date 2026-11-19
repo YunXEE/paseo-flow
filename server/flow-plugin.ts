@@ -4,9 +4,10 @@ import { z } from "zod";
 import { artifactRpc, profilesRpc, submittedItemSchema } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
-import { badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
+import { appendRunNode, badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
+import { flowIndex } from "./flow-engine";
 
 export function contributeFlow(server: PluginServerContext) {
   const flow=new FlowRuntime(new FlowStore());
@@ -24,14 +25,11 @@ export function contributeFlow(server: PluginServerContext) {
     } while(cursor);
     return list;
   });
-  server.handle(listFlows,({project},{paseo})=>{
-    const db=attach(paseo).store.current;
-    return {drawings:db.drawings.filter(d=>d.project===project),runs:db.runs.filter(r=>r.graph.project===project).slice().reverse()
-      .map(r=>({id:r.id,flow:r.graph.id,name:r.graph.name,status:r.status,started:r.started}))};
-  });
+  server.handle(listFlows,({project},{paseo})=>flowIndex(attach(paseo).store.current,project));
   server.handle(saveFlow,(graph,{paseo})=>attach(paseo).save(graph));
   server.handle(startFlow,async({flow:id,revision,workspaceId,request},{paseo})=>({id:await attach(paseo).start(id,revision,workspaceId,request)}));
   server.handle(getRun,({run},{paseo})=>attach(paseo).store.run(run));
+  server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
   server.handle(artifactRpc,({run,sha,offset},{paseo})=>{const store=attach(paseo).store;const artifact=Object.values(store.run(run).states).flatMap(s=>s.artifacts).find(a=>a.sha===sha);if(!artifact)throw Error("预览不属于本次运行");return readArtifact(store.evidenceDirectory,artifact,offset);});
   server.handle(humanAction,async(i,{paseo})=>{await attach(paseo).action(i.run,i.node,i.visit,i.action);return true;});
   server.handle(sendChat,async({run,text},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null);return true;});

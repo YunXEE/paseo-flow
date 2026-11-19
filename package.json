@@ -11,17 +11,24 @@
     "index.server.ts",
     "client/",
     "server/",
-    "shared/"
+    "shared/",
+    "!**/*.test.ts",
+    "!server/plugin-smoke.ts"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test server/flow.test.ts server/changes.test.ts server/project-mode.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/pill.test.ts client/flow-geometry.test.ts client/sidebar-style.test.ts server/pulse/processes.test.ts server/pulse/status.test.ts",
+    "test": "node --import tsx --test server/flow.test.ts server/changes.test.ts server/project-mode.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/pill.test.ts client/flow-geometry.test.ts client/flow-task.test.ts client/sidebar-style.test.ts client/sidebar-display.test.ts server/pulse/processes.test.ts server/pulse/status.test.ts",
     "preview": "node preview/build.mjs --serve",
     "preview:build": "node preview/build.mjs",
     "smoke": "node --import tsx server/plugin-smoke.ts"
   },
+  "bundleDependencies": [
+    "@getpaseo/client"
+  ],
+  "dependencies": {
+    "@getpaseo/client": "0.16.1"
+  },
   "devDependencies": {
-    "@getpaseo/client": "0.16.1",
     "@getpaseo/plugin": "0.16.1",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^26.6.6",

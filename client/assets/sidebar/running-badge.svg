@@ -1,0 +1,13 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Icon / Running badge" clip-path="url(#clip0_0_38)">
+<path id="Vector" d="M7 13.65C10.6727 13.65 13.65 10.6727 13.65 7C13.65 3.32731 10.6727 0.35 7 0.35C3.32731 0.35 0.35 3.32731 0.35 7C0.35 10.6727 3.32731 13.65 7 13.65Z" fill="#1E2120"/>
+<path id="Vector_2" d="M12.3 7C12.3 9.92711 9.92711 12.3 7 12.3C4.07289 12.3 1.7 9.92711 1.7 7C1.7 4.07289 4.07289 1.7 7 1.7C9.92711 1.7 12.3 4.07289 12.3 7Z" stroke-width="1.5" stroke="#314A60"/>
+<path id="Vector_3" d="M10.6 3.1C11.1394 3.59639 11.57 4.19928 11.8645 4.87057C12.1591 5.54185 12.3111 6.26694 12.3111 7C12.3111 7.73306 12.1591 8.45815 11.8645 9.12943C11.57 9.80072 11.1394 10.4036 10.6 10.9" stroke-width="1.4" stroke-linecap="round" stroke="#5CAAF6"/>
+<path id="Vector_4" d="M7 10.1C8.71208 10.1 10.1 8.71208 10.1 7C10.1 5.28792 8.71208 3.9 7 3.9C5.28792 3.9 3.9 5.28792 3.9 7C3.9 8.71208 5.28792 10.1 7 10.1Z" fill="#5CAAF6"/>
+</g>
+<defs>
+<clipPath id="clip0_0_38">
+<rect width="14" height="14" fill="white"/>
+</clipPath>
+</defs>
+</svg>

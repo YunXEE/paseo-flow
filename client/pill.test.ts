@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { adaptAgentComposerPill } from "./web";
-import { agentPillLabel, agentPillTokens } from "./pill-model";
+import { agentPillLabel, agentPillTokens, sidebarChangeCounts } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
 import { gitPillTargets } from "./pill-eligibility";
 import type { Snapshot } from "../shared/changes";
@@ -11,6 +11,14 @@ const stats = (added: number, deleted: number, binary: number, commits: number):
   const empty = { files: 0, changed: 0, added: 0, deleted: 0, addedFiles: 0, deletedFiles: 0, editedFiles: 0, beforeBytes: 0, afterBytes: 0, measuredFiles: 0 };
   return { summaries: [{ ...empty, category: "code", added, deleted }, { ...empty, category: "binary", changed: binary }], unpushedCount: commits };
 };
+test("会话行区分文本行数和只有文件状态的新增、删除及编辑", () => {
+  const data = stats(18, 3, 2, 1);
+  Object.assign(data.summaries[0], { changed: 1, editedFiles: 1 });
+  Object.assign(data.summaries[1], { addedFiles: 1, deletedFiles: 1 });
+  assert.deepEqual(sidebarChangeCounts(data), {added:18, deleted:3, binary:2, commits:1, fileChanges:{added:1, deleted:1, edited:0}});
+  Object.assign(data.summaries[0], { added: 0, deleted: 0 });
+  assert.deepEqual(sidebarChangeCounts(data).fileChanges, {added:1, deleted:1, edited:1});
+});
 test("Agent pill shows code, optional binary and unpublished Commit count, including clean/pushed state", () => {
   assert.equal(agentPillLabel(agentPillTokens(stats(926, 17, 6, 3))), "+926 −17 B: 6 · 3 Commit");
   assert.equal(agentPillLabel(agentPillTokens(stats(0, 0, 12, 2))), "B: 12 · 2 Commit");

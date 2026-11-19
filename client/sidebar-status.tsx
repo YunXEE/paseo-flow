@@ -1,6 +1,7 @@
-import { useEffect, useRef, type JSXElementConstructor } from "react";
-import { AccessibilityInfo, Animated, Easing, Platform, processColor, View } from "react-native";
-import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
+import { useEffect, useRef, type JSXElementConstructor, type ReactNode } from "react";
+import { AccessibilityInfo, Animated, Easing, Platform, View } from "react-native";
+import type { WorkspaceIndicator } from "@getpaseo/plugin";
+import { SidebarArtwork } from "./sidebar-artwork";
 
 export const statusLabels = {
   needs_input: "需要输入", failed: "失败", attention: "待查看", running: "运行中", done: "已完成",
@@ -9,21 +10,16 @@ export const statusLabels = {
 export const groupIcons = {
   needs_input: "CircleAlert", failed: "CircleX", attention: "CircleCheck", running: "CircleDot", done: "CircleCheck",
 } as const satisfies Record<WorkspaceIndicator, string>;
+export type SidebarIconName = typeof groupIcons[WorkspaceIndicator] | "ChevronDown" | "ChevronRight" | "ChevronLeft"
+  | "EllipsisVertical" | "Archive" | "Circle" | "GitBranch" | "Folder" | "Server" | "Globe" | "Settings2"
+  | "Type" | "CircleDashed" | "Check" | "Plus" | "Pin" | "Captions" | "EyeOff" | "Diff" | "Clock" | "GitPullRequest" | "GitMerge";
 export type SidebarIcon = JSXElementConstructor<{
-  name: typeof groupIcons[WorkspaceIndicator] | "ChevronDown" | "ChevronRight"; size: number; color: string;
+  name?: SidebarIconName;
+  svg?: string; rotate?: number; size: number; color?: string;
 }>;
-
-// Paseo 0.16.1 uses its statusDot palette for the sidebar. The plugin SDK exposes only the quieter status text colors.
-const light = { needs_input: "#b37824", failed: "#f12e2f", attention: "#299f51", running: "#268ae0" };
-const dark = { needs_input: "#db932e", failed: "#f7796d", attention: "#35c264", running: "#5caaf6" };
-export function statusPalette(colors: PluginTheme["colors"]) {
-  const rgb = processColor(colors.surface0);
-  const dim = typeof rgb === "number" && (0.299 * ((rgb >>> 16) & 255) + 0.587 * ((rgb >>> 8) & 255) + 0.114 * (rgb & 255)) < 128;
-  return { ...(dim ? dark : light), done: colors.foregroundMuted };
-}
+export type RowStatus = WorkspaceIndicator | "idle" | "pending";
 
 const period = 900;
-const circle = { width: 12, height: 12, borderWidth: 1.5, borderRadius: 6, position: "absolute" } as const;
 const center = { alignItems: "center", justifyContent: "center" } as const;
 const nativePhase = new Animated.Value(0);
 const rotation = nativePhase.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
@@ -50,7 +46,7 @@ function acquireNativeClock() {
   return () => { if (--nativeRings === 0) { releaseClock?.(); releaseClock = undefined; } };
 }
 
-function RunningArc({ color }: { color: string }) {
+function RunningMark({ children, size }: { children: ReactNode; size: number }) {
   const ref = useRef<View>(null);
   useEffect(() => {
     if (Platform.OS !== "web") return acquireNativeClock();
@@ -69,20 +65,28 @@ function RunningArc({ color }: { color: string }) {
     reduced?.addEventListener("change", sync);
     return () => { reduced?.removeEventListener("change", sync); animation?.cancel(); };
   }, []);
-  const style = [circle, { borderColor: "transparent", borderTopColor: color, opacity: 0.9 }];
-  return Platform.OS === "web" ? <View ref={ref} style={style}/> :
-    <Animated.View style={[...style, { transform: [{ rotate: rotation }] }]}/>;
+  const style = { width: size, height: size, ...center };
+  return Platform.OS === "web" ? <View ref={ref} style={style}>{children}</View> :
+    <Animated.View style={[style, { transform: [{ rotate: rotation }] }]}>{children}</Animated.View>;
 }
 
-export function WorkspaceStatusMark({ status, label, color, backdrop, Icon }: {
-  status: WorkspaceIndicator; label: string; color: string; backdrop: string; Icon: SidebarIcon;
+export function StatusDot({ color, muted = true }: { color: string; muted?: boolean }) {
+  return <View testID={muted ? "coco-idle-dot" : "coco-status-dot"}
+    style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: muted ? 0.28 : 1 }}/>;
+}
+
+export function WorkspaceStatusMark({ status, label, color, backdrop, Icon, dim, size = 14 }: {
+  status: RowStatus; label: string; color: string; backdrop: string; Icon: SidebarIcon; dim: boolean; size?: number;
 }) {
-  const dot = <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: status === "done" ? 0.5 : 1 }}/>;
+  const glyph = status === "idle" ? <StatusDot color={color}/> :
+    status === "done" && dim ? <SidebarArtwork name="done" size={size} Icon={Icon}/> :
+    <Icon name={status === "pending" ? "Circle" : groupIcons[status]} size={size} color={color}/>;
   return <View accessible accessibilityRole="image" accessibilityLabel={label} testID={"coco-workspace-status-" + status}
-    style={[center, { width: 14, height: 14, borderRadius: 7, backgroundColor: backdrop }]}>
-    {status === "running" && <><View style={[circle, { borderColor: color, opacity: 0.3 }]}/><RunningArc color={color}/></>}
-    {status === "needs_input"
-      ? <View style={[center, { width: 12, height: 12, borderRadius: 6, backgroundColor: color }]}><Icon name="CircleAlert" size={12} color={backdrop}/></View>
-      : dot}
+    style={[center, { width: size, height: size, borderRadius: size / 2, backgroundColor: backdrop }]}>
+    {status === "running" ? <RunningMark size={size}>{dim ? <SidebarArtwork name="running" size={size} Icon={Icon}/> :
+      <View style={[center, { width: size * 0.86, height: size * 0.86, borderWidth: size / 10, borderRadius: size / 2,
+        borderColor: color + "55", borderRightColor: color }]}>
+        <View style={{ width: size * 0.44, height: size * 0.44, borderRadius: size / 2, backgroundColor: color }}/>
+      </View>}</RunningMark> : glyph}
   </View>;
 }

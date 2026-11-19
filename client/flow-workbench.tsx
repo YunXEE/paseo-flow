@@ -4,33 +4,32 @@ import { useQuery } from "@tanstack/react-query";
 import { useRpc, useSettings, type PluginClientContext, type PluginScreenProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
-import { catalogRpc, drawingSchema, listFlows, profilesRpc, saveFlow, startFlow, validateDrawing, type Drawing } from "../shared/flow";
+import { drawingSchema, listFlows, profilesRpc, saveFlow, startFlow, validateDrawing, type Drawing } from "../shared/flow";
+import { useFlowWorkspaces } from "./flow-workspaces";
 import { blank, FlowEditor } from "./flow-editor";
 import { PulseCard } from "./pulse-card";
+import { FlowLibrary } from "./flow-library";
 import { useProjectMode } from "./project-mode";
 import { RunRoom } from "./flow-run";
 import { Button, Field, Label, Row, key, runLabels } from "./flow-ui";
 
-let pending: {workspace:string;run:string}|null=null;
-const listeners=new Set<(workspace:string,run:string)=>void>();
-export function openRun(client:PluginClientContext,workspace:string,run:string) {
-  pending={workspace,run};
-  client.openPanel("workbench",{workspaceId:workspace,location:"workspace"});
-  for(const callback of listeners)callback(workspace,run);
-}
 type Props=PluginScreenProps & {workspaceId?:string; client:PluginClientContext; tab?:PluginWorkspacePanelProps["tab"]};
+export function WorkbenchScreen(p:PluginScreenProps & {client:PluginClientContext}) {
+  const {run,drawing,create,section}=p.params;
+  return run||drawing||create||section ? <Workbench key={JSON.stringify(p.params)} {...p}/> : <FlowLibrary {...p}/>;
+}
 const editorSettings=defineSettings({id:"flow-editor",scope:"device",version:1,
   schema:z.object({inspectorWidth:z.number().int().min(280).default(484)})});
 export function Workbench({client,workspaceId,tab,...props}:Props) {
   const {theme,host,params,navigation}=props,c=theme.colors;
-  const catalog=useRpc(catalogRpc),list=useRpc(listFlows),save=useRpc(saveFlow),start=useRpc(startFlow);
-  const ws=useQuery({queryKey:["flow-workspace-list",host.id],queryFn:()=>catalog({}),staleTime:15000});
+  const list=useRpc(listFlows),save=useRpc(saveFlow),start=useRpc(startFlow);
+  const ws=useFlowWorkspaces(host.id);
   const [chosen,choose]=useState(workspaceId||params.workspace||""),[picker,pick]=useState(false);
-  const current=(ws.data||[]).find(w=>w.id===chosen)??ws.data?.[0],project=current?.project||"";
+  const current=ws.data?.find(w=>w.id===chosen)??ws.data?.find(w=>!params.project||w.project===params.project),project=current?.project||params.project||"";
   const choices=(ws.data||[]).filter(w=>w.project===project);
   const mode=useProjectMode(host.id,current?.cwd??"",current?.id??"");
   const q=useQuery({queryKey:["flow-index",host.id,project],enabled:!!project,queryFn:()=>list({project}),refetchInterval:12000});
-  const [section,where]=useState<"flows"|"pulse">("flows"),[run,room]=useState<string|null>(params.run||null);
+  const [section,where]=useState<"flows"|"pulse">(params.section==="pulse"?"pulse":"flows"),[run,room]=useState<string|null>(params.run||null);
   const [graph,setGraph]=useState<Drawing|null>(null),[dirty,mark]=useState(false),[working,busy]=useState(false),[error,fail]=useState("");
   const settings=useSettings(editorSettings),getProfiles=useRpc(profilesRpc);
   const profiles=useQuery({queryKey:["flow-native-profiles",host.id],queryFn:()=>getProfiles({}),enabled:!!graph,
@@ -39,18 +38,25 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   const [next,setNext]=useState<null|(()=>void)>(null);
   const launchKey=useRef("");
   const latestGraph=useRef<Drawing|null>(null);
+  const [opening,setOpening]=useState(Boolean(params.drawing||params.create));
   const guard=(action:()=>void)=>{if(dirty)setNext(()=>action);else action();};
   function edit(d:Drawing){latestGraph.current=d;setGraph(d);mark(true);fail("");launchKey.current="";}
   function load(d:Drawing|null){latestGraph.current=d;setGraph(d);mark(false);fail("");showIo(false);room(null);launchKey.current="";}
   useEffect(()=>{tab?.setModified(dirty);return ()=>tab?.setModified(false);},[tab,dirty]);
   useEffect(()=>{
-    const cb=(w:string,id:string)=>{if(workspaceId!==w)return;pending=null;choose(w);where("flows");room(id);};
-    listeners.add(cb);
-    if(pending?.workspace===workspaceId && pending)cb(pending.workspace,pending.run);
-    return ()=>{listeners.delete(cb);};
-  },[workspaceId]);
+    if(!opening)return;
+    if(params.drawing){
+      if(!q.data)return;
+      const drawing=q.data.drawings.find(d=>d.id===params.drawing);
+      if(drawing)load(drawing);else fail("这个 Flow 已不在库中。");
+    }else{
+      if(!project)return;
+      load(blank(project));mark(true);
+    }
+    setOpening(false);
+  },[opening,params.drawing,q.data,project]);
   async function commit(launch:boolean){
-    if(!graph||!current||working)return;
+    if(!graph||working||launch&&!current)return;
     busy(true);fail("");
     try{
       if(!graph.name.trim())throw Error("请在画布顶部填写 Flow 名称");
@@ -65,7 +71,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
         latestGraph.current=nextGraph;setGraph(nextGraph);mark(editedDuringSave);
       }
       if(launch){
-        const r=await start({flow:saved.id,revision:saved.revision,workspaceId:current.id,request});
+        const r=await start({flow:saved.id,revision:saved.revision,workspaceId:current!.id,request});
         if(latestGraph.current===saved)room(r.id);
         if(launchKey.current===request)launchKey.current="";
       }
@@ -77,6 +83,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   return <View style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
     <View style={{padding:10,borderBottomWidth:1,borderColor:c.border,gap:7}}>
       <Row><Button c={c} title="Flow" active={section==="flows"} onPress={()=>where("flows")}/>
+      {params.source==="library"&&<Button c={c} title="返回工作台" onPress={()=>guard(()=>client.openScreen({screenId:"flow",params:current?{workspace:current.id}:{}}))}/>}
       {mode.isSuccess&&mode.data.aggregateCommits&&<Button c={c} title="分类更改" onPress={()=>changes()}/>}
       <Button c={c} title="主机性能" active={section==="pulse"} onPress={()=>where("pulse")}/></Row>
       {section==="flows"&&<Row><Button c={c} title={current?current.projectName+" / "+current.name:"选择 Workspace"} onPress={()=>pick(!picker)}/>
@@ -90,12 +97,14 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
     </View>
     {section==="pulse"?<PulseCard c={c} host={host.id}/>:
     run?<RunRoom key={run} c={c} runId={run} host={host.id} openAgent={agentId=>navigation?.openAgent({agentId,serverId:host.id})} openChanges={changes}/>:
-    current&&graph?<View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:6}}>
-      <FlowEditor key={graph.id} c={c} drawing={graph} update={edit} workspaces={choices} workspaceId={current.id}
+    opening?<View style={{padding:14}}><Label c={c} muted>{q.error?.message||ws.error?.message||"正在打开 Flow…"}</Label>
+      {q.error&&<Button c={c} title="重新读取" onPress={()=>void q.refetch()}/>}</View>:
+    graph?<View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:6}}>
+      <FlowEditor key={graph.id} c={c} drawing={graph} update={edit} workspaces={choices} workspaceId={current?.id??""}
         dirty={dirty} saving={working} onSave={()=>void commit(false)} preferredWidth={settings.status==="ready"?settings.values.inspectorWidth:484}
         rememberWidth={width=>{if(settings.status==="ready")void settings.save({inspectorWidth:width},settings.revision);}}
         profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}} actions={<>
-          <Button c={c} title="运行此 Flow" disabled={working||!graph.nodes.length} onPress={()=>void commit(true)}/>
+          <Button c={c} title="运行此 Flow" disabled={working||!current||!graph.nodes.length} onPress={()=>void commit(true)}/>
           <Button c={c} title="图定义 JSON" active={io} onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/></>}>
       {io&&<ScrollView keyboardShouldPersistTaps="handled" style={{maxHeight:"30%",flexGrow:0}} contentContainerStyle={{gap:5}}>
         <Field c={c} title="可复制到项目仓库的图定义" multi value={json} onChange={source}/>

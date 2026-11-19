@@ -35,7 +35,7 @@ export async function launchConfig(api:PaseoApi,profiles:LaunchProfile[]|undefin
   const p=profiles?.find(v=>v.id===node.profileId);
   if(p)return {provider:p.provider+"/"+p.model,modeId:p.modeId,thinkingOptionId:p.thinkingOptionId,options:p.options};
   // Runs saved by the old editor must still be able to hand off to their next node.
-  if(!profiles && !node.profileId && node.provider){
+  if(!node.profileId && node.provider){
     const provider=node.provider;
     return {provider:provider.includes("/")?provider:provider+"/"+await defaultModel(api,provider,cwd)};
   }

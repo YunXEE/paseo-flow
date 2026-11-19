@@ -1,12 +1,38 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text } from "react-native";
 import { defineSettings } from "@getpaseo/plugin";
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { Button, Field } from "./flow-ui";
 import { migrateSidebarStyle, sidebarStyleSchema } from "./sidebar-style";
+import { defaultDisplay, displaySchema, type SidebarDisplay } from "./sidebar-display";
+
+export const displaySettings = defineSettings({ id: "sidebar-display", scope: "device", version: 1, schema: displaySchema });
+
+// A second toggle can arrive while Paseo is saving the first settings revision.
+export function useDisplayPreferences() {
+  const settings = useSettings(displaySettings), toast = useToast();
+  const [pending, setPending] = useState<Partial<SidebarDisplay>[]>([]);
+  const writing = useRef(false);
+  const ready = settings.status === "ready";
+  const display: SidebarDisplay = Object.assign({}, ready ? settings.values : defaultDisplay, ...pending);
+  useEffect(() => {
+    if (settings.status !== "ready" || settings.saving || writing.current || !pending.length) return;
+    writing.current = true;
+    const count = pending.length, values = Object.assign({}, settings.values, ...pending);
+    void settings.save(values, settings.revision).then(async ok => {
+      if (!ok) { toast.error("侧栏显示偏好保存失败，请重试"); await settings.reload(); }
+    }).finally(() => {
+      writing.current = false;
+      setPending(remaining => remaining.slice(count));
+    });
+  }, [settings, pending, toast]);
+  return { display, busy: !ready, error: settings.saveError || (settings.status === "error" || settings.status === "invalid" ? settings.error : null),
+    onDisplay: (patch: Partial<SidebarDisplay>) => { if (ready) setPending(prev => [...prev, patch]); } };
+}
 
 export const sidebarSettings = defineSettings({
-  id: "sidebar-style", scope: "device", version: 2, schema: sidebarStyleSchema, migrate: migrateSidebarStyle,
+  id: "sidebar-style", scope: "device", version: 3, schema: sidebarStyleSchema, migrate: migrateSidebarStyle,
 });
 
 export function SidebarSettings({ theme }: PluginSurfaceProps) {

@@ -1,8 +1,29 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { ProfileChoice, WorkNode } from "../shared/flow";
-import { Button, Field, Label, Row, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { units, type FlowNode, type ProfileChoice, type Rule, type WorkNode } from "../shared/flow";
+import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { Deliverables } from "./flow-deliverables";
+import type { Point } from "./flow-geometry";
+
+export function createDraftNode(kind:FlowNode["kind"],position:Point,workspaceId:string):FlowNode {
+  const base={id:key(),name:kind==="agent"?"新节点":kind==="human"?"我认为 OK？":"指标达标？",...position};
+  if(kind==="agent")return {...base,kind,workspaceId,profileId:"",deliverables:[],prompt:"",skill:"",join:"any",next:[]};
+  if(kind==="human")return {...base,kind,yes:null,no:null};
+  return {...base,kind,yes:null,no:null,rule:{mode:"atMost",threshold:0,unit:"ms",file:""}};
+}
+
+const modeNames={decrease:"降低百分比",increase:"提高百分比",atMost:"最多",atLeast:"至少"} as const;
+export function MetricFields({c,rule,update}:{c:Colors;rule:Rule;update:(r:Rule)=>void}){
+  const [draft,setDraft]=useState(String(rule.threshold));
+  const percent=rule.mode==="increase"||rule.mode==="decrease";
+  return <View style={{gap:8}}><Row>{(Object.keys(modeNames) as Rule["mode"][]).map(mode=><Button key={mode} c={c} title={modeNames[mode]} active={rule.mode===mode} onPress={()=>update({...rule,mode})}/>)}</Row>
+    <Field c={c} title={percent?"阈值（%）":"阈值"} value={draft} onChange={v=>{setDraft(v);update({...rule,threshold:v.trim()&&Number.isFinite(Number(v))?Number(v):NaN});}}/>
+    {!Number.isFinite(rule.threshold)&&<Text style={{color:c.statusDanger}}>请输入数值阈值</Text>}
+    {!percent&&<Row>{units.map(unit=><Button key={unit} c={c} title={unit} active={unit===rule.unit} onPress={()=>update({...rule,unit})}/>)}</Row>}
+    <Field c={c} title="指标 JSON · 相对启动 Workspace 路径" value={rule.file} hint="results/metrics.json" onChange={file=>update({...rule,file})}/>
+    <Label c={c} muted>{'格式示例　{"baseline":{"value":16,"unit":"ms"},"current":{"value":10,"unit":"ms"}}'}</Label>
+  </View>;
+}
 
 export interface ProfileList {
   choices:ProfileChoice[]; loading:boolean; error?:string; refresh:()=>void;

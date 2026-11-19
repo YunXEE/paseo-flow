@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
-import { contains, fitCamera, lineHit, links, nodeHeight, nodeWidth, place, portAt, removeNode, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
+import { arrowAtMidpoint, contains, fitCamera, lineHit, links, nodeHeight, nodeWidth, place, portAt, removeNode, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
 
 const actor=(id:string,x=0,y=0):WorkNode=>({id,x,y,name:id,kind:"agent",workspaceId:"ws",provider:"codex",skill:"",prompt:"",next:[],join:"any"});
 const gate:FlowNode={id:"gate",x:-450,y:100,name:"Gate",kind:"human",yes:null,no:null};
 const graph:Drawing={id:"g",project:"p",revision:3,name:"G",entry:"a",nodes:[actor("a"),gate]};
+test("连线箭头按全长居中，回线朝左，中点在折角时沿下一段",()=>{
+  assert.deepEqual(arrowAtMidpoint([{x:0,y:10},{x:130,y:10}]),{x:65,y:10,dx:1,dy:0});
+  assert.deepEqual(arrowAtMidpoint([{x:120,y:10},{x:120,y:30},{x:10,y:30},{x:10,y:70}]),{x:55,y:30,dx:-1,dy:0});
+  assert.deepEqual(arrowAtMidpoint([{x:0,y:16},{x:12,y:16},{x:12,y:16},{x:12,y:4}]),{x:12,y:16,dx:0,dy:-1});
+  assert.equal(arrowAtMidpoint([{x:4,y:4},{x:4,y:4}]),null);
+});
 test("旧图兼容，节点可保存在原点四周，网格吸附按世界坐标计算",()=>{
   assert.deepEqual(drawingSchema.parse({...graph,systemId:"old-link"}),graph);
   assert.deepEqual(place({x:-124.4,y:127.8},true),{x:-120,y:132});

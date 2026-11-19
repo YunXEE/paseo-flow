@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PaseoApi } from "@getpaseo/client";
-import { type Badge, type Drawing, type FlowNode, type Run, type WorkNode, validateDrawing } from "../shared/flow";
-import { append, finish, makeRun, retry, validateCurrent } from "./flow-engine";
+import { type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type Run, type WorkNode, validateDrawing } from "../shared/flow";
+import { append, attachSuccessor, checkSuccessor, finish, makeRun, retry, validateCurrent } from "./flow-engine";
 import { readMetric } from "./flow-metric";
 import { FlowStore } from "./flow-store";
 import { repository } from "./git";
@@ -148,6 +148,26 @@ export class FlowRuntime {
         else {if(n.kind!=="human")throw Error("这个判断由指标驱动");finish(r,node,visit,"用户选择「"+(action==="yes"?"是":"否")+"」",action==="yes");}
       });
       await this.pump(id);
+    });
+  }
+  async appendNode(id:string, at:Attachment, node:FlowNode) {
+    return this.locked(id,async()=>{
+      const run=this.store.run(id);
+      if (run.extensions?.some(e=>e.node===node.id && e.source===at.source && e.port===at.port)) return node.id;
+      let profiles:LaunchProfile[]=[];
+      if (node.kind==="agent") {
+        checkSuccessor(run,at,node);
+        const ws=this.api!.workspaces.ref(node.workspaceId);
+        await ws.refresh();
+        if (!ws.directory || ws.projectId!==run.graph.project) throw Error("节点所选 Workspace 已失效或属于其他项目");
+        if (!run.profiles?.some(p=>p.id===node.profileId)) profiles=await snapshotProfiles(this.api!,[node],run.cwd);
+      }
+      this.store.update(id,current=>{
+        attachSuccessor(current,at,node);
+        if (profiles.length) current.profiles=[...(current.profiles??[]),...profiles];
+      });
+      await this.pump(id);
+      return node.id;
     });
   }
   private async pump(id: string) {

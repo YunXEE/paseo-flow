@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { badgesRpc,catalogRpc,listFlows,profilesRpc } from "../shared/flow";
+import { badgesRpc,catalogRpc,getRun,listFlows,profilesRpc } from "../shared/flow";
 import { changesRpc,gitAvailableRpc,historyRpc,sidebarRpc } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
+import { projectIconRpc } from "../shared/project-icon";
 import { monitorRpc } from "../shared/monitor";
 
 const client=new DaemonClient({url:process.env.PASEO_URL||"ws://127.0.0.1:6767/ws",clientId:"flow-smoke",clientType:"cli",appVersion:"0.16.1",
@@ -21,13 +22,30 @@ try{
   const bundle=(await client.getPluginCatalog()).find(p=>p.id===pluginId)?.clientBundle;
   assert(bundle&&bundle.length>100);
   assert(bundle.includes("flow-workspace-status") && !bundle.includes("sidebar-workspace-row-") && !bundle.includes('"flow-workspaces"'));
+  assert(bundle.includes("flow-library") && bundle.includes("agent-flow-task") && bundle.includes("workspace-deck-entry-"));
+  const directory=await client.listHosts();
+  const projects=(await client.listProjects()).projects;
+  const iconSamples=[projects.find(p=>p.projectCustomIconRevision),projects.find(p=>!p.projectCustomIconRevision)].filter(p=>p!=null);
+  for(const record of iconSamples){
+    const expected=await client.getProjectIcon(record.projectId);
+    const actual=projectIconRpc.output.parse(await rpc(projectIconRpc.name,{host:directory.self.serverId,project:record.projectId}));
+    assert.equal(actual.identity,record.projectKey||JSON.stringify([directory.self.serverId,record.projectId]));
+    assert.equal(actual.image,expected.icon?"data:"+expected.icon.mimeType+";base64,"+expected.icon.data:null);
+  }
   const ws=catalogRpc.output.parse(await rpc(catalogRpc.name,{}));
   const profiles=profilesRpc.output.parse(await rpc(profilesRpc.name,{}));
   const native=(await client.getDaemonConfig()).config.agentProfiles??[];
   assert.deepEqual(profiles.map(p=>[p.id,p.name]),native.map(p=>[p.id,p.name]));
   assert(ws.length);const project=process.env.FLOW_PROJECT||ws[0].project;
   const index=listFlows.output.parse(await rpc(listFlows.name,{project}));
+  const library=listFlows.output.parse(await rpc(listFlows.name,{}));
+  assert(index.drawings.every(d=>library.drawings.some(item=>item.id===d.id)));
+  assert(index.runs.every(r=>library.runs.some(item=>item.id===r.id&&item.project===project)));
   const badges=badgesRpc.output.parse(await rpc(badgesRpc.name,{}));
+  const task=badges.find(b=>index.runs.some(r=>r.id===b.run));
+  const run=task?getRun.output.parse(await rpc(getRun.name,{run:task.run})):null;
+  const state=run&&Object.values(run.states).find(s=>s.agentId===task!.agent);
+  if(task)assert(state);
   const cwd=process.env.CHANGES_REPO||process.cwd();
   assert.equal(await rpc(gitAvailableRpc.name,{cwd}),true);
   if(process.env.FLOW_NON_GIT)assert.equal(await rpc(gitAvailableRpc.name,{cwd:process.env.FLOW_NON_GIT}),false);
@@ -51,6 +69,8 @@ try{
   if(host)assert(host.memoryTotal>0 && host.processCount>0 && host.sampledAt>Date.now()-60000);
   const absent=await client.fetchAgent(randomUUID()).catch((e:Error)=>String(e.message));
   console.log(JSON.stringify({plugin:"running",clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
-    nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
+    projectIconsChecked:iconSamples.length,nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
+    libraryFlows:library.drawings.length,activeRuns:library.runs.filter(r=>r.status==="active").length,
+    task:state&&{name:task!.node,visit:state.visit,receipts:state.receipts.length,snapshots:state.artifacts.length,commits:state.commits.map(v=>[v.visit,v.hash.slice(0,10)])},
     diffMode:mode.aggregateCommits?"aggregate":"native",gitHead,commitFiles,host:host&&{name:host.hostname,cpu:host.cpu,gpus:host.gpus.length,processCount:host.processCount,memoryTotal:host.memoryTotal},absentAgentResponse:absent===null?"null":typeof absent==="string"?absent:"record"},null,2));
 }finally{await client.close();}

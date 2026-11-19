@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import { deliveryItemSchema, drawingSchema, evaluate, validateDrawing, type Drawing, type FlowNode, type Rule, type WorkNode } from "../shared/flow";
-import { finish, makeRun } from "./flow-engine";
+import { attachSuccessor, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowRuntime } from "./flow-runtime";
 import { readMetric } from "./flow-metric";
@@ -21,6 +21,100 @@ const work=(id:string,...next:string[]):WorkNode=>({id,name:id,x:0,y:0,kind:"age
 const human=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"human",yes,no});
 const metric=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"metric",rule,yes,no});
 const graph=(...nodes:FlowNode[]):Drawing=>({id:"flow",project:"project",name:"示例",revision:0,entry:nodes[0]?.id??null,nodes});
+
+test("从判断的空出口追加，不改回路、原节点位置、既有交付或模板",()=>{
+  const template=graph(work("trace","review"),{...human("review",null,"trace"),x:280});
+  const run=makeRun(template,"ws","repo","append-yes");
+  finish(run,"trace",1,"复现");
+  const visited=structuredClone(run.states.trace);
+  const before=structuredClone(run);
+  for (const [source,port] of [["trace","next"],["trace","yes"],["review","no"],["review","next"],["unknown","yes"]] as const) {
+    assert.throws(()=>attachSuccessor(run,{source,port},work("follow")),/出口/);
+  }
+  const at={source:"review",port:"yes"} as const;
+  assert.throws(()=>attachSuccessor(run,at,work("trace")),/全新/);
+  assert.throws(()=>attachSuccessor(run,at,work("insert","trace")),/全新/);
+  assert.throws(()=>attachSuccessor(run,at,{...work("follow"),prompt:" "}),/任务说明/);
+  assert.deepEqual(run,before);
+  attachSuccessor(run,at,metric("measure",null,null));
+  assert.deepEqual(run.graph.nodes.slice(0,2),[template.nodes[0],{...template.nodes[1],yes:"measure"}]);
+  assert.deepEqual(run.states.trace,visited);
+  assert.equal(template.nodes.length,2);
+  assert.equal(run.states.measure.phase,"pending");
+  finish(run,"review",1,"再查",false);
+  assert.equal(run.states.trace.visit,2);
+  assert.equal(run.states.measure.visit,0);
+  finish(run,"trace",2,"再次交付");
+  finish(run,"review",2,"采用",true);
+  assert.equal(run.states.measure.from,"review");
+  assert.equal(run.states.measure.visit,1);
+  assert.equal(run.states.trace.agentId,visited.agentId);
+});
+
+test("已走过的末端可以继续，旧判断记录只交接最后一次实际采用的分支",()=>{
+  for (const legacy of [false,true]) {
+    const run=makeRun(graph(work("start","gate"),metric("gate",null,null)),"ws","repo","legacy");
+    finish(run,"start",1,"测量");finish(run,"gate",1,"不达标",false);
+    if(legacy){delete run.states.gate.lastExit;for(const m of run.messages)delete m.visit;}
+    assert.equal(run.status,"ready");
+    attachSuccessor(run,{source:"gate",port:"yes"},human("unused",null,null));
+    assert.equal(run.status,"ready");assert.equal(run.states.unused.visit,0);
+    attachSuccessor(run,{source:"gate",port:"no"},human("review",null,null));
+    assert.equal(run.status,"active");assert.equal(run.states.review.phase,"blocked");
+    assert.equal(run.states.review.from,"gate");assert.equal(run.states.review.visit,1);
+    assert.equal(run.states.gate.visit,1);
+    for (const status of ["closing","closed"] as const){
+      run.status=status;
+      assert.throws(()=>attachSuccessor(run,{source:"review",port:"yes"},work("late")),/已结束/);
+      assert.equal(run.states.late,undefined);
+    }
+  }
+});
+
+test("追加与交付串行，重试和重开只派发一次，另一客户端不能抢占已连出口",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-append-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,"state.json"),store=new FlowStore(file),runtime=new FlowRuntime(store),host=native(dir);
+  runtime.attach(host.api);t.after(()=>runtime.dispose());
+  const template=runtime.save(graph({...work("trace"),deliverables:[]}));
+  const id=await runtime.start(template.id,template.revision,"ws","once");
+  const parent=store.run(id).states.trace.agentId!;
+  const at={source:"trace",port:"next"} as const;
+  const child={...work("follow"),profileId:"other",deliverables:[]};
+  host.profiles.push({...host.profiles[0],id:"other",model:"other-model"});
+  // Deliver first so the last node moves to ready before the queued append.
+  await Promise.all([runtime.report(parent,1,"结论",false),runtime.appendNode(id,at,child),runtime.appendNode(id,at,child)]);
+  await assert.rejects(runtime.appendNode(id,at,work("racer")),/出口/);
+  const restored=new FlowStore(file).run(id);
+  assert.deepEqual(restored.extensions,[{...at,node:"follow"}]);
+  assert.deepEqual(store.current.drawings,[template]);
+  assert.equal(restored.status,"active");assert.equal(restored.states.trace.visit,1);
+  assert.equal(restored.states.trace.agentId,parent);assert.equal(restored.states.follow.visit,1);
+  assert.equal(restored.states.follow.from,"trace");assert.equal(host.created.length,2);
+  assert.equal(restored.profiles?.find(p=>p.id==="other")?.model,"other-model");
+  const reopened=new FlowRuntime(new FlowStore(file));reopened.attach(host.api);t.after(()=>reopened.dispose());
+  await reopened.appendNode(id,at,child);await reopened.tick();
+  assert.equal(host.created.length,2);assert.equal(host.sent.filter(m=>m.id===restored.states.follow.agentId).length,1);
+  assert.deepEqual(reopened.store.run(id),restored);
+  await reopened.appendNode(id,{source:"follow",port:"next"},human("audit",null,null));
+  assert.equal(reopened.store.run(id).states.audit.phase,"pending");
+  await reopened.report(restored.states.follow.agentId!,1,"完成",false);
+  assert.equal(reopened.store.run(id).states.audit.phase,"blocked");
+});
+test("工作台首页跨项目收录流程与运行，保留按项目查询和启动时的图版本",()=>{
+  const a=graph(work("a","gate"),human("gate",null,"a"));
+  const b={...graph(work("b")),id:"g2",project:"p2"};
+  const first=makeRun(a,"ws","repo","one"),second=makeRun(b,"ws2","repo2","two");
+  finish(first,"a",1,"已交付");second.status="closed";
+  const db={version:1 as const,drawings:[{...a,name:"改名后的模板"},b],runs:[first,second]};
+  const index=flowIndex(db);
+  assert.equal(index.drawings.length,2);
+  assert.deepEqual(index.runs.map(r=>[r.name,r.project,r.status,r.completed,r.total,r.decisions]),
+    [[b.name,"p2","closed",0,1,0],[a.name,"project","active",1,2,1]]);
+  assert.deepEqual(flowIndex(db,"p2").runs,[index.runs[0]]);
+  assert.deepEqual(flowIndex(db,"other"),{drawings:[],runs:[]});
+  assert.equal(first.messages.at(-1)?.visit,1);
+});
 test("度量使用同维单位和包含边界的阈值",()=>{
   const baseline={value:16,unit:"ms"} as const;
   assert.equal(evaluate(rule,{baseline,current:{unit:"ms",value:10}}).yes,true);
@@ -76,6 +170,7 @@ test("主机 Profile 列表只返回展示字段，运行固定启动参数并�
   assert.deepEqual(await launchConfig(api,snapshot,node,"repo"),{provider:"omp/native-default",modeId:"code",thinkingOptionId:"max",options:{format:"native",keep:true}});
   await assert.rejects(snapshotProfiles(api,[node],"repo"),/art.*已移除/);
   assert.deepEqual(await launchConfig(api,undefined,{...node,profileId:undefined,provider:"codex"},"repo"),{provider:"codex/native-default"});
+  assert.deepEqual(await launchConfig(api,snapshot,{...node,profileId:undefined,provider:"codex"},"repo"),{provider:"codex/native-default"});
 });
 test("旧版 Provider 草图能打开和保存；新运行选用 Profile，已添加的交付项需命名",()=>{
   const node=work("art"),draft={...node,provider:"codex",profileId:undefined,deliverables:undefined};

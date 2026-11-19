@@ -1,24 +1,15 @@
-import { useEffect, useId, useMemo, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Text, View, Pressable } from "react-native";
-import { useQuery } from "@tanstack/react-query";
-import { useAgent, useWorkspace, useRpc, type PluginButtonContentProps, type PluginButtonIconProps, type PluginClientContext, type PluginButtonRegistration } from "@getpaseo/plugin/client";
+import { useAgentChanges } from "./agent-changes";
+import { type PluginButtonContentProps, type PluginButtonIconProps, type PluginClientContext, type PluginButtonRegistration } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { changesRpc, requestSchema, formatBytes } from "../shared/changes";
+import { formatBytes } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
 import { gitPillTargets } from "./pill-eligibility";
 import { agentCommitLines, agentPillLabel, agentPillTokens, type PillToken } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
 import { adaptAgentComposerPill, type AgentPillBridge } from "./web";
 
-function useAgentChanges({ agentId, workspaceId }: { agentId: string; workspaceId: string }) {
-  const agent = useAgent(agentId, ({ title, cwd }) => ({ title, cwd }));
-  const workspace = useWorkspace(workspaceId, ({ name, directory }) => ({ name, directory }));
-  const rpc = useRpc(changesRpc);
-  const input = useMemo(() => requestSchema.parse({ workspaceId, cwd: agent?.cwd || workspace?.directory || " ", scope: "agent", agentTitle: agent?.title || "", workspaceName: workspace?.name || "", mode: "pending", limit: 1 }), [workspaceId, agent?.cwd, agent?.title, workspace?.directory, workspace?.name]);
-  const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => rpc(input), enabled: !!input.cwd.trim() && !!input.agentTitle,
-    staleTime: 8_000, refetchInterval: 10_000, refetchOnWindowFocus: false, retry: false });
-  return { query, agent, input };
-}
 type Publish = (label: string, title: string) => void;
 function AgentPillIndicator(props: PluginButtonIconProps & { publish: Publish }) {
   return props.context === "agent" ? <AgentPillIndicatorBody {...props} /> : <Icon name="GitCompareArrows" size={props.size} color={props.color} />;

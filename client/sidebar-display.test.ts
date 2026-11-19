@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, reorder, sidebarSections, type DirectoryRow } from "./sidebar-display";
+
+const placements = [
+  { key: "win/u", hostId: "win", name: "Umbra", identity: "remote:u" },
+  { key: "mac/u", hostId: "mac", name: "Umbra", identity: "remote:u" },
+  { key: "win/e", hostId: "win", name: "Empty" },
+];
+const projects = projectCatalog(placements);
+const day = (n: number) => new Date(2026, 10, n).toISOString();
+const row = (n: number, extra: Partial<DirectoryRow> = {}): DirectoryRow => ({
+  key: "row" + n, name: "Task " + n, placement: "win/u", hostId: "win", status: "done",
+  created: day(n + 1), prompt: day(12 - n), statusAt: day(n + 2), ...extra,
+});
+
+test("real project placements merge across hosts, keep empty projects, and disambiguate two checkouts on one host", () => {
+  assert.deepEqual(projects.map(p => [p.name, p.placements.length]), [["Empty", 1], ["Umbra", 2]]);
+  const sameName = projectCatalog([...placements, { ...placements[0], key: "win/u2" }]);
+  assert.equal(new Set(sameName.map(p => p.key)).size, 4);
+  const filtered = sidebarSections(projects, [row(1), row(2, { placement: "mac/u", hostId: "mac" })], { ...defaultDisplay, hostFilters: ["mac"] });
+  assert.deepEqual(filtered.map(g => [g.project?.placements[0].key, g.rows.map(r => r.key)]), [["mac/u", ["row2"]]]);
+  assert.deepEqual(sidebarSections(projects, [], { ...defaultDisplay, projectFilters: ["missing"] }).map(g => g.project?.name), ["Empty", "Umbra"]);
+});
+
+test("sort, background, pinning and project filters apply before rendering either grouping", () => {
+  const input = [row(1), row(2), row(3, { pinned: day(6) }), row(4, { background: true })];
+  const list = (patch: Partial<typeof defaultDisplay>) => sidebarSections(projects, input, { ...defaultDisplay, ...patch });
+  assert.deepEqual(list({}).map(g => [g.kind, g.rows.map(r => r.key)]), [["pinned", ["row3"]], ["project", []], ["project", ["row2", "row1"]]]);
+  assert.deepEqual(list({ sort: "lastPrompt", background: true }).at(-1)?.rows.map(r => r.key), ["row1", "row2", "row4"]);
+  assert.deepEqual(list({ grouping: "status" }).map(g => g.rows.map(r => r.key)), [["row3"], ["row2", "row1"]]);
+  assert.deepEqual(list({ projectFilters: [projects[0].key], grouping: "status" }), []);
+  const order = reorder(["row1", "row2"], "row2", "row1");
+  assert.deepEqual(list({ sort: "manual", order: { [projects[1].key]: order } }).at(-1)?.rows.map(r => r.key), order);
+  assert.deepEqual(list({ projectOrder: [projects[1].key, projects[0].key] }).slice(1).map(g => g.project?.name), ["Umbra", "Empty"]);
+  assert.deepEqual(reorder(["win-a", "win-b"], "win-b", "win-a", ["win-a", "mac", "win-b"]), ["win-b", "mac", "win-a"]);
+});
+
+test("project and status groups list every matching workspace, including long pinned groups", () => {
+  const done = Array.from({ length: 14 }, (_, i) => row(i));
+  const pinned = Array.from({ length: 24 }, (_, i) => row(i + done.length, { pinned: day(i + 1) }));
+  const input = [...done, ...pinned, row(99, { background: true })];
+  const newestFirst = (rows: DirectoryRow[]) => rows.map(r => r.key).reverse();
+  for (const grouping of ["project", "status"] as const) {
+    const groups = sidebarSections(projects, input, { ...defaultDisplay, grouping });
+    assert.deepEqual(groups.find(g => g.kind === "pinned")?.rows.map(r => r.key), newestFirst(pinned));
+    const regular = groups.find(g => g.kind === grouping && g.rows.length);
+    assert.deepEqual(regular?.rows.map(r => r.key), newestFirst(done));
+  }
+});
+
+test("saved display preferences are independent of style and time describes the status transition", () => {
+  assert.deepEqual(displaySchema.parse({ grouping: "status" }), { ...defaultDisplay, grouping: "status" });
+  const now = Date.parse(day(10));
+  assert.equal(formatRowTime(new Date(now - 3600000).toISOString(), now), "1h");
+  assert.equal(formatRowTime(day(1), now), "Nov 1");
+  assert.equal(formatRowTime(null, now), null);
+});

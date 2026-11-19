@@ -1,0 +1,56 @@
+import type { Execution, Message } from "../shared/flow";
+
+export function formatChatTime(at: string, today: Date): string {
+  const time = new Date(at);
+  if (!Number.isFinite(time.getTime())) return "—";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const clock = pad(time.getHours()) + ":" + pad(time.getMinutes());
+  const date = pad(time.getMonth() + 1) + "-" + pad(time.getDate());
+  if (time.getFullYear() !== today.getFullYear()) return time.getFullYear() + "-" + date + " " + clock;
+  if (time.getMonth() !== today.getMonth() || time.getDate() !== today.getDate()) return date + " " + clock;
+  return clock;
+}
+
+export function chatAuthorColors(messages: readonly Message[], dark: boolean) {
+  const agents = new Map<string, string>();
+  for (const message of messages) {
+    if (message.actor !== "agent") continue;
+    const key = message.node ?? message.by;
+    if (agents.has(key)) continue;
+    // Assign in first-speaking order across the full history. Reserve blue for the user.
+    const position = (150 + agents.size * 122.23) % 320;
+    const hue = Math.round(position < 195 ? position : position + 40);
+    agents.set(key, `hsl(${hue}, 65%, ${dark ? 74 : 29}%)`);
+  }
+  return (message: Message) => {
+    if (message.actor === "user") return dark ? "#8dbef6" : "#245ea1";
+    if (message.actor === "agent") return agents.get(message.node ?? message.by);
+    return undefined;
+  };
+}
+
+export function nodeHistory(state:Execution, messages:Message[], nodeId:string) {
+  const visits=new Map<number,{visit:number;receipts:Execution["receipts"];artifacts:Execution["artifacts"];commits:Execution["commits"];events:Message[]}>();
+  const timeline:Message[]=[];
+  function visit(number:number) {
+    let record=visits.get(number);
+    if(!record){record={visit:number,receipts:[],artifacts:[],commits:[],events:[]};visits.set(number,record);}
+    return record;
+  }
+  if(state.visit>0)visit(state.visit);
+  for(const item of state.receipts)visit(item.visit).receipts.push(item);
+  for(const item of state.artifacts)visit(item.visit).artifacts.push(item);
+  for(const item of state.commits)visit(item.visit).commits.push(item);
+  // Older stores append the numbered manifest and completion together in one transaction.
+  let manifestVisit:number|undefined;
+  for(const m of messages){
+    if(m.node!==nodeId)continue;
+    const manifest=m.actor==="system"&&m.text.match(/^已交付清单 · 第 (\d+) 次 · Workspace /);
+    const number=m.visit??(manifest?Number(manifest[1]):m.actor==="system"&&m.text.startsWith("已交付 · ")?manifestVisit:undefined);
+    manifestVisit=manifest?Number(manifest[1]):undefined;
+    if(!number){timeline.push(m);continue;}
+    const record=visit(number);
+    if(!manifest||!record.receipts.length)record.events.push(m);
+  }
+  return {visits:[...visits.values()].sort((a,b)=>b.visit-a.visit),timeline};
+}
