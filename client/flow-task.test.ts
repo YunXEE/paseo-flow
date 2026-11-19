@@ -3,7 +3,8 @@ import test from "node:test";
 import type { AgentRef, WorkspaceRef } from "@getpaseo/plugin/client";
 import type { Execution, Message } from "../shared/flow";
 import { chatAuthorColors, formatChatTime, nodeHistory } from "./flow-history";
-import { openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, sidebarAgent, taskSelection, taskTargetSchema } from "./flow-task-navigation";
+import { openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, sidebarAgent, taskSelection, taskTargetSchema } from "./flow-task-navigation";
+import { hostRpcSources } from "./host-rpc";
 import { agentTaskPanelId, captureWorkspace, restoreWorkspace, taskTabId } from "./flow-task-layout";
 import { parseHTML } from "linkedom";
 
@@ -74,11 +75,33 @@ test("多主机的工作台和子任务在所属主机打开，两份插件共�
   const stop = peer.subscribeTaskSelection(() => observed.push(peer.taskSelection("peer", "same-w", "same-a")));
   try { await openSidebarConversation(nav, remote, workspace, agent, "peer-run", "chat"); } finally { stop(); }
   assert.deepEqual(calls, [
-    ["remote-screen", {screenId:"flow",params:{workspace:"same-w"}}], ["local-screen", {screenId:"flow",params:{}}],
+    ["remote-screen", {screenId:"flow",params:{workspace:"same-w",workspaceHost:"peer"}}], ["local-screen", {screenId:"flow",params:{}}],
     agent, ["remote-panel", agentTaskPanelId, {workspaceId:"same-w",agentId:"same-a",location:"explorer"}],
   ]);
   assert.deepEqual(observed, [{run:"peer-run",agent:"same-a",view:"chat"}]);
   assert.equal(peer.taskSelection("local", "same-w", "same-a"), undefined);
+});
+
+test("从 Mac 的首页打开同 ID 的运行和模板时，按记录归属导航，掉线后也不会打开另一份", () => {
+  const calls: unknown[] = [];
+  const screen = (host: string) => (input: unknown) => { calls.push([host, input]); };
+  const mac = { openScreen: screen("mac") };
+  const remove = hostRpcSources.register("laptop", {
+    openScreen: screen("laptop"), openPanel() {}, rpc: async () => { throw Error("unexpected RPC"); },
+  });
+  const run = { run: "same-run", workspace: "same-workspace" };
+  const drawing = { drawing: "same-drawing", project: "same-project" };
+  try {
+    openLibraryEntry("mac", mac, "laptop", run);
+    openLibraryEntry("mac", mac, "mac", run);
+    openLibraryEntry("mac", mac, "laptop", drawing);
+  } finally { remove(); }
+  openLibraryEntry("mac", mac, "laptop", drawing);
+  assert.deepEqual(calls, [
+    ["laptop", { screenId: "flow", params: { ...run, source: "library", ownerHost: "laptop" } }],
+    ["mac", { screenId: "flow", params: { ...run, source: "library", ownerHost: "mac" } }],
+    ["laptop", { screenId: "flow", params: { ...drawing, source: "library", ownerHost: "laptop" } }],
+  ]);
 });
 
 test("从任务回到父级时恢复原来的主标签、Explorer 页签及开关，旧版本页签也可退出",()=>{

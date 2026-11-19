@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AgentRef, PluginClientContext, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
 import { agentTaskPanelId, captureWorkspace, restoreWorkspace, whenWorkspaceReady, workspaceDeck, type WorkspaceBookmark } from "./flow-task-layout";
+import { hostRpcSources } from "./host-rpc";
 
 export const taskTargetSchema = z.object({
   run: z.string().min(1), agent: z.string().min(1), view: z.enum(["records", "chat"]),
@@ -45,8 +46,14 @@ export function subscribeTaskSelection(listener: () => void) {
 
 export function openSidebarWorkbench(sidebarClient: Pick<PluginClientContext, "openScreen">,
   workspace: WorkspaceRef | null, owner?: Pick<PluginClientContext, "openScreen">) {
-  if (workspace && owner) owner.openScreen({ screenId: "flow", params: {workspace:workspace.id} });
+  if (workspace && owner) owner.openScreen({ screenId: "flow", params: { workspace: workspace.id, workspaceHost: workspace.hostId } });
   else sidebarClient.openScreen({ screenId: "flow", params: {} });
+}
+
+export function openLibraryEntry(selectedHost: string, client: Pick<PluginClientContext, "openScreen">,
+  ownerHost: string, params: Record<string, string>) {
+  const owner = ownerHost === selectedHost ? client : hostRpcSources.getCommands(ownerHost);
+  owner?.openScreen({ screenId: "flow", params: { ...params, source: "library", ownerHost } });
 }
 
 function savedBookmark(key: string) {

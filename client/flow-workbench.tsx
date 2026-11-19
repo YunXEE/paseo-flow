@@ -15,8 +15,10 @@ import { Button, Field, Label, Row, key, runLabels } from "./flow-ui";
 
 type Props=PluginScreenProps & {workspaceId?:string; client:PluginClientContext; tab?:PluginWorkspacePanelProps["tab"]};
 export function WorkbenchScreen(p:PluginScreenProps & {client:PluginClientContext}) {
-  const {run,drawing,create,section}=p.params;
-  return run||drawing||create||section ? <Workbench key={JSON.stringify(p.params)} {...p}/> : <FlowLibrary {...p}/>;
+  const {run,drawing,create,section,ownerHost}=p.params;
+  // A native host switch may retain the previous URL parameters. IDs belong to their original daemon.
+  if (ownerHost && ownerHost !== p.host.id) return <FlowLibrary {...p} params={{}}/>;
+  return run||drawing||create||section ? <Workbench key={JSON.stringify([p.host.id,p.params])} {...p}/> : <FlowLibrary {...p}/>;
 }
 const editorSettings=defineSettings({id:"flow-editor",scope:"device",version:1,
   schema:z.object({inspectorWidth:z.number().int().min(280).default(484)})});
@@ -83,7 +85,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   return <View style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
     <View style={{padding:10,borderBottomWidth:1,borderColor:c.border,gap:7}}>
       <Row><Button c={c} title="Flow" active={section==="flows"} onPress={()=>where("flows")}/>
-      {params.source==="library"&&<Button c={c} title="返回工作台" onPress={()=>guard(()=>client.openScreen({screenId:"flow",params:current?{workspace:current.id}:{}}))}/>}
+      {params.source==="library"&&<Button c={c} title="返回工作台" onPress={()=>guard(()=>client.openScreen({screenId:"flow",params:current?{workspace:current.id,workspaceHost:host.id}:{}}))}/>}
       {mode.isSuccess&&mode.data.aggregateCommits&&<Button c={c} title="分类更改" onPress={()=>changes()}/>}
       <Button c={c} title="主机性能" active={section==="pulse"} onPress={()=>where("pulse")}/></Row>
       {section==="flows"&&<Row><Button c={c} title={current?current.projectName+" / "+current.name:"选择 Workspace"} onPress={()=>pick(!picker)}/>

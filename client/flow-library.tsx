@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { useQuery } from "@tanstack/react-query";
-import { useRpc, type PluginClientContext, type PluginScreenProps } from "@getpaseo/plugin/client";
-import { listFlows, type RunSummary } from "../shared/flow";
-import { useFlowWorkspaces } from "./flow-workspaces";
+import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
+import type { RunSummary } from "../shared/flow";
+import { useFlowLibraryHosts } from "./flow-library-hosts";
+import { openLibraryEntry } from "./flow-task-navigation";
 import { Button, Label, Row, runLabels, type Colors } from "./flow-ui";
+
+type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
 
 function LibraryRow({ c, title, detail, onOpen }: { c:Colors; title:string; detail:string; onOpen:()=>void }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={title+" · "+detail} onPress={onOpen}
@@ -15,49 +17,69 @@ function LibraryRow({ c, title, detail, onOpen }: { c:Colors; title:string; deta
   </Pressable>;
 }
 
-export function FlowLibrary({host,theme,params,client}:PluginScreenProps & {client:PluginClientContext}) {
-  const c=theme.colors, list=useRpc(listFlows);
-  const index=useQuery({queryKey:["flow-index",host.id,null],queryFn:()=>list({}),refetchInterval:5000});
-  const directory=useFlowWorkspaces(host.id);
-  const [creating,choose]=useState(false),[history,expandHistory]=useState(false);
-  const workspaces=directory.data??[];
-  const active=workspaces.find(w=>w.id===params.workspace);
-  const projects=new Map(workspaces.map(w=>[w.project,w.projectName]));
-  const open=(parameters:Record<string,string>)=>client.openScreen({screenId:"flow",params:{...parameters,source:"library"}});
-  const runs=index.data?.runs??[], live=runs.filter(r=>r.status==="active");
-  const waiting=runs.filter(r=>r.status==="ready"||r.status==="closing"), previous=runs.filter(r=>r.status==="closed");
-  const drawings=index.data?.drawings??[];
-  function runRow(r:RunSummary) {
-    const detail=[projects.get(r.project)??r.project, runLabels[r.status], r.completed+"/"+r.total+" 节点已完成",
-      r.status==="active"&&r.decisions ? r.decisions+" 处等你判断" : "",new Date(r.started).toLocaleString()].filter(Boolean).join(" · ");
-    return <LibraryRow key={r.id} c={c} title={r.name} detail={detail}
-      onOpen={()=>open({run:r.id,project:r.project,workspace:r.workspaceId})}/>;
+export function FlowLibrary({ host, theme, params, client }: PluginScreenProps & { client: PluginClientContext }) {
+  const c = theme.colors;
+  const sources = useFlowLibraryHosts(host, client);
+  const selected = sources.find(s => s.id === host.id)!;
+  const [creating, choose] = useState(false), [history, expandHistory] = useState(false);
+  const activeHost = params.workspaceHost ?? host.id;
+  const active = activeHost === host.id ? selected.workspaces.find(w => w.id === params.workspace) : undefined;
+  const multiple = sources.length > 1;
+  const runs = sources.flatMap(source => (source.index?.runs ?? []).map(run => ({ source, run })))
+    .sort((a, b) => b.run.started.localeCompare(a.run.started));
+  const live = runs.filter(({ run }) => run.status === "active");
+  const waiting = runs.filter(({ run }) => run.status === "ready" || run.status === "closing");
+  const previous = runs.filter(({ run }) => run.status === "closed");
+  const drawings = sources.flatMap(source => (source.index?.drawings ?? []).map(drawing => ({ source, drawing })));
+  const complete = sources.every(s => s.index && !s.error);
+
+  function open(source: LibraryHost, parameters: Record<string, string>) {
+    openLibraryEntry(host.id, client, source.id, parameters);
+  }
+  function runRow({ source, run }: { source: LibraryHost; run: RunSummary }) {
+    const detail = [multiple && source.label, source.projects.get(run.project) ?? run.project, runLabels[run.status],
+      run.completed + "/" + run.total + " 节点已完成", run.status === "active" && run.decisions > 0 && run.decisions + " 处等你判断",
+      new Date(run.started).toLocaleString()].filter(Boolean).join(" · ");
+    return <LibraryRow key={JSON.stringify([source.id, run.id])} c={c} title={run.name} detail={detail}
+      onOpen={() => open(source, { run: run.id, project: run.project, workspace: run.workspaceId })}/>;
   }
   return <ScrollView testID="flow-library" style={{flex:1,backgroundColor:c.surface0}} contentContainerStyle={{padding:16,gap:16}}>
-    <Row><Button c={c} title="新建 Flow" disabled={!workspaces.length} onPress={()=>{
-      if(active)open({create:"1",project:active.project,workspace:active.id}); else choose(!creating);
-    }}/><Button c={c} title="主机性能" onPress={()=>open({section:"pulse"})}/></Row>
-    {creating&&<View style={{gap:5}}><Label c={c}>新建到工作区</Label><Row>{workspaces.map(w=><Button key={w.id} c={c}
-      title={w.projectName+" / "+w.name} onPress={()=>{choose(false);open({create:"1",project:w.project,workspace:w.id});}}/>)}</Row></View>}
-    {directory.error&&<Text style={{color:c.statusWarning}}>{directory.error.message}</Text>}
-    <View style={{gap:7}}><Label c={c}>正在运行的 Flow</Label>
-      {index.isLoading&&<Label c={c} muted>正在读取运行记录…</Label>}
-      {live.map(runRow)}{index.data&&!live.length&&<Label c={c} muted>当前没有运行中的 Flow。</Label>}
+    <Row><Button c={c} title="新建 Flow" disabled={!sources.some(s => s.workspaces.length)} onPress={() => {
+      if (active) open(selected, { create: "1", project: active.project, workspace: active.id });
+      else choose(!creating);
+    }}/><Button c={c} title={multiple ? "主机性能 · " + selected.label : "主机性能"} disabled={!selected.owner}
+      onPress={() => open(selected, { section: "pulse" })}/></Row>
+    {creating && <View style={{gap:5}}><Label c={c}>新建到工作区</Label>
+      {sources.filter(s => s.workspaces.length).map(source => <View key={source.id} style={{gap:4}}>
+        {multiple && <Label c={c} muted>{source.label}</Label>}
+        <Row>{source.workspaces.map(w => <Button key={w.id} c={c} title={w.projectName + " / " + w.name}
+          onPress={() => { choose(false); open(source, { create: "1", project: w.project, workspace: w.id }); }}/>)}</Row>
+      </View>)}
+    </View>}
+    {sources.map(s => {
+      if (s.error) return <Row key={s.id}><Text selectable style={{color:c.statusDanger}}>{s.label} · {s.error.message}</Text>
+        <Button c={c} title={"重新读取 " + s.label} onPress={s.retry}/></Row>;
+      if (!s.owner) return <Label key={s.id} c={c} muted>{s.label} · {s.status === "online" ? "工作台未连接" :
+        s.status === "connecting" ? "正在连接…" : "主机未连接"}</Label>;
+      return null;
+    })}
+    <View style={{gap:7}}><Row><Label c={c}>正在运行的 Flow</Label>{multiple && <Label c={c} muted>全部主机</Label>}</Row>
+      {sources.some(s => s.loading) && <Label c={c} muted>正在读取运行记录…</Label>}
+      {live.map(runRow)}{complete && !live.length && <Label c={c} muted>当前没有运行中的 Flow。</Label>}
     </View>
     {waiting.length>0&&<View style={{gap:7}}><Label c={c}>待结束与归档中</Label>{waiting.map(runRow)}</View>}
     <View style={{gap:7}}><Label c={c}>Flow 库</Label>
-      {drawings.map(d=><LibraryRow c={c} key={d.id} title={d.name}
-        detail={[(projects.get(d.project)??d.project),"v"+d.revision,d.nodes.length+" 个节点"].join(" · ")}
-        onOpen={()=>{
-          const start=d.nodes.find(n=>n.id===d.entry);
-          const preferred=active?.project===d.project ? active.id : start?.kind==="agent" ? start.workspaceId : undefined;
-          const workspace=workspaces.find(w=>w.id===preferred&&w.project===d.project)??workspaces.find(w=>w.project===d.project);
-          open({drawing:d.id,project:d.project,...(workspace?{workspace:workspace.id}:{})});
+      {drawings.map(({source, drawing: d}) => <LibraryRow c={c} key={JSON.stringify([source.id, d.id])} title={d.name}
+        detail={[multiple && source.label, source.projects.get(d.project) ?? d.project, "v" + d.revision, d.nodes.length + " 个节点"].filter(Boolean).join(" · ")}
+        onOpen={() => {
+          const start = d.nodes.find(n => n.id === d.entry);
+          const preferred = source.id === host.id && active?.project === d.project ? active.id : start?.kind === "agent" ? start.workspaceId : undefined;
+          const workspace = source.workspaces.find(w => w.id === preferred && w.project === d.project) ?? source.workspaces.find(w => w.project === d.project);
+          open(source, { drawing: d.id, project: d.project, ...(workspace ? { workspace: workspace.id } : {}) });
         }}/>)}
-      {index.data&&!drawings.length&&<Label c={c} muted>还没有保存的 Flow。</Label>}
+      {complete && !drawings.length && <Label c={c} muted>还没有保存的 Flow。</Label>}
     </View>
     {previous.length>0&&<View style={{gap:7}}><Row><Button c={c} title={(history?"收起":"查看")+"运行历史 · "+previous.length} onPress={()=>expandHistory(!history)}/></Row>
       {history&&previous.map(runRow)}</View>}
-    {index.error&&<Row><Text selectable style={{color:c.statusDanger}}>{index.error.message}</Text><Button c={c} title="重新读取" onPress={()=>void index.refetch()}/></Row>}
   </ScrollView>;
 }
