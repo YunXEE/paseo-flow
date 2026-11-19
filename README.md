@@ -75,6 +75,17 @@ paseo plugin update paseo-flow --ref main
 
 多台主机都安装好后，在工作台标题栏切换主机即可查看各自的 Flow 库和运行记录。仓库通过根目录的 `COCO.json` 启用分类更改。主机性能采样目前支持 Windows。
 
+### 用 Git 更新开发目录
+
+要检出源码，在平时放仓库的目录执行 `gh repo clone YunXEE/CoCoWorkbench`。要在这个检出目录开发，首次进入仓库后执行 `npm ci --legacy-peer-deps`，再用 `paseo plugin install .` 登记本地目录。
+
+已经用本地检出目录安装的主机，在仓库里执行以下命令即可拉取并热重载。如果这次拉取更新了 `package-lock.json`，在热重载前再执行一次 `npm ci --legacy-peer-deps`。
+
+```sh
+git pull --ff-only
+paseo plugin reload paseo-flow
+```
+
 ### 离线安装
 
 维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `coco-workbench-0.1.0.tgz`。
