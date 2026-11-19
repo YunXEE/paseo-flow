@@ -47,9 +47,9 @@ export function useSidebarDirectory(hosts: readonly PluginHostSummary[]) {
     });
     return () => disposers.forEach(unsubscribe => unsubscribe());
   }, [cache, ids]);
-  const results = useQueries({ queries: online.map(({ serverId }) => ({
+  const results = useQueries({ queries: hosts.map(({ serverId, status }) => ({
     queryKey: ["coco-sidebar-directory", serverId], queryFn: () => readDirectory(serverId),
-    staleTime: 15000, refetchInterval: 15000, retry: false,
+    enabled: status === "online", staleTime: 15000, refetchInterval: 15000, retry: false,
   })) });
-  return new Map(online.map((h, i) => [h.serverId, results[i].data]));
+  return new Map(hosts.map((h, i) => [h.serverId, results[i].data]));
 }

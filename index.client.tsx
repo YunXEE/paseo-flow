@@ -7,6 +7,7 @@ import { agentTaskPanelId } from "./client/flow-task-layout";
 import { FlowSidebar } from "./client/flow-sidebar";
 import { SidebarSettings } from "./client/sidebar-settings";
 import { SidebarPreviewPanel } from "./client/sidebar-preview-panel";
+import { contributeHostRpc } from "./client/host-rpc";
 
 export default function contribute(client: PluginClientContext) {
   const name="CoCo工作台";
@@ -28,5 +29,7 @@ export default function contribute(client: PluginClientContext) {
     onSelect({ openPanel }) { openPanel("agent-changes", { location: "explorer" }); } });
   client.addSlashCommand({ name: "changes", description: "在右侧打开当前 Agent 的分类更改与资产版本", argumentHint: "", context: "agent",
     onSubmit({ openPanel }) { openPanel("agent-changes", { location: "explorer" }); } });
-  return contributeAgentPills(client);
+  const stopPills = contributeAgentPills(client);
+  const stopHostRpc = contributeHostRpc(client);
+  return () => { stopHostRpc(); stopPills(); };
 }

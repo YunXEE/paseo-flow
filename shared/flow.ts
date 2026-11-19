@@ -42,8 +42,19 @@ const workSchema = z.object({ ...common, kind: z.literal("agent"), workspaceId: 
   profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(),
   prompt: z.string().max(14000), skill: z.string().max(240), join: z.enum(["any", "all"]), next: z.array(id).max(64) });
 const decision = { ...common, yes: id.nullable(), no: id.nullable() };
+const webhookMode = z.enum(["check", "comment", "either"]);
+export type WebhookMode = z.infer<typeof webhookMode>;
+export const webhookModeNames = { check: "测试结果", comment: "评论", either: "测试结果或评论" } as const;
+export const localWebhookEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("check"), result: z.enum(["success", "failure", "pending"]) }).strict(),
+  z.object({ type: z.literal("comment"), body: z.string().trim().min(1).max(500) }).strict(),
+]);
+export type LocalWebhookEvent = z.infer<typeof localWebhookEventSchema>;
+export const webhookReplySchema = z.object({ result: z.enum(["yes", "no", "ignored"]), detail: z.string(), nextNode:z.string().nullable().optional() });
+export type WebhookReply = z.infer<typeof webhookReplySchema>;
 export const nodeSchema = z.discriminatedUnion("kind", [
   workSchema, z.object({ ...decision, kind: z.literal("human") }), z.object({ ...decision, kind: z.literal("metric"), rule: ruleSchema }),
+  z.object({ ...decision, kind: z.literal("webhook"), event: webhookMode }),
 ]);
 export type FlowNode = z.infer<typeof nodeSchema>;
 export type WorkNode = z.infer<typeof workSchema>;
@@ -62,7 +73,8 @@ export type Artifact=z.infer<typeof artifactSchema>;
 const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
   reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
-  from: z.string().nullable(), lastExit:outputSchema.optional(), archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
+  from: z.string().nullable(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional()}).optional(),
+  archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
 export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(launchProfileSchema).optional(), workspaceId: z.string(), cwd: z.string(), started: z.string(),
   extensions:z.array(attachmentSchema.extend({node:id})).optional(),
@@ -86,6 +98,9 @@ export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSch
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
 export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
   action:z.enum(["yes","no","retry"]) }), output:z.boolean() });
+export const localWebhook = defineRpc({ name:"flow.local-webhook",
+  input:z.object({ run:id, node:id, visit:z.number().int().positive(), event:localWebhookEventSchema.optional() }).strict(),
+  output:webhookReplySchema.partial().extend({ url:z.string().url() }) });
 export const sendChat = defineRpc({ name:"flow.chat", input:z.object({ run:id, text:z.string().trim().min(1).max(8000) }), output:z.boolean() });
 export const closeRun = defineRpc({ name:"flow.close", input:z.object({ run:id }), output:z.boolean() });
 export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), output:z.array(z.object({ agent:z.string(), node:z.string(),
@@ -139,7 +154,7 @@ export function validateDrawing(g: Drawing, runnable = false): void {
     validateNodeSettings(n,runnable);
   }
   if (!runnable) return;
-  if (!g.entry || !g.nodes.some(n => n.kind === "agent")) throw Error("请添加 Agent 节点并指定起点");
+  if (!g.entry || !g.nodes.some(n => n.kind === "agent" || n.kind === "webhook")) throw Error("请添加任务或本地 Webhook 节点并指定起点");
   const seen = new Set<string>();
   function visit(k: string) { if (!seen.has(k)) { seen.add(k); outputs(g.nodes.find(n => n.id === k)!).forEach(visit); } }
   visit(g.entry);

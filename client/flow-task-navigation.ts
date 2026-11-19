@@ -7,18 +7,25 @@ export const taskTargetSchema = z.object({
 });
 export type TaskTarget = z.infer<typeof taskTargetSchema>;
 type Navigation = Pick<PluginSidebarViewProps["navigation"], "openAgent" | "openWorkspace">;
-const targets = new Map<string, TaskTarget>();
-const sidebar = new Map<string, string | null>();
-const bookmarks = new Map<string, WorkspaceBookmark>();
-const listeners = new Set<() => void>();
+// The sidebar and a remote task panel may be rendered by different installations.
+const stateKey = Symbol.for("paseo-flow.task-selection.v1");
+interface SelectionState {
+  targets: Map<string, TaskTarget>;
+  sidebar: Map<string, string | null>;
+  bookmarks: Map<string, WorkspaceBookmark>;
+  listeners: Set<() => void>;
+  navigating?: AbortController;
+}
+const renderer = globalThis as typeof globalThis & { [stateKey]?: SelectionState };
+const state: SelectionState = renderer[stateKey] ??= { targets:new Map(), sidebar:new Map(), bookmarks:new Map(), listeners:new Set() };
+const { targets, sidebar, bookmarks, listeners } = state;
 const workspaceKey = (host: string, workspace: string) => JSON.stringify([host, workspace]);
 const bookmarkSchema = z.object({ main:z.string(), side:z.string(), open:z.boolean() });
-let navigating: AbortController | undefined;
 
 function begin() {
-  navigating?.abort();
-  navigating = new AbortController();
-  return navigating.signal;
+  state.navigating?.abort();
+  state.navigating = new AbortController();
+  return state.navigating.signal;
 }
 function notify() { for (const listener of listeners) listener(); }
 export function taskSelection(host: string, workspace: string, agent: string) {
@@ -34,6 +41,12 @@ export function resumeTaskSelection(host: string, workspace: string, agent: stri
 export function subscribeTaskSelection(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
+}
+
+export function openSidebarWorkbench(sidebarClient: Pick<PluginClientContext, "openScreen">,
+  workspace: WorkspaceRef | null, owner?: Pick<PluginClientContext, "openScreen">) {
+  if (workspace && owner) owner.openScreen({ screenId: "flow", params: {workspace:workspace.id} });
+  else sidebarClient.openScreen({ screenId: "flow", params: {} });
 }
 
 function savedBookmark(key: string) {

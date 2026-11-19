@@ -9,23 +9,41 @@ import { canPreview, captureArtifact } from "./flow-artifacts";
 import type { Artifact, Receipt, SubmittedItem } from "../shared/flow";
 import { launchConfig, snapshotProfiles } from "./flow-profiles";
 import { collectDeliveries, resolveCommit } from "./flow-deliveries";
+import { evaluateWebhook, LocalWebhookServer, WebhookError, type WebhookTarget } from "./flow-webhook";
+import type { LocalWebhookEvent, WebhookReply } from "../shared/flow";
 
 function messageId(key: string) {
   const h=createHash("sha256").update(key).digest("hex");
   return [h.slice(0,8),h.slice(8,12),"4"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
 }
 function errorText(e: unknown) {return e instanceof Error?e.message:String(e);}
+function nextWebhookNode(run:Run, node:Extract<FlowNode,{kind:"webhook"}>, port:"yes"|"no") {
+  return run.graph.nodes.find(n=>n.id===node[port])?.name ?? null;
+}
 export class FlowRuntime {
   private locks=new Map<string,Promise<unknown>>();
   private api?: PaseoApi;
   private timer?: ReturnType<typeof setInterval>;
   private busy=false;
-  constructor(readonly store: FlowStore) {}
+  private readonly webhook: LocalWebhookServer;
+  constructor(readonly store: FlowStore, webhookPort = LocalWebhookServer.portFor(store.evidenceDirectory)) {
+    this.webhook = new LocalWebhookServer(target => {
+      const {run,node,state} = this.webhookGate(target);
+      const port=state.lastExit;
+      const outcome=state.webhook?.accepted && (port==="yes" || port==="no")
+        ? { result:port, detail:state.result, nextNode:nextWebhookNode(run,node,port) } : undefined;
+      return {title:run.graph.name+" / "+node.name+" · 第 "+state.visit+" 次",mode:node.event,outcome};
+    }, (target,event)=>this.receiveWebhook(target,event), webhookPort);
+    // Restore a waiting URL even before somebody reopens its node panel.
+    if (store.current.runs.some(r=>(r.status==="active" || r.status==="ready") && Object.values(r.states).some(s=>s.webhook))) {
+      void this.webhook.start().catch(e=>console.error("本地 Webhook",errorText(e)));
+    }
+  }
   attach(api: PaseoApi) {
     this.api=api;
     if (!this.timer) { this.timer=setInterval(()=>void this.tick(),5000); this.timer.unref(); }
   }
-  dispose() { if (this.timer) clearInterval(this.timer); }
+  dispose() { if (this.timer) clearInterval(this.timer); this.webhook.dispose(); }
   private async locked<T>(id: string, fn:()=>Promise<T>): Promise<T> {
     const p=(this.locks.get(id)??Promise.resolve()).catch(()=>{}).then(fn);
     this.locks.set(id,p);
@@ -65,7 +83,8 @@ export class FlowRuntime {
         if (!w.directory || w.projectId!==d.project) throw Error("节点所选 Workspace 已失效或属于其他项目");
       }
       const r=makeRun(d,ws,workspace.directory,key);
-      r.profiles=await snapshotProfiles(this.api!,d.nodes.filter(n=>n.kind==="agent"),workspace.directory);
+      const tasks=d.nodes.filter(n=>n.kind==="agent");
+      r.profiles=tasks.length ? await snapshotProfiles(this.api!,tasks,workspace.directory) : [];
       this.store.change(db=>db.runs.push(r));
       await this.locked(r.id,()=>this.pump(r.id));
       return r.id;
@@ -145,9 +164,46 @@ export class FlowRuntime {
         const n=r.graph.nodes.find(n=>n.id===node);
         if(!n)throw Error("节点已不存在");
         if(action==="retry")retry(r,n,visit);
-        else {if(n.kind!=="human")throw Error("这个判断由指标驱动");finish(r,node,visit,"用户选择「"+(action==="yes"?"是":"否")+"」",action==="yes");}
+        else {if(n.kind!=="human")throw Error("只有人工判断可手动选择分支");finish(r,node,visit,"用户选择「"+(action==="yes"?"是":"否")+"」",action==="yes");}
       });
       await this.pump(id);
+    });
+  }
+  private webhookGate(target: Omit<WebhookTarget,"key"> & {key?:string}) {
+    const run=this.store.current.runs.find(r=>r.id===target.run);
+    const node=run?.graph.nodes.find(n=>n.id===target.node);
+    const state=run?.states[target.node];
+    if (!run || node?.kind!=="webhook" || !state?.webhook) throw new WebhookError(404,"找不到这个 Webhook");
+    if (state.visit!==target.visit || run.status==="closing" || run.status==="closed")
+      throw new WebhookError(410,"这一轮已结束，请查看当前节点");
+    if (target.key!==undefined && target.key!==state.webhook.key) throw new WebhookError(404,"找不到这个 Webhook");
+    return {run,node,state};
+  }
+  async localWebhook(id:string, node:string, visit:number, event?:LocalWebhookEvent): Promise<{url:string} & Partial<WebhookReply>> {
+    const {state}=this.webhookGate({run:id,node,visit});
+    const target={run:id,node,visit,key:state.webhook!.key};
+    const url=await this.webhook.url(target);
+    return event ? {url,...await this.webhook.simulate(target,event)} : {url};
+  }
+  private receiveWebhook(target:WebhookTarget, event:LocalWebhookEvent): Promise<WebhookReply> {
+    return this.locked(target.run, async()=>{
+      const {run,node,state}=this.webhookGate(target);
+      const decision=evaluateWebhook(node.event,event);
+      if (decision.result!=="ignored") decision.nextNode=nextWebhookNode(run,node,decision.result);
+      const accepted=state.webhook!.accepted;
+      if (accepted) {
+        if (JSON.stringify(accepted)===JSON.stringify(event)) return decision;
+        throw new WebhookError(409,"本轮已选择分支，重新运行可测试另一个结果");
+      }
+      if (run.status!=="active" || state.phase!=="blocked") throw new WebhookError(409,"此节点尚未等待事件");
+      if (decision.result==="ignored") return decision;
+      this.store.update(run.id,r=>{
+        r.states[node.id].webhook!.accepted=event;
+        finish(r,node.id,target.visit,decision.detail,decision.result==="yes");
+      });
+      // Acknowledge the durable choice independently of the next agent's startup time.
+      if (this.api) void this.locked(run.id,()=>this.pump(run.id)).catch(e=>console.error("Flow",run.id,errorText(e)));
+      return decision;
     });
   }
   async appendNode(id:string, at:Attachment, node:FlowNode) {

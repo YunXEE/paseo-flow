@@ -1,15 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PluginWorkspaceSnapshot, WorkspaceIndicator } from "@getpaseo/plugin";
 import { Icon, copyText } from "@getpaseo/plugin/client/ui";
-import { useAgent, useAgents, useHosts, useProject, useProjects, useRpc, useSettings, useWorkspace, useWorkspaces,
-  type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
+import { useAgent, useAgents, useHosts, useProjects, useRpc, useSettings, useWorkspace, useWorkspaces,
+  type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type WorkspaceRef } from "@getpaseo/plugin/client";
 import type { PaseoWorkspace } from "@getpaseo/client";
 import { sidebarRpc } from "../shared/changes";
 import { badgesRpc, type Badge } from "../shared/flow";
 import { useProjectMode } from "./project-mode";
-import { openSidebarConversation, openSidebarWorkspace, sidebarAgent, subscribeTaskSelection } from "./flow-task-navigation";
+import { openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, sidebarAgent, subscribeTaskSelection } from "./flow-task-navigation";
 import { phaseLabels } from "./flow-ui";
 import { SidebarAgent, SidebarAgentNotice, SidebarFrame, SidebarWorkspace } from "./sidebar-rows";
 import { sidebarChangeCounts, type DiffCounts } from "./pill-model";
@@ -22,8 +22,12 @@ import { selectRunningService, useSidebarDirectory } from "./sidebar-services";
 import { forgeMetadata } from "./sidebar-metadata";
 import { projectCatalog, sidebarSections, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 import { ProjectImage, SidebarDirectory, type MoveActions } from "./sidebar-directory";
+import { readPlacementArtwork, selectProjectArtwork, type ProjectArtwork } from "./sidebar-project-icons";
+import { hostRpcSources } from "./host-rpc";
 
 type Props = PluginSidebarViewProps & { client: PluginClientContext };
+type HostCommands = NonNullable<ReturnType<typeof hostRpcSources.getCommands>>;
+const subscribeHosts = (listener: () => void) => hostRpcSources.subscribe(listener);
 const statuses = { initializing: "启动中", running: "运行中", idle: "空闲", error: "出错", closed: "已关闭" };
 
 const SidebarGlyph: SidebarIcon = ({ name, svg, rotate, size, color }) => svg ?
@@ -52,6 +56,20 @@ export function FlowSidebar(p: Props) {
     const record = directories.get(ref.hostId)?.projects.get(ref.id);
     return { key: ref.key, hostId: ref.hostId, identity: record?.projectKey, name: g.title || record?.projectDisplayName || ref.id, customName: record?.projectCustomName };
   })));
+  const byPlacement = new Map(projects.flatMap(project => project.placements.map(p => [p.key, project] as const)));
+  const iconsRpc = useRpc(projectIconRpc), cache = useQueryClient();
+  useEffect(() => hostRpcSources.subscribe(id => { void cache.invalidateQueries({queryKey:["coco-project-icon", id]}); }), [cache]);
+  const iconTargets = [...refs.values()].map(ref => ({ ref, record: directories.get(ref.hostId)?.projects.get(ref.id) }));
+  const online = new Set(hosts.filter(h => h.status === "online").map(h => h.serverId));
+  const iconResults = useQueries({ queries: iconTargets.map(({ref, record}) => ({
+    queryKey: ["coco-project-icon", ref.hostId, ref.id, record?.projectIconRevision ?? record?.projectCustomIconRevision],
+    enabled: online.has(ref.hostId) && !!record,
+    queryFn: () => readPlacementArtwork(ref, record?.projectIconRevision, async project => (await iconsRpc({host:ref.hostId, project})).image),
+    staleTime: 300000, retry: 1,
+  })) });
+  const artworks = new Map(iconTargets.map(({ref, record}, i) => [ref.key, {
+    identity: JSON.stringify([ref.hostId, ref.id]), custom: !!record?.projectCustomIconRevision, image: iconResults[i].data ?? null,
+  }]));
   const byProject = useWorkspaces({ where: w => !w.archivingAt && (display.background || !w.background), groupBy: w => w.project.key });
   const byStatus = useWorkspaces({ groupBy: w => w.indicator });
   const pinned = new Set(useWorkspaces({ where: w => !!w.pinnedAt }).map(w => w.key));
@@ -70,8 +88,10 @@ export function FlowSidebar(p: Props) {
     return chosen ? refs.get(chosen.key) : undefined;
   };
   const c = p.theme.colors;
-  const renderIcon = (project: SidebarProject, size?: number) => <LiveProjectImage project={project}
-    reference={target(project) ?? refs.get(project.placements[0].key)!} size={size}/>;
+  const renderIcon = (project: SidebarProject, size?: number) => {
+    const full = byPlacement.get(project.placements[0].key) ?? project;
+    return <ProjectImage name={project.name} {...selectProjectArtwork(full, artworks, target(project)?.hostId)} size={size}/>;
+  };
   function toggle(key: string) {
     setExpanded(previous => {
       const next = new Set(previous);
@@ -83,8 +103,8 @@ export function FlowSidebar(p: Props) {
     {...preferences}
     projects={projects} hosts={hosts.map(h => ({ key: h.serverId, name: h.label, online: h.status === "online" }))} renderProjectIcon={renderIcon}
     onWorkbench={() => {
-      const current = p.active.workspace;
-      p.client.openScreen({ screenId: "flow", params: current?.hostId === host ? {workspace:current.id} : {} });
+      const owner = current && online.has(current.hostId) ? hostRpcSources.getCommands(current.hostId) ?? (current.hostId === host ? p.client : undefined) : undefined;
+      openSidebarWorkbench(p.client, current, owner);
       p.dismiss();
     }}
     onSettings={() => { p.client.openSettings("sidebar-style"); p.dismiss(); }}>
@@ -93,7 +113,9 @@ export function FlowSidebar(p: Props) {
       onCreate={project => { const ref = target(project); return ref ? () => p.navigation.openProject(ref) : undefined; }}
       renderRow={(row, inProject, moves) => {
         const w = workspaces.get(row.key)!;
-        return <WorkspaceRow {...p} w={w} inProject={inProject} moves={moves} trailing={display.trailing} local={w.hostId === host}
+        const project = byPlacement.get(row.placement);
+        return <WorkspaceRow {...p} w={w} inProject={inProject} moves={moves} trailing={display.trailing} local={w.hostId === host} online={online.has(w.hostId)}
+          artwork={project && selectProjectArtwork(project, artworks, w.hostId)}
           child={current?.key === w.key && p.active.agent?.id === selectedChild ? selectedChild : null}
           expanded={expanded.has(w.key)} toggle={() => toggle(w.key)} hostLabel={hosts.find(h => h.serverId === w.hostId)?.label}
           raw={directories.get(w.hostId)?.rows.get(w.id)}/>;
@@ -102,35 +124,26 @@ export function FlowSidebar(p: Props) {
 }
 
 
-function useProjectArtwork(ref: ProjectRef, enabled = true) {
-  const revision = useProject(ref, project => project.iconRevision);
-  const rpc = useRpc(projectIconRpc);
-  return useQuery({ queryKey: ["coco-project-icon", ref.key, revision], enabled,
-    queryFn: () => rpc({ host: ref.hostId, project: ref.id }), staleTime: 300000, retry: 1 });
-}
-function LiveProjectImage({ project, reference, size }: { project: SidebarProject; reference: ProjectRef; size?: number }) {
-  const icon = useProjectArtwork(reference);
-  return <ProjectImage name={project.name} identity={icon.data?.identity || project.placements[0].identity || reference.key} image={icon.data?.image} size={size}/>;
-}
-type WorkspaceProps = Props & { w: WorkspaceRef; child?: string | null; local: boolean; expanded: boolean; toggle: () => void; hostLabel?: string; raw?: PaseoWorkspace;
+type WorkspaceProps = Props & { w: WorkspaceRef; artwork?: ProjectArtwork; child?: string | null; expanded: boolean; toggle: () => void; hostLabel?: string; raw?: PaseoWorkspace;
   inProject: boolean; moves?: MoveActions; trailing: SidebarDisplay["trailing"] };
-function WorkspaceRow(p: WorkspaceProps) {
+function WorkspaceRow(p: WorkspaceProps & { local: boolean; online: boolean }) {
   const ws = useWorkspace(p.w);
-  return ws ? <WorkspaceEntry {...p} ws={ws}/> : null;
+  const installed = useSyncExternalStore(subscribeHosts, () => hostRpcSources.getCommands(p.w.hostId));
+  const owner = p.online ? installed ?? (p.local ? p.client : undefined) : undefined;
+  return ws ? <WorkspaceEntry {...p} ws={ws} owner={owner}/> : null;
 }
 
-function WorkspaceEntry(p: WorkspaceProps & { ws: PluginWorkspaceSnapshot }) {
+function WorkspaceEntry(p: WorkspaceProps & { ws: PluginWorkspaceSnapshot; owner?: HostCommands }) {
   const { ws } = p, cwd = ws.directory || ws.projectRootPath;
-  const icon = useProjectArtwork(ws.project, !p.inProject);
-  const mode = useProjectMode(p.w.hostId, cwd, p.w.id, p.local && ws.projectKind === "git");
-  const enhanced = p.local && mode.data?.workspaceEnabled === true;
+  const owner = p.owner;
+  const mode = useProjectMode(p.w.hostId, cwd, p.w.id, !!owner && ws.projectKind === "git", owner ?? null);
+  const enhanced = !!owner && mode.isSuccess && mode.data.workspaceEnabled;
   const aggregate = enhanced && mode.data?.aggregateCommits === true;
   const agents = useAgents({ hosts: [p.w.hostId], where: a => enhanced && a.workspace.key === p.w.key && !a.background, orderBy: ["updatedAt", "desc"] });
-  const rpc = useRpc(sidebarRpc);
   const stats = useQuery({
-    queryKey: ["coco-sidebar-diff", p.w.key, cwd, ws.name],
+    queryKey: ["coco-sidebar-diff", p.w.hostId, p.w.id, cwd, ws.name],
     enabled: aggregate && !p.expanded && p.trailing === "diff",
-    queryFn: async () => (await rpc({ items: [{ id: p.w.id, name: ws.name, cwd }] })).items[0] ?? null,
+    queryFn: owner ? async () => (await owner.rpc(sidebarRpc, { items: [{ id: p.w.id, name: ws.name, cwd }] })).items[0] ?? null : skipToken,
     refetchInterval: 15000, staleTime: 10000, retry: false,
   });
   let counts: DiffCounts | null = ws.projectKind === "git" && ws.diffStat ? { added: ws.diffStat.additions, deleted: ws.diffStat.deletions } : null;
@@ -141,7 +154,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: PluginWorkspaceSnapshot }) {
     metadata={{ project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null, host: p.hostLabel,
       service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}
     inProject={p.inProject} timestamp={ws.statusEnteredAt}
-    identity={icon.data?.identity || ws.project.key} image={icon.data?.image}
+    identity={p.artwork?.identity || JSON.stringify([ws.project.hostId, ws.project.id])} image={p.artwork?.image}
     status={ws.indicator} statusLabel={ws.indicatorLabel} taskCount={agents.length}
     expanded={p.expanded} expandable={enhanced} selected={p.active.workspace?.key === p.w.key && !(p.expanded && enhanced && p.child)}
     counts={counts} diffError={aggregate && !p.expanded && !!(stats.error || diff?.error)}
@@ -150,13 +163,12 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: PluginWorkspaceSnapshot }) {
       copy: () => copyText(cwd), rename: async title => { await handle().setTitle(title || null); },
       archive: async () => { const result = await handle().archive(); if (result.error) throw Error(result.error); },
     }}>
-    {enhanced && p.expanded && <AgentsList {...p} agents={agents} aggregate={aggregate && p.trailing === "diff"}/>}
+    {enhanced && owner && p.expanded && <AgentsList {...p} owner={owner} agents={agents} aggregate={aggregate && p.trailing === "diff"}/>}
   </SidebarWorkspace>;
 }
 
-function AgentsList(p: WorkspaceProps & { agents: readonly AgentRef[]; aggregate: boolean }) {
-  const rpc = useRpc(badgesRpc);
-  const badges = useQuery({ queryKey: ["flow-sidebar-badges", p.w.hostId], queryFn: () => rpc({}), refetchInterval: 3500, retry: false });
+function AgentsList(p: WorkspaceProps & { owner: HostCommands; agents: readonly AgentRef[]; aggregate: boolean }) {
+  const badges = useQuery({ queryKey: ["flow-sidebar-badges", p.w.hostId], queryFn: () => p.owner.rpc(badgesRpc, {}), refetchInterval: 3500, retry: false });
   if (p.agents.length && badges.isLoading) return <SidebarAgentNotice>读取 Flow 任务…</SidebarAgentNotice>;
   return <>
     {badges.error && <SidebarAgentNotice warning>Flow 状态暂不可用</SidebarAgentNotice>}
@@ -166,10 +178,10 @@ function AgentsList(p: WorkspaceProps & { agents: readonly AgentRef[]; aggregate
   </>;
 }
 
-function AgentRow(p: WorkspaceProps & { reference: AgentRef; badge?: Badge; aggregate: boolean; last: boolean }) {
+function AgentRow(p: WorkspaceProps & { owner: HostCommands; reference: AgentRef; badge?: Badge; aggregate: boolean; last: boolean }) {
   const agent = useAgent(p.reference), b = p.badge;
   const [errorText, setErrorText] = useState("");
-  const { query } = useAgentChanges({ agentId: p.reference.id, workspaceId: p.w.id }, p.aggregate);
+  const { query } = useAgentChanges({ agent: p.reference, workspace: p.w }, p.aggregate, p.owner);
   if (!agent) return null;
   const permission = agent.attentionReason === "permission", error = agent.status === "error" || agent.attentionReason === "error";
   const phase: RowStatus = b ? ({ done: "done", blocked: "needs_input", running: "running", pending: "pending" } as const)[b.phase] :
@@ -178,7 +190,7 @@ function AgentRow(p: WorkspaceProps & { reference: AgentRef; badge?: Badge; aggr
   const data = p.aggregate ? query.data : null;
   function show(view: "records" | "chat") {
     setErrorText("");
-    void openSidebarConversation(p.navigation, p.client, p.w, p.reference, b?.run, view, p.active)
+    void openSidebarConversation(p.navigation, p.owner, p.w, p.reference, b?.run, view, p.active)
       .catch(e => setErrorText(e instanceof Error ? e.message : String(e)));
   }
   return <><SidebarAgent name={b?.node || agent.title || agent.id} tag={b?.tag} round={b?.round} last={p.last}

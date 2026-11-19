@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AgentRef, WorkspaceRef } from "@getpaseo/plugin/client";
 import type { Execution, Message } from "../shared/flow";
 import { chatAuthorColors, formatChatTime, nodeHistory } from "./flow-history";
-import { openSidebarConversation, openSidebarWorkspace, sidebarAgent, taskSelection, taskTargetSchema } from "./flow-task-navigation";
+import { openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, sidebarAgent, taskSelection, taskTargetSchema } from "./flow-task-navigation";
 import { agentTaskPanelId, captureWorkspace, restoreWorkspace, taskTabId } from "./flow-task-layout";
 import { parseHTML } from "linkedom";
 
@@ -56,6 +56,29 @@ test("父行和两个子任务独立选择，每个任务都打开对应 Agent �
   await openSidebarWorkspace(nav,ws);
   assert.equal(calls.at(-1),"w");assert.equal(sidebarAgent("Laptop","w"),null);
   assert.equal(taskSelection("Mac","w","a"),undefined);assert(!taskTargetSchema.safeParse({run:"s"}).success);
+});
+
+test("多主机的工作台和子任务在所属主机打开，两份插件共享选中记录", async () => {
+  const peer: typeof import("./flow-task-navigation") = await import(new URL("./flow-task-navigation.ts?installation=peer", import.meta.url).href);
+  assert.notEqual(peer.taskSelection, taskSelection);
+  const workspace: WorkspaceRef = { kind:"workspace", id:"same-w", hostId:"peer", key:"peer:same-w" };
+  const agent: AgentRef = { kind:"agent", id:"same-a", hostId:"peer", key:"peer:same-a" };
+  const calls: unknown[] = [];
+  const local = { openScreen: (input:unknown) => calls.push(["local-screen", input]) };
+  const remote = { openScreen: (input:unknown) => calls.push(["remote-screen", input]),
+    openPanel: (id:string, input:unknown) => calls.push(["remote-panel", id, input]) };
+  const nav = { openAgent: (ref:AgentRef) => calls.push(ref), openWorkspace: (ref:WorkspaceRef) => calls.push(ref) };
+  openSidebarWorkbench(local, workspace, remote);
+  openSidebarWorkbench(local, workspace);
+  const observed: unknown[] = [];
+  const stop = peer.subscribeTaskSelection(() => observed.push(peer.taskSelection("peer", "same-w", "same-a")));
+  try { await openSidebarConversation(nav, remote, workspace, agent, "peer-run", "chat"); } finally { stop(); }
+  assert.deepEqual(calls, [
+    ["remote-screen", {screenId:"flow",params:{workspace:"same-w"}}], ["local-screen", {screenId:"flow",params:{}}],
+    agent, ["remote-panel", agentTaskPanelId, {workspaceId:"same-w",agentId:"same-a",location:"explorer"}],
+  ]);
+  assert.deepEqual(observed, [{run:"peer-run",agent:"same-a",view:"chat"}]);
+  assert.equal(peer.taskSelection("local", "same-w", "same-a"), undefined);
 });
 
 test("从任务回到父级时恢复原来的主标签、Explorer 页签及开关，旧版本页签也可退出",()=>{

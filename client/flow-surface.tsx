@@ -5,7 +5,8 @@ import { phaseLabels, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { arrowAtMidpoint, nodeHeight, nodeWidth, outputPorts, portAt, sameLink, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
 
-export const kindName = {agent:"Agent",human:"人工判断",metric:"量化判断"} as const;
+export const kindName = {agent:"Agent",human:"人工判断",metric:"量化判断",webhook:"本地 Webhook"} as const;
+export const nodeKinds = Object.keys(kindName) as FlowNode["kind"][];
 export const outletName = {next:"后继",yes:"是",no:"否"} as const;
 export const outletColor = (c:Colors,port:Link["port"]) => port==="yes"?c.statusSuccess:port==="no"?c.statusWarning:c.accent;
 const absolute = "absolute" as const;

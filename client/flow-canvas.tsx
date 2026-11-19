@@ -4,7 +4,7 @@ import type { Drawing, FlowNode } from "../shared/flow";
 import { Button, Row, type Colors } from "./flow-ui";
 import { contains, distance, fitCamera, lineHit, middle, nodeHeight, nodeWidth, outputPorts, place, portAt,
   route, routedLinks, toWorld, zoomAt, type Camera, type Link, type Output, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
-import { FlowSurface, kindName } from "./flow-surface";
+import { FlowSurface, kindName, nodeKinds } from "./flow-surface";
 import { canvasDesktopInput, canvasPaletteDrag, type CanvasInput } from "./web";
 
 type Kind = FlowNode["kind"];
@@ -161,7 +161,7 @@ export function FlowCanvas(props:Props) {
     <View style={{backgroundColor:c.surface1,padding:6,borderBottomWidth:1,borderColor:c.border}}>
       <Row><Button c={c} title="选择" active={tool==="select"} onPress={()=>choose("select")}/>
         <Button c={c} title="平移" active={tool==="pan"} onPress={()=>choose("pan")}/>
-        {(["agent","human","metric"] as const).map(k=><ShapeTool key={k} kind={k} c={c} active={tool===k} onPress={()=>choose(tool===k?"select":k)}/>)}
+        {nodeKinds.map(k=><ShapeTool key={k} kind={k} c={c} active={tool===k} onPress={()=>choose(tool===k?"select":k)}/>)}
         <Button c={c} title="撤销" disabled={!props.canUndo} onPress={()=>{reset();props.undo();}}/>
         <Button c={c} title="重做" disabled={!props.canRedo} onPress={()=>{reset();props.redo();}}/></Row>
     </View>

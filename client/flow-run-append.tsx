@@ -4,11 +4,10 @@ import {useQuery} from "@tanstack/react-query";
 import {useRpc} from "@getpaseo/plugin/client";
 import {appendRunNode, completedOutput, freeOutputs, nodeSchema, profilesRpc, validateNodeSettings, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { useFlowWorkspaces } from "./flow-workspaces";
-import {createDraftNode, MetricFields, WorkFields} from "./flow-node-form";
-import {outletName} from "./flow-surface";
+import {createDraftNode, MetricFields, WebhookFields, WorkFields} from "./flow-node-form";
+import {kindName, nodeKinds, outletName} from "./flow-surface";
 import {Button, Field, Label, Row, type Colors} from "./flow-ui";
 
-const typeNames={agent:"任务",human:"人工判断",metric:"量化判断"} as const;
 interface Props {
   c:Colors; host:string; run:Run; source:FlowNode; port:OutputPort; busy:boolean;
   submit:(operation:()=>Promise<string>)=>void; cancel:()=>void;
@@ -34,7 +33,7 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
   }
   return <View style={{gap:10}} testID="flow-run-append-form">
     <Label c={c}>从「{source.name}」的「{outletName[port]}」出口追加节点</Label>
-    <Row>{(["agent","human","metric"] as const).map(kind=><Button key={kind} c={c} title={typeNames[kind]}
+    <Row>{nodeKinds.map(kind=><Button key={kind} c={c} title={kind==="agent"?"任务":kindName[kind]}
       active={kind===node.kind} disabled={busy} onPress={()=>{if (kind!==node.kind) setNode(draft(kind));}}/>)}</Row>
     <Field c={c} title="节点名" value={node.name} heading maxLength={100} onChange={name=>edit({name})}/>
     {node.kind==="agent"&&<>
@@ -44,6 +43,7 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
       <Field c={c} title="节点 Skill（可选）" value={node.skill} onChange={skill=>edit({skill})}/>
     </>}
     {node.kind==="metric"&&<MetricFields c={c} rule={node.rule} update={rule=>edit({rule})}/>}
+    {node.kind==="webhook"&&<WebhookFields c={c} event={node.event} update={event=>edit({event})}/>}
     {!available&&<Label c={c} muted>这个出口已在另一处接上节点。</Label>}
     {available&&completedOutput(run,source)===port&&<Label c={c} muted>本轮已走到这个出口，追加后会立即进入新节点。</Label>}
     <Row><Button c={c} title="追加到本次运行" active disabled={busy||!available} onPress={save}/>

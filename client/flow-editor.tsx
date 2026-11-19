@@ -5,7 +5,7 @@ import { FlowCanvas } from "./flow-canvas";
 import { links, removeNode, sameLink, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
 import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
-import { createDraftNode, MetricFields, WorkFields, type ProfileList } from "./flow-node-form";
+import { createDraftNode, MetricFields, WebhookFields, WorkFields, type ProfileList } from "./flow-node-form";
 import { InspectorDivider } from "./flow-divider";
 
 export function blank(project:string):Drawing {
@@ -54,8 +54,9 @@ export function FlowEditor({c,drawing:g,update,workspaces,workspaceId,profiles,d
         <Button c={c} title={g.entry===n.id?"当前起点":"设为起点"} active={g.entry===n.id} onPress={()=>{if(g.entry!==n.id)change({...g,entry:n.id});}}/>
       </View>
       <Field c={c} title="节点名" heading value={n.name} maxLength={100} onChange={name=>edit({name})}/>
-      {n.kind==="agent"?<WorkFields c={c} node={n} edit={edit} profiles={profiles} workspaces={workspaces}/>:
-        n.kind==="metric"?<MetricFields key={n.id} c={c} rule={n.rule} update={rule=>edit({rule})}/>:null}
+      {n.kind==="agent"&&<WorkFields c={c} node={n} edit={edit} profiles={profiles} workspaces={workspaces}/>}
+      {n.kind==="metric"&&<MetricFields key={n.id} c={c} rule={n.rule} update={rule=>edit({rule})}/>}
+      {n.kind==="webhook"&&<WebhookFields c={c} event={n.event} update={event=>edit({event})}/>}
       <Row><Button c={c} title={advanced?"收起节点设置":"更多节点设置"} active={advanced} onPress={()=>setAdvanced(!advanced)}/></Row>
       {advanced&&<>{n.kind==="agent"&&<>
         <Field c={c} title="节点 Skill（可选）" value={n.skill} hint="仓库中的名称或路径" onChange={skill=>edit({skill})}/>

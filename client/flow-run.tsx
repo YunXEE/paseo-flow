@@ -6,6 +6,7 @@ import { getRun, humanAction, closeRun, sendChat, type Attachment, type Message,
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
 import { NodeHistory } from "./flow-node-history";
+import { WebhookControls } from "./flow-webhook";
 import { chatAuthorColors, formatChatTime } from "./flow-history";
 import { statusPalette } from "./status-colors";
 import type { TaskTarget } from "./flow-task-navigation";
@@ -119,7 +120,9 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
         {n.kind==="agent"&&r.profiles?.some(p=>p.id===n.profileId)&&<Label c={c} muted>Agent Profile · {r.profiles.find(p=>p.id===n.profileId)?.name}</Label>}
         {n.kind==="agent"&&s.agentId&&<Row><Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!)}/>
           <NodeChangesButton c={c} host={host} workspaceId={n.workspaceId} open={()=>openChanges(n.workspaceId,s.agentId!)}/></Row>}
-        {s.phase==="blocked"&&!closed&&(n.kind==="human"?<Row>{(["yes","no"] as const).map(v=><Button key={v} c={c} disabled={busy}
+        {n.kind==="webhook"&&s.phase==="blocked"&&s.visit>0&&r.status==="active"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit}
+          c={c} host={host} run={r.id} node={n.id} visit={s.visit} mode={n.event} refresh={refresh}/>}
+        {s.phase==="blocked"&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<Row>{(["yes","no"] as const).map(v=><Button key={v} c={c} disabled={busy}
           title={v==="yes"?"是":"否"} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:v}))}/>)}</Row>:
           s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
         <NodeHistory key={n.id} c={c} run={r} node={n} renderCommit={v=><CommitReview key={v.cwd+v.hash} c={c} host={host}

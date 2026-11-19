@@ -33,9 +33,12 @@ export async function sidebarProjectIcon(host: string, project: string) {
         reconnect: { enabled: false }, connectTimeoutMs: 5000 });
       await source.connect();
     }
-    const [list, result] = await Promise.all([source.listProjects(), source.getProjectIcon(project)]);
-    const record = list.projects.find(p => p.projectId === project);
-    if (!record || result.error) throw Error(result.error || "Paseo 找不到这个项目");
+    const record = (await source.listProjects()).projects.find(p => p.projectId === project);
+    if (!record) throw Error("Paseo 找不到这个项目");
+    const result = source.getLastServerInfoMessage()?.features?.projectCustomIcon
+      ? await source.getProjectIcon(project)
+      : await source.requestProjectIcon(record.projectRootPath);
+    if (result.error) throw Error(result.error);
     return {
       identity: record.projectKey || JSON.stringify([host, project]),
       image: result.icon ? "data:" + result.icon.mimeType + ";base64," + result.icon.data : null,

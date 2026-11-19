@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { successorPosition } from "../shared/flow-layout";
-import { completedOutput, freeOutputs, maxFlowNodes, outputs, validateNodeSettings, type Attachment, type Database, type Drawing, type Execution, type FlowNode, type Message, type Run, type RunSummary } from "../shared/flow";
+import { completedOutput, freeOutputs, maxFlowNodes, outputs, validateNodeSettings, webhookModeNames, type Attachment, type Database, type Drawing, type Execution, type FlowNode, type Message, type Run, type RunSummary } from "../shared/flow";
 
 export function append(run: Run, actor: Message["actor"], by: string, text: string, node: string | null = null) {
   const visit = node ? run.states[node]?.visit : undefined;
@@ -43,6 +43,10 @@ function activate(s: Execution, n: FlowNode, from: string | null) {
   s.visit++; s.from=from; s.result=""; s.reason=""; s.launch="needed";
   s.phase=n.kind === "human" ? "blocked" : "running";
   if (n.kind === "human") { s.launch="none"; s.reason="等你判断"; }
+  if (n.kind === "webhook") {
+    s.phase="blocked"; s.launch="none"; s.reason="等待本地 Webhook · "+webhookModeNames[n.event];
+    s.webhook={key:randomUUID()};
+  }
   if (n.kind === "agent" && !s.agentId) s.agentId=randomUUID();
 }
 export function finish(r: Run, id: string, visit: number, summary: string, choice?: boolean) {
@@ -95,7 +99,7 @@ export function attachSuccessor(run: Run, at: Attachment, node: FlowNode) {
 
 export function retry(r: Run, n: FlowNode, visit: number) {
   const s=r.states[n.id];
-  if (r.status!=="active" || s.visit!==visit || s.phase!=="blocked" || n.kind==="human" || s.visit===0 || Object.values(s.arrivals).some(Boolean)) throw Error("当前节点没有可重试的工作");
+  if (r.status!=="active" || s.visit!==visit || s.phase!=="blocked" || n.kind==="human" || n.kind==="webhook" || s.visit===0 || Object.values(s.arrivals).some(Boolean)) throw Error("当前节点没有可重试的工作");
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";
 }
 export function validateCurrent(r: Run, id: string, visit: number, agentId: string) {

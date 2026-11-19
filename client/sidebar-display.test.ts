@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, reorder, sidebarSections, type DirectoryRow } from "./sidebar-display";
+import type { PluginClientContext, ProjectRef } from "@getpaseo/plugin/client";
+import { hostRpcSources } from "./host-rpc";
+import { readPlacementArtwork, selectProjectArtwork } from "./sidebar-project-icons";
 
 const placements = [
   { key: "win/u", hostId: "win", name: "Umbra", identity: "remote:u" },
@@ -21,6 +24,50 @@ test("real project placements merge across hosts, keep empty projects, and disam
   const filtered = sidebarSections(projects, [row(1), row(2, { placement: "mac/u", hostId: "mac" })], { ...defaultDisplay, hostFilters: ["mac"] });
   assert.deepEqual(filtered.map(g => [g.project?.placements[0].key, g.rows.map(r => r.key)]), [["mac/u", ["row2"]]]);
   assert.deepEqual(sidebarSections(projects, [], { ...defaultDisplay, projectFilters: ["missing"] }).map(g => g.project?.name), ["Empty", "Umbra"]);
+});
+
+test("missing artwork on the selected host uses the same repository's image across rows, sections and filters", () => {
+  const [other, umbra] = projects;
+  const images = new Map([
+    ["win/u", { identity: '["win","u"]', image: "windows-art", custom: true }],
+    ["mac/u", { identity: '["mac","u"]', image: null as string | null, custom: false }],
+    ["win/e", { identity: '["win","e"]', image: null as string | null, custom: false }],
+  ]);
+  assert.deepEqual(selectProjectArtwork(umbra, images, "mac"), { identity: "remote:u", image: "windows-art" });
+  images.set("mac/u", { identity: '["mac","u"]', image: "mac-art", custom: true });
+  assert.equal(selectProjectArtwork(umbra, images, "mac").image, "mac-art");
+  assert.equal(selectProjectArtwork(umbra, images, "win").image, "windows-art");
+  assert.deepEqual(selectProjectArtwork({ ...other, name: "Umbra" }, images), { identity: '["win","e"]', image: null });
+  const duplicates = projectCatalog([...placements, { ...placements[0], key: "win/clone" }]);
+  assert.deepEqual(selectProjectArtwork(duplicates.find(g => g.placements[0].key === "win/u")!, images),
+    { identity: '["win","u"]', image: "windows-art" });
+});
+
+test("independent client installations read the owning daemon even when project IDs collide; reloads replace only their own route", async () => {
+  const ref = (hostId: string): ProjectRef => ({ kind: "project", key: hostId + ":same", hostId, id: "same" });
+  const calls: string[] = [];
+  const commands = (owner: string, art: string) => ({
+    rpc: (async (_contract: unknown, input: { host: string; project: string }) => {
+      calls.push(owner + "/" + input.host + "/" + input.project);
+      return { identity: owner, image: art };
+    }) as PluginClientContext["rpc"], openPanel() {}, openScreen() {},
+  });
+  const changes: string[] = [], stop = hostRpcSources.subscribe(h => changes.push(h));
+  const win = hostRpcSources.register("win", commands("win", "A"));
+  const firstMac = hostRpcSources.register("mac", commands("mac", "B"));
+  const secondMac = hostRpcSources.register("mac", commands("mac", "C"));
+  try {
+    firstMac();
+    const route = async () => { throw Error("the daemons aren't paired"); };
+    assert.equal(await readPlacementArtwork(ref("mac"), undefined, route), "C");
+    assert.equal(await readPlacementArtwork(ref("win"), undefined, route), "A");
+    assert.deepEqual(calls, ["mac/mac/same", "win/win/same"]);
+    assert.deepEqual(changes, ["win", "mac", "mac"]);
+    secondMac();
+    assert.equal(await readPlacementArtwork(ref("mac"), undefined, async id => "routed-" + id), "routed-same");
+    assert.equal(hostRpcSources.get("mac"), undefined);
+    assert(hostRpcSources.get("win"));
+  } finally { firstMac(); secondMac(); win(); stop(); }
 });
 
 test("sort, background, pinning and project filters apply before rendering either grouping", () => {
