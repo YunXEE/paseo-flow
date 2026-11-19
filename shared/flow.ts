@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { validateWebhookSource, webhookSourceSchema } from "./external-webhook";
 
 const id = z.string().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/);
 export const units = ["ns", "us", "ms", "s", "B", "KiB", "MiB", "GiB", "count", "fps", "%"] as const;
@@ -54,7 +55,7 @@ export const webhookReplySchema = z.object({ result: z.enum(["yes", "no", "ignor
 export type WebhookReply = z.infer<typeof webhookReplySchema>;
 export const nodeSchema = z.discriminatedUnion("kind", [
   workSchema, z.object({ ...decision, kind: z.literal("human") }), z.object({ ...decision, kind: z.literal("metric"), rule: ruleSchema }),
-  z.object({ ...decision, kind: z.literal("webhook"), event: webhookMode }),
+  z.object({ ...decision, kind: z.literal("webhook"), event: webhookMode, source: webhookSourceSchema.optional() }),
 ]);
 export type FlowNode = z.infer<typeof nodeSchema>;
 export type WorkNode = z.infer<typeof workSchema>;
@@ -73,11 +74,12 @@ export type Artifact=z.infer<typeof artifactSchema>;
 const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
   reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
-  from: z.string().nullable(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional()}).optional(),
+  from: z.string().nullable(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
   archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
 export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(launchProfileSchema).optional(), workspaceId: z.string(), cwd: z.string(), started: z.string(),
   extensions:z.array(attachmentSchema.extend({node:id})).optional(),
+  webhookReceipts:z.array(z.object({ path:z.string(), delivery:z.string(), fingerprint:z.string() })).optional(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string() });
@@ -101,6 +103,10 @@ export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:
 export const localWebhook = defineRpc({ name:"flow.local-webhook",
   input:z.object({ run:id, node:id, visit:z.number().int().positive(), event:localWebhookEventSchema.optional() }).strict(),
   output:webhookReplySchema.partial().extend({ url:z.string().url() }) });
+export const webhookIntegration = defineRpc({ name:"flow.webhook-integration",
+  input:z.object({run:id,node:id,visit:z.number().int().positive(),action:z.enum(["details","secret","check"]).optional()}).strict(),
+  output:z.object({url:z.string().url(),secret:z.string().optional(),detail:z.string().optional(),result:z.enum(["yes","no","ignored"]).optional()}) });
+export type WebhookIntegrationReply = z.infer<typeof webhookIntegration.output>;
 export const sendChat = defineRpc({ name:"flow.chat", input:z.object({ run:id, text:z.string().trim().min(1).max(8000) }), output:z.boolean() });
 export const closeRun = defineRpc({ name:"flow.close", input:z.object({ run:id }), output:z.boolean() });
 export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), output:z.array(z.object({ agent:z.string(), node:z.string(),
@@ -131,6 +137,7 @@ export function completedOutput(run: Run, source: FlowNode): OutputPort | undefi
 }
 
 export function validateNodeSettings(n: FlowNode, runnable: boolean) {
+  if (n.kind === "webhook" && n.source && runnable) validateWebhookSource(n.source, n.event);
   if (n.kind === "metric" && runnable && !n.rule.file.trim()) throw Error("请为「" + n.name + "」填写测试结果 JSON 的相对路径");
   if (n.kind !== "agent") return;
   const items=n.deliverables ?? [];
@@ -154,7 +161,7 @@ export function validateDrawing(g: Drawing, runnable = false): void {
     validateNodeSettings(n,runnable);
   }
   if (!runnable) return;
-  if (!g.entry || !g.nodes.some(n => n.kind === "agent" || n.kind === "webhook")) throw Error("请添加任务或本地 Webhook 节点并指定起点");
+  if (!g.entry || !g.nodes.some(n => n.kind === "agent" || n.kind === "webhook")) throw Error("请添加任务或 Webhook 节点并指定起点");
   const seen = new Set<string>();
   function visit(k: string) { if (!seen.has(k)) { seen.add(k); outputs(g.nodes.find(n => n.id === k)!).forEach(visit); } }
   visit(g.entry);

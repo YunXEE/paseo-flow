@@ -4,7 +4,8 @@ import {useQuery} from "@tanstack/react-query";
 import {useRpc} from "@getpaseo/plugin/client";
 import {appendRunNode, completedOutput, freeOutputs, nodeSchema, profilesRpc, validateNodeSettings, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { useFlowWorkspaces } from "./flow-workspaces";
-import {createDraftNode, MetricFields, WebhookFields, WorkFields} from "./flow-node-form";
+import {createDraftNode, MetricFields, WorkFields} from "./flow-node-form";
+import {WebhookFields} from "./flow-webhook-fields";
 import {kindName, nodeKinds, outletName} from "./flow-surface";
 import {Button, Field, Label, Row, type Colors} from "./flow-ui";
 
@@ -43,7 +44,7 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
       <Field c={c} title="节点 Skill（可选）" value={node.skill} onChange={skill=>edit({skill})}/>
     </>}
     {node.kind==="metric"&&<MetricFields c={c} rule={node.rule} update={rule=>edit({rule})}/>}
-    {node.kind==="webhook"&&<WebhookFields c={c} event={node.event} update={event=>edit({event})}/>}
+    {node.kind==="webhook"&&<WebhookFields c={c} node={node} edit={edit}/>}
     {!available&&<Label c={c} muted>这个出口已在另一处接上节点。</Label>}
     {available&&completedOutput(run,source)===port&&<Label c={c} muted>本轮已走到这个出口，追加后会立即进入新节点。</Label>}
     <Row><Button c={c} title="追加到本次运行" active disabled={busy||!available} onPress={save}/>

@@ -1,11 +1,11 @@
 import { Fragment } from "react";
 import { Text, View } from "react-native";
 import {freeOutputs, type Execution, type FlowNode, type Run} from "../shared/flow";
-import { phaseLabels, type Colors } from "./flow-ui";
+import { phaseLabels, webhookSourceNames, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { arrowAtMidpoint, nodeHeight, nodeWidth, outputPorts, portAt, sameLink, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
 
-export const kindName = {agent:"Agent",human:"人工判断",metric:"量化判断",webhook:"本地 Webhook"} as const;
+export const kindName = {agent:"Agent",human:"人工判断",metric:"量化判断",webhook:"Webhook"} as const;
 export const nodeKinds = Object.keys(kindName) as FlowNode["kind"][];
 export const outletName = {next:"后继",yes:"是",no:"否"} as const;
 export const outletColor = (c:Colors,port:Link["port"]) => port==="yes"?c.statusSuccess:port==="no"?c.statusWarning:c.accent;
@@ -43,7 +43,8 @@ function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend}:{n:FlowNo
   const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
   const color=hover||selected?c.accent:c.border;
   const tone=phase ? phaseColors[phase] : c.foregroundMuted;
-  const caption=[n.kind==="agent" ? null : kindName[n.kind], phase ? phaseLabels[phase] : null].filter(Boolean).join(" · ");
+  const kind = n.kind === "webhook" ? webhookSourceNames[n.source?.kind ?? "local"] : kindName[n.kind];
+  const caption=[n.kind==="agent" ? null : kind, phase ? phaseLabels[phase] : null].filter(Boolean).join(" · ");
   const line=selected||hover?2:1, diamond=h/Math.SQRT2;
   return <>
     {n.kind==="agent"?<View style={{position:absolute,left:x,top:y,width:w,height:h,backgroundColor:c.surface1,

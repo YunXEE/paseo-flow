@@ -44,8 +44,9 @@ function activate(s: Execution, n: FlowNode, from: string | null) {
   s.phase=n.kind === "human" ? "blocked" : "running";
   if (n.kind === "human") { s.launch="none"; s.reason="等你判断"; }
   if (n.kind === "webhook") {
-    s.phase="blocked"; s.launch="none"; s.reason="等待本地 Webhook · "+webhookModeNames[n.event];
-    s.webhook={key:randomUUID()};
+    const source = n.source?.kind === "github" ? "GitHub" : n.source?.kind === "custom" ? n.source.topic : "本地 Webhook";
+    s.phase="blocked"; s.launch="none"; s.reason="等待"+source+" · "+webhookModeNames[n.event];
+    s.webhook={key:randomUUID(), ...(n.source ? {since:new Date().toISOString()} : {})};
   }
   if (n.kind === "agent" && !s.agentId) s.agentId=randomUUID();
 }

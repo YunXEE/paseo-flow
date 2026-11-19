@@ -6,9 +6,32 @@
 
 拖动空白处平移，滚轮或双指缩放，「适合画面」可找回全图。选中节点或连线即可编辑属性。桌面上可左右拖动分隔条，键盘聚焦分隔条后可用左右方向键调整宽度。窄屏从「属性」打开面板。画布聚焦时支持 Delete、Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做、F 适合画面。右下角「保存」保存草图，点「运行此 Flow」开始派发。
 
-## 本地 Webhook 判断
+## Webhook 判断
 
-画布和运行图的空出口都可以添加「本地 Webhook」。单独一个这样的起点也能试跑。节点进入等待后，在「节点记录」打开本轮测试页，或直接在工作台投递事件。测试通过走「是」，失败走「否」。评论整条为 `/flow yes` 或 `/flow no` 时选择对应分支，其他评论和进行中的测试继续等待。分支选择会写入本轮记录。
+画布和运行图的空出口都可以添加「Webhook」。在节点属性里选择「本地模拟」「GitHub」或「自定义」。成功走「是」，失败走「否」，进行中的检查继续等。分支结果写入节点记录。同一投递重复送达只接力一次。
+
+### GitHub 检查和评论
+
+- **指定一次 Actions 运行。** 粘贴形如 `https://github.com/owner/repo/actions/runs/123` 的链接，节点会等待整次运行的结果。这也适用于直接推送到分支触发的 CI。
+- **跟随一个 PR。** 粘贴 PR 链接，选「测试结果」并填 GitHub Checks 中的完整检查名称。接到完成事件时，工作台会核对 PR 当前提交和对应的检查。选「评论」时，指定的 GitHub 用户在该 PR 的对话中单独发一条 `/flow yes` 或 `/flow no` 即可选择分支。该账号须为仓库所有者、组织成员或协作者。个人仓库默认使用所有者账号，组织仓库请填写具体登录名。
+- **读取已有结果。** 当节点开始等待，在「节点记录」点「核对当前检查」。工作台使用运行主机的 GitHub CLI 读取现状，已经完成的检查也能交接。请在这台主机使用运行 Paseo 的账号登录 `gh`。
+
+自己临时试收推送，可以在节点记录复制接收地址和签名密钥，在 **Flow 所属主机** 使用 GitHub 官方 CLI 转发。以 PowerShell 为例，先把复制的地址和密钥分别放入当前终端的环境变量 `COCO_WEBHOOK_URL` 和 `COCO_WEBHOOK_SECRET`，然后运行以下命令。将 `OWNER/REPO` 换成实际仓库，保持终端运行，结束时按 Ctrl+C 并在仓库的 Webhooks 设置核对临时订阅已移除。[GitHub CLI 转发说明](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing)
+
+```powershell
+gh extension install cli/gh-webhook
+gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comment --url "$env:COCO_WEBHOOK_URL" --secret "$env:COCO_WEBHOOK_SECRET"
+```
+
+长期接收推送时，在 GitHub 仓库的 Webhooks 中填写自己的 HTTPS 入口、`application/json` 和节点提供的密钥，按需订阅 Check runs、Workflow runs 或 Issue comments。代理仅转发对应的 `/hooks/github/owner/repo` 路径，保留原始请求体和签名头，将上游 Host 设为节点所示的 `127.0.0.1:端口`。同一主机上的同一仓库共用该入口，Laptop 和 MacBook 各用自己的地址与密钥。[GitHub 签名验证说明](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+
+### 自定义来源
+
+填写一个来源名，例如 `build-results`。发送方以 `application/json` 向节点记录里的地址 POST，正文包含事件发生时刻 `at`（带时区的 ISO 8601 时间）及事件，例如 `{"type":"check","result":"success","at":"2026-11-20T09:15:00Z"}`。每次实际投递使用事件自己的时间。也支持 `failure`、`pending` 或评论 `{"type":"comment","body":"/flow no","at":"…"}`。用来源密钥对原始正文字节计算 HMAC-SHA256，将 `sha256=<十六进制摘要>` 放入 `X-CoCo-Signature-256`，在 `X-CoCo-Delivery` 中放入本次投递的 UUID。重发同一事件沿用原 UUID。
+
+### 本地模拟
+
+节点进入等待后，在「节点记录」打开本轮测试页，或直接在工作台投递模拟事件。评论整条为 `/flow yes` 或 `/flow no` 时选择对应分支，其他评论继续等待。
 
 测试页是运行主机自身的 `127.0.0.1` 地址。查看远程主机的 Flow 时，工作台的模拟投递按钮会在那台主机上发送 HTTP 请求。命令行也可在运行主机向复制的网址发送 JSON，例如 `{"type":"check","result":"success"}` 或 `{"type":"comment","body":"/flow no"}`。同一轮仅接力一次，回到该判断符时会取得新网址。这个模拟器独立于 GitHub。
 
@@ -42,7 +65,7 @@
 - 每个 Agent 节点填写节点名、任务说明和逐项命名的交付清单，选择 Workspace 和当前主机的 Paseo Agent Profile。可在 Paseo 的 Agent Profiles 设置里创建配置，再回到节点点「刷新」。每次启动 Flow 固定本轮使用的模型、模式、思考设置和选项，退回同一节点时继续原会话。旧草图可继续编辑并补选 Profile。节点 Skill 位于「更多节点设置」。
 - 在「交付内容」逐项填写名称和说明，也可以从 JSON 加入一个对象或数组。工作台分配稳定的 ID。Agent 收到每项的原文，使用 flow_finish 的 deliveries 按 itemId、value 上报。每项默认只要求给出实际交付值。少交任何一项，节点会提示具体项目并等待补交。
 - 普通后继自动启动。多条普通后继并行。可以选择「等所有前驱汇合」或「每次到达即启动」。节点记录未开始、进行中、阻断和已完成。
-- 在「Flow 任务」的运行图上，点空出口的「＋」，选择任务、人工判断或量化判断，填写后点「追加到本次运行」。判断的「是」「否」分别接线。已经走过该出口的节点会直接把本轮结果交给新节点。运行图的 v 是启动时的模板版本，后面的 +N 是本次运行追加的节点数。手动结束后可以回看完整运行图。
+- 在「Flow 任务」的运行图上，点空出口的「＋」，选择任务、人工判断、量化判断或 Webhook，填写后点「追加到本次运行」。判断的「是」「否」分别接线。已经走过该出口的节点会直接把本轮结果交给新节点。运行图的 v 是启动时的模板版本，后面的 +N 是本次运行追加的节点数。手动结束后可以回看完整运行图。
 - 运行图上的 Agent 卡片用左侧色条标记执行状态。蓝色表示进行中，琥珀色表示阻断，绿色表示已完成。草稿和未开始的节点留白，选中节点时高亮外框。
 - 「我判断」把是／否交给用户。量化判断读取启动 Workspace 内的 JSON 结果文件，支持同维单位换算、上下限和增减百分比。配置错误或证据缺失保留阻断原因，其他分支继续。百分比示例：基线 16 ms，当前 10 ms，降低 37.5%。当前 10 s 时走否分支。
 - 在运行记录打开群聊。节点通过 flow_post_message、flow_read_chat 协作，普通问题可边问边做。节点通过 flow_finish 交付，flow_block 报告实际阻断。用户判断和归档由工作台交互驱动。

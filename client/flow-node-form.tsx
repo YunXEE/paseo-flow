@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { units, webhookModeNames, type FlowNode, type ProfileChoice, type Rule, type WebhookMode, type WorkNode } from "../shared/flow";
+import { units, type FlowNode, type ProfileChoice, type Rule, type WorkNode } from "../shared/flow";
 import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { Deliverables } from "./flow-deliverables";
 import type { Point } from "./flow-geometry";
@@ -12,15 +12,6 @@ export function createDraftNode(kind:FlowNode["kind"],position:Point,workspaceId
   if(kind==="human")return {...decision,kind,name:"我认为 OK？"};
   if(kind==="webhook")return {...decision,kind,name:"Webhook 通过？",event:"either"};
   return {...decision,kind,name:"指标达标？",rule:{mode:"atMost",threshold:0,unit:"ms",file:""}};
-}
-
-export function WebhookFields({c,event,update}:{c:Colors;event:WebhookMode;update:(value:WebhookMode)=>void}) {
-  return <View style={{gap:6}}>
-    <Label c={c}>接收的模拟事件</Label>
-    <Row>{(["either","check","comment"] as const).map(mode=><Button key={mode} c={c} title={webhookModeNames[mode]}
-      active={event===mode} onPress={()=>update(mode)}/>)}</Row>
-    <Label c={c} muted>运行到这里时，在节点记录里获取运行主机上的测试网址。</Label>
-  </View>;
 }
 
 const modeNames={decrease:"降低百分比",increase:"提高百分比",atMost:"最多",atLeast:"至少"} as const;

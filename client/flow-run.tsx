@@ -120,8 +120,8 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
         {n.kind==="agent"&&r.profiles?.some(p=>p.id===n.profileId)&&<Label c={c} muted>Agent Profile · {r.profiles.find(p=>p.id===n.profileId)?.name}</Label>}
         {n.kind==="agent"&&s.agentId&&<Row><Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!)}/>
           <NodeChangesButton c={c} host={host} workspaceId={n.workspaceId} open={()=>openChanges(n.workspaceId,s.agentId!)}/></Row>}
-        {n.kind==="webhook"&&s.phase==="blocked"&&s.visit>0&&r.status==="active"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit}
-          c={c} host={host} run={r.id} node={n.id} visit={s.visit} mode={n.event} refresh={refresh}/>}
+        {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
+          run={r.id} node={n} visit={s.visit} waiting={s.phase==="blocked"&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
         {s.phase==="blocked"&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<Row>{(["yes","no"] as const).map(v=><Button key={v} c={c} disabled={busy}
           title={v==="yes"?"是":"否"} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:v}))}/>)}</Row>:
           s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}

@@ -35,5 +35,6 @@ function DescriptionInput(props:TextInputProps) {
     style={[props.style,{lineHeight:20,flexShrink:0},nativeHeight!==undefined&&{height:nativeHeight}]}/>;
 }
 export const phaseLabels={pending:"未开始",running:"进行中",blocked:"阻断",done:"已完成"} as const;
+export const webhookSourceNames = { local: "本地模拟", github: "GitHub", custom: "自定义" } as const;
 export const runLabels={active:"进行中",ready:"待你结束",closing:"正在归档",closed:"已归档"} as const;
 export const key=()=>Math.random().toString(36).slice(2,10)+"-"+Date.now().toString(36);

@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import { type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type Run, type WorkNode, validateDrawing } from "../shared/flow";
 import { append, attachSuccessor, checkSuccessor, finish, makeRun, retry, validateCurrent } from "./flow-engine";
@@ -10,13 +12,22 @@ import type { Artifact, Receipt, SubmittedItem } from "../shared/flow";
 import { launchConfig, snapshotProfiles } from "./flow-profiles";
 import { collectDeliveries, resolveCommit } from "./flow-deliveries";
 import { evaluateWebhook, LocalWebhookServer, WebhookError, type WebhookTarget } from "./flow-webhook";
-import type { LocalWebhookEvent, WebhookReply } from "../shared/flow";
+import type { LocalWebhookEvent, WebhookIntegrationReply, WebhookReply } from "../shared/flow";
+import type { ExternalDelivery } from "../shared/external-webhook";
+import { ExternalWebhookReceiver, webhookPath } from "./external-webhook";
+import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-decision";
+import { readGitHubCheck, type GitHubCheck } from "./flow-github";
 
 function messageId(key: string) {
   const h=createHash("sha256").update(key).digest("hex");
   return [h.slice(0,8),h.slice(8,12),"4"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
 }
 function errorText(e: unknown) {return e instanceof Error?e.message:String(e);}
+function eventSince(at: string, since: string) {
+  // GitHub's delivery timestamps have second precision.
+  const instant = Date.parse(at);
+  return instant >= Math.floor(Date.parse(since) / 1000) * 1000 && instant <= Date.now() + 60000;
+}
 function nextWebhookNode(run:Run, node:Extract<FlowNode,{kind:"webhook"}>, port:"yes"|"no") {
   return run.graph.nodes.find(n=>n.id===node[port])?.name ?? null;
 }
@@ -26,16 +37,20 @@ export class FlowRuntime {
   private timer?: ReturnType<typeof setInterval>;
   private busy=false;
   private readonly webhook: LocalWebhookServer;
-  constructor(readonly store: FlowStore, webhookPort = LocalWebhookServer.portFor(store.evidenceDirectory)) {
+  private readonly external: ExternalWebhookReceiver;
+  constructor(readonly store: FlowStore, webhookPort = LocalWebhookServer.portFor(store.evidenceDirectory), private readonly readCheck: ReadCheck = readGitHubCheck) {
+    const keyDirectory = join(dirname(store.evidenceDirectory), "webhook-keys");
+    this.external = new ExternalWebhookReceiver(keyDirectory, event => this.receiveExternal(event));
     this.webhook = new LocalWebhookServer(target => {
       const {run,node,state} = this.webhookGate(target);
+      if (node.source) throw new WebhookError(404,"找不到这个模拟 Webhook");
       const port=state.lastExit;
       const outcome=state.webhook?.accepted && (port==="yes" || port==="no")
         ? { result:port, detail:state.result, nextNode:nextWebhookNode(run,node,port) } : undefined;
       return {title:run.graph.name+" / "+node.name+" · 第 "+state.visit+" 次",mode:node.event,outcome};
-    }, (target,event)=>this.receiveWebhook(target,event), webhookPort);
+    }, (target,event)=>this.receiveWebhook(target,event), webhookPort, (req,res)=>this.external.handle(req,res));
     // Restore a waiting URL even before somebody reopens its node panel.
-    if (store.current.runs.some(r=>(r.status==="active" || r.status==="ready") && Object.values(r.states).some(s=>s.webhook))) {
+    if (existsSync(keyDirectory) || store.current.runs.some(r=>(r.status==="active" || r.status==="ready") && Object.values(r.states).some(s=>s.webhook))) {
       void this.webhook.start().catch(e=>console.error("本地 Webhook",errorText(e)));
     }
   }
@@ -180,14 +195,74 @@ export class FlowRuntime {
     return {run,node,state};
   }
   async localWebhook(id:string, node:string, visit:number, event?:LocalWebhookEvent): Promise<{url:string} & Partial<WebhookReply>> {
-    const {state}=this.webhookGate({run:id,node,visit});
+    const {state,node:definition}=this.webhookGate({run:id,node,visit});
+    if (definition.source) throw new WebhookError(400,"此节点等待外部签名事件");
     const target={run:id,node,visit,key:state.webhook!.key};
     const url=await this.webhook.url(target);
     return event ? {url,...await this.webhook.simulate(target,event)} : {url};
   }
+  async externalWebhook(id: string, node: string, visit: number, action: "details"|"secret"|"check" = "details"): Promise<WebhookIntegrationReply> {
+    const lookup = () => {
+      const target = this.webhookGate({run:id, node, visit});
+      if (!target.node.source || target.state.phase !== "blocked" || target.run.status !== "active") throw Error("本轮外部 Webhook 已结束或尚未开始");
+      return target.node.source;
+    };
+    const source = lookup();
+    const url = await this.webhook.start() + webhookPath(source);
+    if (action === "details") return {url};
+    if (action === "secret") return {url, secret: await this.external.secret(source)};
+    if (source.kind !== "github" || this.webhookGate({run:id,node,visit}).node.event === "comment") throw Error("请选择接收检查的 GitHub 节点");
+    const evidence = await this.readCheck(source);
+    const detail = "GitHub 实时核对 · " + evidence.detail + " · " + evidence.url;
+    return this.locked(id, async () => {
+      lookup();
+      if (evidence.result === "pending") return {url, detail, result:"ignored" as const};
+      const yes = evidence.result === "success";
+      this.store.update(id, r => finish(r, node, visit, detail, yes));
+      this.resumeAfterWebhook(id);
+      return {url, detail, result:yes ? "yes" as const : "no" as const};
+    });
+  }
+  private async receiveExternal(delivery: ExternalDelivery) {
+    const path = webhookPath(delivery.source);
+    const checks = new Map<string, Promise<GitHubCheck>>();
+    const read: ReadCheck = source => {
+      const key = JSON.stringify([source.repo.toLowerCase(),source.pr,source.check]);
+      let pending = checks.get(key);
+      if (!pending) { pending = this.readCheck(source); checks.set(key,pending); }
+      return pending;
+    };
+    const seen = (r: Run) => r.webhookReceipts?.some(x => x.path === path && (x.delivery === delivery.id || x.fingerprint === delivery.fingerprint));
+    await Promise.all(this.store.current.runs.map(async r => {
+      if (r.status !== "active" || seen(r)) return;
+      const candidates = r.graph.nodes.filter((n): n is HookNode => n.kind === "webhook" && !!n.source && webhookPath(n.source) === path &&
+        r.states[n.id].phase === "blocked" && eventSince(delivery.at, r.states[n.id].webhook?.since ?? r.started));
+      const decisions = await Promise.all(candidates.map(async node => ({
+        node:node.id, visit:r.states[node.id].visit, reply:await decideExternal(node, delivery, read),
+      })));
+      const matches = decisions.filter(d => d.reply && d.reply.result !== "ignored");
+      if (!matches.length) return;
+      await this.locked(r.id, async () => {
+        const current = this.store.run(r.id);
+        if (current.status !== "active" || seen(current)) return;
+        // Take only gates that were already waiting at delivery time. A successor can itself be a matching gate.
+        const waiting = matches.filter(d => current.states[d.node]?.visit === d.visit && current.states[d.node].phase === "blocked");
+        if (!waiting.length) return;
+        this.store.update(r.id, draft => {
+          (draft.webhookReceipts ??= []).push({path, delivery:delivery.id, fingerprint:delivery.fingerprint});
+          for (const {node,visit,reply} of waiting) finish(draft, node, visit, reply!.detail, reply!.result === "yes");
+        });
+        this.resumeAfterWebhook(r.id);
+      });
+    }));
+  }
+  private resumeAfterWebhook(id: string) {
+    if (this.api) void this.locked(id, () => this.pump(id)).catch(e => console.error("Flow", id, errorText(e)));
+  }
   private receiveWebhook(target:WebhookTarget, event:LocalWebhookEvent): Promise<WebhookReply> {
     return this.locked(target.run, async()=>{
       const {run,node,state}=this.webhookGate(target);
+      if (node.source) throw new WebhookError(404,"找不到这个模拟 Webhook");
       const decision=evaluateWebhook(node.event,event);
       if (decision.result!=="ignored") decision.nextNode=nextWebhookNode(run,node,decision.result);
       const accepted=state.webhook!.accepted;
@@ -202,7 +277,7 @@ export class FlowRuntime {
         finish(r,node.id,target.visit,decision.detail,decision.result==="yes");
       });
       // Acknowledge the durable choice independently of the next agent's startup time.
-      if (this.api) void this.locked(run.id,()=>this.pump(run.id)).catch(e=>console.error("Flow",run.id,errorText(e)));
+      this.resumeAfterWebhook(run.id);
       return decision;
     });
   }
@@ -241,6 +316,10 @@ export class FlowRuntime {
       } catch(e) {
         this.store.update(id,v=>{const s=v.states[n.id];s.phase="blocked";s.launch="none";s.reason=errorText(e);append(v,"system",n.name,"阻断 · "+s.reason,n.id);});
       }
+    }
+    const run = this.store.run(id);
+    if (run.graph.nodes.some(n => n.kind === "webhook" && n.source && run.states[n.id].phase === "blocked")) {
+      await this.webhook.start();
     }
     await this.deliver(id);
   }

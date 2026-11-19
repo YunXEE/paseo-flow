@@ -9,14 +9,14 @@ export class WebhookError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-export function evaluateWebhook(mode: WebhookMode, event: LocalWebhookEvent): WebhookReply {
+export function evaluateWebhook(mode: WebhookMode, event: LocalWebhookEvent, source = "本地 Webhook"): WebhookReply {
   if (mode !== "either" && mode !== event.type) return { result:"ignored", detail:"此节点只接收"+webhookModeNames[mode] };
   if (event.type === "check") {
     if (event.result === "pending") return { result:"ignored", detail:"测试仍在运行，继续等待" };
-    return event.result === "success" ? { result:"yes", detail:"本地 Webhook · 测试通过" } : { result:"no", detail:"本地 Webhook · 测试失败" };
+    return event.result === "success" ? { result:"yes", detail:source+" · 测试通过" } : { result:"no", detail:source+" · 测试失败" };
   }
-  if (event.body === "/flow yes") return { result:"yes", detail:"本地 Webhook · 评论 /flow yes" };
-  if (event.body === "/flow no") return { result:"no", detail:"本地 Webhook · 评论 /flow no" };
+  if (event.body === "/flow yes") return { result:"yes", detail:source+" · 评论 /flow yes" };
+  if (event.body === "/flow no") return { result:"no", detail:source+" · 评论 /flow no" };
   return { result:"ignored", detail:"评论未匹配 /flow yes 或 /flow no，继续等待" };
 }
 
@@ -87,6 +87,7 @@ export class LocalWebhookServer {
     private readonly inspect: (target: WebhookTarget) => WebhookPage,
     private readonly receive: (target: WebhookTarget, event: LocalWebhookEvent) => Promise<WebhookReply>,
     private readonly preferredPort: number,
+    private readonly external?: (request: IncomingMessage, response: ServerResponse) => Promise<boolean>,
   ) {}
   static portFor(directory: string) {
     return 43000 + createHash("sha256").update(directory).digest().readUInt16BE(0) % 10000;
@@ -139,6 +140,7 @@ export class LocalWebhookServer {
     this.server?.closeAllConnections();
   }
   private async handle(request: IncomingMessage, response: ServerResponse) {
+    if (this.external && await this.external(request, response)) return;
     const authority="127.0.0.1:"+request.socket.localPort;
     if (request.headers.host!==authority || (request.headers.origin && request.headers.origin!=="http://"+authority))
       throw new WebhookError(403,"请从运行主机打开此网址");

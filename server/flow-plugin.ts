@@ -1,7 +1,7 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
-import { artifactRpc, localWebhook, profilesRpc, submittedItemSchema } from "../shared/flow";
+import { artifactRpc, localWebhook, webhookIntegration, profilesRpc, submittedItemSchema } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
 import { appendRunNode, badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
@@ -33,6 +33,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(artifactRpc,({run,sha,offset},{paseo})=>{const store=attach(paseo).store;const artifact=Object.values(store.run(run).states).flatMap(s=>s.artifacts).find(a=>a.sha===sha);if(!artifact)throw Error("预览不属于本次运行");return readArtifact(store.evidenceDirectory,artifact,offset);});
   server.handle(humanAction,async(i,{paseo})=>{await attach(paseo).action(i.run,i.node,i.visit,i.action);return true;});
   server.handle(localWebhook,({run,node,visit,event},{paseo})=>attach(paseo).localWebhook(run,node,visit,event));
+  server.handle(webhookIntegration,({run,node,visit,action},{paseo})=>attach(paseo).externalWebhook(run,node,visit,action));
   server.handle(sendChat,async({run,text},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null);return true;});
   server.handle(closeRun,async({run},{paseo})=>{await attach(paseo).close(run);return true;});
   server.handle(badgesRpc,(_,{paseo})=>attach(paseo).badges());

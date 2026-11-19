@@ -1,0 +1,93 @@
+import { useState } from "react";
+import { View } from "react-native";
+import { repoPattern, type GitHubSource } from "../shared/external-webhook";
+import { webhookModeNames, type FlowNode, type WebhookMode } from "../shared/flow";
+import { Button, Field, Label, Row, webhookSourceNames, type Colors } from "./flow-ui";
+
+type WebhookNode = Extract<FlowNode, { kind: "webhook" }>;
+type Update = (fields: Partial<Pick<WebhookNode, "event" | "source">>) => void;
+type SourceKind = keyof typeof webhookSourceNames;
+
+function githubTargetFromLink(text: string) {
+  let url: URL;
+  try { url = new URL(text); } catch { return; }
+  if (url.protocol !== "https:" || url.hostname !== "github.com") return;
+  const match = /^\/([^/]+\/[^/]+)\/(pull|actions\/runs)\/(\d+)(?:\/|$)/.exec(url.pathname);
+  if (!match || !repoPattern.test(match[1])) return;
+  const id = Number(match[3]);
+  if (id > 0 && Number.isSafeInteger(id)) return { repo: match[1], actions: match[2] === "actions/runs", id };
+}
+
+function GitHubTargetFields({ c, source, edit }: { c: Colors; source: GitHubSource; edit: Update }) {
+  const [partial, setPartial] = useState("");
+  const actions = source.runId !== undefined;
+  const current = (actions ? source.runId : source.pr) ?? 0;
+  function setTarget(repo: string, run: boolean, id: number) {
+    if (run) edit({ event: "check", source: { ...source, repo, pr: 0, runId: id, check: "", actor: "" } });
+    else edit({ source: { ...source, repo, pr: id, runId: undefined } });
+  }
+  function input(text: string) {
+    const raw = text.trim();
+    const link = githubTargetFromLink(raw);
+    if (link) {
+      setPartial("");
+      setTarget(link.repo, link.actions, link.id);
+      return;
+    }
+    const id = /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : 0;
+    setPartial(id ? "" : text);
+    if (id !== current) setTarget(source.repo, actions, id);
+  }
+  function select(run: boolean) {
+    if (run === actions) return;
+    setPartial("");
+    setTarget(source.repo, run, 0);
+  }
+  return <>
+    <Label c={c}>GitHub 目标</Label>
+    <Row><Button c={c} title="Pull Request" active={!actions} onPress={() => select(false)}/>
+      <Button c={c} title="Actions 运行" active={actions} onPress={() => select(true)}/></Row>
+    <Field c={c} title="仓库" value={source.repo} hint="owner/repo" maxLength={150}
+      onChange={repo => edit({ source: { ...source, repo } })}/>
+    <Field c={c} title={actions ? "Actions 运行编号或链接" : "PR 编号或链接"} value={current ? String(current) : partial}
+      hint={actions ? "https://github.com/owner/repo/actions/runs/123" : "https://github.com/owner/repo/pull/123"} onChange={input}/>
+    {actions && <Label c={c} muted>等待这次 Actions 运行的最终结果。</Label>}
+  </>;
+}
+
+function EventFields({ c, event, edit }: { c: Colors; event: WebhookMode; edit: Update }) {
+  return <>
+    <Label c={c}>接收事件</Label>
+    <Row>{(["either", "check", "comment"] as const).map(mode => <Button key={mode} c={c}
+      title={webhookModeNames[mode]} active={event === mode} onPress={() => edit({ event: mode })}/>)}</Row>
+  </>;
+}
+
+export function WebhookFields({ c, node, edit }: { c: Colors; node: WebhookNode; edit: Update }) {
+  const { source, event } = node;
+  const kind = source?.kind ?? "local";
+  const actions = source?.kind === "github" && source.runId !== undefined;
+  function select(next: SourceKind) {
+    if (next === kind) return;
+    if (next === "github") edit({ source: { kind: next, repo: "", pr: 0, check: "", actor: "" } });
+    else if (next === "custom") edit({ source: { kind: next, topic: "" } });
+    else edit({ source: undefined });
+  }
+  return <View style={{ gap: 8 }}>
+    <Label c={c}>事件来源</Label>
+    <Row>{(["local", "github", "custom"] as const).map(k => <Button key={k} c={c}
+      title={webhookSourceNames[k]} active={k === kind} onPress={() => select(k)}/>)}</Row>
+    {source?.kind === "github" && <GitHubTargetFields c={c} source={source} edit={edit}/>}
+    {source?.kind === "custom" && <Field c={c} title="来源名（topic）" value={source.topic} hint="build-results" maxLength={80}
+      onChange={topic => edit({ source: { ...source, topic } })}/>}
+    {!actions && <EventFields c={c} event={event} edit={edit}/>}
+    {source?.kind === "github" && !actions && <>
+      {event !== "comment" && <Field c={c} title="检查名称（精确匹配）" value={source.check}
+        hint="GitHub Checks 中的完整名称" maxLength={250} onChange={check => edit({ source: { ...source, check } })}/>}
+      {event !== "check" && <Field c={c} title="评论人登录名（可选）" value={source.actor}
+        hint={"默认使用仓库所有者" + (source.repo.includes("/") ? " " + source.repo.split("/")[0] : "")} maxLength={48}
+        onChange={actor => edit({ source: { ...source, actor } })}/>}
+    </>}
+    {kind === "local" && <Label c={c} muted>运行到这里时，可在节点记录中发送模拟事件。</Label>}
+  </View>;
+}
