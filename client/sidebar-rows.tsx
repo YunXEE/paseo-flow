@@ -259,8 +259,10 @@ export function SidebarAgent({ name, tag: liveTag, round, state, status, selecte
     accessibilityHint: opening ? "正在打开…" : state, accessibilityState: { selected, busy: opening }, "aria-selected": selected, onPress: onOpen };
   const marker = <View style={{ position: "absolute", top: markerTop, marginTop: -nodeIconSize / 2, left: iconLeft,
     width: nodeIconSize, height: nodeIconSize, alignItems: "center", justifyContent: "center" }}>
-    {tag ? <WorkspaceStatusMark status={status} label={state} color={statusColors[status]} backdrop={backdrop} dim={statusColors.dim} size={nodeIconSize} Icon={Icon}/>
-      : <StatusDot color={statusColors[status]} muted={status === "idle" || status === "done"}/>}
+    {tag && status === "running"
+      ? <WorkspaceStatusMark status={status} label={state} color={statusColors[status]} backdrop={backdrop} dim={statusColors.dim} size={nodeIconSize} Icon={Icon}/>
+      : <StatusDot color={statusColors[status]} label={tag ? state : undefined}
+          opacity={status === "pending" ? 0.5 : status === "idle" || status === "done" ? 0.28 : 1}/>}
   </View>;
   return <View testID="coco-agent-row" onLayout={last ? e => setMeasuredHeight(e.nativeEvent.layout.height) : undefined}
     style={{ minHeight, marginBottom: last ? 0 : nodeSpacing }}>

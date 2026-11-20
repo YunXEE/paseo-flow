@@ -11,11 +11,10 @@ import { archiveFlowWorkspace, badgesRpc, getRun, type Badge } from "../shared/f
 import { flowRoomQuery } from "./flow-room-query";
 import { useProjectMode } from "./project-mode";
 import { hasPendingSidebarTarget, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, sidebarAgent, subscribeTaskSelection } from "./flow-task-navigation";
-import { phaseLabels } from "./flow-ui";
 import { SidebarAgent, SidebarAgentNotice, SidebarFrame, SidebarWorkspace } from "./sidebar-rows";
 import { sidebarChangeCounts, type DiffCounts } from "./pill-model";
 import { useDisplayPreferences, useSidebarStyle } from "./sidebar-settings";
-import type { RowStatus, SidebarIcon } from "./sidebar-status";
+import type { SidebarIcon } from "./sidebar-status";
 import { projectIconRpc } from "../shared/project-icon";
 import { useAgentChangeSummary } from "./agent-changes";
 import { selectRunningService, useSidebarDirectory } from "./sidebar-services";
@@ -25,14 +24,13 @@ import { projectCatalog, sidebarSections, workspaceOrder, type SidebarDisplay, t
 import { ProjectImage, SidebarDirectory, type MoveActions } from "./sidebar-directory";
 import { readPlacementArtwork, selectProjectArtwork } from "./sidebar-project-icons";
 import { hostRpcSources } from "./host-rpc";
-import { listWorkspaceAgents } from "./agents";
+import { listWorkspaceAgents, sidebarAgentState } from "./agents";
 
 type Props = PluginSidebarViewProps & { client: PluginClientContext };
 type HostCommands = NonNullable<ReturnType<typeof hostRpcSources.getCommands>>;
 const subscribeHosts = (listener: () => void) => hostRpcSources.subscribe(listener);
 const emptyAgents: readonly AgentRef[] = [];
 const expandedByClient = new WeakMap<PluginClientContext, ReadonlySet<string>>();
-const statuses = { initializing: "启动中", running: "运行中", idle: "空闲", error: "出错", closed: "已关闭" };
 const iconImages = (results: readonly {data: string | null | undefined}[]) => results.map(result => result.data ?? null);
 
 const SidebarGlyph: SidebarIcon = ({ name, svg, rotate, size, color }) => svg ?
@@ -301,10 +299,7 @@ function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>;
   const [errorText, setErrorText] = useState("");
   const query = useAgentChangeSummary(p.w.hostId, p.w.id, agent?.cwd || p.ws.cwd, agent?.title || "", p.ws.name, p.aggregate, p.owner);
   if (!agent) return null;
-  const permission = agent.attentionReason === "permission", error = agent.status === "error" || agent.attentionReason === "error";
-  const phase: RowStatus = b ? ({ done: "done", blocked: "needs_input", running: "running", pending: "pending" } as const)[b.phase] :
-    agent.status === "running" || agent.status === "initializing" ? "running" : agent.status === "closed" ? "done" : "idle";
-  const state = permission ? "需要输入" : error ? "出错" : b?.pendingArchive ? "待归档" : b?.unviewed ? "待查看" : b ? phaseLabels[b.phase] : statuses[agent.status];
+  const { state, status } = sidebarAgentState(agent, b);
   const data = p.aggregate ? query.data : null;
   function show(view: "records" | "chat") {
     p.tileIntent.current = null;
@@ -319,7 +314,7 @@ function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>;
       .catch(e => setErrorText(e instanceof Error ? e.message : String(e)));
   }
   return <><SidebarAgent name={b?.node || agent.title || agent.id} tag={b?.tag} round={b?.round} last={p.last}
-    state={state} status={permission ? "needs_input" : error ? "failed" : phase} selected={p.child === p.reference.id} opening={p.opening === p.reference.id}
+    state={state} status={status} selected={p.child === p.reference.id} opening={p.opening === p.reference.id}
     counts={data && sidebarChangeCounts(data)}
     onOpen={() => show("records")} onRun={b ? () => show("chat") : undefined}/>
     {!!errorText && <SidebarAgentNotice warning>{errorText}</SidebarAgentNotice>}</>;

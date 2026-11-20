@@ -1,7 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PaseoAgentListResult } from "@getpaseo/client";
-import { listWorkspaceAgents } from "./agents";
+import { listWorkspaceAgents, sidebarAgentState } from "./agents";
+
+test("Flow child icons and labels follow the same delivery and Agent state", () => {
+  const idle = { status: "idle", attentionReason: null } as const;
+  const delivered = { phase: "done" } as const;
+  const unread = { ...delivered, unviewed: true };
+  const pendingArchive = { ...unread, pendingArchive: true };
+  assert.deepEqual(sidebarAgentState(idle, { phase: "pending" }), { status: "pending", state: "未开始" });
+  assert.deepEqual(sidebarAgentState(idle, { phase: "running" }), { status: "running", state: "进行中" });
+  assert.deepEqual(sidebarAgentState(idle, { phase: "blocked" }), { status: "needs_input", state: "阻断" });
+  assert.deepEqual(sidebarAgentState(idle, delivered), { status: "done", state: "已完成" });
+  assert.deepEqual(sidebarAgentState(idle, unread), { status: "attention", state: "待查看" });
+  assert.deepEqual(sidebarAgentState(idle, pendingArchive), { status: "done", state: "待归档" });
+  assert.deepEqual(sidebarAgentState({ ...idle, attentionReason: "permission" }, pendingArchive), { status: "needs_input", state: "需要输入" });
+  assert.deepEqual(sidebarAgentState({ ...idle, status: "error" }, unread), { status: "failed", state: "出错" });
+  assert.deepEqual(sidebarAgentState(idle), { status: "idle", state: "空闲" });
+});
 
 function page(agents: Array<{ id: string; workspaceId: string; title: string; status?: string; archivedAt?: string }>, hasMore = false, nextCursor?: string) {
   return { entries: agents.map((a) => ({ agent: { cwd: "D:/Shared", status: "idle", ...a } })), pageInfo: { hasMore, nextCursor } } as unknown as PaseoAgentListResult;

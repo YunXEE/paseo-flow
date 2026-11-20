@@ -70,9 +70,10 @@ function RunningMark({ children, size }: { children: ReactNode; size: number }) 
     <Animated.View style={[style, { transform: [{ rotate: rotation }] }]}>{children}</Animated.View>;
 }
 
-export function StatusDot({ color, muted = true }: { color: string; muted?: boolean }) {
-  return <View testID={muted ? "coco-idle-dot" : "coco-status-dot"}
-    style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: muted ? 0.28 : 1 }}/>;
+export function StatusDot({ color, opacity = 0.28, label }: { color: string; opacity?: number; label?: string }) {
+  return <View testID={opacity < 1 ? "coco-idle-dot" : "coco-status-dot"}
+    accessible={label ? true : undefined} accessibilityRole={label ? "image" : undefined} accessibilityLabel={label}
+    style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity }}/>;
 }
 
 export function WorkspaceStatusMark({ status, label, color, backdrop, Icon, dim, size = 14 }: {
