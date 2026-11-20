@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
+import { alignLegacyPortRows } from "../shared/flow-layout";
 import { arrowAtMidpoint, contains, fitCamera, lineHit, links, nodeHeight, nodeWidth, place, portAt, removeNode, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
 import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
 
@@ -57,6 +58,49 @@ test("旧图兼容，节点可保存在原点四周，网格吸附按世界坐�
   assert.deepEqual(drawingSchema.parse({...graph,systemId:"old-link"}),graph);
   assert.deepEqual(place({x:-124.4,y:127.8},true),{x:-120,y:132});
   assert.deepEqual(place({x:-124.4,y:127.8},false),{x:-124,y:128});
+});
+test("四种节点按侧端口中心吸附，已有自由摆放的节点也可作为对齐参照",()=>{
+  for (const kind of ["agent","human","metric","webhook"] as const) {
+    const half=nodeHeight({kind})/2;
+    for (const center of [-242,-1,0,59,242]) {
+      const point=place({x:111,y:center-half},true,kind);
+      const agent=place({x:0,y:center-34},true,"agent");
+      assert.equal(point.y+half,agent.y+34);
+      assert.equal(point.x,108);
+    }
+    const peer=actor("free",0,11);
+    assert.equal(place({x:111,y:47-half},true,kind,[peer]).y+half,45);
+    assert.equal(place({x:111,y:47-half},false,kind,[peer]).y+half,47);
+    assert.equal(place({x:111,y:47-half},true,kind,[peer],"free").y+half,46);
+  }
+});
+test("旧图中矩形和菱形的侧线拉直，已水平的后继随行，回路和独立行保留",()=>{
+  const input=[
+    {...actor("a",0,-276),next:["gate"]},
+    {...gate,x:444,y:-288,yes:"b",no:"a"},
+    actor("b",720,-272), // Already level with the old diamond.
+    actor("other",960,-272),
+  ];
+  const nodes=alignLegacyPortRows(input);
+  assert.deepEqual(nodes.map(n=>n.y),[-276,-292,-276,-272]);
+  assert.deepEqual(input.map(n=>n.y),[-276,-288,-272,-272]);
+  assert.strictEqual(alignLegacyPortRows(nodes),nodes);
+  for(const edge of routedLinks(nodes)) {
+    if(edge.port==="no") {
+      assert.deepEqual(edge.points[0],portAt(nodes[1],"no"));
+      assert.deepEqual(edge.points.at(-1),portAt(nodes[0],"in"));
+      continue;
+    }
+    assert.equal(edge.points.length,2);
+    assert(edge.points.every(p=>p.y===-242));
+    assert.equal(arrowAtMidpoint(edge.points)?.dx,1);
+  }
+  const otherRow=[{...input[0],y:-264},...input.slice(1)];
+  assert.strictEqual(alignLegacyPortRows(otherRow),otherRow);
+  const noOnly=[actor("a",0,-276),{...gate,x:444,y:-288,no:"a",yes:null}];
+  assert.strictEqual(alignLegacyPortRows(noOnly),noOnly);
+  const closeGate={...nodes[1],x:nodeWidth+8};
+  assert.deepEqual(route(nodes[0],"next",portAt(closeGate,"in"),closeGate),[portAt(nodes[0],"next"),portAt(closeGate,"in")]);
 });
 test("适合画面包含所有节点，滚轮与双指以指定屏幕位置为锚",()=>{
   const size={width:780,height:450},cam=fitCamera(graph.nodes,size);

@@ -1,5 +1,5 @@
 import { outputTargets, withOutputTargets, type Drawing, type FlowNode, type OutputPort } from "../shared/flow";
-import {nodeHeight, nodeWidth} from "../shared/flow-layout";
+import {gridStep, nodeHeight, nodeWidth} from "../shared/flow-layout";
 
 export interface Point { x: number; y: number }
 export interface Size { width: number; height: number }
@@ -42,10 +42,27 @@ export function fitCamera(nodes: FlowNode[], size: Size, padding=50): Camera {
   const zoom = clampZoom(Math.min(1.2,(Math.max(64,size.width-padding*2))/(right-left),(Math.max(64,size.height-padding*2))/(bottom-top)));
   return {x:(size.width-(right+left)*zoom)/2, y:(size.height-(bottom+top)*zoom)/2, zoom};
 }
-export function place(p: Point, snap: boolean): Point {
-  const unit = snap ? 12 : 1;
-  const coord = (n:number) => Math.min(1_000_000,Math.max(-1_000_000,Math.round(n/unit)*unit));
-  return {x:coord(p.x), y:coord(p.y)};
+export function place(p: Point, snap: boolean, kind: FlowNode["kind"]="agent", peers: readonly FlowNode[]=[], movingId?: string): Point {
+  const bound = (value: number) => Math.min(1_000_000, Math.max(-1_000_000, Math.round(value)));
+  if (!snap) return {x:bound(p.x), y:bound(p.y)};
+  const half = nodeHeight({kind}) / 2;
+  const origin = nodeHeight({kind:"agent"}) / 2;
+  const center = p.y + half;
+  const onGrid = (value: number) => Math.round(value / gridStep) * gridStep;
+  let row = origin + onGrid(center - origin);
+  // Also allow alignment with a neighbour that was positioned with snapping off.
+  let closest = gridStep / 2, nearestX = Infinity;
+  for (const peer of peers) {
+    if (peer.id === movingId) continue;
+    const peerY = portAt(peer, "in").y;
+    const dy = Math.abs(peerY - center), dx = Math.abs(peer.x - p.x);
+    if (dy < closest || (dy === closest && dx < nearestX)) {
+      row = peerY;
+      closest = dy;
+      nearestX = dx;
+    }
+  }
+  return {x:bound(onGrid(p.x)), y:bound(row - half)};
 }
 export function portAt(n: FlowNode, port: Output | "in"): Point {
   const h = nodeHeight(n);
@@ -87,7 +104,9 @@ export function removeNode(graph: Drawing, id: string): Drawing {
 }
 // Orthogonal leads start outside the source and always enter the left side of the target.
 export function route(source: FlowNode, port: Output, target: Point, targetNode?: FlowNode, offset = 0): Point[] {
-  const from = portAt(source,port), lead = 24, approach = target.x - lead - offset;
+  const from = portAt(source,port);
+  if (port !== "no" && target.x > from.x && target.y === from.y) return [from, target];
+  const lead = 24, approach = target.x - lead - offset;
   const points: Point[] = [from];
   const add=(x:number,y:number)=>points.push({x,y});
   if (port==="no") {

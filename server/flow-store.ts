@@ -2,11 +2,18 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { dbSchema, type Database, type Run } from "../shared/flow";
+import { alignLegacyPortRows } from "../shared/flow-layout";
 
 export class FlowStore {
   private db: Database;
   constructor(private file = join(process.env.PASEO_HOME || join(homedir(),".paseo"),"flow-workbench","state.json")) {
-    this.db = existsSync(file) ? dbSchema.parse(JSON.parse(readFileSync(file,"utf8"))) : {version:1,drawings:[],runs:[]};
+    this.db = existsSync(file) ? dbSchema.parse(JSON.parse(readFileSync(file,"utf8"))) : {version:1,portGridAligned:true,drawings:[],runs:[]};
+    if (!this.db.portGridAligned) {
+      for (const graph of [...this.db.drawings, ...this.db.runs.map(run => run.graph)]) {
+        graph.nodes = alignLegacyPortRows(graph.nodes);
+      }
+      this.db.portGridAligned = true;
+    }
   }
   get evidenceDirectory() { return join(dirname(this.file),"previews"); }
   get current(): Readonly<Database> { return this.db; }

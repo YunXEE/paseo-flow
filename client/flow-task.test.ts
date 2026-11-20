@@ -3,10 +3,89 @@ import test from "node:test";
 import type { AgentRef, WorkspaceRef } from "@getpaseo/plugin/client";
 import type { Execution, Message } from "../shared/flow";
 import { chatAuthorColors, formatChatTime, nodeHistory } from "./flow-history";
+import { ChatScrollPosition } from "./flow-chat-scroll";
 import { openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, sidebarAgent, taskSelection, taskTargetSchema } from "./flow-task-navigation";
 import { hostRpcSources } from "./host-rpc";
 import { agentTaskPanelId, captureWorkspace, restoreWorkspace, taskTabId } from "./flow-task-layout";
 import { parseHTML } from "linkedom";
+
+test("群聊初次打开和重新进入时，内容与视口无论谁先完成布局都能定位最后一条", () => {
+  const chat = new ChatScrollPosition();
+  assert.equal(chat.contentChanged(1200), false);
+  assert.equal(chat.viewportChanged(0), false);
+  assert.equal(chat.viewportChanged(300), true);
+  assert.equal(chat.contentChanged(1400), true);
+  chat.scrolled(1100, 300, 1400);
+  chat.scrolled(480, 300, 1400);
+  assert.equal(chat.viewportChanged(260), false);
+  const reopened = new ChatScrollPosition();
+  assert.equal(reopened.viewportChanged(250), false);
+  assert.equal(reopened.contentChanged(0), false);
+  assert.equal(reopened.contentChanged(1400), true);
+});
+
+test("群聊停在底部时跟随新增，上翻保住消息窗口，回底或本人发送后恢复跟随", () => {
+  const chat = new ChatScrollPosition();
+  assert.equal(chat.windowStart(80), 20);
+  chat.viewportChanged(300);
+  chat.contentChanged(1200);
+  chat.scrolled(900, 300, 1200);
+  // A size change can be reported by the scroll event before the content layout callback.
+  chat.scrolled(900, 300, 1300);
+  assert.equal(chat.contentChanged(1300), true);
+  chat.scrolled(1000, 300, 1300);
+  chat.scrolled(985, 300, 1300);
+  assert.equal(chat.windowStart(86), 20);
+  assert.equal(chat.contentChanged(1570), false);
+  assert.equal(chat.viewportChanged(310), false);
+  chat.scrolled(1259.5, 310, 1570);
+  assert.equal(chat.canFollow(), true);
+  assert.equal(chat.windowStart(86), 20);
+  chat.scrolled(400, 310, 1570);
+  assert.equal(chat.latest(), true);
+  assert.equal(chat.windowStart(90), 20);
+  assert.equal(chat.contentChanged(1650), true);
+});
+
+test("展开全部保留原来读到的消息位置，下面同时新增的消息不会计入上方的补偿", () => {
+  const chat = new ChatScrollPosition();
+  chat.viewportChanged(300);
+  chat.contentChanged(1300);
+  chat.scrolled(1000, 300, 1300);
+  chat.scrolled(100, 300, 1300);
+  chat.beginPrepend();
+  assert.equal(chat.contentChanged(3100), false);
+  // The browser may already have anchored the content before React Native reports the added block.
+  chat.scrolled(1640, 300, 3100);
+  assert.equal(chat.prepended(1540), 1640);
+  assert.equal(chat.prepended(1540), undefined);
+  assert.equal(chat.contentChanged(3400), false);
+  assert.equal(chat.latest(), true);
+  chat.readFromTop();
+  assert.equal(chat.contentChanged(3450), false);
+});
+
+test("回到群聊底部后第 77 条只追加，已有首行保留，切换最近消息才重新截取", () => {
+  const chat = new ChatScrollPosition();
+  const messages = Array.from({length:76}, (_, index) => index + 1);
+  assert.equal(chat.windowStart(0), 0);
+  const initialRows = messages.slice(chat.windowStart(messages.length));
+  assert.equal(initialRows.length, 60);
+  chat.viewportChanged(557);
+  chat.contentChanged(6388);
+  chat.scrolled(5831, 557, 6388);
+  chat.scrolled(480, 557, 6388);
+  chat.scrolled(5831, 557, 6388);
+  messages.push(77);
+  const rows = messages.slice(chat.windowStart(messages.length));
+  assert.deepEqual(rows.slice(0, -1), initialRows);
+  assert.equal(rows.at(-1), 77);
+  assert.equal(chat.canFollow(), true);
+  assert.equal(chat.contentChanged(6521), true);
+  chat.resetWindow(messages.length);
+  assert.deepEqual(messages.slice(chat.windowStart(messages.length)), messages.slice(-60));
+  assert.equal(new ChatScrollPosition().windowStart(messages.length), messages.length - 60);
+});
 
 test("群聊时间以本地的日期和年份决定是否显示日期，始终显示 24 小时和分钟", () => {
   const local = (year: number, month: number, day: number, hour: number, minute: number) =>

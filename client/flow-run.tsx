@@ -1,15 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
-import { getRun, humanAction, closeRun, isWaitingForJoin, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
+import { getRun, humanAction, closeRun, isWaitingForJoin, sendChat, type Attachment, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
 import { FullRunGraph } from "./flow-run-fullscreen";
 import { NodeHistory } from "./flow-node-history";
 import { WebhookControls } from "./flow-webhook";
-import { chatAuthorColors, formatChatTime } from "./flow-history";
-import { statusPalette } from "./status-colors";
+import { RunChat } from "./flow-run-chat";
 import type { TaskTarget } from "./flow-task-navigation";
 import { changesRpc, historyRpc, diffRpc } from "../shared/changes";
 import { useProjectMode } from "./project-mode";
@@ -17,25 +16,6 @@ import { useFlowWorkspaces } from "./flow-workspaces";
 import { Button, Field, Label, Row, phaseLabels, runLabels, type Colors } from "./flow-ui";
 
 type Commit={hash:string;cwd:string;workspaceId:string};
-function ChatMessages({ c, messages, all }: { c: Colors; messages: Message[]; all: boolean }) {
-  const dark = statusPalette(c).dim;
-  const colorFor = useMemo(() => chatAuthorColors(messages, dark), [messages, dark]);
-  const [today, setToday] = useState(() => new Date());
-  useEffect(() => {
-    const midnight = new Date(today);
-    midnight.setHours(24, 0, 0, 0);
-    const timer = setTimeout(() => setToday(new Date()), Math.max(0, midnight.getTime() - Date.now()));
-    return () => clearTimeout(timer);
-  }, [today]);
-  return <>{(all ? messages : messages.slice(-60)).map(m => {
-    const system = m.actor === "system";
-    return <View key={m.seq} style={{ padding: 7, borderRadius: 5, backgroundColor: system ? c.surface0 : c.surface1, gap: 3 }}>
-      <Label c={c} muted><Text testID="flow-chat-author" style={{ color: colorFor(m) ?? c.foregroundMuted }}>{system ? "流程 · " : ""}{m.by}</Text>
-        {"　"}<Text testID="flow-chat-time">{formatChatTime(m.at, today)}</Text></Label>
-      <Text selectable style={{ color: system ? c.foregroundMuted : c.foreground, fontSize: 13 }}>{m.text}</Text>
-    </View>;
-  })}</>;
-}
 function NodeChangesButton({c,host,workspaceId,open}:{c:Colors;host:string;workspaceId:string;open:()=>void}) {
   const workspaces = useFlowWorkspaces(host);
   const workspace = workspaces.data?.find(w => w.id === workspaceId);
@@ -84,17 +64,21 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
   const [view,switchView]=useState<TaskTarget["view"]>(initialView??"records");
   const [draft,write]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[confirm,askClose]=useState(false);
   const [all,showAll]=useState(false);
+  const [chatVisit,setChatVisit]=useState(0);
   const [attachment,setAttachment]=useState<Attachment|null>(null);
   const [fullGraph,setFullGraph]=useState(false);
   useEffect(() => {
-    if (request && bound) { select(bound.id); switchView(request.view); setAttachment(null); }
+    if (request && bound) { select(bound.id); pickView(request.view); }
   }, [request,bound?.id]);
   const n=r.graph.nodes.find(n=>n.id===nodeId);
   const s=n?r.states[n.id]:undefined;
   const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
   const closed=r.status==="closed"||r.status==="closing";
-  function selectNode(id:string){select(id);switchView("records");setAttachment(null);setError("");}
-  function pickView(next:TaskTarget["view"]){setAttachment(null);switchView(next);setError("");}
+  function selectNode(id:string){select(id);pickView("records");}
+  function pickView(next:TaskTarget["view"]){
+    if(next==="chat") setChatVisit(visit=>visit+1);
+    setAttachment(null);switchView(next);askClose(false);setError("");
+  }
   async function command<T,>(fn:()=>Promise<T>,after?:(value:T)=>void){
     if(busy)return;setBusy(true);setError("");
     try{const result=await fn();await refresh();after?.(result);}catch(e){setError(String(e));}finally{setBusy(false);}
@@ -107,7 +91,7 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
     </View>
     {n&&<RunDiagram c={c} run={r} nodeId={n.id} select={selectNode} onExpand={()=>setFullGraph(true)} onAppend={at=>{
       if(busy)return;
-      selectNode(at.source);setAttachment(at);askClose(false);
+      selectNode(at.source);setAttachment(at);
     }}/>}
     <View style={{paddingHorizontal:10,paddingVertical:5,borderBottomWidth:1,borderColor:c.border}}>
       <Row><Button c={c} title="节点记录" active={view==="records"&&!attachment} onPress={()=>pickView("records")}/>
@@ -115,7 +99,15 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
         {r.status==="ready"&&<Button c={c} title="结束运行" onPress={()=>{pickView("chat");askClose(true);}}/>}
       </Row>
     </View>
-    <ScrollView key={attachment?attachment.source+":"+attachment.port:view==="records"?nodeId:"chat"} style={{flex:1,minHeight:0}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:12,gap:10}}>
+    {view==="chat"&&!attachment?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} all={all} showAll={showAll} confirming={confirm&&!closed} header={<>
+      {!closed&&r.status==="ready"&&<Label c={c} muted>本次路径已完成，等待你手动结束。</Label>}
+      {confirm&&!closed&&<Row><Label c={c} muted>结束后归档本次节点 Agent 和子 Agent。</Label>
+        <Button c={c} title="确认结束并归档" disabled={busy} onPress={()=>void command(()=>close({run:r.id}))}/>
+        <Button c={c} title="继续运行" onPress={()=>askClose(false)}/></Row>}
+    </>}>{afterSend=>!closed&&<><Field c={c} title="发给这个 Flow 的所有成员" value={draft} onChange={write} multi/>
+      <Row><Button c={c} title="发送消息" disabled={busy||!draft.trim()} onPress={()=>void command(async()=>{await post({run:r.id,text:draft});write("");afterSend();})}/>
+        {!confirm&&<Button c={c} title="手动结束 Flow" onPress={()=>askClose(true)}/>}</Row>
+    </>}</RunChat>:<ScrollView key={attachment?attachment.source+":"+attachment.port:nodeId} style={{flex:1,minHeight:0}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:12,gap:10}}>
       {attachment&&n&&!closed?<RunAppendForm c={c} host={host} run={r} source={n} port={attachment.port} busy={busy}
         cancel={()=>setAttachment(null)} submit={fn=>void command(fn,selectNode)}/>:
         view==="records"&&n&&s?<><Label c={c}>{n.name} · {phaseLabels[s.phase]}</Label>
@@ -130,18 +122,8 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
           s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
         <NodeHistory key={n.id} c={c} run={r} node={n} renderCommit={v=><CommitReview key={v.cwd+v.hash} c={c} host={host}
           record={{hash:v.hash,cwd:v.cwd,workspaceId:n.kind==="agent"?n.workspaceId:r.workspaceId}}/>}/>
-      </>:view==="records"?<Label c={c} muted>此运行没有节点记录。</Label>:<>
-        {!closed&&r.status==="ready"&&<Label c={c} muted>本次路径已完成，等待你手动结束。</Label>}
-        {confirm&&!closed&&<Row><Label c={c} muted>结束后归档本次节点 Agent 和子 Agent。</Label>
-          <Button c={c} title="确认结束并归档" disabled={busy} onPress={()=>void command(()=>close({run:r.id}))}/>
-          <Button c={c} title="继续运行" onPress={()=>askClose(false)}/></Row>}
-        {r.messages.length>60&&<Button c={c} title={all?"仅看最近消息":"展开全部消息"} onPress={()=>showAll(!all)}/>}
-        <ChatMessages c={c} messages={r.messages} all={all}/>
-        {!closed&&<><Field c={c} title="发给这个 Flow 的所有成员" value={draft} onChange={write} multi/>
-          <Row><Button c={c} title="发送消息" disabled={busy||!draft.trim()} onPress={()=>void command(async()=>{await post({run:r.id,text:draft});write("");})}/>
-            {!confirm&&<Button c={c} title="手动结束 Flow" onPress={()=>askClose(true)}/>}</Row></>}
-      </>}
-    </ScrollView>
+      </>:<Label c={c} muted>此运行没有节点记录。</Label>}
+    </ScrollView>}
     {fullGraph&&<FullRunGraph c={c} host={host} run={r} nodeId={n?.id} refresh={refresh} onClose={()=>setFullGraph(false)}/>}
   </View>;
 }

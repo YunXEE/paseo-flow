@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
@@ -232,6 +232,25 @@ test("重开旧草图和运行记录，编辑后的坐标和两条判断出口�
   const reopened=new FlowStore(file).current;
   assert.equal(changed.revision,8);assert.deepEqual(reopened.drawings,[changed]);
   assert.equal(reopened.runs[0].graph.revision,7);assert.deepEqual(reopened.runs[0].graph.nodes,old.nodes);
+});
+test("旧模板和运行快照只校正一次网格偏移，浏览不写盘，之后自由摆放可原样保存",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-port-grid-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,"state.json");
+  const template=graph({...work("a","decision"),y:-276},{...human("decision",null,"a"),x:444,y:-288});
+  const run=makeRun(template,"ws",dir,"old-grid");
+  const old=JSON.stringify({version:1,drawings:[template],runs:[run]});
+  await writeFile(file,old);
+  const store=new FlowStore(file);
+  assert.equal(await readFile(file,"utf8"),old);
+  const repaired=structuredClone(template);
+  repaired.nodes[1].y=-292;
+  assert.deepEqual(store.current.drawings,[repaired]);
+  assert.deepEqual(store.run(run.id),{...run,graph:repaired});
+  store.update(run.id,r=>{r.graph.nodes[1].y=-288;});
+  const reopened=new FlowStore(file);
+  assert.deepEqual(reopened.run(run.id),run);
+  assert.deepEqual(reopened.current.drawings,[repaired]);
 });
 test("节点、群聊、分支与人工归档在重启后保持身份；关联已推送提交仍能按确切版本审阅",async t=>{
   const cwd=await mkdtemp(join(tmpdir(),"flow-test-"));

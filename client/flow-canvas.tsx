@@ -68,7 +68,7 @@ export function FlowCanvas(props:Props) {
   function drop(kind:Kind,p:Point){
     if(props.readOnly)return;
     const world=toWorld(p,cameraRef.current);
-    reset();setTool("select");props.add(kind,place({x:world.x-nodeWidth/2,y:world.y-nodeHeight({kind})/2},snap));
+    reset();setTool("select");props.add(kind,place({x:world.x-nodeWidth/2,y:world.y-nodeHeight({kind})/2},snap,kind,g.nodes));
   }
   function begin(id:number,p:Point,pan:boolean){
     points.current.set(id,p);
@@ -99,7 +99,7 @@ export function FlowCanvas(props:Props) {
   }
   function nodePosition(action:Extract<Gesture,{kind:"move"}>,p:Point) {
     return place({x:action.node.x+(p.x-action.start.x)/cameraRef.current.zoom,
-      y:action.node.y+(p.y-action.start.y)/cameraRef.current.zoom},snap);
+      y:action.node.y+(p.y-action.start.y)/cameraRef.current.zoom},snap,action.node.kind,g.nodes,action.node.id);
   }
   function motion(id:number,p:Point){
     if(points.current.has(id))points.current.set(id,p);
