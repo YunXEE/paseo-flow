@@ -4,7 +4,7 @@ import type { Badge } from "../shared/flow";
 import { workspaceConversations } from "../shared/workspace-agents";
 import type { RowStatus } from "./sidebar-status";
 
-type AgentState = Pick<PluginAgentSnapshot, "status" | "attentionReason">;
+type AgentState = Pick<PluginAgentSnapshot, "status" | "attentionReason" | "requiresAttention">;
 type DeliveryState = Pick<Badge, "phase" | "unviewed" | "pendingArchive">;
 type RowState = { status: RowStatus; state: string };
 
@@ -27,7 +27,8 @@ export function sidebarAgentState(agent: AgentState, badge?: DeliveryState): Row
   if (agent.attentionReason === "permission") return { status: "needs_input", state: "需要输入" };
   if (agent.status === "error" || agent.attentionReason === "error") return agentRowStates.error;
   if (badge?.pendingArchive) return { status: "done", state: "待归档" };
-  if (badge?.unviewed) return { status: "attention", state: "待查看" };
+  const unread = badge ? badge.unviewed : agent.requiresAttention && agent.attentionReason === "finished";
+  if (unread) return { status: "attention", state: "待查看" };
   return badge ? flowRowStates[badge.phase] : agentRowStates[agent.status];
 }
 

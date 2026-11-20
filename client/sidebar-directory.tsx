@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Image, Platform, Pressable, Text, View } from "react-native";
 import { projectColor, projectTileSize } from "./sidebar-project-tile";
 import { SidebarGroup, useSidebarLook } from "./sidebar-rows";
-import { statusLabels, WorkspaceStatusMark } from "./sidebar-status";
+import { statusLabels, SidebarRowStatusMark } from "./sidebar-status";
 import { projectStatusPriority, reorder, toggleKey, type DirectoryRow, type DirectorySection, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 
 export interface MoveActions { up?: () => void; down?: () => void }
@@ -32,7 +32,7 @@ function ProjectSection({ section, collapsed, icon, onToggle, onNew, children }:
         <View style={{ width: projectTileSize, height: projectTileSize, alignItems: "center", justifyContent: "center" }}>
           {hover || focused ? <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} color={c.foregroundMuted} size={14}/> : icon}
           {signal && !hover && !focused && <View style={{ position: "absolute", right: -3, bottom: -3 }}>
-            <WorkspaceStatusMark status={signal} label={statusLabels[signal]} color={statusColors[signal]} size={10} Icon={Icon} dim={statusColors.dim} backdrop={c.surface0}/>
+            <SidebarRowStatusMark status={signal} label={statusLabels[signal]} color={statusColors[signal]} size={10} Icon={Icon} dim={statusColors.dim} backdrop={c.surface0}/>
           </View>}
         </View>
         <Text numberOfLines={1} ellipsizeMode="tail" style={{ flex: 1, color: c.foregroundMuted, fontSize: style.fontSize }}>{name}</Text>

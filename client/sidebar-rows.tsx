@@ -2,10 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { Platform, Pressable, ScrollView, Text, View, type FocusEvent } from "react-native";
 import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import type { SidebarStyle } from "./sidebar-style";
-import { groupIcons, statusLabels, StatusDot, WorkspaceStatusMark, type SidebarIcon, type RowStatus } from "./sidebar-status";
+import { groupIcons, statusLabels, SidebarRowStatusMark, type SidebarIcon, type RowStatus } from "./sidebar-status";
 import { statusPalette } from "./status-colors";
 
-import { SidebarArtwork } from "./sidebar-artwork";
 import { ProjectTile, projectTileSize, sidebarIconGap, workspaceTreeAxis } from "./sidebar-project-tile";
 import { WorkspaceMenu, type WorkspaceActions } from "./sidebar-menu";
 import { WorkspaceMetaLine, type WorkspaceMetadata } from "./sidebar-metadata";
@@ -72,8 +71,7 @@ export function SidebarGroup({ title, count, status, children }: { title: string
     <Pressable accessibilityRole="button" accessibilityLabel={title + "分组"} accessibilityState={{ expanded: !collapsed }}
       onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)} onPress={() => setCollapsed(value => !value)} style={headerStyle}>
       {hovered ? <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted}/> :
-        statusColors.dim && (status === "running" || status === "done") ? <SidebarArtwork name={status === "running" ? "group" : "done"} size={14} Icon={Icon}/> :
-          <Icon name={status ? groupIcons[status] : "Pin"} size={14} color={status ? statusColors[status] : c.foregroundMuted}/>}
+        <Icon name={status ? groupIcons[status] : "Pin"} size={14} color={status ? statusColors[status] : c.foregroundMuted}/>}
       {heading}
     </Pressable>
     {!collapsed && children}
@@ -259,10 +257,7 @@ export function SidebarAgent({ name, tag: liveTag, round, state, status, selecte
     accessibilityHint: opening ? "正在打开…" : state, accessibilityState: { selected, busy: opening }, "aria-selected": selected, onPress: onOpen };
   const marker = <View style={{ position: "absolute", top: markerTop, marginTop: -nodeIconSize / 2, left: iconLeft,
     width: nodeIconSize, height: nodeIconSize, alignItems: "center", justifyContent: "center" }}>
-    {tag && status === "running"
-      ? <WorkspaceStatusMark status={status} label={state} color={statusColors[status]} backdrop={backdrop} dim={statusColors.dim} size={nodeIconSize} Icon={Icon}/>
-      : <StatusDot color={statusColors[status]} label={tag ? state : undefined}
-          opacity={status === "pending" ? 0.5 : status === "idle" || status === "done" ? 0.28 : 1}/>}
+    <SidebarRowStatusMark status={status} label={state} color={statusColors[status]} backdrop={backdrop} dim={statusColors.dim} size={nodeIconSize} Icon={Icon}/>
   </View>;
   return <View testID="coco-agent-row" onLayout={last ? e => setMeasuredHeight(e.nativeEvent.layout.height) : undefined}
     style={{ minHeight, marginBottom: last ? 0 : nodeSpacing }}>

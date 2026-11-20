@@ -4,7 +4,7 @@ import type { PaseoAgentListResult } from "@getpaseo/client";
 import { listWorkspaceAgents, sidebarAgentState } from "./agents";
 
 test("Flow child icons and labels follow the same delivery and Agent state", () => {
-  const idle = { status: "idle", attentionReason: null } as const;
+  const idle = { status: "idle", attentionReason: null, requiresAttention: false } as const;
   const delivered = { phase: "done" } as const;
   const unread = { ...delivered, unviewed: true };
   const pendingArchive = { ...unread, pendingArchive: true };
@@ -17,6 +17,13 @@ test("Flow child icons and labels follow the same delivery and Agent state", () 
   assert.deepEqual(sidebarAgentState({ ...idle, attentionReason: "permission" }, pendingArchive), { status: "needs_input", state: "需要输入" });
   assert.deepEqual(sidebarAgentState({ ...idle, status: "error" }, unread), { status: "failed", state: "出错" });
   assert.deepEqual(sidebarAgentState(idle), { status: "idle", state: "空闲" });
+});
+
+test("ordinary unread sessions use the attention dot while Flow sessions follow delivery review", () => {
+  const finished = { status: "idle", attentionReason: "finished", requiresAttention: true } as const;
+  assert.deepEqual(sidebarAgentState(finished), { status: "attention", state: "待查看" });
+  assert.deepEqual(sidebarAgentState({ ...finished, requiresAttention: false }), { status: "idle", state: "空闲" });
+  assert.deepEqual(sidebarAgentState(finished, { phase: "done" }), { status: "done", state: "已完成" });
 });
 
 function page(agents: Array<{ id: string; workspaceId: string; title: string; status?: string; archivedAt?: string }>, hasMore = false, nextCursor?: string) {

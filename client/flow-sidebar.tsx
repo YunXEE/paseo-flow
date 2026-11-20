@@ -294,7 +294,8 @@ function AgentsList(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace
 }
 
 function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; owner?: HostCommands; reference: AgentRef; badge?: Badge; badgesLoaded: boolean; aggregate: boolean; last: boolean }) {
-  const agent = useAgent(p.reference, a => ({ id: a.id, title: a.title, cwd: a.cwd, status: a.status, attentionReason: a.attentionReason, run: a.labels["flow.run"] })), b = p.badge;
+  const agent = useAgent(p.reference, a => ({ id: a.id, title: a.title, cwd: a.cwd, status: a.status,
+    attentionReason: a.attentionReason, requiresAttention: a.requiresAttention, run: a.labels["flow.run"] })), b = p.badge;
   const cache = useQueryClient();
   const [errorText, setErrorText] = useState("");
   const query = useAgentChangeSummary(p.w.hostId, p.w.id, agent?.cwd || p.ws.cwd, agent?.title || "", p.ws.name, p.aggregate, p.owner);

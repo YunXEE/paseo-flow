@@ -70,24 +70,24 @@ function RunningMark({ children, size }: { children: ReactNode; size: number }) 
     <Animated.View style={[style, { transform: [{ rotate: rotation }] }]}>{children}</Animated.View>;
 }
 
-export function StatusDot({ color, opacity = 0.28, label }: { color: string; opacity?: number; label?: string }) {
-  return <View testID={opacity < 1 ? "coco-idle-dot" : "coco-status-dot"}
-    accessible={label ? true : undefined} accessibilityRole={label ? "image" : undefined} accessibilityLabel={label}
-    style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity }}/>;
-}
-
-export function WorkspaceStatusMark({ status, label, color, backdrop, Icon, dim, size = 14 }: {
+export function SidebarRowStatusMark({ status, label, color, backdrop, Icon, dim, size = 14 }: {
   status: RowStatus; label: string; color: string; backdrop: string; Icon: SidebarIcon; dim: boolean; size?: number;
 }) {
-  const glyph = status === "idle" ? <StatusDot color={color}/> :
-    status === "done" && dim ? <SidebarArtwork name="done" size={size} Icon={Icon}/> :
-    <Icon name={status === "pending" ? "Circle" : groupIcons[status]} size={size} color={color}/>;
+  if (status !== "running") {
+    const opacity = status === "pending" ? 0.5 : status === "idle" || status === "done" ? 0.28 : 1;
+    return <View testID={"coco-workspace-status-" + status} style={[center, { width: size, height: size }]}>
+      <View style={{ padding: 1, borderRadius: 4, backgroundColor: backdrop }}>
+        <View accessible accessibilityRole="image" accessibilityLabel={label} testID={opacity < 1 ? "coco-idle-dot" : "coco-status-dot"}
+          style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity }}/>
+      </View>
+    </View>;
+  }
   return <View accessible accessibilityRole="image" accessibilityLabel={label} testID={"coco-workspace-status-" + status}
     style={[center, { width: size, height: size, borderRadius: size / 2, backgroundColor: backdrop }]}>
-    {status === "running" ? <RunningMark size={size}>{dim ? <SidebarArtwork name="running" size={size} Icon={Icon}/> :
+    <RunningMark size={size}>{dim ? <SidebarArtwork name="running" size={size} Icon={Icon}/> :
       <View style={[center, { width: size * 0.86, height: size * 0.86, borderWidth: size / 10, borderRadius: size / 2,
         borderColor: color + "55", borderRightColor: color }]}>
         <View style={{ width: size * 0.44, height: size * 0.44, borderRadius: size / 2, backgroundColor: color }}/>
-      </View>}</RunningMark> : glyph}
+      </View>}</RunningMark>
   </View>;
 }
