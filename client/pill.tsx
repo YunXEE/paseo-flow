@@ -8,6 +8,7 @@ import { projectModeRpc } from "../shared/project-mode";
 import { gitPillTargets } from "./pill-eligibility";
 import { agentCommitLines, agentPillLabel, agentPillTokens, type PillToken } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
+import { useFlowVisibility } from "./flow-delivery-visibility";
 import { adaptAgentComposerPill, type AgentPillBridge } from "./web";
 
 type Publish = (label: string, title: string) => void;
@@ -15,13 +16,16 @@ function AgentPillIndicator(props: PluginButtonIconProps & { publish: Publish })
   return props.context === "agent" ? <AgentPillIndicatorBody {...props} /> : <Icon name="GitCompareArrows" size={props.size} color={props.color} />;
 }
 function AgentPillIndicatorBody(props: Extract<PluginButtonIconProps, { context: "agent" }> & { publish: Publish }) {
-  const { query, agent } = useAgentChanges(props), bridge = useRef<AgentPillBridge | null>(null);
+  const { ref: element, visible } = useFlowVisibility();
+  const { query, agent } = useAgentChanges(props, visible), bridge = useRef<AgentPillBridge | null>(null);
   const instance = useId(), marker = `categorized-agent-pill-${props.host.id}:${props.agentId}:${instance}`, c = props.theme.colors;
   useEffect(() => {
-    bridge.current = adaptAgentComposerPill(props.layout.platform, marker, c);
+    if (!visible) return;
+    bridge.current = adaptAgentComposerPill(props.layout.platform, element.current, c);
     return () => { bridge.current?.dispose(); bridge.current = null; };
-  }, [props.layout.platform, marker, c.foregroundMuted, c.statusSuccess, c.statusDanger]);
+  }, [visible, element, props.layout.platform, marker, c.foregroundMuted, c.statusSuccess, c.statusDanger]);
   useEffect(() => {
+    if (!visible) return;
     if (query.data) {
       const tokens = agentPillTokens(query.data), label = agentPillLabel(tokens);
       props.publish(label, `当前 Agent：\n${agentCommitLines(agent?.title || props.agentId)}\n${label}\n未 Push 提交与未提交修改的净变化，点击查看详情${query.error ? "\n更新失败，保留上次结果" : ""}`);
@@ -30,8 +34,8 @@ function AgentPillIndicatorBody(props: Extract<PluginButtonIconProps, { context:
       props.publish(query.error ? "更改读取失败" : "更改读取中…", query.error?.message || "当前 Agent 的更改与未 Push Commit");
       bridge.current?.update(null, []);
     }
-  }, [query.data, query.error, agent?.title, props.agentId, props.publish, marker, c.foregroundMuted, c.statusSuccess, c.statusDanger]);
-  return <View testID={marker}><Icon name="GitCompareArrows" size={props.size} color={props.color} /></View>;
+  }, [visible, query.data, query.error, agent?.title, props.agentId, props.publish, marker, c.foregroundMuted, c.statusSuccess, c.statusDanger]);
+  return <View ref={element} collapsable={false} testID={marker}><Icon name="GitCompareArrows" size={props.size} color={props.color} /></View>;
 }
 function AgentPillDetails(props: PluginButtonContentProps & { openDetails(): void }) {
   return props.context === "agent" ? <AgentPillDetailsBody {...props} /> : null;
@@ -73,10 +77,16 @@ export function contributeAgentPills(client: PluginClientContext) {
     remove(agent.id);
     const workspaceId = agent.workspaceId, agentId = agent.id;
     let registration: PluginButtonRegistration;
-    const publish: Publish = (label, title) => registration.update({ label, title });
+    let shownLabel = "更改读取中…", shownTitle = "当前 Agent 的更改与未 Push Commit";
+    const publish: Publish = (label, title) => {
+      if (label === shownLabel && title === shownTitle) return;
+      registration.update({ label, title });
+      shownLabel = label;
+      shownTitle = title;
+    };
     const openDetails = () => client.openPanel("agent-changes", { workspaceId, agentId, location: "explorer" });
     registration = client.addComposerPill({ id: "agent-changes", workspaceId, agentId, button: {
-      title: "当前 Agent 的更改与未 Push Commit", label: "更改读取中…",
+      title: shownTitle, label: shownLabel,
       icon: (props) => <AgentPillIndicator {...props} publish={publish} />,
       behavior: { kind: "popover", Content: (props) => <AgentPillDetails {...props} openDetails={openDetails} /> },
     } });

@@ -2,14 +2,16 @@ import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import {freeOutputs, maxFlowNodes, type Attachment, type Run} from "../shared/flow";
+import {deliveredOutputs} from "../shared/flow-topology";
 import { fitCamera, nodeHeight, nodeWidth, portAt, routedLinks, toScreen } from "./flow-geometry";
-import { FlowSurface, outletColor, outletName } from "./flow-surface";
+import { FlowSurface, runOutletColor, outletName } from "./flow-surface";
 import { Button, Label, Row, phaseLabels, type Colors } from "./flow-ui";
 
 export function RunDiagram({c,run,nodeId,select,onAppend,onExpand}:{c:Colors;run:Run;nodeId:string;select:(id:string)=>void;onAppend:(at:Attachment)=>void;onExpand:()=>void}) {
   const graph=run.graph, [size,resize]=useState({width:0,height:0});
   const [focused,focus]=useState(false), [picking,pick]=useState(false);
   const routes=useMemo(()=>routedLinks(graph.nodes),[graph.nodes]);
+  const delivered=useMemo(()=>deliveredOutputs(run),[run]);
   const fit=useMemo(()=>fitCamera(graph.nodes,size,Math.min(25,size.height/6)),[graph.nodes,size]);
   const node=graph.nodes.find(n=>n.id===nodeId);
   const canAppend=(run.status==="active"||run.status==="ready")&&graph.nodes.length<maxFlowNodes;
@@ -31,7 +33,7 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand}:{c:Colors;run
       resize(old=>old.width===width&&old.height===height?old:{width,height});
     }}>
       {size.width>0&&size.height>0&&<><FlowSurface c={c} size={size} nodes={graph.nodes} routes={routes} camera={camera}
-        selection={{node:nodeId}} entry={graph.entry} preview={null} target={null} states={run.states} canAppend={canAppend}/>
+        selection={{node:nodeId}} entry={graph.entry} preview={null} target={null} states={run.states} delivered={delivered} canAppend={canAppend}/>
         {graph.nodes.map(n=>{
           const p=toScreen(n,camera),w=nodeWidth*camera.zoom,h=nodeHeight(n)*camera.zoom;
           if(p.x+w<0||p.y+h<0||p.x>size.width||p.y>size.height)return null;
@@ -40,7 +42,7 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand}:{c:Colors;run
             style={{position:"absolute",left:p.x,top:p.y,width:w,height:h}}/>;
         })}
         {canAppend&&graph.nodes.flatMap(n=>freeOutputs(n).map(port=>{
-          const p=toScreen(portAt(n,port),camera), tone=outletColor(c,port);
+          const p=toScreen(portAt(n,port),camera), tone=runOutletColor(c,delivered.get(n.id),port);
           if (p.x<0||p.y<0||p.x>size.width||p.y>size.height) return null;
           return <Pressable key={n.id+":"+port} accessibilityRole="button" accessibilityLabel={n.name+" · "+outletName[port]+"出口追加节点"}
             onPress={()=>onAppend({source:n.id,port})} hitSlop={3}

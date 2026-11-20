@@ -21,6 +21,7 @@ try{
   assert.equal(installed.find(p=>p.id===pluginId)?.status,"running");
   const bundle=(await client.getPluginCatalog()).find(p=>p.id===pluginId)?.clientBundle;
   assert(bundle&&bundle.length>100);
+  assert(bundle.includes("sidebar-style") && !bundle.includes("sidebar-preview.html"), "侧栏调样应从设置打开");
   assert(bundle.includes("flow-workspace-status") && !bundle.includes("sidebar-workspace-row-") && !bundle.includes('"flow-workspaces"'));
   assert(bundle.includes("flow-library") && bundle.includes("agent-flow-task") && bundle.includes("workspace-deck-entry-"));
   assert(bundle.includes("flow-run-expand") && bundle.includes("flow-run-fullscreen"));

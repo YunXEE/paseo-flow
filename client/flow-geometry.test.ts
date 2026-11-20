@@ -46,7 +46,16 @@ test("新根、汇合和旧节点坐标计入运行增量，独立节点定义�
   const collision={...original,nodes:[...original.nodes,actor("root")]};
   assert.throws(()=>rebaseRunDraft(collision,changes),/同一 ID/);
   const priorConfigEdits={...original,entry:null,nodes:[{...graph.nodes[0],name:"旧点的新名字"}]};
-  assert.deepEqual(runGraphChanges(original,priorConfigEdits),{nodes:[],links:[],moves:[]});
+  const renamed=runGraphChanges(original,priorConfigEdits);
+  assert.equal(renamed.updates?.[0].after.name,"旧点的新名字");
+  const space=original.nodes.map(n=>({...n,name:n.name+" "}));
+  assert.equal(runGraphChanges(original,{...original,nodes:space}).updates?.[0].after.name,"a ");
+  const withRename=rebaseRunDraft(latest,renamed);
+  assert.equal(withRename.nodes[0].x,40);
+  assert.equal(withRename.nodes[0].name,"旧点的新名字");
+  assert.deepEqual(links(withRename.nodes),links(latest.nodes));
+  const concurrent={...latest,nodes:latest.nodes.map(n=>({...n,name:"另一位用户已改名"}))};
+  assert.deepEqual(rebaseRunDraft(concurrent,renamed),concurrent);
 });
 test("连线箭头按全长居中，回线朝左，中点在折角时沿下一段",()=>{
   assert.deepEqual(arrowAtMidpoint([{x:0,y:10},{x:130,y:10}]),{x:65,y:10,dx:1,dy:0});

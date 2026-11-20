@@ -1,18 +1,21 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
-import { artifactRpc, localWebhook, webhookIntegration, profilesRpc, submittedItemSchema } from "../shared/flow";
+import { archiveDelivery, archiveFlowWorkspace, artifactRpc, localWebhook, markDeliveryViewed, webhookIntegration, profilesRpc, submittedItemSchema } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
 import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { flowIndex } from "./flow-engine";
+import { workspaceSkillsRpc } from "../shared/flow-skills";
+import { workspaceSkills } from "./flow-skills";
 
 export function contributeFlow(server: PluginServerContext) {
   const flow=new FlowRuntime(new FlowStore());
   const attach=(api:PaseoApi)=>{flow.attach(api);return flow;};
   server.handle(profilesRpc,(_,{paseo})=>profileChoices(paseo));
+  server.handle(workspaceSkillsRpc,(scope,{paseo})=>workspaceSkills(paseo,scope));
   server.handle(catalogRpc,async(_,{paseo})=>{
     attach(paseo);
     const list=[];
@@ -32,7 +35,10 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
   server.handle(applyRunGraph,async({run,...edit},{paseo})=>({run:await attach(paseo).applyGraph(run,edit)}));
   server.handle(artifactRpc,({run,sha,offset},{paseo})=>{const store=attach(paseo).store;const artifact=Object.values(store.run(run).states).flatMap(s=>s.artifacts).find(a=>a.sha===sha);if(!artifact)throw Error("预览不属于本次运行");return readArtifact(store.evidenceDirectory,artifact,offset);});
-  server.handle(humanAction,async(i,{paseo})=>{await attach(paseo).action(i.run,i.node,i.visit,i.action);return true;});
+  server.handle(humanAction,async(i,{paseo})=>{await attach(paseo).action(i.run,i.node,i.visit,i.action,i.suggestion);return true;});
+  server.handle(markDeliveryViewed,async({run,node,visit},{paseo})=>{await attach(paseo).markViewed(run,node,visit);return true;});
+  server.handle(archiveDelivery,async({run,node,visit},{paseo})=>{await attach(paseo).archiveNode(run,node,visit);return true;});
+  server.handle(archiveFlowWorkspace,async({workspace},{paseo})=>{await attach(paseo).archiveWorkspace(workspace);return true;});
   server.handle(localWebhook,({run,node,visit,event},{paseo})=>attach(paseo).localWebhook(run,node,visit,event));
   server.handle(webhookIntegration,({run,node,visit,action},{paseo})=>attach(paseo).externalWebhook(run,node,visit,action));
   server.handle(sendChat,async({run,text},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null);return true;});
@@ -63,5 +69,6 @@ export function contributeFlow(server: PluginServerContext) {
   server.on("agent.turn_started",({agent,turnId},{paseo})=>attach(paseo).onTurn(agent.id,turnId,true));
   server.on("agent.turn_ended",({agent,turnId},{paseo})=>attach(paseo).onTurn(agent.id,turnId,false));
   server.on("agent.created",({agent},{paseo})=>attach(paseo).noteChild(agent.id,agent.parentAgentId));
+  server.on("agent.archived",({agent},{paseo})=>attach(paseo).noteNativeArchive(agent.id));
   return ()=>flow.dispose();
 }

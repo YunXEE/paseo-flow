@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import { defineSettings } from "@getpaseo/plugin";
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
@@ -16,7 +16,8 @@ export function useDisplayPreferences() {
   const [pending, setPending] = useState<Partial<SidebarDisplay>[]>([]);
   const writing = useRef(false);
   const ready = settings.status === "ready";
-  const display: SidebarDisplay = Object.assign({}, ready ? settings.values : defaultDisplay, ...pending);
+  const base = ready ? settings.values : defaultDisplay;
+  const display = useMemo<SidebarDisplay>(() => pending.length ? Object.assign({}, base, ...pending) : base, [base, pending]);
   useEffect(() => {
     if (settings.status !== "ready" || settings.saving || writing.current || !pending.length) return;
     writing.current = true;
@@ -48,7 +49,9 @@ export function useSidebarStyle() {
     styleEdits.change(patch);
     void styleEdits.flush(settings);
   }
-  return { settings, edits, change, style: { ...(ready ? settings.values : defaultSidebarStyle), ...edits.patch } };
+  const base = ready ? settings.values : defaultSidebarStyle;
+  const style = useMemo(() => ({ ...base, ...edits.patch }), [base, edits.patch]);
+  return { settings, edits, change, style };
 }
 
 export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {

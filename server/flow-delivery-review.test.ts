@@ -1,0 +1,319 @@
+import assert from "node:assert/strict";
+import test, {type TestContext} from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { PaseoApi } from "@getpaseo/client";
+import { deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
+import { append, applyRunIncrement, finish, makeRun } from "./flow-engine";
+import { restoreDeliveryReviews } from "./flow-delivery-review";
+import { FlowRuntime } from "./flow-runtime";
+import { FlowStore } from "./flow-store";
+
+function work(id: string, ...next: string[]): WorkNode {
+  return {id,name:id,kind:"agent",workspaceId:"agents-ws",profileId:"test",prompt:id,skill:"",join:"any",next,x:0,y:0};
+}
+function human(id: string, yes: string|null=null, no: string|null=null): Extract<FlowNode,{kind:"human"}> {
+  return {id,name:id,kind:"human",yes,no,x:0,y:0};
+}
+function start(...nodes: FlowNode[]) {
+  return makeRun({id:"diagram", name:"test", project:"project", entry:nodes[0].id, nodes, revision:1}, "launch-ws", "test", "key");
+}
+
+async function fixtures(t: TestContext, run: Run) {
+  const dir = await mkdtemp(join(tmpdir(), "coco-review-test-"));
+  const store = new FlowStore(join(dir, "state.json"));
+  store.change(db => db.runs.push(run));
+  const archives: string[] = [], workspaces: string[] = [], sent: string[] = [];
+  const timeline = new Map<string,NativeDelivery>(), timelineFailures = new Set<string>();
+  const active = new Set<string>();
+  const fail = new Set<string>();
+  const api = {agents:{ref:(id: string) => ({
+    refresh:async() => ({agent:{id, status:active.has(id)?"running":"idle", archivedAt:archives.includes(id)?"yes":null}}),
+    archive:async() => {if(fail.has(id))throw Error("native archive failed");archives.push(id);return {archivedAt:"yes"};},
+    timeline:{append:async(row:{id:string;data:NativeDelivery})=>{
+      timeline.set(row.id,nativeDeliverySchema.parse(row.data));
+      if(timelineFailures.has(id))throw Error("lost acknowledgement");
+      return {seq:1,epoch:"native"};
+    }},
+    send:async(text:string)=>{sent.push(text);},
+  })},workspaces:{ref:(id:string)=>({archive:async()=>{workspaces.push(id);return {error:null};}})}} as unknown as PaseoApi;
+  let runtime = new FlowRuntime(store, 0);
+  runtime.attach(api);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  return {archives,workspaces,active,fail,sent,timeline,timelineFailures,get runtime(){return runtime;},
+    read:()=>runtime.store.run(run.id),
+    reopen:()=>{runtime.dispose();runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);runtime.attach(api);}};
+}
+
+function legacySnapshot(run: Run) {
+  const snapshot = structuredClone(run);
+  for (const state of Object.values(snapshot.states)) {
+    delete state.review;delete state.handoff;delete state.arriving;delete state.queuedHandoffs;
+  }
+  return snapshot;
+}
+
+test("原生对话展示真实交付，重连复用同一行，旧轮和其他会话不能代读", async t => {
+  const run=start(work("task","gate"),human("gate",null,"task"));
+  const host=await fixtures(t,run), agent=run.states.task.agentId!;
+  host.timelineFailures.add(agent);
+  await host.runtime.report(agent,1,"交付正文",false);
+  const first=[...host.timeline.values()][0];
+  assert.equal(first.summary,"已交付 · 交付正文");
+  assert.equal(first.agent,agent);
+  assert.equal(nativeDeliveryReview(host.read(),agent,first)?.viewed,false);
+  assert.equal(nativeDeliveryReview(host.read(),"another-session",first),undefined);
+  assert.equal(nativeDeliveryReview(host.read(),agent,{...first,seq:first.seq+1}),undefined);
+  assert.equal(nativeDeliveryReview(host.read(),agent,{...first,summary:"other"}),undefined);
+  host.reopen();host.timelineFailures.clear();await host.runtime.tick();
+  assert.equal(host.timeline.size,1);
+  assert(!host.read().messages.some(m=>m.pendingTimelineAgent));
+  assert.equal(host.read().states.task.review?.viewed,false);
+  await host.runtime.action(run.id,"gate",1,"no","补测");
+  assert.equal(nativeDeliveryReview(host.read(),agent,first),undefined);
+  await host.runtime.report(agent,2,"第二次交付",false);
+  assert.equal(host.timeline.size,2);
+  assert.equal(nativeDeliveryReview(host.read(),agent,first),undefined);
+  const second=[...host.timeline.values()][1];
+  assert.equal(nativeDeliveryReview(host.read(),agent,second)?.visit,2);
+  await host.runtime.markViewed(run.id,"task",second.visit);
+  await host.runtime.action(run.id,"gate",2,"yes");
+  assert.deepEqual(host.archives,[agent]);
+});
+
+test("主机已归档的会话从待归档列表移除并保留未读事实", async t => {
+  const run=start(work("task","gate"),human("gate"));
+  finish(run,"task",1,"交付");finish(run,"gate",1,"通过",true);
+  const host=await fixtures(t,run), agent=run.states.task.agentId!;
+  host.archives.push(agent);
+  await host.runtime.tick();
+  assert.deepEqual(host.archives,[agent]);
+  assert.deepEqual(host.read().states.task.review,{visit:1,viewed:false,archive:"archived"});
+  assert(!host.runtime.badges().some(row=>row.agent===agent));
+});
+
+test("五类判断只归档经当前实际分支交接且已查看的上游，并锁住通过时未查看的会话", () => {
+  const gates:FlowNode[] = [
+    human("gate"), {...human("gate"),kind:"metric",rule:{mode:"atLeast",threshold:1,unit:"count",file:"test.json"}},
+    {...human("gate"),kind:"webhook",event:"check"}, {...human("gate"),kind:"webhook",event:"check",source:{kind:"custom",topic:"local"}},
+    {...human("gate"),kind:"webhook",event:"check",source:{kind:"github",repo:"org/repo",pr:1,check:"CI",actor:""}},
+  ];
+  for (const gate of gates) {
+    const run=start(work("start","choice","independent"),human("choice","accepted","unused"),work("accepted","gate"),work("unused","gate"),work("independent"),gate);
+    finish(run,"start",1,"split");
+    finish(run,"independent",1,"other");
+    finish(run,"choice",1,"accept",true);
+    finish(run,"accepted",1,"first delivery");
+    run.states.accepted.review!.viewed=true;
+    finish(run,"gate",1,"approved",true);
+    assert.equal(deliveryReview(run,"start")?.archive,"manual");
+    assert.equal(deliveryReview(run,"accepted")?.archive,"queued");
+    assert.equal(deliveryReview(run,"independent")?.archive,"none");
+    assert.equal(deliveryReview(run,"unused"),undefined);
+  }
+});
+
+test("通过时未看的会话在查看、后续判断、重启、手动关闭后仍只允许显式归档", async t => {
+  const run=start(work("task","review"),human("review","second"),human("second"));
+  finish(run,"task",1,"delivery");
+  const host=await fixtures(t,run), agent=run.states.task.agentId!;
+  await assert.rejects(host.runtime.archiveNode(run.id,"task",1),/请先查看/);
+  await host.runtime.action(run.id,"review",1,"yes");
+  await host.runtime.markViewed(run.id,"task",1);
+  host.reopen();
+  await host.runtime.action(run.id,"second",1,"yes");
+  await host.runtime.close(run.id);
+  await host.runtime.tick();
+  assert.deepEqual(host.archives,[]);
+  assert.equal(deliveryReview(host.read(),"task")?.archive,"manual");
+  assert(host.runtime.badges().some(row=>row.agent===agent&&row.pendingArchive));
+  host.fail.add(agent);
+  await assert.rejects(host.runtime.archiveNode(run.id,"task",1),/native archive failed/);
+  assert.match(deliveryReview(host.read(),"task")!.error!,/native archive failed/);
+  host.fail.clear();
+  await host.runtime.archiveNode(run.id,"task",1);
+  await host.runtime.archiveNode(run.id,"task",1);
+  assert.deepEqual(host.archives,[agent]);
+  assert.equal(host.read().states.task.result,"delivery");
+  assert.equal(deliveryReview(host.read(),"task")?.archive,"archived");
+});
+
+test("通过后等待原生会话空闲，失败可重启重试，其他会话与原生子孙各自受保护", async t => {
+  const run=start(work("task","approve"),human("approve"));
+  finish(run,"task",1,"delivery");
+  const host=await fixtures(t,run), agent=run.states.task.agentId!;
+  host.runtime.noteChild("unread-child",agent);
+  host.runtime.noteChild("unread-grandchild","unread-child");
+  host.active.add(agent);
+  await host.runtime.markViewed(run.id,"task",1);
+  await host.runtime.action(run.id,"approve",1,"yes");
+  assert.equal(deliveryReview(host.read(),"task")?.archive,"queued");
+  assert.deepEqual(host.archives,[]);
+  host.active.clear();host.fail.add(agent);
+  await host.runtime.tick();
+  assert.match(deliveryReview(host.read(),"task")!.error!,/native archive failed/);
+  host.reopen();host.fail.clear();
+  await host.runtime.tick();
+  assert.equal(deliveryReview(host.read(),"task")?.archive,"archived");
+  await host.runtime.close(run.id);
+  assert.deepEqual(host.archives,[agent]);
+});
+
+test("否必填建议，经过中间判断和较长群聊也会准确送达下一次返工；查看凭据不得跨轮", async t => {
+  const run=start(work("task","decide"),human("decide",null,"wait"),human("wait","task"));
+  finish(run,"task",1,"initial");
+  const host=await fixtures(t,run);
+  await host.runtime.markViewed(run.id,"task",1);
+  for(const text of [undefined,"   "]) await assert.rejects(host.runtime.action(run.id,"decide",1,"no",text),/返工建议/);
+  await host.runtime.action(run.id,"decide",1,"no","补上边界样本");
+  host.runtime.store.update(run.id,r=>{for(let i=0;i<25;i++)append(r,"user","你","补充说明 "+i);});
+  host.reopen();
+  await host.runtime.action(run.id,"wait",1,"yes");
+  const state=host.read().states.task;
+  assert.equal(state.visit,2);assert.equal(state.phase,"running");assert.deepEqual(host.archives,[]);
+  assert(host.sent.some(m=>m.includes("来自「decide」的返工建议：补上边界样本")));
+  const suggestion=host.read().messages.find(m=>m.suggestion);
+  assert.equal(suggestion?.node,"decide");assert.equal(suggestion?.visit,1);assert.equal(suggestion?.suggestion,"补上边界样本");
+  await assert.rejects(host.runtime.markViewed(run.id,"task",1),/当前已完成/);
+  await host.runtime.report(state.agentId!,2,"new delivery",false);
+  assert.equal(deliveryReview(host.read(),"task")?.viewed,false);
+  await assert.rejects(host.runtime.markViewed(run.id,"task",1),/当前已完成/);
+  await host.runtime.action(run.id,"decide",2,"yes");
+  assert.equal(deliveryReview(host.read(),"task")?.archive,"manual");
+  assert.deepEqual(host.archives,[]);
+});
+
+test("旧存档只对实际肯定路径的最新交付恢复待归档，旧整体归档回执继续有效", () => {
+  const run=start(work("start","a","other"),work("a","review"),human("review",null,"a"),work("other"));
+  finish(run,"start",1,"split");
+  finish(run,"other",1,"unrelated");
+  finish(run,"a",1,"first");
+  finish(run,"review",1,"no",false);
+  finish(run,"a",2,"latest");
+  const rejected=legacySnapshot(run);restoreDeliveryReviews(rejected);
+  assert.deepEqual(deliveryReview(rejected,"a"),{visit:2,viewed:false,archive:"none"});
+  finish(run,"review",2,"passed",true);
+  const accepted=legacySnapshot(run);restoreDeliveryReviews(accepted);
+  assert.deepEqual(deliveryReview(accepted,"a"),{visit:2,viewed:false,archive:"manual"});
+  assert.equal(deliveryReview(accepted,"other")?.archive,"none");
+  const closed=legacySnapshot(run);closed.status="closed";append(closed,"system","Flow","本次运行会话已归档");
+  restoreDeliveryReviews(closed);
+  assert.equal(deliveryReview(closed,"a")?.archive,"archived");
+});
+
+test("旧版汇合返工丢掉的上游按历史恢复为手动归档，晚读无法补作通过前已读", () => {
+  const run = start(work("plan"));
+  finish(run,"plan",1,"方案");
+  applyRunIncrement(run,{request:"verify",nodes:[{...work("verify"),join:"all"},work("unrelated")],
+    links:[{source:"plan",port:"next",target:"verify"}],moves:[]});
+  applyRunIncrement(run,{request:"gate",nodes:[{...human("gate"),join:"all"}],
+    links:[{source:"verify",port:"next",target:"gate"},{source:"gate",port:"no",target:"verify"}],moves:[]});
+  finish(run,"unrelated",1,"并行交付");
+  finish(run,"verify",1,"首次交付");finish(run,"gate",1,"返工",false);
+  append(run,"system","Flow",joinWaitReason,"verify");
+  finish(run,"verify",2,"再次交付");finish(run,"gate",2,"通过",true);
+
+  const partial=structuredClone(run);
+  partial.states.plan.review={visit:1,viewed:true,archive:"none"};
+  partial.states.verify.handoff={agents:{},suggestions:[]};
+  partial.states.gate.handoff={agents:{verify:2},suggestions:[]};
+  delete partial.states.verify.arriving;
+  restoreDeliveryReviews(partial);
+  assert.equal(partial.states.gate.handoff?.agents.plan,1);
+  assert.equal(partial.states.verify.handoff?.agents.plan,1);
+  assert.deepEqual(partial.states.plan.review,{visit:1,viewed:true,archive:"manual"});
+  assert.equal(partial.states.unrelated.review?.archive,"none");
+  const once=structuredClone(partial);restoreDeliveryReviews(partial);assert.deepEqual(partial,once);
+});
+
+test("旧存档中排队的判断按轮次取交付，事后新增的边不能追认为曾经审批", () => {
+  const run = start(work("task","approve","rework"), human("approve"), human("rework",null,"task"));
+  finish(run,"task",1,"one");
+  finish(run,"rework",1,"redo",false);
+  finish(run,"task",2,"two");
+  const saved = legacySnapshot(run);
+  restoreDeliveryReviews(saved);
+  saved.states.task.review!.viewed = true;
+  assert.equal(saved.states.approve.handoff?.agents.task,1);
+  finish(saved,"approve",1,"first only",true);
+  assert.equal(deliveryReview(saved,"task")?.archive,"none");
+  assert.equal(saved.states.approve.handoff?.agents.task,2);
+  finish(saved,"approve",2,"second",true);
+  assert.equal(deliveryReview(saved,"task")?.archive,"queued");
+
+  const edited = start(work("first","other","expected"),work("other"),work("expected","gate"),human("gate"));
+  finish(edited,"first",1,"fan out");
+  finish(edited,"other",1,"independent");
+  finish(edited,"expected",1,"actual");
+  finish(edited,"gate",1,"accepted",true);
+  applyRunIncrement(edited,{request:"added-later",nodes:[],links:[{source:"other",port:"next",target:"gate"}],moves:[]});
+  const old = legacySnapshot(edited);
+  restoreDeliveryReviews(old);
+  assert.equal(deliveryReview(old,"expected")?.archive,"manual");
+  assert.equal(deliveryReview(old,"other")?.archive,"none");
+});
+
+test("已经归档的节点返工时使用新会话，保留先前的交付历史", async t => {
+  const run=start(work("task","approve"),human("approve","follow"),human("follow",null,"task"));
+  finish(run,"task",1,"first delivery");
+  const host=await fixtures(t,run), first=run.states.task.agentId!;
+  await host.runtime.markViewed(run.id,"task",1);
+  await host.runtime.action(run.id,"approve",1,"yes");
+  assert.deepEqual(host.archives,[first]);
+  await host.runtime.action(run.id,"follow",1,"no","核对第二批结果");
+  const second=host.read().states.task;
+  assert.notEqual(second.agentId,first);assert.equal(second.visit,2);assert.equal(second.phase,"running");
+  const endedBeforeFirstDelivery = structuredClone(host.read());
+  endedBeforeFirstDelivery.status = "closed";
+  assert.equal(deliveryReview(endedBeforeFirstDelivery,"task"),undefined);
+  assert(host.sent.some(text=>text.includes("来自「follow」的返工建议：核对第二批结果")));
+  await host.runtime.report(second.agentId!,2,"second delivery",false);
+  assert.deepEqual(deliveryReview(host.read(),"task"),{visit:2,viewed:false,archive:"none"});
+  assert(host.read().messages.some(m=>m.visit===1 && m.text==="已交付 · first delivery"));
+  assert.deepEqual(host.archives,[first]);
+});
+
+test("半途结束后只可查看当前会话最后一次真实交付，正在工作的原生会话仍受保护", async t => {
+  const run=start(work("task","gate"),human("gate",null,"task"));
+  finish(run,"task",1,"one");finish(run,"gate",1,"redo",false);
+  finish(run,"task",2,"two");finish(run,"gate",2,"redo again",false);
+  const host=await fixtures(t,run), agent=run.states.task.agentId!;
+  host.active.add(agent);
+  await assert.rejects(host.runtime.markViewed(run.id,"task",2),/当前已完成/);
+  await host.runtime.close(run.id);host.reopen();
+  assert.equal(host.read().states.task.visit,3);
+  assert.deepEqual(deliveryReview(host.read(),"task"),{visit:2,viewed:false,archive:"manual"});
+  assert(host.runtime.badges().some(row=>row.agent===agent&&row.visit===2&&row.pendingArchive&&row.unviewed));
+  await assert.rejects(host.runtime.markViewed(run.id,"task",1),/当前已完成/);
+  await assert.rejects(host.runtime.markViewed(run.id,"task",3),/当前已完成/);
+  await assert.rejects(host.runtime.archiveWorkspace("agents-ws"),/未查看/);
+  await host.runtime.markViewed(run.id,"task",2);
+  await host.runtime.tick();assert.deepEqual(host.archives,[]);
+  await assert.rejects(host.runtime.archiveWorkspace("agents-ws"),/仍在运行/);
+  await assert.rejects(host.runtime.archiveNode(run.id,"task",2),/仍在运行/);
+  host.active.clear();await host.runtime.tick();assert.deepEqual(host.archives,[]);
+  await host.runtime.archiveNode(run.id,"task",2);
+  assert.deepEqual(host.archives,[agent]);
+  await host.runtime.archiveWorkspace("agents-ws");
+  assert.deepEqual(host.workspaces,["agents-ws"]);
+
+  const old=legacySnapshot(run);old.status="closed";
+  const delivery=old.messages.find(m=>m.node==="task"&&m.visit===2&&m.text.startsWith("已交付 · "))!;
+  restoreDeliveryReviews(old);
+  assert.deepEqual(deliveryReview(old,"task"),{visit:delivery.visit,viewed:false,archive:"manual"});
+});
+
+test("归档工作区按 Agent 的实际工作区检查未读，同一工作区并发交付优先登记", async t => {
+  const run=start(work("task"));
+  const host=await fixtures(t,run);
+  await host.runtime.archiveWorkspace("launch-ws");
+  const report=host.runtime.report(run.states.task.agentId!,1,"delivery",false);
+  const archive=host.runtime.archiveWorkspace("agents-ws");
+  await report;
+  await assert.rejects(archive,/未查看/);
+  assert.deepEqual(host.workspaces,["launch-ws"]);
+  await host.runtime.markViewed(run.id,"task",1);
+  await host.runtime.archiveWorkspace("agents-ws");
+  assert.deepEqual(host.workspaces,["launch-ws","agents-ws"]);
+});

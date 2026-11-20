@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
-import { isWaitingForJoin, outputTargets, type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type Run, type RunGraphEdit, type WorkNode, validateDrawing } from "../shared/flow";
+import {
+  canEditPendingNode, deliveryReview, drawingSchema, isWaitingForJoin, nativeDeliveryKind, outputTargets,
+  readNodeGuidance, replaceRunNodeSettings, validateDrawing,
+  type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type NativeDelivery,
+  type NodeGuidance, type Run, type RunGraphEdit, type WorkNode,
+} from "../shared/flow";
 import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, finish, makeRun, retry, validateCurrent } from "./flow-engine";
 import { readMetric } from "./flow-metric";
 import { FlowStore } from "./flow-store";
@@ -17,6 +22,7 @@ import type { ExternalDelivery } from "../shared/external-webhook";
 import { ExternalWebhookReceiver, webhookPath } from "./external-webhook";
 import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-decision";
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
+import { recordView, requireReview, scheduleClosedDeliveries } from "./flow-delivery-review";
 
 function messageId(key: string) {
   const h=createHash("sha256").update(key).digest("hex");
@@ -32,11 +38,16 @@ function nextWebhookNode(run:Run, node:Extract<FlowNode,{kind:"webhook"}>, port:
   const targets = outputTargets(node, port);
   return targets.map(id => run.graph.nodes.find(n => n.id === id)?.name).filter(Boolean).join("、") || null;
 }
+function guidanceSection(heading: string, items: NodeGuidance[]) {
+  if (!items.length) return "";
+  return [heading, ...items.map(item => "- " + (item.kind === "skill" ? "使用 Skill " : "") + item.value)].join("\n");
+}
 export class FlowRuntime {
   private locks=new Map<string,Promise<unknown>>();
   private api?: PaseoApi;
   private timer?: ReturnType<typeof setInterval>;
   private busy=false;
+  private readonly checkedNativeArchives = new Set<string>();
   private readonly webhook: LocalWebhookServer;
   private readonly external: ExternalWebhookReceiver;
   constructor(readonly store: FlowStore, webhookPort = LocalWebhookServer.portFor(store.evidenceDirectory), private readonly readCheck: ReadCheck = readGitHubCheck) {
@@ -69,12 +80,14 @@ export class FlowRuntime {
     if (!this.api || this.busy) return;
     this.busy=true;
     try {
-      await Promise.all(this.store.current.runs.filter(r=>r.status==="active"||r.status==="closing").map(r=>
+      await this.reconcileNativeArchives();
+      await Promise.all(this.store.current.runs.filter(r=>r.status==="active"||r.status==="closing"||r.messages.some(m=>m.pendingTimelineAgent)||Object.keys(r.states).some(id=>deliveryReview(r,id)?.archive==="queued")).map(r=>
         this.locked(r.id,async()=>{ if (this.store.run(r.id).status==="closing") await this.archive(r.id); else await this.pump(r.id); })
           .catch(e=>console.error("Flow",r.id,errorText(e)))));
     } finally {this.busy=false;}
   }
-  save(d: Drawing) {
+  save(input: Drawing) {
+    const d = drawingSchema.parse(input);
     validateDrawing(d);
     return this.store.change(db=>{
       const old=db.drawings.find(x=>x.id===d.id);
@@ -125,7 +138,8 @@ export class FlowRuntime {
   }
   async report(agent: string, visit: number, result: string, block: boolean, hashes: string[] = [], paths: string[] = [], deliveries:SubmittedItem[] = []) {
     const a=this.required(agent);
-    await this.locked(a.run,async()=>{
+    const owner = this.store.run(a.run).graph.nodes.find(n => n.id === a.node) as WorkNode;
+    await this.locked("workspace:"+owner.workspaceId, () => this.locked(a.run,async()=>{
       const run=this.store.run(a.run);
       validateCurrent(run,a.node,visit,agent);
       const commits: {hash:string;cwd:string;visit:number}[]=[];
@@ -168,19 +182,25 @@ export class FlowRuntime {
             const manifest=receipts.map(v=>node.deliverables!.find(item=>item.id===v.itemId)!.name+" · "+v.value);
             append(r,"system",node.name,["已交付清单 · 第 "+visit+" 次 · Workspace "+node.workspaceId,...manifest].join("\n"),a.node);
           }
-          finish(r,a.node,visit,result);
+          finish(r,a.node,visit,result).pendingTimelineAgent=agent;
         }
       });
       await this.pump(a.run);
-    });
+    }));
   }
-  async action(id: string, node: string, visit: number, action: "yes"|"no"|"retry") {
+  async action(id: string, node: string, visit: number, action: "yes"|"no"|"retry", suggestion?: string) {
     await this.locked(id,async()=>{
       this.store.update(id,r=>{
         const n=r.graph.nodes.find(n=>n.id===node);
         if(!n)throw Error("节点已不存在");
         if(action==="retry")retry(r,n,visit);
-        else {if(n.kind!=="human")throw Error("只有人工判断可手动选择分支");finish(r,node,visit,"用户选择「"+(action==="yes"?"是":"否")+"」",action==="yes");}
+        else {
+          if(n.kind!=="human")throw Error("只有人工判断可手动选择分支");
+          const text = suggestion?.trim();
+          if (action === "no" && (!text || text.length > 4000)) throw Error("请填写 1 至 4000 字的返工建议");
+          const summary = action === "yes" ? "用户选择「是」" : "用户选择「否」\n返工建议：" + text;
+          finish(r,node,visit,summary,action==="yes",action==="no" ? text : undefined);
+        }
       });
       await this.pump(id);
     });
@@ -283,14 +303,14 @@ export class FlowRuntime {
       return decision;
     });
   }
-  private async profilesForAddition(run: Run, nodes: FlowNode[]): Promise<LaunchProfile[]> {
+  private async profilesForNodes(run: Run, nodes: FlowNode[]): Promise<LaunchProfile[]> {
     const tasks = nodes.filter((n): n is WorkNode => n.kind === "agent");
     for (const workspaceId of new Set(tasks.map(n => n.workspaceId))) {
       const ws = this.api!.workspaces.ref(workspaceId);
       await ws.refresh();
       if (!ws.directory || ws.projectId !== run.graph.project) throw Error("节点所选 Workspace 已失效或属于其他项目");
     }
-    const missing = tasks.filter(n => !run.profiles?.some(p => p.id === n.profileId));
+    const missing = tasks.filter(n => n.profileId && !run.profiles?.some(p => p.id === n.profileId));
     return missing.length ? snapshotProfiles(this.api!, missing, run.cwd) : [];
   }
   async applyGraph(id: string, edit: RunGraphEdit) {
@@ -298,7 +318,12 @@ export class FlowRuntime {
       const run = this.store.run(id);
       if (alreadyAppliedRunIncrement(run, edit)) return id;
       if (run.status !== "active" && run.status !== "ready") throw Error("本次运行已结束，无法修改运行图");
-      const profiles = await this.profilesForAddition(run, edit.nodes);
+      const updatedNodes = (edit.updates ?? []).map(update => {
+        const node = run.graph.nodes.find(n => n.id === update.node);
+        if (!node || !canEditPendingNode(run.states[node.id])) throw Error("节点已经开始或不存在，请刷新运行图");
+        return replaceRunNodeSettings(node,update.after);
+      });
+      const profiles = await this.profilesForNodes(run, [...edit.nodes, ...updatedNodes]);
       this.store.update(id, current => {
         applyRunIncrement(current, edit);
         if (profiles.length) current.profiles = [...(current.profiles ?? []), ...profiles];
@@ -312,7 +337,7 @@ export class FlowRuntime {
       const run=this.store.run(id);
       if (run.extensions?.some(e=>e.node===node.id && e.source===at.source && e.port===at.port)) return node.id;
       checkSuccessor(run,at,node);
-      const profiles=await this.profilesForAddition(run,[node]);
+      const profiles=await this.profilesForNodes(run,[node]);
       this.store.update(id,current=>{
         attachSuccessor(current,at,node);
         if (profiles.length) current.profiles=[...(current.profiles??[]),...profiles];
@@ -324,7 +349,7 @@ export class FlowRuntime {
   private async pump(id: string) {
     for (;;) {
       const r=this.store.run(id);
-      if (r.status!=="active")return;
+      if (r.status!=="active")break;
       const n=r.graph.nodes.find(n=>r.states[n.id].phase==="running" && r.states[n.id].launch!=="none");
       if (!n) break;
       try {
@@ -338,10 +363,28 @@ export class FlowRuntime {
       }
     }
     const run = this.store.run(id);
-    if (run.graph.nodes.some(n => n.kind === "webhook" && n.source && run.states[n.id].phase === "blocked" && !isWaitingForJoin(run.states[n.id]))) {
+    if (run.status === "active" && run.graph.nodes.some(n => n.kind === "webhook" && n.source && run.states[n.id].phase === "blocked" && !isWaitingForJoin(run.states[n.id]))) {
       await this.webhook.start();
     }
     await this.deliver(id);
+    await this.publishDeliveryRecords(id);
+    await this.drainArchives(id);
+  }
+  private async publishDeliveryRecords(id: string) {
+    for (const message of this.store.run(id).messages) {
+      const agent = message.pendingTimelineAgent;
+      if (!agent || !message.node || !message.visit) continue;
+      const timeline = this.api!.agents.ref(agent).timeline;
+      if (!timeline) continue;
+      const record: NativeDelivery = {run:id, node:message.node, visit:message.visit, agent, seq:message.seq, title:message.by, summary:message.text};
+      try {
+        await timeline.append({type:"plugin",kind:nativeDeliveryKind,version:1,id:"delivery-"+id+"-"+message.seq,data:record});
+        this.store.update(id, run => {
+          const event = run.messages.find(m => m.seq === message.seq);
+          if (event?.pendingTimelineAgent === agent) delete event.pendingTimelineAgent;
+        });
+      } catch { /* A later tick retries this same native row ID after reconnect. */ }
+    }
   }
   private async launch(r: Run,n: WorkNode) {
     const s=r.states[n.id], agentId=s.agentId!;
@@ -355,12 +398,18 @@ export class FlowRuntime {
       if(h.id!==agentId)throw Error("Paseo 返回了不同的 Agent ID");
     }
     const previous=r.messages.filter(m=>m.actor!=="system" || m.text.startsWith("已交付") || m.text.startsWith("是") || m.text.startsWith("否")).slice(-16);
+    const suggestions = new Set(s.handoff?.suggestions);
+    const feedback = r.messages.filter(m => suggestions.has(m.seq) && m.suggestion);
     const items=(n.deliverables??[]).map(item=>JSON.stringify(item));
-    const brief=["Flow「"+r.graph.name+"」 / "+n.name+" / 第 "+s.visit+" 次进入。",n.prompt,n.skill?"节点 Skill："+n.skill:"",
+    const {constraints, encouragements} = readNodeGuidance(n);
+    const brief=["Flow「"+r.graph.name+"」 / "+n.name+" / 第 "+s.visit+" 次进入。",n.prompt,
+      guidanceSection("约束（必须遵守）", constraints),
+      guidanceSection("鼓励（可按需采纳）", encouragements),
       items.length?"本轮必交内容：按每项 name、des 提供实际结果或链接。flow_finish 的 deliveries 用 itemId 对应 id，value 填交付值。定义中如有 check，工作台会自动执行校验。\n"+items.join("\n"):"",
       "Flow 是共享群聊。可调用 flow_read_chat 和 flow_post_message 与其他节点和用户交流。已有授权范围内持续推进。",
       "完成后调用 flow_finish，visit="+s.visit+"。commits 填本节点的 Git 提交，artifacts 可填本 Workspace 内 PNG、GIF 或自包含 HTML 等预览相对路径。真正无法继续时才用 flow_block。人工判断由用户操作。",
-      ...previous.map(m=>"["+m.by+"] "+m.text)].filter(Boolean).join("\n");
+      ...previous.filter(m=>!suggestions.has(m.seq)).map(m=>"["+m.by+"] "+m.text),
+      ...feedback.map(m => "来自「"+m.by+"」的返工建议："+m.suggestion)].filter(Boolean).join("\n");
     this.store.update(r.id,v=>{v.states[n.id].launch="sending";});
     await handle.send(brief,{messageId:messageId(r.id+"/"+n.id+"/"+s.visit),activeTurnBehavior:"steer"});
     this.store.update(r.id,v=>{v.states[n.id].launch="none";v.states[n.id].delivery=r.messages.length;});
@@ -396,15 +445,48 @@ export class FlowRuntime {
   noteChild(id: string,parent: string|null) {
     if(!parent)return;
     const r=this.store.current.runs.find(r=>r.status!=="closed" && (Object.values(r.states).some(s=>s.agentId===parent) || r.descendants.includes(parent)));
-    if(r && !r.descendants.includes(id))this.store.update(r.id,v=>{v.descendants.push(id);if(v.status==="closing"&&!v.archivePending.includes(id))v.archivePending.unshift(id);});
+    if(r && !r.descendants.includes(id))this.store.update(r.id,v=>{v.descendants.push(id);});
+  }
+  noteNativeArchive(agent: string) {
+    for (const run of this.store.current.runs) {
+      const node = run.graph.nodes.find(n => n.kind === "agent" && run.states[n.id].agentId === agent);
+      if (!node) continue;
+      const review = deliveryReview(run, node.id);
+      if (!review || (review.archive === "archived" && run.states[node.id].archived)) continue;
+      this.store.update(run.id, current => {
+        const state = current.states[node.id];
+        state.archived = true;
+        state.review = {...review, archive:"archived"};
+        delete state.review.error;
+      });
+    }
+  }
+  private async reconcileNativeArchives() {
+    // Read native metadata once per open session. Later manual archives arrive through the host hook.
+    for (const run of this.store.current.runs) for (const node of run.graph.nodes) {
+      const state = run.states[node.id], agent = state.agentId;
+      if (!agent || state.archived || this.checkedNativeArchives.has(agent) || !deliveryReview(run,node.id)) continue;
+      this.checkedNativeArchives.add(agent);
+      try {
+        const record = (await this.api!.agents.ref(agent).refresh())?.agent;
+        if (!record) this.checkedNativeArchives.delete(agent);
+        else if (record.id === agent && record.archivedAt &&
+            (!record.labels?.["flow.run"] || record.labels["flow.run"] === run.id) &&
+            (!record.labels?.["flow.node"] || record.labels["flow.node"] === node.id)) this.noteNativeArchive(agent);
+      } catch { this.checkedNativeArchives.delete(agent); }
+    }
   }
   badges(): Badge[] {
     const rows: Badge[]=[];
-    for(const r of this.store.current.runs.filter(r=>r.status!=="closed"))for(const n of r.graph.nodes) {
+    for(const r of this.store.current.runs)for(const n of r.graph.nodes) {
       const s=r.states[n.id];
-      if(n.kind!=="agent"||!s.agentId)continue;
-      const gate=r.graph.nodes.find(g=>g.kind==="human" && r.states[g.id].phase==="blocked" && r.states[g.id].from===n.id);
-      rows.push({agent:s.agentId,node:n.name,tag:r.graph.name,run:r.id,round:s.turns.length,phase:s.phase,workspace:n.workspaceId,
+      if(n.kind!=="agent"||!s.agentId||s.archived)continue;
+      const review=deliveryReview(r,n.id);
+      const pending=review?.archive==="manual";
+      if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
+      const gate=r.graph.nodes.find(g=>g.kind==="human" && r.states[g.id].phase==="blocked" && !isWaitingForJoin(r.states[g.id]) && r.states[g.id].from===n.id);
+      rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.id,round:s.turns.length,phase:s.phase,workspace:n.workspaceId,
+        ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
         action:gate?gate.name:s.phase==="blocked"?"查看阻断":""});
     }
     return rows;
@@ -418,33 +500,89 @@ export class FlowRuntime {
     });
   }
   private async archive(id: string) {
-    let r=this.store.run(id);
+    this.store.update(id, run => {
+      // Pre-review installations kept an unconditional list of native sessions and children.
+      run.archivePending = [];
+      run.archiveScanned = true;
+      scheduleClosedDeliveries(run);
+      run.status = "closed";
+      run.ended = new Date().toISOString();
+      run.error = "";
+      append(run, "system", "Flow", "本次运行已结束");
+    });
+    await this.drainArchives(id);
+  }
+
+  async markViewed(id: string, node: string, visit: number) {
+    await this.locked(id, async () => {
+      if (!requireReview(this.store.run(id), node, visit).viewed) this.store.update(id, run => recordView(run, node, visit));
+    });
+  }
+
+  async archiveNode(id: string, node: string, visit: number) {
+    await this.locked(id, () => this.archiveReviewedNode(id, node, visit, true));
+  }
+
+  async archiveWorkspace(workspace: string) {
+    await this.locked("workspace:"+workspace, async () => {
+      for (const run of this.store.current.runs) for (const node of run.graph.nodes) {
+        if (node.kind !== "agent" || node.workspaceId !== workspace) continue;
+        const state = run.states[node.id];
+        const review = deliveryReview(run, node.id) ?? state.review;
+        if (review && !review.viewed && review.archive !== "archived" && !state.archived)
+          throw Error("「"+node.name+"」还有未查看的交付，请先打开该节点的交付记录");
+        if (run.status === "closed" && review && review.visit < state.visit && !state.archived && state.agentId) {
+          const record = (await this.api!.agents.ref(state.agentId).refresh())?.agent;
+          if (!record) throw Error("主机未返回「"+node.name+"」的会话，尚未确认状态");
+          if (!record.archivedAt && (record.status === "running" || record.status === "initializing"))
+            throw Error("「"+node.name+"」的会话仍在运行，等待空闲后再归档");
+        }
+      }
+      const result = await this.api!.workspaces.ref(workspace).archive();
+      if (result.error) throw Error(result.error);
+    });
+  }
+
+  private async drainArchives(id: string) {
+    if (!this.api) return;
+    for (const node of this.store.run(id).graph.nodes) {
+      const review = deliveryReview(this.store.run(id), node.id);
+      if (review?.archive === "queued" && review.viewed) await this.archiveReviewedNode(id, node.id, review.visit, false);
+    }
+  }
+
+  private async archiveReviewedNode(id: string, node: string, visit: number, manual: boolean) {
+    const run = this.store.run(id);
+    const review = requireReview(run, node, visit);
+    if (!review.viewed) throw Error("请先查看本轮交付记录，再归档会话");
+    if (review.archive === "archived" || (!manual && review.archive !== "queued")) return;
+    const state = run.states[node];
+    const agent = state.agentId!;
     try {
-      if(!r.archiveScanned){
-        const owned=new Set([...Object.values(r.states).flatMap(s=>s.agentId?[s.agentId]:[]),...r.descendants]);
-        const children=new Map<string,string[]>(), cursors=new Set<string>();
-        let cursor:string|undefined;
-        do {
-          const page=await this.api!.agents.list({includeBackground:true,filter:{includeArchived:true,includeInternal:true},page:{limit:200,cursor}});
-          for(const {agent} of page.entries){
-            const p=agent.labels?.["paseo.parent-agent-id"];
-            if(p){const list=children.get(p)??[];list.push(agent.id);children.set(p,list);}
-          }
-          cursor=page.pageInfo.hasMore?page.pageInfo.nextCursor??undefined:undefined;
-          if(page.pageInfo.hasMore&&(!cursor||cursors.has(cursor)))throw Error("会话分页异常");
-          if(cursor)cursors.add(cursor);
-        }while(cursor);
-        const order:string[]=[],seen=new Set<string>();
-        const walk=(key:string)=>{if(seen.has(key))return;seen.add(key);for(const c of children.get(key)??[])walk(c);order.push(key);};
-        for(const key of owned)walk(key);
-        this.store.update(id,v=>{v.archiveScanned=true;v.archivePending=Array.from(new Set([...order,...v.archivePending,...v.descendants]));});
+      const handle = this.api!.agents.ref(agent);
+      const record = (await handle.refresh())?.agent;
+      if (!record) throw Error("主机未返回节点会话，尚未确认归档");
+      if ((record.labels?.["flow.run"] && record.labels["flow.run"] !== id) ||
+          (record.labels?.["flow.node"] && record.labels["flow.node"] !== node)) throw Error("会话的归属与本次运行不符");
+      if (!record.archivedAt) {
+        if (record.status === "running" || record.status === "initializing") {
+          if (!manual) return;
+          throw Error("会话仍在运行，等待空闲后再归档");
+        }
+        const ack = await handle.archive();
+        if (!ack.archivedAt) throw Error("主机尚未确认归档，请重试");
       }
-      while((r=this.store.run(id)).archivePending.length){
-        const agent=r.archivePending[0],h=this.api!.agents.ref(agent);const record=await h.refresh();
-        if(record&&!record.agent.archivedAt){const ack=await h.archive();if(!ack.archivedAt)throw Error("尚未确认归档 "+agent);}
-        this.store.update(id,v=>{v.archivePending=v.archivePending.filter(k=>k!==agent);});
-      }
-      this.store.update(id,v=>{v.status="closed";v.ended=new Date().toISOString();v.error="";append(v,"system","Flow","本次运行会话已归档");});
-    }catch(e){this.store.update(id,v=>{v.error=errorText(e);});}
+      this.store.update(id, current => {
+        const seen = requireReview(current, node, visit);
+        current.states[node].review = {visit, viewed:seen.viewed, archive:"archived"};
+        current.states[node].archived = true;
+      });
+    } catch (e) {
+      const error = errorText(e);
+      if (review.error !== error) this.store.update(id, current => {
+        current.states[node].review = {...requireReview(current,node,visit), error};
+      });
+      if (manual) throw e;
+    }
   }
 }

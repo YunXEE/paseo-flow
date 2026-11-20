@@ -3,8 +3,9 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import type { RunSummary } from "../shared/flow";
 import { useFlowLibraryHosts } from "./flow-library-hosts";
+import { useFlowVisibility } from "./flow-delivery-visibility";
 import { openLibraryEntry } from "./flow-task-navigation";
-import { Button, Label, Row, runLabels, type Colors } from "./flow-ui";
+import { Button, Label, Row, runStatusLabel, type Colors } from "./flow-ui";
 
 type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
 
@@ -19,7 +20,8 @@ function LibraryRow({ c, title, detail, onOpen }: { c:Colors; title:string; deta
 
 export function FlowLibrary({ host, theme, params, client }: PluginScreenProps & { client: PluginClientContext }) {
   const c = theme.colors;
-  const sources = useFlowLibraryHosts(host, client);
+  const {ref, visible} = useFlowVisibility<ScrollView>();
+  const sources = useFlowLibraryHosts(host, client, visible);
   const selected = sources.find(s => s.id === host.id)!;
   const [creating, choose] = useState(false), [history, expandHistory] = useState(false);
   const activeHost = params.workspaceHost ?? host.id;
@@ -28,8 +30,8 @@ export function FlowLibrary({ host, theme, params, client }: PluginScreenProps &
   const runs = sources.flatMap(source => (source.index?.runs ?? []).map(run => ({ source, run })))
     .sort((a, b) => b.run.started.localeCompare(a.run.started));
   const live = runs.filter(({ run }) => run.status === "active");
-  const waiting = runs.filter(({ run }) => run.status === "ready" || run.status === "closing");
-  const previous = runs.filter(({ run }) => run.status === "closed");
+  const waiting = runs.filter(({ run }) => run.status === "ready" || run.status === "closing" || (run.status === "closed" && !!run.pendingArchive));
+  const previous = runs.filter(({ run }) => run.status === "closed" && !run.pendingArchive);
   const drawings = sources.flatMap(source => (source.index?.drawings ?? []).map(drawing => ({ source, drawing })));
   const complete = sources.every(s => s.index && !s.error);
 
@@ -37,13 +39,13 @@ export function FlowLibrary({ host, theme, params, client }: PluginScreenProps &
     openLibraryEntry(host.id, client, source.id, parameters);
   }
   function runRow({ source, run }: { source: LibraryHost; run: RunSummary }) {
-    const detail = [multiple && source.label, source.projects.get(run.project) ?? run.project, runLabels[run.status],
+    const detail = [multiple && source.label, source.projects.get(run.project) ?? run.project, runStatusLabel(run.status,run.pendingArchive),
       run.completed + "/" + run.total + " 节点已完成", run.status === "active" && run.decisions > 0 && run.decisions + " 处等你判断",
       new Date(run.started).toLocaleString()].filter(Boolean).join(" · ");
     return <LibraryRow key={JSON.stringify([source.id, run.id])} c={c} title={run.name} detail={detail}
       onOpen={() => open(source, { run: run.id, project: run.project, workspace: run.workspaceId })}/>;
   }
-  return <ScrollView testID="flow-library" style={{flex:1,backgroundColor:c.surface0}} contentContainerStyle={{padding:16,gap:16}}>
+  return <ScrollView ref={ref} testID="flow-library" style={{flex:1,backgroundColor:c.surface0}} contentContainerStyle={{padding:16,gap:16}}>
     <Row><Button c={c} title="新建 Flow" disabled={!sources.some(s => s.workspaces.length)} onPress={() => {
       if (active) open(selected, { create: "1", project: active.project, workspace: active.id });
       else choose(!creating);
@@ -67,7 +69,7 @@ export function FlowLibrary({ host, theme, params, client }: PluginScreenProps &
       {sources.some(s => s.loading) && <Label c={c} muted>正在读取运行记录…</Label>}
       {live.map(runRow)}{complete && !live.length && <Label c={c} muted>当前没有运行中的 Flow。</Label>}
     </View>
-    {waiting.length>0&&<View style={{gap:7}}><Label c={c}>待结束与归档中</Label>{waiting.map(runRow)}</View>}
+    {waiting.length>0&&<View style={{gap:7}}><Label c={c}>待结束与待归档</Label>{waiting.map(runRow)}</View>}
     <View style={{gap:7}}><Label c={c}>Flow 库</Label>
       {drawings.map(({source, drawing: d}) => <LibraryRow c={c} key={JSON.stringify([source.id, d.id])} title={d.name}
         detail={[multiple && source.label, source.projects.get(d.project) ?? d.project, "v" + d.revision, d.nodes.length + " 个节点"].filter(Boolean).join(" · ")}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
-import type { Drawing, FlowNode, Run } from "../shared/flow";
+import type { Drawing, FlowNode, OutputPort, Run } from "../shared/flow";
 import { Button, Row, type Colors } from "./flow-ui";
 import { contains, distance, fitCamera, lineHit, middle, nodeHeight, nodeWidth, outputPorts, place, portAt,
   route, routedLinks, toWorld, zoomAt, type Camera, type Link, type Output, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
@@ -19,7 +19,7 @@ interface Props {
   drawing:Drawing; c:Colors; selection:Selection; select:(s:Selection)=>void;
   add:(kind:Kind,position:Point)=>void; move:(id:string,position:Point)=>void; connect:(e:Link)=>void;
   remove:()=>void; undo:()=>void; redo:()=>void; canUndo:boolean; canRedo:boolean;
-  readOnly?:boolean; states?:Run["states"];
+  readOnly?:boolean; states?:Run["states"]; delivered?:ReadonlyMap<string,OutputPort>;
 }
 function ShapeTool({kind,active,c,onPress}:{kind:Kind;active:boolean;c:Colors;onPress:()=>void}) {
   const ref=useRef<View>(null);
@@ -170,7 +170,7 @@ export function FlowCanvas(props:Props) {
     <View ref={stage} testID="flow-drawing-surface" accessibilityLabel="Flow 绘图画布" {...native}
       onLayout={e=>resize(e.nativeEvent.layout)} style={{flex:1,minHeight:140,overflow:"hidden",backgroundColor:c.surface0}}>
       <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={selection}
-        entry={g.entry} preview={preview} target={candidate?.id??null} states={props.states}/>
+        entry={g.entry} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}/>
       {!g.nodes.length&&tool==="select"&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,top:"46%",alignItems:"center"}}>
         <Text style={{color:c.foregroundMuted,backgroundColor:c.surface0,fontSize:13,padding:6}}>把节点拖到这里，或选择形状后点画布放置</Text></View>}
     </View>

@@ -3,6 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import { units, type FlowNode, type ProfileChoice, type Rule, type WorkNode } from "../shared/flow";
 import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { Deliverables } from "./flow-deliverables";
+import { GuidanceFields } from "./flow-guidance-fields";
 import type { Point } from "./flow-geometry";
 
 export function createDraftNode(kind:FlowNode["kind"],position:Point,workspaceId:string):FlowNode {
@@ -37,13 +38,15 @@ function Selector({c,label,value,expanded,toggle}:{c:Colors;label:string;value:s
     <Text style={{color:c.foregroundMuted}}>{expanded?"▴":"▾"}</Text>
   </Pressable>;
 }
-export function WorkFields({c,node,edit,profiles,workspaces}:{c:Colors;node:WorkNode;edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
+export function WorkFields({c,node,hostId,edit,profiles,workspaces}:{c:Colors;node:WorkNode;hostId:string;edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
   const [menu,setMenu]=useState<"workspace"|"profile"|null>(null);
   const chosen=profiles.choices.find(p=>p.id===node.profileId);
   const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
   return <>
-    <Field c={c} title="任务说明" value={node.prompt} maxLength={14000} autoGrow heading hint="说明 Agent 要完成什么，以及应遵守的约束" onChange={prompt=>edit({prompt})}/>
+    <Field c={c} title="任务说明" value={node.prompt} maxLength={14000} minHeight={140} autoGrow heading hint="说明这个节点要完成什么" onChange={prompt=>edit({prompt})}/>
     <Deliverables c={c} items={node.deliverables??[]} change={deliverables=>edit({deliverables})}/>
+    <GuidanceFields c={c} node={node} edit={edit} hostId={hostId} cwd={workspaces.find(w=>w.id===node.workspaceId)?.cwd}
+      provider={chosen?.provider??(node.profileId?undefined:node.provider)}/>
     <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
       <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}>
         <Label c={c}>Agent Profile</Label>

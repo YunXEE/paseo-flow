@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { Text, View } from "react-native";
-import {freeOutputs, type Execution, type FlowNode, type Run} from "../shared/flow";
+import {freeOutputs, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { phaseLabels, webhookSourceNames, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { arrowAtMidpoint, nodeHeight, nodeWidth, outputPorts, portAt, sameLink, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
@@ -9,6 +9,9 @@ export const kindName = {agent:"Agent",human:"人工判断",metric:"量化判断
 export const nodeKinds = Object.keys(kindName) as FlowNode["kind"][];
 export const outletName = {next:"后继",yes:"是",no:"否"} as const;
 export const outletColor = (c:Colors,port:Link["port"]) => port==="yes"?c.statusSuccess:port==="no"?c.statusWarning:c.accent;
+export function runOutletColor(c:Colors, ready:OutputPort|undefined, port:OutputPort) {
+  return ready === port ? c.statusSuccess : c.foregroundMuted;
+}
 const absolute = "absolute" as const;
 
 function Grid({camera,size,c}:{camera:Camera;size:Size;c:Colors}) {
@@ -38,8 +41,8 @@ function Wire({points,tone,weight,preview=false}:{points:Point[];tone:string;wei
       borderRightWidth:2,borderTopWidth:2,borderColor:tone,transform:[{rotate:(45+Math.atan2(arrow.dy,arrow.dx)*180/Math.PI)+"deg"}]}}/>}
   </>;
 }
-function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
-  phase?:Execution["phase"];phaseColors:Record<Execution["phase"],string>;canAppend:boolean}){
+function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend,delivered}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
+  phase?:Execution["phase"];phaseColors:Record<Execution["phase"],string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>}){
   const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
   const color=hover||selected?c.accent:c.border;
   const tone=phase ? phaseColors[phase] : c.foregroundMuted;
@@ -61,7 +64,7 @@ function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend}:{n:FlowNo
     </View>}
     {(["in",...outputPorts(n)] as const).map(port=>{
       const p=toScreen(portAt(n,port),v),radius=Math.max(3,5*z);
-      const tint=port==="in"?c.foregroundMuted:outletColor(c,port);
+      const tint=port==="in"?c.foregroundMuted:delivered?runOutletColor(c,delivered.get(n.id),port):outletColor(c,port);
       const labelOffset=canAppend&&port!=="in"&&freeOutputs(n).includes(port)?Math.max(12,8*z):8*z;
       return <Fragment key={port}><View testID={"flow-port-"+n.id+"-"+port} style={{position:absolute,left:p.x-radius,top:p.y-radius,width:radius*2,height:radius*2,
         borderWidth:Math.max(1,1.5*z),borderRadius:radius,backgroundColor:c.surface0,borderColor:tint}}/>
@@ -71,18 +74,18 @@ function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend}:{n:FlowNo
     })}
   </>;
 }
-export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,canAppend=false}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
-  routes:RoutedLink[];selection:Selection;entry:string|null;preview:{points:Point[];port:Link["port"]}|null;target:string|null;states?:Run["states"];canAppend?:boolean}) {
+export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,delivered,canAppend=false}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
+  routes:RoutedLink[];selection:Selection;entry:string|null;preview:{points:Point[];port:Link["port"]}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean}) {
   const phaseColors={pending:c.foregroundMuted,running:statusPalette(c).running,blocked:c.statusWarning,done:c.statusSuccess};
   return <View pointerEvents="none" style={{position:absolute,left:0,right:0,top:0,bottom:0,overflow:"hidden"}}>
     <Grid c={c} size={size} camera={camera}/>
     {routes.map(e=>{const active=selection&&"source" in selection&&sameLink(selection,e);
       return <Wire key={JSON.stringify([e.source,e.port,e.target])} points={e.points.map(p=>toScreen(p,camera))}
-        tone={active?c.accent:e.port==="next"?c.foregroundMuted:outletColor(c,e.port)} weight={active?3:1.7}/>;})}
+        tone={delivered?runOutletColor(c,delivered.get(e.source),e.port):active?c.accent:e.port==="next"?c.foregroundMuted:outletColor(c,e.port)} weight={active?3:1.7}/>;})}
     {preview&&<Wire points={preview.points.map(p=>toScreen(p,camera))} tone={outletColor(c,preview.port)} weight={2.5} preview/>}
     {nodes.map(n=>{const p=toScreen(n,camera);
       if(p.x+nodeWidth*camera.zoom < -20||p.y+nodeHeight(n)*camera.zoom < -20||p.x>size.width+20||p.y>size.height+20)return null;
       return <Tile key={n.id} n={n} c={c} v={camera} selected={!!selection&&"node" in selection&&selection.node===n.id}
-        entry={entry===n.id} hover={target===n.id} phase={states?.[n.id]?.phase} phaseColors={phaseColors} canAppend={canAppend}/>;})}
+        entry={entry===n.id} hover={target===n.id} phase={states?.[n.id]?.phase} phaseColors={phaseColors} canAppend={canAppend} delivered={delivered}/>;})}
   </View>;
 }

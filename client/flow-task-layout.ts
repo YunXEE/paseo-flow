@@ -11,6 +11,10 @@ const agentTabPrefix = "workspace-tab-plugin_agent_" + identity(agentTaskPanelId
 const explorer = '[data-testid="workspace-explorer-sidebar"]';
 const toggle = '[data-testid="workspace-explorer-toggle"]';
 const tabSelector = '[data-testid^="workspace-tab-"][aria-selected]';
+const compactSwitcher = '[data-testid="workspace-tab-switcher-trigger"]';
+const hiddenSplit = '[data-testid="split-group-child-hidden"]';
+const paneSelector = '[data-testid^="workspace-pane-"]';
+const restorePane = '[data-testid="workspace-restore-pane"]';
 const dockHandle = '[data-testid="workspace-explorer-sidebar-resize-handle"]';
 const dockFrame = '[id^="file-explorer-gesture-host-"]';
 
@@ -20,51 +24,152 @@ export function taskTabId(agent?: string) {
   return agent ? agentTabPrefix + agent.length + "_" + agent : legacyTab;
 }
 function deckId(w: Pick<WorkspaceRef, "hostId" | "id">) { return "workspace-deck-entry-" + w.hostId + ":" + w.id; }
-function attr(id: string) { return '[data-testid="' + CSS.escape(id) + '"]'; }
+function attr(id: string) {
+  const quoted = id.replace(/["\\\u0000-\u001f\u007f]/g, char => "\\" + char.charCodeAt(0).toString(16) + " ");
+  return '[data-testid="' + quoted + '"]';
+}
 
 export function workspaceDeck(w: WorkspaceRef) {
   if (typeof document === "undefined") return null;
-  return document.querySelector<HTMLElement>(attr(deckId(w)));
+  const decks = document.querySelectorAll<HTMLElement>(attr(deckId(w)));
+  if (decks.length < 2) return decks[0] ?? null;
+  // Expo can retain an older route with the very same host and workspace ID.
+  return Array.from(decks).find(visible) ?? null;
 }
 
-// Wait for the correct workspace during a cross-workspace jump. A newer click
-// cancels the pending action before it can select a tab in the background.
-export function whenWorkspaceReady(w: WorkspaceRef, signal: AbortSignal): Promise<HTMLElement | null> {
+function visible(element: HTMLElement) {
+  return !element.closest('[aria-hidden="true"],[hidden],[inert],' + hiddenSplit) && element.getClientRects().length > 0;
+}
+
+function hasArea(element: HTMLElement) {
+  const box = element.getBoundingClientRect();
+  return box.width > 0 && box.height > 0;
+}
+
+export function selectWorkspaceAgentTab(deck: HTMLElement | null, agent: string) {
+  if (!deck || !visible(deck)) return null;
+  const tab = Array.from(deck.querySelectorAll<HTMLElement>(attr("workspace-tab-agent_" + agent)))
+    .find(el => !el.closest(explorer) && visible(el));
+  tab?.click();
+  return tab ?? null;
+}
+
+// openAgent selects a tab in Paseo's layout store. The split container independently keeps
+// its maximized pane and leaves the other agents mounted in a zero-size presentation group.
+export async function whenAgentVisible(workspace: WorkspaceRef, agent: string, signal: AbortSignal, reopen: () => void, initialTab: HTMLElement | null) {
+  const selector = attr("workspace-tab-agent_" + agent);
+  let restored: HTMLElement | undefined;
+  let attempted = initialTab;
+  let recoverTab = false;
+  function selectedDeck() {
+    const deck = workspaceDeck(workspace);
+    if (signal.aborted || !deck || !visible(deck)) return null;
+    const tabs = Array.from(deck.querySelectorAll<HTMLElement>(selector)).filter(tab => !tab.closest(explorer));
+    const foreground = tabs.find(visible);
+    if (foreground?.getAttribute("aria-selected") === "true") return deck;
+    // The directory can deliver an unselected tab after the one router retry.
+    // Activate it on arrival, once per mounted tab, while this click still owns navigation.
+    if (recoverTab && foreground && foreground !== attempted) {
+      attempted = foreground;
+      foreground.click();
+      if (foreground.getAttribute("aria-selected") === "true" && foreground.isConnected) return deck;
+    }
+    const selected = tabs.find(tab => tab.getAttribute("aria-selected") === "true");
+    if (!selected) return null;
+    const pane = selected.closest<HTMLElement>(paneSelector);
+    if (pane?.closest(hiddenSplit) && !hasArea(pane)) {
+      const button = Array.from(deck.querySelectorAll<HTMLElement>(restorePane)).find(el => visible(el) && hasArea(el));
+      if (button && button !== restored) { restored = button; button.click(); }
+      if (visible(selected)) return deck;
+    }
+    return null;
+  }
+  if (signal.aborted) return null;
+  const ready = selectedDeck();
+  if (ready) return ready;
+  // The SDK returns void even when a cold directory cannot resolve the Agent.
+  // Recover once, using the matching native tab when the workspace is already open.
+  const location = document.location?.href;
+  return waitForLayout(selectedDeck, signal, () => {
+    recoverTab = true;
+    if (signal.aborted || selectedDeck() || attempted !== initialTab) return;
+    if (location === document.location?.href) reopen();
+  });
+}
+
+export function readyWorkspace(w: WorkspaceRef, agent?: string): HTMLElement | null {
+  const deck = workspaceDeck(w);
+  if (!deck || !visible(deck)) return null;
+  // The compact header has no desktop tab rail. openAgent and openPanel both carry the agent ref.
+  const selector = agent ? attr("workspace-tab-agent_" + agent) + '[aria-selected="true"]'
+    : tabSelector + "," + toggle + ',[data-testid="workspace-new-tab-agent"]';
+  return Array.from(deck.querySelectorAll<HTMLElement>(selector + "," + compactSwitcher)).some(visible) ? deck : null;
+}
+
+// Only the optional layout work waits here. The native route was already opened by the caller.
+export function whenWorkspaceReady(w: WorkspaceRef, signal: AbortSignal, agent?: string): Promise<HTMLElement | null> {
+  return waitForLayout(() => readyWorkspace(w, agent), signal);
+}
+
+function waitForLayout(read: () => HTMLElement | null, signal: AbortSignal, recover?: () => void): Promise<HTMLElement | null> {
   if (typeof document === "undefined" || signal.aborted) return Promise.resolve(null);
-  const ready = () => {
-    const deck = workspaceDeck(w);
-    return deck?.getClientRects().length && deck.querySelector(toggle + "," + tabSelector) ? deck : null;
-  };
-  const present = ready();
+  const present = read();
   if (present) return Promise.resolve(present);
-  return new Promise(resolve => {
-    function finish(deck: HTMLElement | null) {
+  return new Promise((resolve, reject) => {
+    const win = document.defaultView;
+    let frame: number | undefined;
+    function cleanup() {
       observer.disconnect();
+      if (frame !== undefined) win?.cancelAnimationFrame?.(frame);
       clearTimeout(timer);
+      clearTimeout(retry);
       signal.removeEventListener("abort", abort);
+    }
+    function finish(deck: HTMLElement | null) {
+      cleanup();
       resolve(deck);
     }
     const abort = () => finish(null);
-    const observer = new MutationObserver(() => { const deck = ready(); if (deck) finish(deck); });
-    const timer = setTimeout(() => finish(null), 1500);
+    function check() {
+      frame = undefined;
+      const deck = read();
+      if (deck) finish(deck);
+    }
+    const observer = new MutationObserver(() => {
+      if (frame !== undefined) return;
+      if (win?.requestAnimationFrame) frame = win.requestAnimationFrame(check);
+      else check();
+    });
+    // Release the observer if Paseo never opens the requested session, e.g. it was archived on another host.
+    const timer = setTimeout(() => finish(null), 15000);
+    const retry = recover && setTimeout(() => {
+      try { recover(); check(); }
+      catch (error) { cleanup(); reject(error); }
+    }, 220);
     signal.addEventListener("abort", abort, { once: true });
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "aria-expanded"] });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true,
+      attributeFilter: ["style", "class", "data-testid", "aria-expanded", "aria-selected", "aria-hidden", "hidden", "inert"] });
   });
 }
 
 export interface WorkspaceBookmark { main: string; side: string; open: boolean }
 function tabs(deck: HTMLElement) { return Array.from(deck.querySelectorAll<HTMLElement>(tabSelector)); }
+export function explorerShowsTask(deck: HTMLElement) {
+  const active = deck.querySelector(explorer + ' [data-testid^="workspace-tab-"][aria-selected="true"]');
+  return ownedTab(testId(active));
+}
 function explorerToggle(deck: HTMLElement) {
   return Array.from(deck.querySelectorAll<HTMLElement>(toggle)).find(b => b.getClientRects().length);
 }
 export function captureWorkspace(deck: HTMLElement, activeAgent?: string): WorkspaceBookmark {
   const selected = tabs(deck).filter(t => t.getAttribute("aria-selected") === "true");
-  const main = selected.filter(t => !t.closest(explorer));
+  const main = selected.filter(t => !t.closest(explorer) && !t.closest(hiddenSplit));
   const side = testId(selected.find(t => t.closest(explorer)));
   return {
     main: testId(main.find(t => testId(t) === "workspace-tab-agent_" + activeAgent) ?? main[0]),
     side: ownedTab(side) ? "" : side,
-    open: !ownedTab(side) && explorerToggle(deck)?.getAttribute("aria-expanded") === "true",
+    // This also reads a retained background workspace without forcing layout before native navigation.
+    open: !ownedTab(side) && !!deck.querySelector(toggle + '[aria-expanded="true"]'),
   };
 }
 
@@ -72,16 +177,19 @@ export function restoreWorkspace(deck: HTMLElement, bookmark: WorkspaceBookmark 
   const all = tabs(deck);
   const side = all.filter(t => t.closest(explorer));
   const active = side.find(t => t.getAttribute("aria-selected") === "true");
-  // Old installations can already be looking at a Flow tab on the first click.
-  if (!bookmark && !ownedTab(testId(active))) return;
-  const normal = side.find(t => testId(t) === bookmark?.side) ??
-    side.find(t => testId(t) === "workspace-tab-files") ?? side.find(t => !ownedTab(testId(t)));
-  if (normal && normal !== active) normal.click();
-  const button = explorerToggle(deck);
-  if (button && (button.getAttribute("aria-expanded") === "true") !== (bookmark?.open ?? false)) button.click();
+  // The native Explorer stays under the user's control if they already left the Flow tab themselves.
+  if (ownedTab(testId(active))) {
+    const normal = side.find(t => testId(t) === bookmark?.side) ??
+      side.find(t => testId(t) === "workspace-tab-files") ?? side.find(t => !ownedTab(testId(t)));
+    if (normal) normal.click();
+    const button = explorerToggle(deck);
+    if (button && (button.getAttribute("aria-expanded") === "true") !== (bookmark?.open ?? false)) button.click();
+  }
   if (restoreMain && bookmark?.main) {
-    const prior = all.find(t => !t.closest(explorer) && testId(t) === bookmark.main);
-    if (prior) prior.click();
+    const mains = all.filter(t => !t.closest(explorer) && !t.closest(hiddenSplit));
+    const prior = mains.find(t => testId(t) === bookmark.main);
+    if (prior && (prior.getAttribute("aria-selected") !== "true" ||
+      mains.some(t => t !== prior && t.getAttribute("aria-selected") === "true"))) prior.click();
   }
 }
 

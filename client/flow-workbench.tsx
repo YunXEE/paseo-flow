@@ -9,9 +9,10 @@ import { useFlowWorkspaces } from "./flow-workspaces";
 import { blank, FlowEditor } from "./flow-editor";
 import { PulseCard } from "./pulse-card";
 import { FlowLibrary } from "./flow-library";
+import { useFlowVisibility } from "./flow-delivery-visibility";
 import { useProjectMode } from "./project-mode";
 import { RunRoom } from "./flow-run";
-import { Button, Field, Label, Row, key, runLabels } from "./flow-ui";
+import { Button, Field, Label, Row, key, runStatusLabel } from "./flow-ui";
 
 type Props=PluginScreenProps & {workspaceId?:string; client:PluginClientContext; tab?:PluginWorkspacePanelProps["tab"]};
 export function WorkbenchScreen(p:PluginScreenProps & {client:PluginClientContext}) {
@@ -24,17 +25,20 @@ const editorSettings=defineSettings({id:"flow-editor",scope:"device",version:1,
   schema:z.object({inspectorWidth:z.number().int().min(280).default(484)})});
 export function Workbench({client,workspaceId,tab,...props}:Props) {
   const {theme,host,params,navigation}=props,c=theme.colors;
+  const {ref,visible}=useFlowVisibility();
   const list=useRpc(listFlows),save=useRpc(saveFlow),start=useRpc(startFlow);
-  const ws=useFlowWorkspaces(host.id);
+  const ws=useFlowWorkspaces(host.id,visible);
   const [chosen,choose]=useState(workspaceId||params.workspace||""),[picker,pick]=useState(false);
   const current=ws.data?.find(w=>w.id===chosen)??ws.data?.find(w=>!params.project||w.project===params.project),project=current?.project||params.project||"";
   const choices=(ws.data||[]).filter(w=>w.project===project);
-  const mode=useProjectMode(host.id,current?.cwd??"",current?.id??"");
-  const q=useQuery({queryKey:["flow-index",host.id,project],enabled:!!project,queryFn:()=>list({project}),refetchInterval:12000});
+  const mode=useProjectMode(host.id,current?.cwd??"",current?.id??"",visible);
   const [section,where]=useState<"flows"|"pulse">(params.section==="pulse"?"pulse":"flows"),[run,room]=useState<string|null>(params.run||null);
   const [graph,setGraph]=useState<Drawing|null>(null),[dirty,mark]=useState(false),[working,busy]=useState(false),[error,fail]=useState("");
+  const showIndex=visible&&section==="flows"&&!run&&!graph;
+  const q=useQuery({queryKey:["flow-index",host.id,project],enabled:showIndex&&!!project,queryFn:()=>list({project}),
+    refetchInterval:showIndex?12000:false,notifyOnChangeProps:showIndex?undefined:[]});
   const settings=useSettings(editorSettings),getProfiles=useRpc(profilesRpc);
-  const profiles=useQuery({queryKey:["flow-native-profiles",host.id],queryFn:()=>getProfiles({}),enabled:!!graph,
+  const profiles=useQuery({queryKey:["flow-native-profiles",host.id],queryFn:()=>getProfiles({}),enabled:visible&&section==="flows"&&!run&&!!graph,
     staleTime:15000,refetchOnWindowFocus:true,retry:false});
   const [io,showIo]=useState(false),[json,source]=useState("");
   const [next,setNext]=useState<null|(()=>void)>(null);
@@ -82,7 +86,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   }
   function changes(w= current?.id,agent?:string){if(w)client.openPanel(agent?"agent-changes":"workspace-changes",{workspaceId:w,agentId:agent,location:"explorer"});}
   const drawings=q.data?.drawings??[],runs=q.data?.runs??[];
-  return <View style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
+  return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
     <View style={{padding:10,borderBottomWidth:1,borderColor:c.border,gap:7}}>
       <Row><Button c={c} title="Flow" active={section==="flows"} onPress={()=>where("flows")}/>
       {params.source==="library"&&<Button c={c} title="返回工作台" onPress={()=>guard(()=>client.openScreen({screenId:"flow",params:current?{workspace:current.id,workspaceHost:host.id}:{}}))}/>}
@@ -97,12 +101,12 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
       {(ws.error||error)&&<Text selectable style={{color:c.statusDanger}}>{error||ws.error?.message}</Text>}
       {!!mode.data?.configError&&<Text selectable style={{color:c.statusWarning}}>{mode.data.configError}</Text>}
     </View>
-    {section==="pulse"?<PulseCard c={c} host={host.id}/>:
+    {section==="pulse"?<PulseCard c={c} host={host.id} visible={visible}/>:
     run?<RunRoom key={run} c={c} runId={run} host={host.id} openAgent={agentId=>navigation?.openAgent({agentId,serverId:host.id})} openChanges={changes}/>:
     opening?<View style={{padding:14}}><Label c={c} muted>{q.error?.message||ws.error?.message||"正在打开 Flow…"}</Label>
       {q.error&&<Button c={c} title="重新读取" onPress={()=>void q.refetch()}/>}</View>:
     graph?<View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:6}}>
-      <FlowEditor key={graph.id} c={c} drawing={graph} update={edit} workspaces={choices} workspaceId={current?.id??""}
+      <FlowEditor key={graph.id} c={c} host={host.id} drawing={graph} update={edit} workspaces={choices} workspaceId={current?.id??""}
         dirty={dirty} saving={working} onSave={()=>void commit(false)} preferredWidth={settings.status==="ready"?settings.values.inspectorWidth:484}
         rememberWidth={width=>{if(settings.status==="ready")void settings.save({inspectorWidth:width},settings.revision);}}
         profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}} actions={<>
@@ -120,7 +124,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
         {drawings.map(d=><Button key={d.id} c={c} title={d.name+"　·　v"+d.revision+"　·　"+d.nodes.length+" 个节点"} onPress={()=>load(d)}/>)}
         {!drawings.length&&!q.isLoading&&<Label c={c} muted>此处还没有已保存的流程图。</Label>}
         <Label c={c}>运行记录与群聊</Label>
-        {runs.map(r=><Button key={r.id} c={c} title={r.name+"　·　"+runLabels[r.status]+"　·　"+new Date(r.started).toLocaleString()} onPress={()=>room(r.id)}/>)}
+        {runs.map(r=><Button key={r.id} c={c} title={r.name+"　·　"+runStatusLabel(r.status,r.pendingArchive)+"　·　"+new Date(r.started).toLocaleString()} onPress={()=>room(r.id)}/>)}
         {!runs.length&&!q.isLoading&&<Label c={c} muted>开始运行后，可在这里继续对话和处理判断。</Label>}
       </>}
     </ScrollView>}

@@ -1,7 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import type { Artifact, Execution, FlowNode, Message, Run } from "../shared/flow";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { deliveryReview, type Artifact, type Execution, type FlowNode, type Message, type Run } from "../shared/flow";
+import { DeliveryRecord } from "./flow-delivery-record";
 import { nodeHistory } from "./flow-history";
 import { Preview } from "./flow-preview";
 import { Button, Label, Row, type Colors } from "./flow-ui";
@@ -19,25 +21,36 @@ function Events({c,events}:{c:Colors;events:Message[]}) {
   </View>)}</>;
 }
 
-function VisitRecord({c,run,node,record,current,renderCommit}:{c:Colors;run:Run;node:FlowNode;record:Visit;current:boolean;
-  renderCommit:(commit:RecordedCommit)=>ReactNode}) {
+interface HistoryProps {
+  c:Colors;host:string;run:Run;node:FlowNode;active:boolean;readingVisit?:number;
+  onReadVisit:(visit?:number)=>void;renderCommit:(commit:RecordedCommit)=>ReactNode;
+}
+function VisitRecord({c,host,run,node,record,current,active,readingVisit,onReadVisit,renderCommit}:HistoryProps & {record:Visit;current:boolean}) {
   const [open,setOpen]=useState<boolean>();
-  const [preview,show]=useState<Artifact|null>(null),[commit,review]=useState<RecordedCommit|null>(null);
+  const [preview,show]=useState<Artifact|null>(null),[commit,showCommit]=useState<RecordedCommit|null>(null);
   const [error,fail]=useState("");
-  const expanded=open??current, state=run.states[node.id];
+  const expanded=open??(readingVisit!==undefined?readingVisit===record.visit:current), state=run.states[node.id];
+  const latest=deliveryReview(run,node.id);
+  const review=latest?.visit===record.visit?latest:undefined;
+  const delivery=review?record.events.findLast(m=>m.actor==="system"&&m.text.startsWith("已交付 · ")):undefined;
   const items=node.kind==="agent"?node.deliverables??[]:[];
   const remaining=current?items.filter(item=>!record.receipts.some(r=>r.itemId===item.id)):[];
   const previewed=new Set<Artifact>();
-  const showArtifact=(a:Artifact)=>{show(preview?.sha===a.sha&&preview.path===a.path?null:a);review(null);};
+  const showArtifact=(a:Artifact)=>{show(preview?.sha===a.sha&&preview.path===a.path?null:a);showCommit(null);};
   return <View style={{gap:8,borderTopWidth:1,borderColor:c.border,paddingTop:9}}>
     <Pressable accessibilityRole="button" accessibilityState={{expanded}} accessibilityLabel={"第 "+record.visit+" 次记录"}
-      onPress={()=>setOpen(!expanded)} style={{paddingVertical:3}}>
-      <Label c={c}>{expanded?"⌄":"›"}　第 {record.visit} 次</Label>
+      onPress={()=>{setOpen(!expanded);onReadVisit(!expanded&&review?record.visit:undefined);}}
+      style={{flexDirection:"row",alignItems:"center",gap:7,paddingVertical:3}}>
+      <Icon name={expanded?"ChevronDown":"ChevronRight"} size={14} color={c.foregroundMuted}/>
+      <Label c={c}>第 {record.visit} 次</Label>
     </Pressable>
     {expanded&&<>
       {current&&!!state.reason&&<Text selectable style={{color:c.statusWarning,fontSize:13}}>{state.reason}</Text>}
-      <Events c={c} events={record.events}/>
-      {current&&!!state.result&&!record.events.some(m=>m.actor==="system"&&m.text.endsWith(" · "+state.result))&&
+      {review&&<DeliveryRecord c={c} host={host} run={run.id} node={node.id} review={review} active={active} selected={readingVisit===record.visit}
+        onSelect={()=>onReadVisit(record.visit)} summary={delivery?.text||state.result||"第 "+record.visit+" 次交付已完成。"}
+        author={delivery&&delivery.by+" · "+new Date(delivery.at).toLocaleString()}/>}
+      <Events c={c} events={delivery?record.events.filter(m=>m!==delivery):record.events}/>
+      {current&&!review&&!!state.result&&!record.events.some(m=>m.actor==="system"&&m.text.endsWith(" · "+state.result))&&
         <Text selectable style={{color:c.foreground,fontSize:13}}>{state.result}</Text>}
       {record.receipts.map((r,i)=>{
         const item=items.find(v=>v.id===r.itemId);
@@ -55,7 +68,7 @@ function VisitRecord({c,run,node,record,current,renderCommit}:{c:Colors;run:Run;
       <Row>{record.artifacts.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} title={"预览 "+a.name}
         active={preview?.sha===a.sha} onPress={()=>showArtifact(a)}/>)}
         {record.commits.map((v,i)=><Button key={v.cwd+v.hash+i} c={c} title={"Commit "+v.hash.slice(0,10)}
-          active={commit?.hash===v.hash} onPress={()=>{review(commit?.hash===v.hash?null:v);show(null);}}/>)}</Row>
+          active={commit?.hash===v.hash} onPress={()=>{showCommit(commit?.hash===v.hash?null:v);show(null);}}/>)}</Row>
       {preview&&<Preview c={c} run={run.id} a={preview}/>}
       {commit&&renderCommit(commit)}
       {!!error&&<Text style={{color:c.statusDanger}}>{error}</Text>}
@@ -63,11 +76,11 @@ function VisitRecord({c,run,node,record,current,renderCommit}:{c:Colors;run:Run;
   </View>;
 }
 
-export function NodeHistory({c,run,node,renderCommit}:{c:Colors;run:Run;node:FlowNode;renderCommit:(commit:RecordedCommit)=>ReactNode}) {
+export function NodeHistory(props:HistoryProps) {
+  const {c,run,node}=props;
   const state=run.states[node.id];
   const history=useMemo(()=>nodeHistory(state,run.messages,node.id),[state,run.messages,node.id]);
-  return <>{history.visits.map(record=><VisitRecord key={record.visit} c={c} run={run} node={node} record={record}
-    current={record.visit===state.visit} renderCommit={renderCommit}/>)}
+  return <>{history.visits.map(record=><VisitRecord key={record.visit} {...props} record={record} current={record.visit===state.visit}/>)}
     {!history.visits.length&&<Label c={c} muted>此节点尚未执行。</Label>}
     {history.timeline.length>0&&<><Label c={c}>节点时间线</Label><Events c={c} events={history.timeline}/></>}
   </>;

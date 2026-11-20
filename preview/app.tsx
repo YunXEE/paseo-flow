@@ -131,16 +131,21 @@ function App() {
                   onCreate={p => () => setMessage("示例导航 · " + p.name + " · 新建工作区")}
                   renderRow={(row, inProject, moves) => {
                       const w = samples.find(s => s.name === row.key)!;
-                      const expandable = mode !== "native" && !!w.agents;
-                      const counts = mode === "aggregate" && expandable ? {added:w.aggregate[0],deleted:w.aggregate[1],commits:w.aggregate[2]} :
+                      const taskCount = mode !== "native" ? w.agents?.length : undefined;
+                      const expandable = !!taskCount;
+                      const counts = mode === "aggregate" && taskCount !== undefined ? {added:w.aggregate[0],deleted:w.aggregate[1],commits:w.aggregate[2]} :
                         w.native.some(Boolean) ? {added:w.native[0],deleted:w.native[1]} : null;
                       const name = names[w.name] || w.name;
                       return <SidebarWorkspace key={w.name} name={name} inProject={inProject} timestamp={row.statusAt}
                         metadata={{ project:w.project, branch:w.branch, host:row.hostId,
                         request:w.background ? { number:12, merged:false, closed:false } : undefined, ci:w.background ? { state:"running", label:"2/3" } : undefined,
-                        service:w.service ? { name:w.service, health:"healthy" } : null }} identity={w.identity} image={w.image} status={w.status} counts={counts} taskCount={w.agents?.length}
+                        service:w.service ? { name:w.service, health:"healthy" } : null }} identity={w.identity} image={w.image} status={w.status} counts={counts} taskCount={taskCount}
                         expandable={expandable} expanded={expanded.includes(w.name)} selected={selected===w.name && (!agent || !expandable || !expanded.includes(w.name))}
-                        onToggle={()=>toggle(w.name)} onOpen={()=>{select(w.name);selectAgent("");setMessage("示例工作区 · "+name);}}
+                        onToggle={()=>toggle(w.name)} onOpen={()=>{
+                          select(w.name); selectAgent("");
+                          if (expandable) setExpanded(old=>old.includes(w.name) ? old : [...old,w.name]);
+                          setMessage("示例工作区 · "+name+(taskCount===0?" · 新建标签页":""));
+                        }}
                         actions={{moves, pinned:pinned.includes(w.name), pin:async()=>setPinned(prev=>prev.includes(w.name)?prev.filter(v=>v!==w.name):[...prev,w.name]),
                           rename:async title=>setNames(prev=>({...prev,[w.name]:title})), copy:async()=>{await navigator.clipboard.writeText(w.project);},
                           archive:async()=>setArchived(prev=>[...prev,w.name])}}>

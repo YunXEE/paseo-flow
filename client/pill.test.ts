@@ -32,7 +32,7 @@ test("Agent pill colors its own label, replaces only its track's Workspace pill,
     <div id="other-pane"><button data-testid="composer-diff-stat-pill" id="other">+99 -1</button></div>
   </body></html>`);
   const native = document.getElementById("native")!, nativeHtml = native.innerHTML;
-  const bridge = adaptAgentComposerPill("web", marker, { foreground: "white", foregroundMuted: "gray", statusSuccess: "green", statusDanger: "red" },
+  const bridge = adaptAgentComposerPill("web", document.querySelector('[data-testid="'+marker+'"]'), { foreground: "white", foregroundMuted: "gray", statusSuccess: "green", statusDanger: "red" },
     { document, Observer: window.MutationObserver } as unknown as NonNullable<Parameters<typeof adaptAgentComposerPill>[3]>);
   bridge.update(label, tokens);
   const display = document.querySelector("[data-categorized-agent-stats]")!;

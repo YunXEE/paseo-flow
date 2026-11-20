@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { dbSchema, type Database, type Run } from "../shared/flow";
 import { alignLegacyPortRows } from "../shared/flow-layout";
+import { recoverJoinWaits } from "./flow-engine";
+import { restoreDeliveryReviews } from "./flow-delivery-review";
 
 export class FlowStore {
   private db: Database;
@@ -13,6 +15,10 @@ export class FlowStore {
         graph.nodes = alignLegacyPortRows(graph.nodes);
       }
       this.db.portGridAligned = true;
+    }
+    for (const run of this.db.runs) {
+      restoreDeliveryReviews(run);
+      recoverJoinWaits(run);
     }
   }
   get evidenceDirectory() { return join(dirname(this.file),"previews"); }

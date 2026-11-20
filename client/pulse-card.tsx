@@ -5,9 +5,9 @@ import { monitorRpc } from "../shared/monitor";
 import { Button, Label, Row, type Colors } from "./flow-ui";
 const pct=(v:number|null)=>v===null?"采样中":Math.round(v)+"%";
 const gib=(v:number)=>(v/1073741824).toFixed(1);
-export function PulseCard({c,host}:{c:Colors;host:string}){
+export function PulseCard({c,host,visible}:{c:Colors;host:string;visible:boolean}){
   const rpc=useRpc(monitorRpc);
-  const q=useQuery({queryKey:["flow-host-pulse",host],queryFn:()=>rpc({}),refetchInterval:6000,retry:false});
+  const q=useQuery({queryKey:["flow-host-pulse",host],queryFn:()=>rpc({}),enabled:visible,refetchInterval:visible?6000:false,retry:false});
   const s=q.data?.host;
   return <View style={{margin:14,padding:14,borderRadius:9,backgroundColor:c.surface1,gap:10}}>
     <Label c={c}>{s?.hostname||"主机性能"}</Label>

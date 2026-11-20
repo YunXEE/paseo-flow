@@ -167,6 +167,10 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     assert.equal(netSidebar.unpushed, net.unpushedCount);
     assert.equal(net.files.some((f) => f.path === "Map.cs"), false);
     const agentNet = await ownedSnapshot(request({ mode: "pending", scope: "agent", agentTitle: "【玩家】fix: 未发布" }));
+    const summary = await ownedSnapshot(request({ mode: "pending", scope: "agent", agentTitle: "【玩家】fix: 未发布", summaryOnly: true, fresh: false }));
+    assert.deepEqual(summary.files, []);
+    assert.deepEqual(summary.summaries, agentNet.summaries);
+    assert.equal(summary.totalFiles, agentNet.totalFiles);
     assert.equal(agentNet.unpushedCount, 1); assert.equal(agentNet.summaries.find((s) => s.category === "code")?.added, 2);
     assert.equal(agentNet.summaries.find((s) => s.category === "binary")?.changed, 3);
     assert.equal(agentNet.files.some((f) => f.path === "Map.cs"), false, "Agent pill must exclude a different Agent's commit files");

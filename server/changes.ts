@@ -135,6 +135,17 @@ async function diffChanges(root: string, base: string, target?: string): Promise
   ]);
   const changes = parseNames(names); applyNumstat(changes, stats); return changes;
 }
+async function pendingWorktree(root: string, head: string, pending: Awaited<ReturnType<typeof unpublished>>, currentChanges: Map<string, Change>) {
+  if (!pending.hashes.size) return { base: head, changes: currentChanges };
+  let base: string;
+  if (pending.base && pending.base !== "全部远端分支") {
+    base = (await git(root, ["merge-base", head, pending.base])).trim();
+  } else {
+    const lineage = (await git(root, ["rev-list", "--first-parent", head])).trim().split("\n");
+    base = lineage.find(hash => !pending.hashes.has(hash)) ?? (await git(root, ["hash-object", "-t", "tree", "--stdin"], "")).trim();
+  }
+  return { base, changes: base === head ? currentChanges : await diffChanges(root, base) };
+}
 async function scanRepository(cwd: string) {
   const root = await repository(cwd);
   let head: string;
@@ -144,7 +155,13 @@ async function scanRepository(cwd: string) {
     log(root, head), git(root, ["rev-parse", "--abbrev-ref", "HEAD"]), git(root, ["rev-parse", "--is-shallow-repository"]), workingStatus(root), diffChanges(root, head), unpublished(root, head),
   ]);
   const lfs = await lfsAttributes(root, [...statuses.keys()]);
-  return { root, head, all, branch, shallow, statuses, currentChanges, pending, lfs, stamp: Date.now() };
+  // Every workspace in this worktree compares against the same unpublished base.
+  let sharedPending: ReturnType<typeof pendingWorktree> | undefined;
+  const getPending = () => sharedPending ??= pendingWorktree(root, head, pending, currentChanges).catch(error => {
+    sharedPending = undefined;
+    throw error;
+  });
+  return { root, head, all, branch, shallow, statuses, currentChanges, pending, lfs, getPending };
 }
 const repositoryCache = new AsyncCache<Awaited<ReturnType<typeof scanRepository>>>(8000, 12);
 type Dataset = Omit<Snapshot, "totalFiles" | "offset" | "hasMore">;
@@ -155,10 +172,9 @@ function getDataset(input: ScopedRequest): Promise<Dataset> {
 }
 async function collectDataset(input: ScopedRequest): Promise<Dataset> {
   const repositoryState = await repositoryCache.get(input.cwd, () => scanRepository(input.cwd), input.fresh);
-  const { root, head, all, branch, shallow, statuses, pending } = repositoryState;
-  const currentChanges = new Map([...repositoryState.currentChanges].map(([path, change]) => [path, { ...change }]));
+  const { root, head, all, branch, shallow, statuses, pending, currentChanges } = repositoryState;
   const selected = selectCommits(all, input), commits = selected.commits.filter((c) => pending.hashes.has(c.hash));
-  let commit: LogCommit | null = null, base = head, changes = currentChanges;
+  let commit: LogCommit | null = null, base = head, changes = new Map(currentChanges);
   if (input.mode === "commit") {
     if (input.pinned) {
       if (input.scope !== "repository" || !input.commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.commit)) throw Error("无效的 Flow 提交记录");
@@ -176,12 +192,9 @@ async function collectDataset(input: ScopedRequest): Promise<Dataset> {
     } else changes = new Map();
   }
   if (input.mode === "pending") {
-    if (pending.base && pending.base !== "全部远端分支") base = (await git(root, ["merge-base", head, pending.base])).trim();
-    else {
-      const lineage = (await git(root, ["rev-list", "--first-parent", head])).trim().split("\n");
-      base = lineage.find((hash) => !pending.hashes.has(hash)) ?? (await git(root, ["hash-object", "-t", "tree", "--stdin"], "")).trim();
-    }
-    changes = await diffChanges(root, base);
+    const worktree = await repositoryState.getPending();
+    base = worktree.base;
+    changes = new Map(worktree.changes);
   }
   const paths = input.mode !== "commit" && input.scope !== "repository" ? await pathsOf(root, selected.commits) : null;
   if (input.mode !== "commit") for (const [path, status] of statuses) {
@@ -265,6 +278,7 @@ export async function snapshot(input: ChangesRequest, workspaceAgentTitles: stri
   const data = await getDataset({ ...input, workspaceAgentTitles }), search = input.search.toLowerCase();
   const categories: Category[] = ["code", "binary"];
   const filtered = data.files.filter((f) => (!input.category || f.category === input.category) && (!input.lfsOnly || f.lfs) && f.path.toLowerCase().includes(search));
+  if (input.summaryOnly) return { ...data, files: [], totalFiles: filtered.length, offset: input.offset, hasMore: input.offset < filtered.length };
   filtered.sort((a, b) => Number(a.status === "unchanged") - Number(b.status === "unchanged") || categories.indexOf(a.category) - categories.indexOf(b.category) || a.path.localeCompare(b.path));
   const files = filtered.slice(input.offset, input.offset + input.limit).map((f) => ({ ...f }));
   await mapFiles(files, async (f) => {

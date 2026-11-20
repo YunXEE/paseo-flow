@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Platform, Pressable, Text, View } from "react-native";
 import { projectColor, projectTileSize } from "./sidebar-project-tile";
 import { SidebarGroup, useSidebarLook } from "./sidebar-rows";
@@ -63,13 +63,59 @@ function SortableRow({ rowKey, onMove, project = false, children }: { rowKey: st
   return <View ref={ref}>{children}</View>;
 }
 
-export function SidebarDirectory({ sections, onDisplay, renderRow, renderIcon, onCreate }: {
+type DirectoryProps = {
   sections: DirectorySection[];
   onDisplay: (patch: Partial<SidebarDisplay>) => void;
   renderRow: (row: DirectoryRow, inProject: boolean, moves?: MoveActions) => ReactNode;
   renderIcon: (project: SidebarProject) => ReactNode;
   onCreate: (project: SidebarProject) => (() => void) | undefined;
-}) {
+};
+
+export function SidebarDirectory(props: DirectoryProps) {
+  const pinned = useRef<DirectoryProps | null>(null);
+  const latest = useRef(props);
+  latest.current = props;
+  const [,refresh] = useState(0);
+  const frame = useRef<number | null>(null);
+  const release = useCallback(() => {
+    if (!pinned.current || frame.current !== null) return;
+    // The browser dispatches click after pointerup. Keep the original row mounted through both.
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      const changed = pinned.current !== latest.current;
+      pinned.current = null;
+      if (changed) refresh(version => version + 1);
+    });
+  }, []);
+  function hold() {
+    if (frame.current !== null) { cancelAnimationFrame(frame.current); frame.current = null; }
+    // Hold the current render through the click. A steady list needs no render on press or release.
+    pinned.current ??= props;
+  }
+  useEffect(() => {
+    // Mouse-up can land outside the sidebar, or a drag can finish outside the window.
+    if (Platform.OS === "web") {
+      window.addEventListener("pointerup", release, true);
+      window.addEventListener("pointercancel", release, true);
+      window.addEventListener("dragend", release, true);
+      window.addEventListener("blur", release);
+    }
+    return () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      if (Platform.OS !== "web") return;
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      window.removeEventListener("dragend", release, true);
+      window.removeEventListener("blur", release);
+    };
+  }, [release]);
+  return <View onPointerDown={e => { if (e.nativeEvent.button === 0 && e.nativeEvent.isPrimary !== false) hold(); }}
+    onTouchStart={Platform.OS !== "web" ? hold : undefined} onTouchEnd={release} onTouchCancel={release}>
+    <DirectoryContents {...(pinned.current ?? props)}/>
+  </View>;
+}
+
+function DirectoryContents({ sections, onDisplay, renderRow, renderIcon, onCreate }: DirectoryProps) {
   const { display, c, Icon } = useSidebarLook();
   if (!sections.length) return <View style={{ padding: 12, gap: 6 }}>
     <Text style={{ color: c.foregroundMuted }}>{display.hostFilters.length || display.projectFilters.length ? "没有匹配的工作区" : "暂无工作区"}</Text>

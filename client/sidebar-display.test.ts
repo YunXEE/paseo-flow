@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, reorder, sidebarSections, type DirectoryRow } from "./sidebar-display";
+import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, reorder, sidebarSections, workspaceOrder, type DirectoryRow, type SidebarDisplay } from "./sidebar-display";
 import type { PluginClientContext, ProjectRef } from "@getpaseo/plugin/client";
 import { hostRpcSources } from "./host-rpc";
 import { readPlacementArtwork, selectProjectArtwork } from "./sidebar-project-icons";
@@ -81,6 +81,30 @@ test("sort, background, pinning and project filters apply before rendering eithe
   assert.deepEqual(list({ sort: "manual", order: { [projects[1].key]: order } }).at(-1)?.rows.map(r => r.key), order);
   assert.deepEqual(list({ projectOrder: [projects[1].key, projects[0].key] }).slice(1).map(g => g.project?.name), ["Umbra", "Empty"]);
   assert.deepEqual(reorder(["win-a", "win-b"], "win-b", "win-a", ["win-a", "mac", "win-b"]), ["win-b", "mac", "win-a"]);
+});
+
+test("first clickable workspaces keep their SDK snapshot order when extra host metadata arrives", () => {
+  const entries = [
+    row(1, { name: "【项目整理】", statusAt: day(10) }),
+    row(9, { name: "A-09", statusAt: day(3), placement: "mac/u", hostId: "mac" }),
+    row(3, { name: "Pinned", pinned: day(6) }), row(5, { name: "Pinned newer", pinned: day(9) }),
+  ];
+  const native = entries.map(item => ({
+    ref: { kind: "workspace" as const, key: item.key, id: item.key, hostId: item.hostId },
+    name: item.key, title: item.name, projectDisplayName: "Umbra",
+    pinnedAt: item.pinned ?? null, statusEnteredAt: item.statusAt!, createdAt: item.created!, lastPromptAt: item.prompt!,
+  }));
+  for (const patch of [
+    { grouping: "status" }, { sort: "created" }, { sort: "lastPrompt" },
+    { sort: "manual", order: { [projects[1].key]: ["row1", "row9"] } }, { hostFilters: ["mac"] },
+  ] satisfies Partial<SidebarDisplay>[]) {
+    const prefs = { ...defaultDisplay, ...patch };
+    const ordered = [...native].sort(workspaceOrder(prefs));
+    const ranks = new Map(ordered.map((w, rank) => [w.ref.key, { rank, pinned: !!w.pinnedAt }]));
+    const cold = entries.map(({ key, hostId, placement, status }) => ({ key, hostId, placement, status, name: key, position: ranks.get(key)! }));
+    const render = (items: DirectoryRow[]) => sidebarSections(projects, items, prefs).map(section => section.rows.map(w => w.key));
+    assert.deepEqual(render(cold), render(entries));
+  }
 });
 
 test("project and status groups list every matching workspace, including long pinned groups", () => {

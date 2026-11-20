@@ -4,7 +4,7 @@ import { useHosts, type PluginClientContext, type PluginScreenProps } from "@get
 import { catalogRpc, listFlows } from "../shared/flow";
 import { hostRpcSources } from "./host-rpc";
 
-export function useFlowLibraryHosts(selected: PluginScreenProps["host"], client: PluginClientContext) {
+export function useFlowLibraryHosts(selected: PluginScreenProps["host"], client: PluginClientContext, visible: boolean) {
   const hosts = useHosts();
   const cache = useQueryClient();
   const [, refreshOwners] = useReducer((n: number) => n + 1, 0);
@@ -26,11 +26,13 @@ export function useFlowLibraryHosts(selected: PluginScreenProps["host"], client:
   }));
   const indexes = useQueries({ queries: sources.map(({ id, owner }) => ({
     queryKey: ["flow-index", id, null], queryFn: owner ? () => owner.rpc(listFlows, {}) : skipToken,
-    refetchInterval: 5000, retry: false,
+    enabled:visible && !!owner, refetchInterval:visible ? 5000 : false, retry:false,
+    notifyOnChangeProps:visible ? undefined : [] as const,
   })) });
   const directories = useQueries({ queries: sources.map(({ id, owner }) => ({
     queryKey: ["flow-workspace-list", id], queryFn: owner ? () => owner.rpc(catalogRpc, {}) : skipToken,
-    staleTime: 15000, retry: false,
+    enabled:visible && !!owner, staleTime:15000, retry:false,
+    notifyOnChangeProps:visible ? undefined : [] as const,
   })) });
 
   return sources.map((s, i) => {

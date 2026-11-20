@@ -5,7 +5,7 @@ import { useRpc, type PluginClientContext, type PluginWorkspacePanelProps, type 
 import { badgesRpc } from "../shared/flow";
 import { Label } from "./flow-ui";
 import { RunRoom } from "./flow-run";
-import { resumeTaskSelection, subscribeTaskSelection, taskSelection, taskTargetSchema } from "./flow-task-navigation";
+import { currentTaskRequest, resumeTaskSelection, subscribeTaskSelection, taskSelection, taskTargetSchema } from "./flow-task-navigation";
 import { installTaskSplit } from "./flow-task-layout";
 
 export function TaskPanel(p: (PluginWorkspacePanelProps | PluginAgentPanelProps) & { client: PluginClientContext }) {
@@ -13,6 +13,7 @@ export function TaskPanel(p: (PluginWorkspacePanelProps | PluginAgentPanelProps)
   const agent = p.context === "agent" ? p.params.agentId : undefined;
   const marker = useRef<View>(null);
   const live = useSyncExternalStore(subscribeTaskSelection, () => agent ? taskSelection(host.id, workspaceId, agent) : undefined);
+  const request = useSyncExternalStore(subscribeTaskSelection, () => agent ? currentTaskRequest(host.id, workspaceId, agent) : undefined);
   const saved = taskTargetSchema.safeParse(tab.state).data;
   const persisted = !agent || agent === saved?.agent ? saved : undefined;
   const badges = useRpc(badgesRpc);
@@ -34,8 +35,8 @@ export function TaskPanel(p: (PluginWorkspacePanelProps | PluginAgentPanelProps)
     }
   }, [host.id,workspaceId,owner]);
   return <View ref={marker} testID="coco-flow-task" style={{flex:1,minHeight:0,minWidth:0}}>
-    {target ? <RunRoom key={JSON.stringify([target.run,target.agent])} c={theme.colors} host={host.id} runId={target.run}
-    initialAgent={target.agent} initialView={target.view} request={live}
+    {target ? <RunRoom key={JSON.stringify([host.id,workspaceId,target.run,target.agent])} c={theme.colors} host={host.id} runId={target.run}
+    taskWorkspace={workspaceId} initialAgent={target.agent} initialView={target.view} request={request}
     openAgent={agentId => navigation?.openAgent({ agentId, serverId:host.id })}
     openChanges={(workspaceId,agentId) => client.openPanel("agent-changes", { workspaceId,agentId,location:"explorer" })}/> :
     <Label c={theme.colors} muted>{agent ? lookup.error?.message || (lookup.isPending ? "读取任务…" : "这个 Agent 没有关联的 Flow 任务。") : "在侧栏展开工作区，选择一个 Flow 任务。"}</Label>}

@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { fitDescriptionInput } from "./web";
 
 export type Colors=PluginTheme["colors"];
-export type WorkspaceChoice={id:string; project:string; projectName:string; name:string};
+export type WorkspaceChoice={id:string; project:string; projectName:string; name:string; cwd:string};
 export function Button({c,title,onPress,active=false,disabled=false}:{c:Colors;title:string;onPress:()=>void;active?:boolean;disabled?:boolean}) {
   return <Pressable accessibilityRole="button" accessibilityLabel={title} disabled={disabled} onPress={onPress}
     style={({pressed})=>({paddingHorizontal:11,paddingVertical:7,borderRadius:6,borderWidth:1,borderColor:active?c.accent:c.border,
@@ -12,11 +12,11 @@ export function Button({c,title,onPress,active=false,disabled=false}:{c:Colors;t
 }
 export function Row({children}:{children:ReactNode}){return <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:6}}>{children}</View>}
 export function Label({c,children,muted=false}:{c:Colors;children:ReactNode;muted?:boolean}){return <Text style={{color:muted?c.foregroundMuted:c.foreground,fontSize:muted?12:14,fontWeight:muted?"400":"600"}}>{children}</Text>}
-export function Field({c,title,value,onChange,multi=false,autoGrow=false,hint,heading=false,maxLength}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;autoGrow?:boolean;hint?:string;heading?:boolean;maxLength?:number}) {
+export function Field({c,title,value,onChange,multi=false,autoGrow=false,hint,heading=false,maxLength,minHeight}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;autoGrow?:boolean;hint?:string;heading?:boolean;maxLength?:number;minHeight?:number}) {
   const multiline=multi||autoGrow;
   const props:TextInputProps={accessibilityLabel:title,value,onChangeText:onChange,multiline,maxLength,placeholder:hint,placeholderTextColor:c.foregroundMuted,
     style:{backgroundColor:c.surface0,borderWidth:1,borderColor:c.border,borderRadius:6,padding:8,color:c.foreground,fontSize:13,
-      minHeight:multiline?70:34,textAlignVertical:multiline?"top":"center"}};
+      minHeight:minHeight??(multiline?70:34),textAlignVertical:multiline?"top":"center"}};
   return <View style={{gap:6}}>
     <Label c={c} muted={!heading}>{title}</Label>
     {autoGrow?<DescriptionInput {...props}/>:<TextInput {...props}/>}
@@ -36,5 +36,8 @@ function DescriptionInput(props:TextInputProps) {
 }
 export const phaseLabels={pending:"未开始",running:"进行中",blocked:"阻断",done:"已完成"} as const;
 export const webhookSourceNames = { local: "本地模拟", github: "GitHub", custom: "自定义" } as const;
-export const runLabels={active:"进行中",ready:"待你结束",closing:"正在归档",closed:"已归档"} as const;
+export const runLabels={active:"进行中",ready:"待你结束",closing:"正在结束",closed:"已结束"} as const;
+export function runStatusLabel(status:keyof typeof runLabels,pendingArchive=0) {
+  return pendingArchive > 0 ? runLabels[status] + " · " + pendingArchive + " 个会话待归档" : runLabels[status];
+}
 export const key=()=>Math.random().toString(36).slice(2,10)+"-"+Date.now().toString(36);

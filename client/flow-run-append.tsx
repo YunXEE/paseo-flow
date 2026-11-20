@@ -38,10 +38,9 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
       active={kind===node.kind} disabled={busy} onPress={()=>{if (kind!==node.kind) setNode(draft(kind));}}/>)}</Row>
     <Field c={c} title="节点名" value={node.name} heading maxLength={100} onChange={name=>edit({name})}/>
     {node.kind==="agent"&&<>
-      <WorkFields c={c} node={node} edit={edit} workspaces={(ws.data??[]).filter(w=>w.project===run.graph.project)}
+      <WorkFields c={c} node={node} hostId={host} edit={edit} workspaces={(ws.data??[]).filter(w=>w.project===run.graph.project)}
         profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}}/>
       {ws.error&&<Text style={{color:c.statusDanger}}>{ws.error.message}</Text>}
-      <Field c={c} title="节点 Skill（可选）" value={node.skill} onChange={skill=>edit({skill})}/>
     </>}
     {node.kind==="metric"&&<MetricFields c={c} rule={node.rule} update={rule=>edit({rule})}/>}
     {node.kind==="webhook"&&<WebhookFields c={c} node={node} edit={edit}/>}

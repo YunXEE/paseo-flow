@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
-import { isWaitingForJoin, outputTargets, runSchema, type Drawing, type FlowNode, type OutputPort, type RunGraphEdit, type WorkNode } from "../shared/flow";
-import { alreadyAppliedRunIncrement, applyRunIncrement, finish, flowIndex, makeRun } from "./flow-engine";
+import { isWaitingForJoin, joinWaitReason, outputTargets, readNodeGuidance, runNodeSettings, runSchema, type Drawing, type FlowNode, type OutputPort, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { deliveredOutputs, forwardPredecessors } from "../shared/flow-topology";
+import { alreadyAppliedRunIncrement, applyRunIncrement, attachSuccessor, finish, flowIndex, makeRun, recoverJoinWaits } from "./flow-engine";
 
 function work(id: string, ...next: string[]): WorkNode {
   return {id, name:id, x:0, y:0, kind:"agent", workspaceId:"ws", profileId:"test", prompt:id, skill:"", join:"all", next};
@@ -18,6 +20,69 @@ function edit(request: string, changes: Partial<Omit<RunGraphEdit, "request">> =
 function link(source: string, port: OutputPort, target: string) {
   return {source, port, target};
 }
+
+test("未启动节点可编辑，连线与模板保留，拒绝过期、已开始或已归档的修改", () => {
+  const task = work("draft","gate"), template = drawing(human("gate","draft"),task);
+  const run = makeRun(template,"ws","repo","pending");
+  const before = runNodeSettings(task);
+  const update = edit("edit", {updates:[{node:task.id,before,after:{...before,name:"new name"}}]});
+  applyRunIncrement(run,update);
+  assert.equal(run.graph.nodes[1].name,"new name");
+  assert.deepEqual(outputTargets(run.graph.nodes[1],"next"),["gate"]);
+  assert.equal(template.nodes[1].name,"draft");
+  assert.equal(run.states.draft.visit,0);
+  const snapshot=structuredClone(run);
+  assert.throws(()=>applyRunIncrement(run,{...update,request:"stale"}),/别处更新/);
+  assert.deepEqual(run,snapshot);
+  finish(run,"gate",1,"继续",true);
+  applyRunIncrement(run,update); // A lost response can still be acknowledged after dispatch.
+  assert.throws(()=>applyRunIncrement(run,{...update,request:"started"}),/已经开始/);
+  run.status="closed";
+  assert.throws(()=>applyRunIncrement(run,{...update,request:"closed"}),/已结束/);
+});
+
+test("尚未开始的汇合从等待改为分别启动会交接已到达的输入",()=>{
+  const target=work("target");
+  const run=makeRun(drawing(work("start","left","right"),work("left","target"),work("right","target"),target),"ws","repo","waiting");
+  finish(run,"start",1,"开始");
+  finish(run,"left",1,"已交付");
+  assert.equal(run.states.target.visit,0);
+  const before=runNodeSettings(target);
+  applyRunIncrement(run,edit("any",{updates:[{node:target.id,before,after:{...before,join:"any"}}]}));
+  assert.equal(run.states.target.visit,1);
+  assert.equal(run.states.target.from,"left");
+  finish(run,"right",1,"已交付");
+  assert.equal(run.states.target.queued,1);
+});
+
+test("增量和快捷追加保存约束与鼓励，等价的重试幂等，旧版申请签名仍可重试", () => {
+  const run = makeRun(drawing(work("start")), "ws", "repo", "guidance");
+  const original = structuredClone(run.graph);
+  const extra: WorkNode = {...work("extra"), skill:"/trace",
+    constraints:[{kind:"skill",value:" /trace "},{kind:"text",value:"保留采样点"}],
+    encouragements:[{kind:"skill",value:"preview"},{kind:"skill",value:"preview"}]};
+  const change = edit("add", {nodes:[extra], links:[link("start","next","extra")]});
+  applyRunIncrement(run, change);
+  const saved = run.graph.nodes[1] as WorkNode;
+  assert.deepEqual(readNodeGuidance(saved), {
+    constraints:[{kind:"skill",value:"/trace"},{kind:"text",value:"保留采样点"}],
+    encouragements:[{kind:"skill",value:"preview"}],
+  });
+  assert.equal(saved.skill, "");
+  assert.deepEqual(run.graph.nodes[0], {...original.nodes[0],next:["extra"]});
+  assert.equal(alreadyAppliedRunIncrement(run, {...change,nodes:[saved]}), true);
+  assert.throws(() => applyRunIncrement(run, {...change,nodes:[{...saved,encouragements:[]}]}), /同一次申请/);
+  attachSuccessor(run,{source:"extra",port:"next"},{...work("tail"),skill:"/legacy"});
+  assert.deepEqual((run.graph.nodes[2] as WorkNode).constraints, [{kind:"skill",value:"/legacy"}]);
+
+  const oldNode: WorkNode = {id:"old",name:"old",x:0,y:0,kind:"agent",workspaceId:"ws",profileId:"test",prompt:"old",skill:"/legacy",join:"all",next:[]};
+  const old = edit("old-request",{nodes:[oldNode]});
+  const signature = createHash("sha256").update(JSON.stringify(old)).digest("hex");
+  run.graphEdits!.push({request:old.request,signature,nodes:[oldNode.id],links:[]});
+  const reopened = runSchema.parse(run);
+  assert.equal(alreadyAppliedRunIncrement(reopened, old), true);
+  assert.throws(() => alreadyAppliedRunIncrement(reopened, {...old,nodes:[{...oldNode,skill:"other"}]}), /同一次申请/);
+});
 
 test("待结束的运行一次新增独立并行任务，三路交付汇合到同一个节点", () => {
   const template = drawing(work("original", "delivered"), work("delivered"));
@@ -146,6 +211,89 @@ test("旧存档中因缺少前驱而阻塞的汇合收到剩余交付后能启�
   assert.equal(run.states.merge.queued, 0);
   assert.equal(isWaitingForJoin(run.states.merge), false);
   finish(run, "merge", 1, "已汇合");
+  assert.equal(run.status, "ready");
+});
+
+test("方案交付后增量加验收与返工判断，否直接驱动第二轮，旧存档可恢复一次", () => {
+  const run = makeRun(drawing(work("plan")), "ws", "repo", "rework");
+  finish(run, "plan", 1, "方案");
+  applyRunIncrement(run, edit("add-work", {nodes:[work("verify")], links:[link("plan", "next", "verify")]}));
+  applyRunIncrement(run, edit("add-gate", {
+    nodes:[{...human("gate"), join:"all"}], links:[link("verify", "next", "gate"), link("gate", "no", "verify")],
+  }));
+  const original = structuredClone(run.states.plan);
+  finish(run, "verify", 1, "首轮产物");
+  run.states.verify.receipts.push({itemId:"demo", visit:1, value:"demo.html"});
+  const savedBeforeDecision = structuredClone(run.states.verify);
+  finish(run, "gate", 1, "需要修改", false, "采用正式模型");
+  assert.equal(run.states.verify.visit, 2);
+  assert.equal(run.states.verify.phase, "running");
+  assert.equal(run.states.verify.from, "gate");
+  assert.equal(run.states.verify.queued, 0);
+  assert.deepEqual(run.states.plan, original);
+  assert.equal(deliveredOutputs(run).get("verify"), "next");
+  assert.equal(deliveredOutputs(run).get("gate"), "no");
+
+  const old = runSchema.parse(JSON.parse(JSON.stringify(run)));
+  old.states.verify = {...savedBeforeDecision, phase:"blocked", reason:joinWaitReason, arrivals:{gate:1}};
+  delete old.states.verify.joinWaiting;
+  delete old.states.verify.handoff;
+  delete old.states.verify.arriving;
+  const savedAsDone = structuredClone(old);
+  savedAsDone.states.verify.phase = "done";
+  savedAsDone.states.verify.reason = "";
+  recoverJoinWaits(savedAsDone);
+  assert.equal(savedAsDone.states.verify.visit, 2);
+  recoverJoinWaits(old);
+  assert.equal(old.states.verify.visit, 2);
+  assert.equal(old.states.verify.agentId, savedBeforeDecision.agentId);
+  assert.equal(old.states.verify.arrivals.plan, 0);
+  assert.deepEqual(old.states.verify.receipts, savedBeforeDecision.receipts);
+  const recovered = structuredClone(old);
+  recoverJoinWaits(old);
+  assert.deepEqual(old, recovered);
+  finish(old, "verify", 2, "正式模型");
+  finish(old, "gate", 2, "通过", true);
+  assert.equal(old.status, "ready");
+  assert.equal(deliveredOutputs(old).get("gate"), "yes");
+});
+
+test("并行汇合首次等两路，单路返工继续沿用另一份交付", () => {
+  const graph = drawing(work("start", "b", "a"), work("b", "gate"), work("a", "gate"), {...human("gate", null, "a"), join:"all"});
+  const run = makeRun(graph, "ws", "repo", "parallel-review");
+  assert.deepEqual(forwardPredecessors(run).get("gate"), new Set(["a", "b"]));
+  assert.deepEqual(forwardPredecessors(run).get("a"), new Set(["start"]));
+  finish(run, "start", 1, "分工");
+  finish(run, "a", 1, "A1");
+  assert.equal(run.states.gate.visit, 0);
+  finish(run, "b", 1, "B1");
+  finish(run, "gate", 1, "返工", false, "修正 A 的素材");
+  assert.equal(run.states.a.phase, "running");
+  assert.equal(run.states.b.phase, "done");
+  finish(run, "a", 2, "A2");
+  assert.equal(run.states.gate.visit, 2);
+  assert.equal(run.states.b.visit, 1);
+  finish(run, "gate", 2, "通过", true);
+  assert.equal(run.status, "ready");
+  assert.deepEqual(run.states.gate.handoff?.agents, {start:1, a:2, b:1});
+});
+
+test("返工前新接入的独立任务仍要交付，等待期间保留已完工的上一轮", () => {
+  const run = makeRun(drawing(work("plan","verify"), work("verify","gate"), human("gate", null,"verify")), "ws", "repo", "new-prerequisite");
+  finish(run, "plan", 1, "方案");
+  finish(run, "verify", 1, "结果");
+  applyRunIncrement(run, edit("extra-input", {nodes:[work("input")], links:[link("input","next","verify")]}));
+  finish(run, "gate", 1, "再验", false, "请一起核对新结果");
+  assert.equal(run.states.verify.phase, "done");
+  assert.equal(run.states.verify.visit, 1);
+  recoverJoinWaits(run);
+  assert.equal(run.states.verify.visit, 1);
+  finish(run, "input", 1, "新结果");
+  assert.equal(run.states.verify.visit, 2);
+  assert.equal(run.states.verify.from, "gate");
+  assert.deepEqual(run.states.verify.handoff?.agents, {plan:1, verify:1, input:1});
+  finish(run, "verify", 2, "核对完毕");
+  finish(run, "gate", 2, "通过", true);
   assert.equal(run.status, "ready");
 });
 

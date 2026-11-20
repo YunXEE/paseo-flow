@@ -3,12 +3,12 @@ import { Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  applyRunGraph, getRun, nodeSchema, profilesRpc, validateNodeSettings, type Drawing, type Run,
+  applyRunGraph, canEditPendingNode, deliveryReview, getRun, nodeSchema, profilesRpc, validateNodeSettings, type Drawing, type Run,
 } from "../shared/flow";
 import { FlowEditor } from "./flow-editor";
 import { links } from "./flow-geometry";
-import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
-import { Button, Label, Row, key, runLabels, type Colors } from "./flow-ui";
+import { hasRunGraphChanges, rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
+import { Button, Label, Row, key, runStatusLabel, type Colors } from "./flow-ui";
 import { useFlowWorkspaces } from "./flow-workspaces";
 
 interface Props {
@@ -38,8 +38,10 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
   const inFlight = useRef(false);
   const base = draft?.base ?? run.graph, graph = draft?.graph ?? run.graph;
   const changes = useMemo(() => runGraphChanges(base, graph), [base, graph]);
-  const dirty = !!(changes.nodes.length || changes.links.length || changes.moves.length);
-  const needsProfiles = !readOnly && changes.nodes.some(node => node.kind === "agent");
+  const dirty = hasRunGraphChanges(changes);
+  const hasStartedEdits = changes.updates?.some(update => !canEditPendingNode(run.states[update.node]));
+  const needsProfiles = !readOnly && (changes.nodes.some(node => node.kind === "agent") ||
+    run.graph.nodes.some(node => node.kind === "agent" && canEditPendingNode(run.states[node.id])));
   const workspaces = useFlowWorkspaces(host, needsProfiles);
   const profiles = useQuery({
     queryKey:["flow-native-profiles", host], queryFn:() => readProfiles({}), enabled:needsProfiles, staleTime:15000, retry:false,
@@ -58,7 +60,7 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
   function update(graph: Drawing) {
     if (readOnly || inFlight.current) return;
     const delta = runGraphChanges(base, graph);
-    setDraft(delta.nodes.length || delta.links.length || delta.moves.length
+    setDraft(hasRunGraphChanges(delta)
       ? {base, graph, version:draft?.version ?? version, request:key()} : null);
     setError("");
     setNotice("");
@@ -66,9 +68,9 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
   function mergeLatest() {
     if (!draft || inFlight.current) return;
     try {
-      const merged = rebaseRunDraft(run.graph, changes);
+      const merged = rebaseRunDraft(run.graph, changes, run.states);
       const remaining = runGraphChanges(run.graph, merged);
-      setDraft(remaining.nodes.length || remaining.links.length || remaining.moves.length
+      setDraft(hasRunGraphChanges(remaining)
         ? {base:run.graph, graph:merged, version, request:key()} : null);
       setEpoch(previous => previous + 1);
       setError("");
@@ -91,6 +93,12 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
         validateNodeSettings(checked, true);
         return checked;
       });
+      for (const update of changes.updates ?? []) {
+        const node = graph.nodes.find(candidate => candidate.id === update.node);
+        if (!node?.name.trim()) throw Error("请填写节点名");
+        const original = update.before;
+        validateNodeSettings(nodeSchema.parse(node), true, original.kind === "agent" && !original.profileId ? original.provider : undefined);
+      }
       await apply({run:run.id, request:draft.request, ...changes, nodes});
       committed = true;
       await onApplied();
@@ -114,21 +122,21 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
     }
   }
   const counts = [changes.nodes.length && changes.nodes.length+" 个新节点", changes.links.length && changes.links.length+" 条新连线",
-    changes.moves.length && changes.moves.length+" 处位置调整"].filter(Boolean);
+    changes.moves.length && changes.moves.length+" 处位置调整", changes.updates?.length && changes.updates.length+" 个节点设置"].filter(Boolean);
   const destinations = new Set(links(graph.nodes).map(edge => edge.target));
   const roots = changes.nodes.filter(node => !destinations.has(node.id)).length;
-  const summary = readOnly ? runLabels[run.status] : dirty
+  const summary = readOnly ? runStatusLabel(run.status,run.graph.nodes.filter(n=>deliveryReview(run,n.id)?.archive==="manual").length) : dirty
     ? counts.join(" · ") + (roots ? "，其中 "+roots+" 个无前驱节点将在应用时启动" : "")
     : notice || "无前驱的新节点将在应用时启动";
 
   return <View testID="flow-run-editor" style={{flex:1, minHeight:0, minWidth:0, padding:8}}>
-    <FlowEditor c={c} drawing={graph} update={update} profiles={{
+    <FlowEditor c={c} host={host} drawing={graph} update={update} profiles={{
       choices:profiles.data ?? [], loading:profiles.isFetching, error:profiles.error?.message, refresh:() => void profiles.refetch(),
     }} workspaces={(workspaces.data ?? []).filter(workspace => workspace.project === graph.project)} workspaceId={run.workspaceId}
       dirty={dirty} saving={saving} onSave={() => void save()}
-      runEdit={{base, states:run.states, initialNode, readOnly, summary, historyVersion:(draft?.version ?? version)+"-"+epoch}}>
-      {draft && draft.version !== version && !acknowledged && !readOnly && <Row>
-        <Label c={c} muted>运行图已更新。两边移动了同一节点时，可采用最新位置。</Label>
+      runEdit={{base, run, initialNode, readOnly, summary, historyVersion:(draft?.version ?? version)+"-"+epoch}}>
+      {draft && (draft.version !== version || hasStartedEdits) && !acknowledged && !readOnly && <Row>
+        <Label c={c} muted>运行图已更新。合并时，已开始或发生冲突的节点采用最新设置和位置。</Label>
         <Button c={c} title="合并最新运行图" disabled={saving} onPress={mergeLatest}/>
       </Row>}
       {!!(error || workspaces.error) && <Text selectable style={{color:c.statusDanger}}>

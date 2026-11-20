@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
-import { deliveryItemSchema, drawingSchema, evaluate, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { deliveryItemSchema, drawingSchema, evaluate, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { attachSuccessor, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowRuntime } from "./flow-runtime";
@@ -15,7 +15,44 @@ import { requestSchema } from "../shared/changes";
 import { captureArtifact, readArtifact } from "./flow-artifacts";
 import { launchConfig, profileChoices, snapshotProfiles } from "./flow-profiles";
 import { collectDeliveries } from "./flow-deliveries";
+import { listComposerSkills, workspaceSkills } from "./flow-skills";
+import { skillsFromCommands } from "../shared/flow-skills";
 const rule:Rule={mode:"decrease",threshold:30,unit:"ms",file:"metrics.json"};
+test("workspace Skill suggestions use the native draft request and keep only provider skills", async () => {
+  const config = {provider:"codex", cwd:"/repo/worktree", model:"fixture/model", providerOptions:{localSkills:true}};
+  const result = await listComposerSkills({
+    async listCommands(input) {
+      assert.deepEqual(input, {agentId:"", draftConfig:config});
+      return {agentId:"", requestId:"read", error:null, commands:[
+        {name:"review", kind:"command", description:"Review command", argumentHint:""},
+        {name:"repo:animation", kind:"skill", description:"Animation from this worktree", argumentHint:""},
+        {name:"other", description:"Untagged provider command", argumentHint:""},
+      ]};
+    },
+  }, config);
+  assert.deepEqual(result, [{name:"repo:animation", description:"Animation from this worktree"}]);
+  assert.deepEqual(skillsFromCommands({commands:[], error:null}), []);
+  assert.throws(() => skillsFromCommands({commands:[], error:"Provider offline"}), /Provider offline/);
+});
+test("without a profile the catalog reads the most recent conversation in this workspace, or requests a provider", async () => {
+  const seen: string[] = [];
+  const api = {
+    workspaces:{ref:() => ({refresh:async () => ({workspaceDirectory:"/same/path"})})},
+    agents:{
+      list:async () => ({entries:[
+        {agent:{id:"other", workspaceId:"another"}},
+        {agent:{id:"latest", workspaceId:"selected"}},
+      ], pageInfo:{hasMore:false}}),
+      ref:(id:string) => ({commands:async () => {
+        seen.push(id);
+        return {error:null, commands:[{kind:"skill", name:"session-skill", description:"local", argumentHint:""}]};
+      }}),
+    },
+  } as unknown as PaseoApi;
+  assert.deepEqual(await workspaceSkills(api,{workspaceId:"selected"}), [{name:"session-skill",description:"local"}]);
+  assert.equal(await workspaceSkills(api,{workspaceId:"empty"}), null);
+  assert.deepEqual(seen, ["latest"]);
+});
 const work=(id:string,...next:string[]):WorkNode=>({id,name:id,x:0,y:0,kind:"agent",join:"any",workspaceId:"ws",
   profileId:"standard",deliverables:[{id:"result",name:"实现提交",des:"提交本轮修改",check:{type:"commit"}}],prompt:id,skill:"",next});
 const human=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"human",yes,no});
@@ -140,6 +177,42 @@ test("全图一次接入独立任务和共同后继，主机重开后保留 Prof
   assert.deepEqual(reopened.store.current.drawings,[template]);
 });
 
+test("未开始的任务从运行图修改，重开后第一次派发采用新说明、约束和 Profile",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-edit-pending-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,"state.json"), host=native(dir);
+  const runtime=new FlowRuntime(new FlowStore(file));
+  runtime.attach(host.api);
+  t.after(()=>runtime.dispose());
+  const template=runtime.save(graph({...work("start","later"),deliverables:[]},{...work("later"),deliverables:[]}));
+  const id=await runtime.start(template.id,template.revision,"ws","edit-before-start");
+  const before=runNodeSettings(template.nodes[1]);
+  if(before.kind!=="agent") throw Error("Expected pending Agent node");
+  const after={...before,profileId:"next",prompt:"检验交付内容",constraints:[{kind:"text" as const,value:"记录样本版本"}]};
+  const edit:RunGraphEdit={request:"update-future-task",nodes:[],moves:[],links:[],updates:[{node:"later",before,after}]};
+  await assert.rejects(runtime.applyGraph(id,edit),/Profile/);
+  host.profiles.push({...host.profiles[0],id:"next",model:"review-model"});
+  await runtime.applyGraph(id,edit);
+  assert.equal(runtime.store.run(id).states.later.visit,0);
+  assert.equal(host.created.length,1);
+  runtime.dispose();
+  const reopened=new FlowRuntime(new FlowStore(file));
+  reopened.attach(host.api);
+  t.after(()=>reopened.dispose());
+  const run=reopened.store.run(id);
+  assert.deepEqual(runNodeSettings(run.graph.nodes[1]),after);
+  await reopened.report(run.states.start.agentId!,1,"上游已交付",false);
+  const later=reopened.store.run(id).states.later;
+  assert.equal(later.visit,1);
+  assert.equal((host.configs[1] as {provider:string}).provider,"omp/review-model");
+  const messages=host.sent.filter(message=>message.id===later.agentId);
+  assert.equal(messages.length,1);
+  assert.match(messages[0].text,/检验交付内容/);
+  assert.match(messages[0].text,/记录样本版本/);
+  await assert.rejects(reopened.applyGraph(id,{...edit,request:"too-late"}),/已经开始/);
+  assert.deepEqual(reopened.store.current.drawings,[template]);
+});
+
 test("工作台首页跨项目收录流程与运行，保留按项目查询和启动时的图版本",()=>{
   const a=graph(work("a","gate"),human("gate",null,"a"));
   const b={...graph(work("b")),id:"g2",project:"p2"};
@@ -200,6 +273,75 @@ function native(cwd:string){
     workspaces:{ref:()=>({directory:cwd,projectId:"project",refresh:async()=>{},agents:{create:async(o:{agentId:string;labels:Record<string,string>;config:unknown})=>{member(o.agentId,o.labels);created.push(o.agentId);configs.push(o.config);return agentRef(o.agentId);}}})}} as unknown as PaseoApi;
   return {api,member,created,archived,sent,configs,profiles};
 }
+
+test("旧模板及在途运行把 Skill 读作一条约束，维持拓扑、历史和独立的运行快照",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-guidance-store-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,"state.json");
+  const node:WorkNode={...work("design","check"),skill:" /audit "};
+  const legacy=graph(node,human("check",null,"design"));
+  const run=makeRun(legacy,"ws",dir,"old");
+  run.graph=structuredClone(legacy);
+  const raw=JSON.stringify({version:1,portGridAligned:true,drawings:[legacy],runs:[run]});
+  await writeFile(file,raw);
+  const store=new FlowStore(file),runtime=new FlowRuntime(store);
+  t.after(()=>runtime.dispose());
+  const migrated={...node,skill:"",constraints:[{kind:"skill" as const,value:"/audit"}]};
+  assert.deepEqual(store.current.drawings[0].nodes,[migrated,legacy.nodes[1]]);
+  assert.deepEqual(store.run(run.id),{...run,graph:{...legacy,nodes:[migrated,legacy.nodes[1]]}});
+  assert.equal(await readFile(file,"utf8"),raw);
+
+  const edited:WorkNode={...migrated,skill:" /audit ",
+    constraints:[{kind:"text",value:" /audit "},{kind:"skill",value:"/audit"},{kind:"text",value:" "}],
+    encouragements:[{kind:"skill",value:"/audit"},{kind:"text",value:" 先测一条 "},{kind:"text",value:"先测一条"}]};
+  const saved=runtime.save({...legacy,nodes:[edited,legacy.nodes[1]]});
+  assert.deepEqual((saved.nodes[0] as WorkNode).constraints,[{kind:"skill",value:"/audit"},{kind:"text",value:"/audit"}]);
+  assert.deepEqual((saved.nodes[0] as WorkNode).encouragements,[{kind:"text",value:"先测一条"}]);
+  const reopened=new FlowStore(file);
+  assert.deepEqual(reopened.current.drawings,[saved]);
+  assert.deepEqual(reopened.run(run.id).graph.nodes,[migrated,legacy.nodes[1]]);
+  const host=native(dir);
+  host.member(run.states.design.agentId!);
+  runtime.attach(host.api);
+  await runtime.tick();
+  assert.equal(host.created.length,0);
+  assert.match(host.sent[0].text,/约束（必须遵守）\n- 使用 Skill \/audit/);
+  assert.doesNotMatch(host.sent[0].text,/先测一条|鼓励（可按需采纳）/);
+  const cleared=drawingSchema.parse({...legacy,nodes:[{...node,skill:undefined,constraints:[],encouragements:[]},legacy.nodes[1]]});
+  assert.deepEqual(readNodeGuidance(cleared.nodes[0] as WorkNode),{constraints:[],encouragements:[]});
+  assert.throws(()=>drawingSchema.parse({...legacy,nodes:[{...node,constraints:Array.from({length:64},(_,i)=>({kind:"text",value:String(i)}))}]}),/64/);
+});
+
+test("首次和返工派发必须遵守的约束与可选鼓励，未填的节点仍能交付",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-guidance-launch-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const host=native(dir), runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")));
+  runtime.attach(host.api);t.after(()=>runtime.dispose());
+  const build:WorkNode={...work("build","review"),deliverables:[],skill:"/audit",
+    constraints:[{kind:"text",value:"保护原图"}],
+    encouragements:[{kind:"skill",value:"trace"},{kind:"text",value:"附对照图"}]};
+  const draft=graph(build,human("review","plain","build"),{...work("plain"),constraints:[],encouragements:[],deliverables:[]});
+  const saved=runtime.save(draft), id=await runtime.start(saved.id,saved.revision,"ws","first");
+  const agent=runtime.store.run(id).states.build.agentId!;
+  await runtime.report(agent,1,"首轮交付",false);
+  await runtime.action(id,"review",1,"no","补测低帧率");
+  const dispatches=host.sent.filter(m=>m.id===agent);
+  assert.equal(dispatches.length,2);
+  for(const message of dispatches) {
+    assert.match(message.text,/约束（必须遵守）\n- 使用 Skill \/audit\n- 保护原图/);
+    assert.match(message.text,/鼓励（可按需采纳）\n- 使用 Skill trace\n- 附对照图/);
+  }
+  assert.match(dispatches[1].text,/第 2 次进入/);
+  assert.match(dispatches[1].text,/返工建议：补测低帧率/);
+  await runtime.report(agent,2,"复测完成",false);
+  await runtime.action(id,"review",2,"yes");
+  const plain=runtime.store.run(id).states.plain.agentId!;
+  const prompt=host.sent.find(m=>m.id===plain)!.text;
+  assert.doesNotMatch(prompt,/约束（必须遵守）|鼓励（可按需采纳）/);
+  await runtime.report(plain,1,"结束",false);
+  assert.equal(runtime.store.run(id).status,"ready");
+});
+
 test("主机 Profile 列表只返回展示字段，运行固定启动参数并解析主机默认模型",async()=>{
   const {api,profiles}=native("repo"),node=work("art");
   assert.deepEqual(await profileChoices(api),[{id:"standard",name:"程序开发",provider:"omp",model:"vendor/test",modeId:"code",thinkingOptionId:"max"}]);
@@ -281,7 +423,7 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   assert.equal(reviewed.selectedCommit?.hash,hash);assert.equal(reviewed.files[0].path,"demo.cs");
   assert.equal(mock.archived.length,0);
   runtime.dispose();runtime=new FlowRuntime(new FlowStore(file));runtime.attach(mock.api);
-  await runtime.action(id,"user",1,"no");assert.equal(state().A.agentId,a);assert.equal(state().A.visit,2);
+  await runtime.action(id,"user",1,"no","把第一版的提交补充完整");assert.equal(state().A.agentId,a);assert.equal(state().A.visit,2);
   await assert.rejects(runtime.report(a,1,"旧交付",false));
   await runtime.report(a,2,"缺素材",true);await runtime.action(id,"A",2,"retry");assert.equal(state().A.visit,3);
   await runtime.report(a,3,"A 完成",false,[],[],receipt);await runtime.action(id,"user",2,"yes");
@@ -289,9 +431,10 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   await runtime.action(id,"metric",1,"retry");assert.equal(runtime.store.run(id).status,"ready");
   mock.member("child",{"paseo.parent-agent-id":a});mock.member("grandchild",{"paseo.parent-agent-id":"child"});mock.member("unrelated");
   await runtime.close(id);await runtime.close(id);
-  assert.equal(runtime.store.run(id).status,"closed");assert(!mock.archived.includes("unrelated"));
-  assert(mock.archived.indexOf("grandchild")<mock.archived.indexOf("child")&&mock.archived.indexOf("child")<mock.archived.indexOf(a));
-  assert.equal(new Set(mock.archived).size,5);assert.equal(mock.archived.length,5);
+  assert.equal(runtime.store.run(id).status,"closed");assert.deepEqual(mock.archived,[]);
+  assert.equal(state().A.review?.archive,"manual");
+  assert.equal(state().B.review?.archive,"manual");
+  assert(runtime.badges().some(row=>row.agent===a&&row.pendingArchive));
   assert.throws(()=>runtime.required("unrelated"));await assert.rejects(runtime.chat(id,"你","user","already closed",null));
 });
 test("逐项核对文档、视频、Commit，缺项和错类不会推进；交付记录随运行保留",async t=>{

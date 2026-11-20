@@ -1,31 +1,53 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc } from "@getpaseo/plugin/client";
-import { getRun, humanAction, closeRun, isWaitingForJoin, sendChat, type Attachment, type Run } from "../shared/flow";
+import { useRpc, useWorkspace } from "@getpaseo/plugin/client";
+import { getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, type Attachment, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
 import { FullRunGraph } from "./flow-run-fullscreen";
 import { NodeHistory } from "./flow-node-history";
 import { WebhookControls } from "./flow-webhook";
 import { RunChat } from "./flow-run-chat";
-import type { TaskTarget } from "./flow-task-navigation";
+import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { changesRpc, historyRpc, diffRpc } from "../shared/changes";
 import { useProjectMode } from "./project-mode";
-import { useFlowWorkspaces } from "./flow-workspaces";
-import { Button, Field, Label, Row, phaseLabels, runLabels, type Colors } from "./flow-ui";
+import { useFlowVisibility } from "./flow-delivery-visibility";
+import { flowRoomQuery } from "./flow-room-query";
+import { Button, Field, Label, Row, phaseLabels, runStatusLabel, type Colors } from "./flow-ui";
 
 type Commit={hash:string;cwd:string;workspaceId:string};
-function NodeChangesButton({c,host,workspaceId,open}:{c:Colors;host:string;workspaceId:string;open:()=>void}) {
-  const workspaces = useFlowWorkspaces(host);
-  const workspace = workspaces.data?.find(w => w.id === workspaceId);
-  const mode = useProjectMode(host, workspace?.cwd ?? "", workspaceId);
+function HumanDecision({c,run,node,visit,refresh}:{c:Colors;run:string;node:string;visit:number;refresh:()=>Promise<unknown>}) {
+  const act=useRpc(humanAction),sending=useRef(false);
+  const [rework,setRework]=useState(false),[suggestion,write]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  async function choose(action:"yes"|"no"){
+    if(sending.current||(action==="no"&&!suggestion.trim()))return;
+    sending.current=true;setBusy(true);setError("");
+    try {
+      const ok=await act({run,node,visit,action,...(action==="no"?{suggestion:suggestion.trim()}:{})});
+      await refresh();
+      if(!ok)throw Error("本轮判断已处理，请查看最新记录。");
+    } catch(e){setError(e instanceof Error?e.message:String(e));}
+    finally{sending.current=false;setBusy(false);}
+  }
+  return <View style={{gap:7}}>
+    <Row><Button c={c} title="是" disabled={busy} onPress={()=>void choose("yes")}/>
+      <Button c={c} title="否" active={rework} disabled={busy} onPress={()=>setRework(true)}/></Row>
+    {rework&&<><Field c={c} title="返工建议" multi maxLength={4000} value={suggestion} onChange={write}/>
+      <Row><Button c={c} title="提交返工建议" disabled={busy||!suggestion.trim()} onPress={()=>void choose("no")}/>
+        <Button c={c} title="取消" disabled={busy} onPress={()=>{setRework(false);write("");setError("");}}/></Row></>}
+    {!!error&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger}}>{error}</Text>}
+  </View>;
+}
+function NodeChangesButton({c,host,workspaceId,visible,open}:{c:Colors;host:string;workspaceId:string;visible:boolean;open:()=>void}) {
+  const cwd = useWorkspace(workspaceId, w => w.archivingAt ? "" : w.directory || w.projectRootPath);
+  const mode = useProjectMode(host, cwd ?? "", workspaceId, visible);
   return mode.isSuccess && mode.data.aggregateCommits ? <Button c={c} title="Agent 分类更改" onPress={open}/> : null;
 }
-function CommitReview({c,record,host}:{c:Colors;record:Commit;host:string}) {
+function CommitReview({c,record,host,visible}:{c:Colors;record:Commit;host:string;visible:boolean}) {
   const rpc=useRpc(changesRpc), history=useRpc(historyRpc), diff=useRpc(diffRpc);
   const [offset,page]=useState(0),[path,select]=useState("");
-  const mode=useProjectMode(host,record.cwd,record.workspaceId), enabled=mode.isSuccess&&mode.data.aggregateCommits;
+  const mode=useProjectMode(host,record.cwd,record.workspaceId,visible), enabled=visible&&mode.isSuccess&&mode.data.aggregateCommits;
   const q=useQuery({queryKey:["flow-commit",host,record,offset],enabled,queryFn:()=>rpc({cwd:record.cwd,workspaceId:record.workspaceId,scope:"repository",mode:"commit",pinned:true,commit:record.hash,offset,limit:30}),staleTime:60000});
   const file=q.data?.files.find(f=>f.path===path);
   const h=useQuery({queryKey:["flow-history",host,record,path],enabled:enabled&&!!file,queryFn:()=>history({cwd:record.cwd,workspaceId:record.workspaceId,path:file!.historyPath,ref:record.hash})});
@@ -44,39 +66,53 @@ function CommitReview({c,record,host}:{c:Colors;record:Commit;host:string}) {
   </View>;
 }
 interface Props {
-  c:Colors; runId:string; host:string; initialAgent?:string; initialView?:TaskTarget["view"]; request?:TaskTarget;
+  c:Colors; runId:string; host:string; taskWorkspace?:string; initialAgent?:string; initialView?:TaskTarget["view"]; request?:TaskTarget;
   openAgent:(id:string)=>void; openChanges:(workspace:string,agent:string)=>void;
 }
 export function RunRoom(props:Props) {
   const get=useRpc(getRun);
-  const q=useQuery({queryKey:["flow-room",props.host,props.runId],queryFn:()=>get({run:props.runId}),
-    refetchInterval:q=>q.state.data?.status==="closed"?false:2000,retry:false});
-  if(!q.data)return <Label c={props.c} muted>{q.error?.message||"读取运行记录…"}</Label>;
-  return <RunView key={props.runId} {...props} run={q.data} queryError={q.error?.message} refresh={()=>q.refetch()}/>;
+  const {ref,visible}=useFlowVisibility();
+  const q=useQuery({...flowRoomQuery(props.host,props.runId,()=>get({run:props.runId})),
+    enabled:visible, notifyOnChangeProps:visible?undefined:[],
+    refetchInterval:visible?q=>{
+      const run=q.state.data;
+      return run?.status==="closed"&&!run.graph.nodes.some(n=>{const archive=deliveryReview(run,n.id)?.archive;return archive==="manual"||archive==="queued";})?false:2000;
+    }:false,retry:false});
+  return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,minHeight:0}}>
+    {q.data ? <RunView key={JSON.stringify([props.host,props.runId])} {...props} run={q.data} visible={visible}
+      queryError={q.error?.message} refresh={()=>q.refetch()}/> : <Label c={props.c} muted>{q.error?.message||"读取运行记录…"}</Label>}
+  </View>;
 }
 
-function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openChanges,queryError,refresh}:Props & {
-  run:Run; queryError?:string; refresh:()=>Promise<unknown>;
+function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,openAgent,openChanges,queryError,refresh,visible}:Props & {
+  run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>;
 }) {
   const act=useRpc(humanAction),post=useRpc(sendChat),close=useRpc(closeRun);
-  const bound=initialAgent?r.graph.nodes.find(n=>r.states[n.id]?.agentId===initialAgent):undefined;
-  const [nodeId,select]=useState(()=>bound?.id??r.graph.nodes.find(n=>r.states[n.id]?.phase==="blocked")?.id??r.graph.entry);
+  const bound=initialAgent?r.graph.nodes.find(n=>n.kind==="agent"&&n.workspaceId===taskWorkspace&&r.states[n.id]?.agentId===initialAgent):undefined;
+  const manual=r.graph.nodes.filter(n=>deliveryReview(r,n.id)?.archive==="manual");
+  const [nodeId,select]=useState(()=>bound?.id??manual[0]?.id??r.graph.nodes.find(n=>r.states[n.id]?.phase==="blocked")?.id??r.graph.entry);
+  const [reading,read]=useState<{node:string;visit:number}|null>(null);
   const [view,switchView]=useState<TaskTarget["view"]>(initialView??"records");
   const [draft,write]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[confirm,askClose]=useState(false);
   const [all,showAll]=useState(false);
   const [chatVisit,setChatVisit]=useState(0);
   const [attachment,setAttachment]=useState<Attachment|null>(null);
   const [fullGraph,setFullGraph]=useState(false);
-  useEffect(() => {
-    if (request && bound) { select(bound.id); pickView(request.view); }
+  useLayoutEffect(() => {
+    if (request && bound && request.run===r.id && request.agent===initialAgent) {
+      select(bound.id);pickView(request.view,bound.id,requestsCurrentVisit(request,bound.id,readingTarget(bound.id)));
+    }
+    else if(initialAgent) read(null);
   }, [request,bound?.id]);
   const n=r.graph.nodes.find(n=>n.id===nodeId);
   const s=n?r.states[n.id]:undefined;
   const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
   const closed=r.status==="closed"||r.status==="closing";
-  function selectNode(id:string){select(id);pickView("records");}
-  function pickView(next:TaskTarget["view"]){
+  function readingTarget(id:string){return deliveryReview(r,id)?.visit??Math.max(1,r.states[id].visit);}
+  function selectNode(id:string){select(id);pickView("records",id);}
+  function pickView(next:TaskTarget["view"],selected=nodeId,canRead=true){
     if(next==="chat") setChatVisit(visit=>visit+1);
+    read(canRead&&next==="records"&&selected&&r.states[selected]?{node:selected,visit:readingTarget(selected)}:null);
     setAttachment(null);switchView(next);askClose(false);setError("");
   }
   async function command<T,>(fn:()=>Promise<T>,after?:(value:T)=>void){
@@ -85,7 +121,7 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
   }
   return <View style={{flex:1,minWidth:0,minHeight:0,backgroundColor:c.surface0}}>
     <View style={{paddingHorizontal:12,paddingVertical:8,gap:3}}>
-      <Label c={c}>{r.graph.name} · {runLabels[r.status]}</Label>
+      <Label c={c}>{r.graph.name} · {runStatusLabel(r.status,manual.length)}</Label>
       <Label c={c} muted>{r.graph.nodes.filter(n=>r.states[n.id]?.phase==="done").length}/{r.graph.nodes.length} 节点已完成</Label>
       {!!(error||queryError||r.error)&&<Text selectable style={{color:c.statusDanger}}>{error||queryError||r.error}</Text>}
     </View>
@@ -101,8 +137,8 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
     </View>
     {view==="chat"&&!attachment?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} all={all} showAll={showAll} confirming={confirm&&!closed} header={<>
       {!closed&&r.status==="ready"&&<Label c={c} muted>本次路径已完成，等待你手动结束。</Label>}
-      {confirm&&!closed&&<Row><Label c={c} muted>结束后归档本次节点 Agent 和子 Agent。</Label>
-        <Button c={c} title="确认结束并归档" disabled={busy} onPress={()=>void command(()=>close({run:r.id}))}/>
+      {confirm&&!closed&&<Row><Label c={c} muted>结束时会归档已查看的交付会话，未查看的保留到手动归档。</Label>
+        <Button c={c} title="确认结束" disabled={busy} onPress={()=>void command(()=>close({run:r.id}))}/>
         <Button c={c} title="继续运行" onPress={()=>askClose(false)}/></Row>}
     </>}>{afterSend=>!closed&&<><Field c={c} title="发给这个 Flow 的所有成员" value={draft} onChange={write} multi/>
       <Row><Button c={c} title="发送消息" disabled={busy||!draft.trim()} onPress={()=>void command(async()=>{await post({run:r.id,text:draft});write("");afterSend();})}/>
@@ -114,13 +150,14 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
         {initialAgent&&!bound&&<Label c={c} muted>本次运行中找不到这个 Agent 的节点。</Label>}
         {n.kind==="agent"&&r.profiles?.some(p=>p.id===n.profileId)&&<Label c={c} muted>Agent Profile · {r.profiles.find(p=>p.id===n.profileId)?.name}</Label>}
         {n.kind==="agent"&&s.agentId&&<Row><Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!)}/>
-          <NodeChangesButton c={c} host={host} workspaceId={n.workspaceId} open={()=>openChanges(n.workspaceId,s.agentId!)}/></Row>}
+          <NodeChangesButton c={c} host={host} workspaceId={n.workspaceId} visible={visible} open={()=>openChanges(n.workspaceId,s.agentId!)}/></Row>}
         {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
           run={r.id} node={n} visit={s.visit} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
-        {waitingForAction&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<Row>{(["yes","no"] as const).map(v=><Button key={v} c={c} disabled={busy}
-          title={v==="yes"?"是":"否"} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:v}))}/>)}</Row>:
+        {waitingForAction&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}
+          c={c} run={r.id} node={n.id} visit={s.visit} refresh={refresh}/>:
           s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
-        <NodeHistory key={n.id} c={c} run={r} node={n} renderCommit={v=><CommitReview key={v.cwd+v.hash} c={c} host={host}
+        <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} readingVisit={reading?.node===n.id?reading.visit:undefined}
+          onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={v=><CommitReview key={v.cwd+v.hash} c={c} host={host} visible={visible}
           record={{hash:v.hash,cwd:v.cwd,workspaceId:n.kind==="agent"?n.workspaceId:r.workspaceId}}/>}/>
       </>:<Label c={c} muted>此运行没有节点记录。</Label>}
     </ScrollView>}

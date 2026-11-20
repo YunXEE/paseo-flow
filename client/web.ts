@@ -7,7 +7,7 @@ type Style = { getPropertyValue(name: string): string; setProperty(name: string,
 type Element = { textContent: string | null; children: ArrayLike<Element>; parentElement: Element | null; style: Style;
   getAttribute(name: string): string | null; setAttribute(name: string, value: string): void;
   querySelectorAll(selector: string): ArrayLike<Element>; appendChild(child: Element): unknown; insertBefore(child: Element, before: Element | null): unknown; remove(): void };
-type Doc = { body: Element; querySelectorAll(selector: string): ArrayLike<Element>; createElement(tag: string): Element };
+type Doc = { body: Element; createElement(tag: string): Element };
 type Observer = { observe(node: Element, options: { childList: boolean; subtree: boolean }): void; disconnect(): void };
 type ObserverConstructor = new (callback: () => void) => Observer;
 declare const document: Doc;
@@ -114,13 +114,19 @@ export function canvasPaletteDrag(platform:string,view:unknown,kind:FlowNode["ki
 }
 // The official contribution owns the trigger, popover, routing and lifetime.
 // On desktop/web, color its label and suppress only its own track's old Workspace pill.
-export function adaptAgentComposerPill(platform: string, markerId: string, colors: SidebarColors,
+export function adaptAgentComposerPill(platform: string, view: unknown, colors: SidebarColors,
   environment?: { document: Doc; Observer: ObserverConstructor }): AgentPillBridge {
   const noop: AgentPillBridge = { update() {}, dispose() {} };
   if (platform !== "web") return noop;
   const doc = environment?.document ?? (typeof document === "undefined" ? null : document);
   const ObserverType = environment?.Observer ?? (typeof MutationObserver === "undefined" ? null : MutationObserver);
-  if (!doc || !ObserverType) return noop;
+  const marker = view as Element | null;
+  const markerId = marker?.getAttribute?.("data-testid") ?? "";
+  if (!doc || !ObserverType || !markerId) return noop;
+  let trigger = marker?.parentElement;
+  while (trigger && trigger.getAttribute("role") !== "button") trigger = trigger.parentElement;
+  if (!trigger) return noop;
+  const button = trigger;
   let value: { label: string; tokens: PillToken[] } | null = null, timer: ReturnType<typeof setTimeout> | null = null, disposed = false;
   let entry: { button: Element; label: Element; display: string; buttonStyles: Record<string, string>; replacement: Element; fingerprint: string } | null = null;
   const hidden = new Map<Element, string>();
@@ -136,11 +142,8 @@ export function adaptAgentComposerPill(platform: string, markerId: string, color
   }
   function render() {
     if (disposed || !doc) return;
-    const marker = Array.from(doc.querySelectorAll('[data-testid^="categorized-agent-pill-"]')).find((node) => node.getAttribute("data-testid") === markerId);
-    let button = marker?.parentElement ?? null;
-    while (button && button.getAttribute("role") !== "button") button = button.parentElement;
-    if (!value || !marker || !button) { restore(); return; }
-    if (entry && (entry.button !== button || entry.label.parentElement !== button)) restore();
+    if (!value) { restore(); return; }
+    if (entry && entry.label.parentElement !== button) restore();
     const label = Array.from(button.children).find((node) => node !== entry?.replacement && node.textContent?.trim() === value!.label);
     if (!label) { restore(); return; }
     if (!entry) {
@@ -170,18 +173,27 @@ export function adaptAgentComposerPill(platform: string, markerId: string, color
     // ComposerTrackBar renders its pills as siblings. Requiring a direct
     // sibling avoids hiding a diff pill in another pane or another host.
     let branch: Element | null = button;
+    let natives: Element[] = [];
     for (let depth = 0; branch?.parentElement && depth < 7; depth++, branch = branch.parentElement) {
-      const natives = Array.from(branch.parentElement.children).filter((node) => node.getAttribute("data-testid") === "composer-diff-stat-pill");
-      if (!natives.length) continue;
-      for (const native of natives) {
-        if (!hidden.has(native)) hidden.set(native, native.style.getPropertyValue("display"));
-        native.style.setProperty("display", "none");
-      }
-      break;
+      natives = Array.from(branch.parentElement.children).filter((node) => node.getAttribute("data-testid") === "composer-diff-stat-pill");
+      if (natives.length) break;
+    }
+    for (const [old, display] of hidden) {
+      if (!natives.includes(old)) { restoreStyle(old, display); hidden.delete(old); }
+    }
+    for (const native of natives) {
+      if (!hidden.has(native)) hidden.set(native, native.style.getPropertyValue("display"));
+      native.style.setProperty("display", "none");
     }
   }
   const observer = new ObserverType(() => { if (!timer && !disposed) timer = setTimeout(() => { timer = null; render(); }, 120); });
-  observer.observe(doc.body, { childList: true, subtree: true });
+  observer.observe(button, { childList: true, subtree: true });
+  // Host labels are inside the button. The native diff pill can be added as a
+  // direct sibling of its wrapper. Neither case requires observing a timeline.
+  let parent = button.parentElement;
+  for (let depth = 0; parent && parent !== doc.body && depth < 7; depth++, parent = parent.parentElement) {
+    observer.observe(parent, { childList: true, subtree: false });
+  }
   return {
     update(label, tokens) { value = label ? { label, tokens } : null; render(); },
     dispose() { disposed = true; observer.disconnect(); if (timer) clearTimeout(timer); restore(); },

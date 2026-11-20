@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Image, Platform, Pressable, Text, View } from "react-native";
 import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import { SidebarArtwork } from "./sidebar-artwork";
@@ -24,6 +24,7 @@ export function ProjectTile(p: {
 }) {
   const [hover, setHover] = useState(false), [focus, setFocus] = useState(false);
   const [failedImage, setFailedImage] = useState<string | null>(null);
+  const pressAction = useRef<(() => void) | null>(null);
   const arrow = p.expandable && (p.expanded || hover || focus);
   const hasImage = !!p.image && failedImage !== p.image;
   // The art and the hover arrow share the Figma button mask; its status badge overhangs that mask.
@@ -43,10 +44,21 @@ export function ProjectTile(p: {
       <WorkspaceStatusMark status={p.status} label={p.label} color={p.palette[p.status]} dim={p.palette.dim} backdrop={p.backdrop} Icon={p.Icon}/>
     </View>}
   </View>;
+  const hitArea = { width: sidebarIconGap * 2 + projectTileSize, alignSelf: "stretch" } as const;
   return <Pressable accessibilityRole="button" accessibilityLabel={p.expandable ? (p.expanded ? "收起" : "展开") + p.name : "打开项目工作区 " + p.name}
     accessibilityState={p.expandable ? { expanded: p.expanded } : undefined}
     onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)} onFocus={e => { const target = e.currentTarget as unknown as HTMLElement; setFocus(Platform.OS !== "web" || !!target.matches?.(":focus-visible")); }} onBlur={() => setFocus(false)}
-    onPress={p.onPress} style={{ width: sidebarIconGap * 2 + projectTileSize, alignSelf: "stretch" }}>
+    onPressIn={() => { pressAction.current = p.onPress; }}
+    onPressOut={() => {
+      const action = pressAction.current;
+      requestAnimationFrame(() => { if (pressAction.current === action) pressAction.current = null; });
+    }}
+    onPress={() => {
+      // Project configuration may arrive between press-in and click. Honor the action that was pressed.
+      const action = pressAction.current ?? p.onPress;
+      pressAction.current = null;
+      action();
+    }} style={hitArea}>
     {mark}
   </Pressable>;
 }

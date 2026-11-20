@@ -38,11 +38,43 @@ const profileChoiceSchema = z.object({ id:z.string(), name:z.string(), provider:
 export type ProfileChoice = z.infer<typeof profileChoiceSchema>;
 const launchProfileSchema = profileChoiceSchema.extend({ model:z.string(), options:z.record(z.string(),z.unknown()).optional() });
 export type LaunchProfile = z.infer<typeof launchProfileSchema>;
+export const maxGuidanceItems = 64;
+export const guidanceValueLimits = {text:4000, skill:240} as const;
+const guidanceItemSchema = z.discriminatedUnion("kind", [
+  z.object({kind:z.literal("text"), value:z.string().max(guidanceValueLimits.text)}).strict(),
+  z.object({kind:z.literal("skill"), value:z.string().max(guidanceValueLimits.skill)}).strict(),
+]);
+export type NodeGuidance = z.infer<typeof guidanceItemSchema>;
+const guidanceList = z.array(guidanceItemSchema).max(maxGuidanceItems).optional();
+
+/** The old single Skill is a required instruction. Required items take precedence over suggestions. */
+export function readNodeGuidance(node: {skill?:string; constraints?:NodeGuidance[]; encouragements?:NodeGuidance[]}) {
+  const seen = new Set<string>();
+  function unique(items: NodeGuidance[]) {
+    const result: NodeGuidance[] = [];
+    for (const item of items) {
+      const value = item.value.trim();
+      const key = item.kind + ":" + value;
+      if (!value || seen.has(key)) continue;
+      seen.add(key);
+      result.push({kind:item.kind, value});
+    }
+    return result;
+  }
+  const required: NodeGuidance[] = node.skill ? [{kind:"skill", value:node.skill}] : [];
+  const constraints = unique(required.concat(node.constraints ?? []));
+  return {constraints, encouragements:unique(node.encouragements ?? [])};
+}
+
 // Older drawings and in-flight runs contain only provider. New drawings bind a native profile ID.
 const joinSchema = z.enum(["any", "all"]);
-const workSchema = z.object({ ...common, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180).optional(),
+const workFields = { name:common.name, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180).optional(),
   profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(),
-  prompt: z.string().max(14000), skill: z.string().max(240), join: joinSchema, next: z.array(id).max(64) });
+  prompt: z.string().max(14000), skill: z.string().max(guidanceValueLimits.skill).default(""), join: joinSchema,
+};
+const guidanceFields = {constraints:guidanceList, encouragements:guidanceList};
+const workSchema = z.object({ ...common, ...workFields, next:z.array(id).max(64), ...guidanceFields }).refine(node => !node.skill || (node.constraints?.length ?? 0) < maxGuidanceItems || readNodeGuidance(node).constraints.length <= maxGuidanceItems,
+  {path:["constraints"], message:"含旧 Skill 在内每个节点最多可有 64 条约束"});
 const decision = {
   ...common, yes: id.nullable(), no: id.nullable(), join: joinSchema.optional(),
   parallel: z.object({ yes: z.array(id).max(63).optional(), no: z.array(id).max(63).optional() }).optional(),
@@ -57,12 +89,57 @@ export const localWebhookEventSchema = z.discriminatedUnion("type", [
 export type LocalWebhookEvent = z.infer<typeof localWebhookEventSchema>;
 export const webhookReplySchema = z.object({ result: z.enum(["yes", "no", "ignored"]), detail: z.string(), nextNode:z.string().nullable().optional() });
 export type WebhookReply = z.infer<typeof webhookReplySchema>;
+const decisionSettings = {name:common.name, join:decision.join};
+const humanSettings = {...decisionSettings, kind:z.literal("human")};
+const metricSettings = {...decisionSettings, kind:z.literal("metric"), rule:ruleSchema};
+const webhookSettings = {...decisionSettings, kind:z.literal("webhook"), event:webhookMode, source:webhookSourceSchema.optional()};
+const nodeSettingsSchema = z.discriminatedUnion("kind", [
+  z.object({...workFields,...guidanceFields}).strict(), z.object(humanSettings).strict(), z.object(metricSettings).strict(), z.object(webhookSettings).strict(),
+]);
+export type NodeSettings = z.infer<typeof nodeSettingsSchema>;
 export const nodeSchema = z.discriminatedUnion("kind", [
-  workSchema, z.object({ ...decision, kind: z.literal("human") }), z.object({ ...decision, kind: z.literal("metric"), rule: ruleSchema }),
-  z.object({ ...decision, kind: z.literal("webhook"), event: webhookMode, source: webhookSourceSchema.optional() }),
+  workSchema, z.object({...decision, ...humanSettings}), z.object({...decision, ...metricSettings}), z.object({...decision, ...webhookSettings}),
 ]);
 export type FlowNode = z.infer<typeof nodeSchema>;
 export type WorkNode = z.infer<typeof workSchema>;
+export function normalizeNodeGuidance(node: FlowNode): FlowNode {
+  if (node.kind !== "agent" || (!node.skill && !node.constraints && !node.encouragements)) return node;
+  const {constraints, encouragements} = readNodeGuidance(node);
+  const normalized = {...node, skill:""};
+  delete normalized.constraints;
+  delete normalized.encouragements;
+  if (constraints.length) normalized.constraints = constraints;
+  if (encouragements.length) normalized.encouragements = encouragements;
+  return normalized;
+}
+export function runNodeSettings(node: FlowNode): NodeSettings {
+  const {id, x, y, ...fields} = normalizeNodeGuidance(node);
+  if (fields.kind === "agent") {
+    const {next, ...settings} = fields;
+    return settings;
+  }
+  const {yes, no, parallel, ...settings} = fields;
+  return settings;
+}
+
+export function sameNodeSettings(a: NodeSettings, b: NodeSettings): boolean {
+  // Object order varies across saved snapshots. Leave draft text intact until Apply validates it.
+  function orderedFields(_key: string, value: unknown) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const object = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(object).sort().map(key => [key,object[key]]));
+  }
+  return JSON.stringify(a,orderedFields) === JSON.stringify(b,orderedFields);
+}
+
+export function replaceRunNodeSettings(node: FlowNode, settings: NodeSettings): FlowNode {
+  const position = {id:node.id, x:node.x, y:node.y};
+  if (settings.kind === "agent" && node.kind === "agent") return {...settings, ...position, next:node.next};
+  if (settings.kind !== "agent" && node.kind !== "agent" && settings.kind === node.kind)
+    return {...settings, ...position, yes:node.yes, no:node.no, ...(node.parallel && {parallel:node.parallel})};
+  throw Error("不能更改已有节点的类型");
+}
+
 export const maxFlowNodes = 100;
 const outputSchema = z.enum(["next", "yes", "no"]);
 export type OutputPort = z.infer<typeof outputSchema>;
@@ -72,21 +149,40 @@ const linkSchema = attachmentSchema.extend({target:id}).strict();
 const moveSchema = z.object({node:id, fromX:coordinate, fromY:coordinate, x:coordinate, y:coordinate}).strict();
 export const runGraphEditSchema = z.object({
   request:id, nodes:z.array(nodeSchema).max(maxFlowNodes), links:z.array(linkSchema).max(maxFlowNodes * 128), moves:z.array(moveSchema).max(maxFlowNodes),
+  updates:z.array(z.object({node:id, before:nodeSettingsSchema, after:nodeSettingsSchema}).strict()).max(maxFlowNodes).optional(),
 }).strict();
 export type RunGraphEdit = z.infer<typeof runGraphEditSchema>;
 export const drawingSchema = z.object({ id, project: id, name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),
-  entry: id.nullable(), nodes: z.array(nodeSchema).max(maxFlowNodes) });
+  entry: id.nullable(), nodes: z.array(nodeSchema.transform(normalizeNodeGuidance)).max(maxFlowNodes) });
 export type Drawing = z.infer<typeof drawingSchema>;
-const messageSchema = z.object({ seq: z.number().int(), at: z.string(), by: z.string(), actor: z.enum(["user", "agent", "system"]), text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional() });
+const messageSchema = z.object({ seq: z.number().int(), at: z.string(), by: z.string(), actor: z.enum(["user", "agent", "system"]), text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional(), suggestion:z.string().optional(),
+  pendingTimelineAgent:z.string().optional() });
 export type Message = z.infer<typeof messageSchema>;
+export const nativeDeliveryKind = "flow-node-delivery";
+export const nativeDeliverySchema = z.object({
+  run:id, node:id, agent:z.string().min(1), visit:z.number().int().positive(), seq:z.number().int().positive(),
+  title:z.string(), summary:z.string(),
+});
+export type NativeDelivery = z.infer<typeof nativeDeliverySchema>;
 export const artifactSchema=z.object({sha:z.string().regex(/^[0-9a-f]{64}$/),name:z.string(),path:z.string(),mime:z.string(),bytes:z.number().int().nonnegative(),visit:z.number().int()});
 export type Artifact=z.infer<typeof artifactSchema>;
+const deliveryReviewSchema = z.object({
+  visit:z.number().int().positive(), viewed:z.boolean(), archive:z.enum(["none","manual","queued","archived"]), error:z.string().optional(),
+});
+export type DeliveryReview = z.infer<typeof deliveryReviewSchema>;
+const handoffSchema = z.object({agents:z.record(z.string(),z.number().int().positive()), suggestions:z.array(z.number().int().positive())});
+export type Handoff = z.infer<typeof handoffSchema>;
 const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
   reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
   from: z.string().nullable(), joinWaiting:z.boolean().optional(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
+  review:deliveryReviewSchema.optional(), sessionStartVisit:z.number().int().positive().optional(), handoff:handoffSchema.optional(),
+  arriving:z.record(z.string(),z.array(handoffSchema.nullable())).optional(), queuedHandoffs:z.array(handoffSchema.nullable()).optional(),
   archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
+export function canEditPendingNode(state?: Execution): boolean {
+  return !!state && state.visit === 0 && state.agentId === null && (state.phase === "pending" || isWaitingForJoin(state));
+}
 export const joinWaitReason = "汇合还缺前驱交付，请核对所选路径";
 export function isWaitingForJoin(state: Execution): boolean {
   // Earlier runs recorded the pending arrivals and the reason without a dedicated flag.
@@ -100,12 +196,44 @@ export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(l
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string() });
 export type Run = z.infer<typeof runSchema>;
+/** Only the owning native session can acknowledge the exact journal entry shown in its transcript. */
+export function nativeDeliveryReview(run: Run, agent: string, record: NativeDelivery) {
+  if (run.id !== record.run || record.agent !== agent || run.states[record.node]?.agentId !== agent) return;
+  const event = run.messages.find(m => m.seq === record.seq);
+  if (event?.actor !== "system" || event.node !== record.node || event.visit !== record.visit || event.text !== record.summary || !event.text.startsWith("已交付 · ")) return;
+  const review = deliveryReview(run, record.node);
+  if (review?.visit === record.visit) return review;
+}
+/** A stored acknowledgement applies only to the latest delivered visit of this session. */
+export function deliveryReview(run: Run, nodeId: string): DeliveryReview | undefined {
+  const state = run.states[nodeId];
+  if (!state?.agentId || state.visit < 1) return;
+  if (state.phase === "done" || isWaitingForJoin(state)) {
+    if (state.review?.visit === state.visit) return state.review;
+    const delivered = state.phase === "done" || run.messages.some(m =>
+      m.node === nodeId && m.actor === "system" && m.visit === state.visit && m.text.startsWith("已交付 · "));
+    if (delivered) return {visit:state.visit, viewed:false, archive:state.archived ? "archived" : run.status === "closed" ? "manual" : "none"};
+  }
+  if (run.status !== "closed" && run.status !== "closing") return;
+  // The last visit was interrupted. Only the last real delivery of this particular native session can be reviewed.
+  let last = state.review;
+  if (!last) {
+    const index = run.messages.findLastIndex(m => m.node === nodeId && m.actor === "system" && m.text.startsWith("已交付 · "));
+    if (index < 0) return;
+    const event = run.messages[index], manifest = run.messages[index - 1];
+    const numbered = manifest?.node === nodeId && manifest.actor === "system" && /^已交付清单 · 第 (\d+) 次 · Workspace /.exec(manifest.text);
+    const visit = event.visit ?? (numbered ? Number(numbered[1]) : undefined);
+    if (!visit || visit < (state.sessionStartVisit ?? 1) || visit >= state.visit) return;
+    last = {visit,viewed:false,archive:"manual"};
+  }
+  return {...last, archive:state.archived || last.archive === "archived" ? "archived" : "manual"};
+}
 export const dbSchema = z.object({ version: z.literal(1), portGridAligned: z.literal(true).optional(), drawings: z.array(drawingSchema), runs: z.array(runSchema) });
 export type Database = z.infer<typeof dbSchema>;
 export const profilesRpc = defineRpc({ name:"flow.profiles", input:z.object({}), output:z.array(profileChoiceSchema) });
 export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string(), cwd:z.string()})) });
 const runSummarySchema = z.object({ id, flow:id, project:z.string(), workspaceId:z.string(), name:z.string(), status:runSchema.shape.status,
-  started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int() });
+  started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int(), pendingArchive:z.number().int().optional() });
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(runSummarySchema) }) });
@@ -116,7 +244,11 @@ export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSch
 export const applyRunGraph = defineRpc({ name:"flow.apply-graph", input:runGraphEditSchema.extend({run:id}), output:z.object({run:id}) });
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
 export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
-  action:z.enum(["yes","no","retry"]) }), output:z.boolean() });
+  action:z.enum(["yes","no","retry"]), suggestion:z.string().trim().max(4000).optional() }), output:z.boolean() });
+const reviewRequest = z.object({run:id,node:id,visit:z.number().int().positive()}).strict();
+export const markDeliveryViewed = defineRpc({name:"flow.delivery-viewed", input:reviewRequest, output:z.boolean()});
+export const archiveDelivery = defineRpc({name:"flow.delivery-archive", input:reviewRequest, output:z.boolean()});
+export const archiveFlowWorkspace = defineRpc({name:"flow.workspace-archive", input:z.object({workspace:z.string().min(1).max(160)}).strict(), output:z.boolean()});
 export const localWebhook = defineRpc({ name:"flow.local-webhook",
   input:z.object({ run:id, node:id, visit:z.number().int().positive(), event:localWebhookEventSchema.optional() }).strict(),
   output:webhookReplySchema.partial().extend({ url:z.string().url() }) });
@@ -127,7 +259,7 @@ export type WebhookIntegrationReply = z.infer<typeof webhookIntegration.output>;
 export const sendChat = defineRpc({ name:"flow.chat", input:z.object({ run:id, text:z.string().trim().min(1).max(8000) }), output:z.boolean() });
 export const closeRun = defineRpc({ name:"flow.close", input:z.object({ run:id }), output:z.boolean() });
 export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), output:z.array(z.object({ agent:z.string(), node:z.string(),
-  tag:z.string(), run:z.string(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string() })) });
+  nodeId:id.optional(), visit:z.number().int().nonnegative().optional(), tag:z.string(), run:z.string(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string(), pendingArchive:z.boolean().optional(), unviewed:z.boolean().optional() })) });
 export type Badge = z.infer<typeof badgesRpc.output>[number];
 
 export function outputTargets(node: FlowNode, port: OutputPort): string[] {
@@ -177,7 +309,7 @@ export function completedOutput(run: Run, source: FlowNode): OutputPort | undefi
   }
 }
 
-export function validateNodeSettings(n: FlowNode, runnable: boolean) {
+export function validateNodeSettings(n: FlowNode, runnable: boolean, existingProvider?: string) {
   if (n.kind === "webhook" && n.source && runnable) validateWebhookSource(n.source, n.event);
   if (n.kind === "metric" && runnable && !n.rule.file.trim()) throw Error("请为「" + n.name + "」填写测试结果 JSON 的相对路径");
   if (n.kind !== "agent") return;
@@ -188,7 +320,7 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean) {
   if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
   if(incomplete)throw Error("请填写交付项「"+incomplete.name+"」的校验命令");
-  if (!n.workspaceId || !n.profileId) throw Error("请为「"+n.name+"」选择 Workspace 和 Paseo Agent Profile");
+  if (!n.workspaceId || (!n.profileId && !(existingProvider && n.provider === existingProvider))) throw Error("请为「"+n.name+"」选择 Workspace 和 Paseo Agent Profile");
 }
 
 export function validateDrawingTopology(g: Drawing, checkAutomaticLoops = true): void {

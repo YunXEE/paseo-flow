@@ -10,7 +10,7 @@ export async function profileChoices(api:PaseoApi) {
   const {config}=await api.config.get();
   return (config.agentProfiles??[]).map(summary);
 }
-async function defaultModel(api:PaseoApi,provider:string,cwd:string) {
+export async function defaultModel(api:PaseoApi,provider:string,cwd:string) {
   const response=await api.providers.listModels(provider,{cwd});
   const selectable=response.models?.filter(m=>m.isSelectable!==false)??[];
   const model=selectable.find(m=>m.isDefault)??(selectable.length===1?selectable[0]:undefined);

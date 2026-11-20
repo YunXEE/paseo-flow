@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { WorkspaceIndicator } from "@getpaseo/plugin";
+import type { PluginWorkspaceSnapshot, WorkspaceIndicator } from "@getpaseo/plugin";
 
 export const displaySchema = z.object({
   grouping: z.enum(["project", "status"]).default("project"),
@@ -23,6 +23,7 @@ export type SidebarProject = Choice & { placements: Placement[] };
 export type DirectoryRow = {
   key: string; name: string; placement: string; hostId: string; status: WorkspaceIndicator;
   created?: string | null; prompt?: string | null; statusAt?: string | null; pinned?: string | null; background?: boolean;
+  position?: { rank: number; pinned: boolean };
 };
 export type DirectorySection = {
   key: string; kind: "pinned" | "status" | "project"; project?: SidebarProject; status?: WorkspaceIndicator; rows: DirectoryRow[];
@@ -32,6 +33,27 @@ export const projectStatusPriority: WorkspaceIndicator[] = ["needs_input", "fail
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const compareName = (a: Choice, b: Choice) => collator.compare(a.name, b.name) || a.key.localeCompare(b.key);
 const time = (date?: string | null) => date ? Date.parse(date) || 0 : 0;
+const newest = (a?: string | null, b?: string | null) => time(b) - time(a);
+function byTitle(a: string, b: string, keyA: string, keyB: string) {
+  return collator.compare(a, b) || keyA.localeCompare(keyB);
+}
+
+type OrderingSnapshot = Pick<PluginWorkspaceSnapshot, "ref" | "title" | "name" | "projectDisplayName" | "createdAt" | "lastPromptAt" | "statusEnteredAt" | "pinnedAt">;
+
+export function workspaceOrder(prefs: Pick<SidebarDisplay, "sort" | "grouping">) {
+  return (a: OrderingSnapshot, b: OrderingSnapshot) => {
+    if (!!a.pinnedAt !== !!b.pinnedAt) return a.pinnedAt ? -1 : 1;
+    if (a.pinnedAt || prefs.grouping === "status") {
+      const order = a.pinnedAt ? newest(a.pinnedAt, b.pinnedAt) :
+        newest(a.statusEnteredAt, b.statusEnteredAt) || a.projectDisplayName.localeCompare(b.projectDisplayName);
+      return order || byTitle(a.title || a.name, b.title || b.name, a.ref.key, b.ref.key);
+    }
+    const order = prefs.sort === "lastPrompt"
+      ? newest(a.lastPromptAt ?? a.createdAt, b.lastPromptAt ?? b.createdAt)
+      : newest(a.createdAt, b.createdAt);
+    return order || a.ref.key.localeCompare(b.ref.key);
+  };
+}
 export const toggleKey = (keys: string[], key: string) => keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key];
 
 export function formatRowTime(value?: string | null, now = Date.now()) {
@@ -81,7 +103,7 @@ export function sidebarSections(projects: readonly SidebarProject[], rows: reado
   for (const row of rows) {
     const project = byPlacement.get(row.placement);
     if (!project || (row.background && !prefs.background)) continue;
-    if (row.pinned) { pinned.rows.push(row); continue; }
+    if (row.position?.pinned ?? row.pinned) { pinned.rows.push(row); continue; }
     if (prefs.grouping === "project") sections.get(project)!.rows.push(row);
     else {
       if (!sections.has(row.status)) sections.set(row.status, { kind: "status", key: row.status, status: row.status, rows: [] });
@@ -98,13 +120,14 @@ export function sidebarSections(projects: readonly SidebarProject[], rows: reado
   for (const group of result) {
     const manual = new Map((prefs.order[group.key] ?? []).map((k, i) => [k, i]));
     group.rows.sort((a, b) => {
-      if (group.kind === "pinned") return time(b.pinned) - time(a.pinned) || compareName(a, b);
-      if (group.kind === "status") return time(b.statusAt) - time(a.statusAt)
-        || (projectNames.get(a.placement) || "").localeCompare(projectNames.get(b.placement) || "") || compareName(a, b);
-      if (prefs.sort === "manual") {
+      if (group.kind === "project" && prefs.sort === "manual") {
         const rank = (manual.get(a.key) ?? Infinity) - (manual.get(b.key) ?? Infinity);
         if (rank) return rank;
       }
+      if (a.position && b.position) return a.position.rank - b.position.rank;
+      if (group.kind === "pinned") return newest(a.pinned, b.pinned) || compareName(a, b);
+      if (group.kind === "status") return newest(a.statusAt, b.statusAt)
+        || (projectNames.get(a.placement) || "").localeCompare(projectNames.get(b.placement) || "") || compareName(a, b);
       const timestamp = (r: DirectoryRow) => time(prefs.sort === "lastPrompt" ? r.prompt ?? r.created : r.created);
       return timestamp(b) - timestamp(a) || a.key.localeCompare(b.key);
     });
