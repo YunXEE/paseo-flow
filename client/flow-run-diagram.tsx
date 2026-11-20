@@ -1,23 +1,30 @@
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import {freeOutputs, maxFlowNodes, type Attachment, type Run} from "../shared/flow";
 import { fitCamera, nodeHeight, nodeWidth, portAt, routedLinks, toScreen } from "./flow-geometry";
 import { FlowSurface, outletColor, outletName } from "./flow-surface";
 import { Button, Label, Row, phaseLabels, type Colors } from "./flow-ui";
 
-export function RunDiagram({c,run,nodeId,select,onAppend}:{c:Colors;run:Run;nodeId:string;select:(id:string)=>void;onAppend:(at:Attachment)=>void}) {
+export function RunDiagram({c,run,nodeId,select,onAppend,onExpand}:{c:Colors;run:Run;nodeId:string;select:(id:string)=>void;onAppend:(at:Attachment)=>void;onExpand:()=>void}) {
   const graph=run.graph, [size,resize]=useState({width:0,height:0});
   const [focused,focus]=useState(false), [picking,pick]=useState(false);
   const routes=useMemo(()=>routedLinks(graph.nodes),[graph.nodes]);
   const fit=useMemo(()=>fitCamera(graph.nodes,size,Math.min(25,size.height/6)),[graph.nodes,size]);
   const node=graph.nodes.find(n=>n.id===nodeId);
   const canAppend=(run.status==="active"||run.status==="ready")&&graph.nodes.length<maxFlowNodes;
+  const addedNodes=(run.extensions?.length??0)+(run.graphEdits??[]).reduce((count,edit)=>count+edit.nodes.length,0);
   const camera=focused&&node ? {zoom:1,x:(size.width-nodeWidth)/2-node.x,y:(size.height-nodeHeight(node))/2-node.y} : fit;
   return <View testID="flow-run-diagram" style={{height:"35%",minHeight:130,maxHeight:340,borderBottomWidth:1,borderColor:c.border}}>
     <View style={{paddingHorizontal:10,paddingVertical:4,flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:4}}>
-      <Label c={c}>运行图 · v{graph.revision}{run.extensions?.length ? " +"+run.extensions.length : ""}</Label>
+      <Label c={c}>运行图 · v{graph.revision}{addedNodes ? " +"+addedNodes : ""}</Label>
       <Row><Button c={c} title="选择节点" active={picking} onPress={()=>pick(!picking)}/>
-        <Button c={c} title={focused?"适应全图":"聚焦节点"} onPress={()=>focus(!focused)}/></Row>
+        <Button c={c} title={focused?"适应全图":"聚焦节点"} onPress={()=>focus(!focused)}/>
+        <Pressable testID="flow-run-expand" accessibilityRole="button" accessibilityLabel="打开全图" onPress={onExpand}
+          hitSlop={3} style={({pressed})=>({width:30,height:30,alignItems:"center",justifyContent:"center",borderWidth:1,
+            borderColor:c.border,borderRadius:6,backgroundColor:pressed?c.surface2:c.surface1})}>
+          <Icon name="Maximize2" size={15} color={c.foreground}/>
+        </Pressable></Row>
     </View>
     <View style={{flex:1,minHeight:0,overflow:"hidden"}} onLayout={e=>{
       const {width,height}=e.nativeEvent.layout;

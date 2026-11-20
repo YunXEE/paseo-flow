@@ -2,10 +2,51 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { arrowAtMidpoint, contains, fitCamera, lineHit, links, nodeHeight, nodeWidth, place, portAt, removeNode, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
+import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
 
 const actor=(id:string,x=0,y=0):WorkNode=>({id,x,y,name:id,kind:"agent",workspaceId:"ws",provider:"codex",skill:"",prompt:"",next:[],join:"any"});
 const gate:FlowNode={id:"gate",x:-450,y:100,name:"Gate",kind:"human",yes:null,no:null};
 const graph:Drawing={id:"g",project:"p",revision:3,name:"G",entry:"a",nodes:[actor("a"),gate]};
+test("运行中的判断同一出口可并联，移除新边或草稿节点保留原分支",()=>{
+  const existing=setLink(graph,{source:"gate",port:"yes",target:"a"});
+  const staged={...existing,nodes:[...existing.nodes,actor("b"),actor("c")]};
+  const b={source:"gate",port:"yes",target:"b"} as const;
+  const c={...b,target:"c"} as const;
+  const no={...b,port:"no"} as const;
+  const branches=setLink(setLink(setLink(staged,b,false,true),c,false,true),no,false,true);
+  assert.deepEqual(links(branches.nodes).map(e=>[e.port,e.target]),[["yes","a"],["yes","b"],["yes","c"],["no","b"]]);
+  assert.equal(setLink(branches,b,false,true),branches);
+  assert.equal(routedLinks(branches.nodes).length,4);
+  assert.deepEqual(links(setLink(branches,b,true).nodes).map(e=>e.target),["a","c","b"]);
+  assert.deepEqual(links(removeNode(branches,"b").nodes).map(e=>e.target),["a","c"]);
+  assert.deepEqual(links(removeNode(branches,"a").nodes).map(e=>e.target),["b","c","b"]);
+  assert.deepEqual(links(existing.nodes).map(e=>e.target),["a"]);
+});
+test("新根、汇合和旧节点坐标计入运行增量，独立节点定义不携带出边",()=>{
+  const original=setLink(graph,{source:"a",port:"next",target:"gate"});
+  const moved={...original,nodes:[{...original.nodes[0],x:12,y:36},original.nodes[1],actor("root"),{...actor("join"),join:"all" as const}]};
+  const first={source:"root",port:"next",target:"join"} as const;
+  const second={source:"a",port:"next",target:"join"} as const;
+  const draft=setLink(setLink(moved,first,false,true),second,false,true);
+  const changes=runGraphChanges(original,draft);
+  assert.deepEqual(changes.nodes,[actor("root"),{...actor("join"),join:"all"}]);
+  assert.deepEqual(changes.links,[second,first]);
+  assert.deepEqual(changes.moves,[{node:"a",fromX:0,fromY:0,x:12,y:36}]);
+  assert.deepEqual(runGraphChanges(original,original),{nodes:[],links:[],moves:[]});
+  // A fresh host poll can add another branch and move an existing node while this draft is open.
+  const latest=setLink({...original,nodes:[{...original.nodes[0],x:40,y:0},original.nodes[1],actor("other")]},
+    {source:"gate",port:"yes",target:"other"});
+  const merged=rebaseRunDraft(latest,changes);
+  assert.deepEqual(merged.nodes.map(n=>n.id),["a","gate","other","root","join"]);
+  assert.deepEqual(links(merged.nodes).map(e=>[e.source,e.target]),[["a","gate"],["a","join"],["gate","other"],["root","join"]]);
+  assert.equal(merged.nodes[0].x,40);
+  assert.deepEqual(runGraphChanges(latest,merged),{...changes,moves:[]});
+  assert.deepEqual(rebaseRunDraft(original,changes),draft);
+  const collision={...original,nodes:[...original.nodes,actor("root")]};
+  assert.throws(()=>rebaseRunDraft(collision,changes),/同一 ID/);
+  const priorConfigEdits={...original,entry:null,nodes:[{...graph.nodes[0],name:"旧点的新名字"}]};
+  assert.deepEqual(runGraphChanges(original,priorConfigEdits),{nodes:[],links:[],moves:[]});
+});
 test("连线箭头按全长居中，回线朝左，中点在折角时沿下一段",()=>{
   assert.deepEqual(arrowAtMidpoint([{x:0,y:10},{x:130,y:10}]),{x:65,y:10,dx:1,dy:0});
   assert.deepEqual(arrowAtMidpoint([{x:120,y:10},{x:120,y:30},{x:10,y:30},{x:10,y:70}]),{x:55,y:30,dx:-1,dy:0});

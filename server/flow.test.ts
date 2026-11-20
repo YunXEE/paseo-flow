@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
-import { deliveryItemSchema, drawingSchema, evaluate, validateDrawing, type Drawing, type FlowNode, type Rule, type WorkNode } from "../shared/flow";
+import { deliveryItemSchema, drawingSchema, evaluate, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { attachSuccessor, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowRuntime } from "./flow-runtime";
@@ -101,6 +101,45 @@ test("追加与交付串行，重试和重开只派发一次，另一客户端�
   await reopened.report(restored.states.follow.agentId!,1,"完成",false);
   assert.equal(reopened.store.run(id).states.audit.phase,"blocked");
 });
+test("全图一次接入独立任务和共同后继，主机重开后保留 Profile、历史和派发次数",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-full-graph-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,"state.json"),host=native(dir);
+  const runtime=new FlowRuntime(new FlowStore(file));runtime.attach(host.api);t.after(()=>runtime.dispose());
+  const template=runtime.save(graph({...work("spec"),deliverables:[]}));
+  const id=await runtime.start(template.id,template.revision,"ws","original");
+  const originalAgent=runtime.store.run(id).states.spec.agentId!;
+  await runtime.report(originalAgent,1,"设计已交付",false);
+  const before=structuredClone(runtime.store.run(id));
+  assert.equal(before.status,"ready");
+  const edit:RunGraphEdit={request:"add-review",moves:[],nodes:[
+    {...work("test"),profileId:"test-profile",deliverables:[]},
+    {...work("review"),profileId:"test-profile",join:"all",deliverables:[]},
+  ],links:[{source:"spec",port:"next",target:"review"},{source:"test",port:"next",target:"review"}]};
+  await assert.rejects(runtime.applyGraph(id,edit),/Profile/);
+  assert.deepEqual(runtime.store.run(id),before);
+  host.profiles.push({...host.profiles[0],id:"test-profile",model:"validation"});
+  await Promise.all([runtime.applyGraph(id,edit),runtime.applyGraph(id,structuredClone(edit))]);
+  const applied=runtime.store.run(id);
+  assert.equal(applied.graphEdits?.length,1);
+  assert.equal(applied.profiles?.filter(p=>p.id==="test-profile" && p.model==="validation").length,1);
+  assert.deepEqual(applied.states.spec,before.states.spec);
+  assert.equal(applied.states.review.visit,0);
+  assert.deepEqual(applied.states.review.arrivals,{spec:1});
+  assert.equal(applied.states.test.visit,1);
+  assert.deepEqual(host.created,[originalAgent,applied.states.test.agentId]);
+  runtime.dispose();
+  const reopened=new FlowRuntime(new FlowStore(file));reopened.attach(host.api);t.after(()=>reopened.dispose());
+  await reopened.applyGraph(id,edit);
+  await reopened.report(applied.states.test.agentId!,1,"验证已交付",false);
+  const reviewed=reopened.store.run(id);
+  assert.equal(reviewed.states.review.visit,1);
+  assert.deepEqual(host.created,[originalAgent,applied.states.test.agentId,reviewed.states.review.agentId]);
+  await reopened.report(reviewed.states.review.agentId!,1,"验收结果",false);
+  assert.equal(reopened.store.run(id).status,"ready");
+  assert.deepEqual(reopened.store.current.drawings,[template]);
+});
+
 test("工作台首页跨项目收录流程与运行，保留按项目查询和启动时的图版本",()=>{
   const a=graph(work("a","gate"),human("gate",null,"a"));
   const b={...graph(work("b")),id:"g2",project:"p2"};

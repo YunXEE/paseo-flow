@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
-import { getRun, humanAction, closeRun, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
+import { getRun, humanAction, closeRun, isWaitingForJoin, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
+import { FullRunGraph } from "./flow-run-fullscreen";
 import { NodeHistory } from "./flow-node-history";
 import { WebhookControls } from "./flow-webhook";
 import { chatAuthorColors, formatChatTime } from "./flow-history";
@@ -84,11 +85,13 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
   const [draft,write]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[confirm,askClose]=useState(false);
   const [all,showAll]=useState(false);
   const [attachment,setAttachment]=useState<Attachment|null>(null);
+  const [fullGraph,setFullGraph]=useState(false);
   useEffect(() => {
     if (request && bound) { select(bound.id); switchView(request.view); setAttachment(null); }
   }, [request,bound?.id]);
   const n=r.graph.nodes.find(n=>n.id===nodeId);
   const s=n?r.states[n.id]:undefined;
+  const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
   const closed=r.status==="closed"||r.status==="closing";
   function selectNode(id:string){select(id);switchView("records");setAttachment(null);setError("");}
   function pickView(next:TaskTarget["view"]){setAttachment(null);switchView(next);setError("");}
@@ -102,7 +105,7 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
       <Label c={c} muted>{r.graph.nodes.filter(n=>r.states[n.id]?.phase==="done").length}/{r.graph.nodes.length} 节点已完成</Label>
       {!!(error||queryError||r.error)&&<Text selectable style={{color:c.statusDanger}}>{error||queryError||r.error}</Text>}
     </View>
-    {n&&<RunDiagram c={c} run={r} nodeId={n.id} select={selectNode} onAppend={at=>{
+    {n&&<RunDiagram c={c} run={r} nodeId={n.id} select={selectNode} onExpand={()=>setFullGraph(true)} onAppend={at=>{
       if(busy)return;
       selectNode(at.source);setAttachment(at);askClose(false);
     }}/>}
@@ -121,8 +124,8 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
         {n.kind==="agent"&&s.agentId&&<Row><Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!)}/>
           <NodeChangesButton c={c} host={host} workspaceId={n.workspaceId} open={()=>openChanges(n.workspaceId,s.agentId!)}/></Row>}
         {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
-          run={r.id} node={n} visit={s.visit} waiting={s.phase==="blocked"&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
-        {s.phase==="blocked"&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<Row>{(["yes","no"] as const).map(v=><Button key={v} c={c} disabled={busy}
+          run={r.id} node={n} visit={s.visit} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
+        {waitingForAction&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<Row>{(["yes","no"] as const).map(v=><Button key={v} c={c} disabled={busy}
           title={v==="yes"?"是":"否"} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:v}))}/>)}</Row>:
           s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
         <NodeHistory key={n.id} c={c} run={r} node={n} renderCommit={v=><CommitReview key={v.cwd+v.hash} c={c} host={host}
@@ -139,5 +142,6 @@ function RunView({c,run:r,host,initialAgent,initialView,request,openAgent,openCh
             {!confirm&&<Button c={c} title="手动结束 Flow" onPress={()=>askClose(true)}/>}</Row></>}
       </>}
     </ScrollView>
+    {fullGraph&&<FullRunGraph c={c} host={host} run={r} nodeId={n?.id} refresh={refresh} onClose={()=>setFullGraph(false)}/>}
   </View>;
 }

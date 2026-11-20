@@ -1,10 +1,10 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import type { Drawing, FlowNode, WorkNode } from "../shared/flow";
+import type { Drawing, FlowNode, Run } from "../shared/flow";
 import { FlowCanvas } from "./flow-canvas";
 import { links, removeNode, sameLink, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
-import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Button, Field, Label, Row, key, phaseLabels, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { createDraftNode, MetricFields, WorkFields, type ProfileList } from "./flow-node-form";
 import { WebhookFields } from "./flow-webhook-fields";
 import { InspectorDivider } from "./flow-divider";
@@ -15,70 +15,92 @@ export function blank(project:string):Drawing {
 interface Props {
   c:Colors; drawing:Drawing; update:(g:Drawing)=>void; workspaces:WorkspaceChoice[]; workspaceId:string; profiles:ProfileList;
   dirty:boolean; saving:boolean; onSave:()=>void; preferredWidth?:number; rememberWidth?:(w:number)=>void; actions?:ReactNode; children?:ReactNode;
+  runEdit?:{base:Drawing; states:Run["states"]; initialNode?:string; readOnly:boolean; summary:string; historyVersion:string};
 }
-export function FlowEditor({c,drawing:g,update,workspaces,workspaceId,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children}:Props) {
-  const [selection,select]=useState<Selection>(null);
+export function FlowEditor({c,drawing:g,update,workspaces,workspaceId,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children,runEdit}:Props) {
+  const [selection,select]=useState<Selection>(()=>runEdit?.initialNode?{node:runEdit.initialNode}:null);
   const [width,setWidth]=useState(0),[details,showDetails]=useState(false),[advanced,setAdvanced]=useState(false);
   const [dragged,setDragged]=useState<number|null>(null),[editingTitle,setEditingTitle]=useState(false);
   const lastSize=useRef<number|null>(null),titleInput=useRef<TextInput>(null);
   const wide=width>=800;
   const panelWidth=Math.max(280,Math.min(dragged??preferredWidth,width-340));
   function resize(w:number){const next=Math.round(Math.max(280,Math.min(w,width-340)));lastSize.current=next;setDragged(next);}
-  const past=useRef<Drawing[]>([]),future=useRef<Drawing[]>([]);
-  const allLinks=links(g.nodes);
+  const history=useMemo(()=>({past:[] as Drawing[],future:[] as Drawing[]}),[runEdit?.historyVersion]);
+  const allLinks=useMemo(()=>links(g.nodes),[g.nodes]);
+  const originalLinks=useMemo(()=>runEdit?links(runEdit.base.nodes):[],[runEdit?.base.nodes]);
   const n=selection&&"node" in selection?g.nodes.find(x=>x.id===selection.node):undefined;
   const edge=selection&&"source" in selection?allLinks.find(e=>sameLink(e,selection)):undefined;
   const selected:Selection=n?{node:n.id}:edge??null;
+  const savedNode=!!n&&!!runEdit?.base.nodes.some(node=>node.id===n.id);
+  const savedEdge=!!edge&&originalLinks.some(other=>sameLink(edge,other));
+  const readOnly=runEdit?.readOnly??false;
+  const busy=!!runEdit&&saving;
   const publish=(d:Drawing)=>update({...d,revision:g.revision});
   function change(d:Drawing){
-    if(d===g)return;
-    past.current=[...past.current.slice(-79),g];future.current=[];publish(d);
+    if(d===g||readOnly||busy)return;
+    history.past=[...history.past.slice(-79),g];history.future=[];publish(d);
   }
-  function undo(){const previous=past.current.pop();if(previous){future.current.push(g);publish(previous);}}
-  function redo(){const next=future.current.pop();if(next){past.current.push(g);publish(next);}}
+  function undo(){if(readOnly||busy)return;const previous=history.past.pop();if(previous){history.future.push(g);publish(previous);}}
+  function redo(){if(readOnly||busy)return;const next=history.future.pop();if(next){history.past.push(g);publish(next);}}
   function modify(id:string,fn:(v:FlowNode)=>FlowNode){change({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)});}
-  function edit(v:Partial<FlowNode>){if(n)modify(n.id,old=>({...old,...v} as FlowNode));}
+  function edit(v:Partial<FlowNode>){if(n&&!savedNode)modify(n.id,old=>({...old,...v} as FlowNode));}
   function pick(s:Selection){select(s);setAdvanced(false);}
   function add(kind:FlowNode["kind"],position:Point) {
-    const node=createDraftNode(kind,position,workspaceId);
-    change({...g,entry:g.entry??node.id,nodes:[...g.nodes,node]});pick({node:node.id});
+    if(readOnly||busy)return;
+    const fresh=createDraftNode(kind,position,workspaceId);
+    const node=runEdit?{...fresh,join:"all" as const}:fresh;
+    change({...g,entry:runEdit?g.entry:g.entry??node.id,nodes:[...g.nodes,node]});pick({node:node.id});
+    if(runEdit&&!wide)showDetails(true);
   }
-  function connect(e:Link){change(setLink(g,e));pick(e);}
+  function connect(e:Link){if(readOnly||busy)return;change(setLink(g,e,false,!!runEdit));pick(e);}
   function remove(){
+    if(readOnly||busy||savedNode||savedEdge)return;
     if(n)change(removeNode(g,n.id));else if(edge)change(setLink(g,edge,true));else return;
     pick(null);
   }
   const nameOf=(id:string)=>g.nodes.find(v=>v.id===id)?.name??id;
+  const mergeSetting=n&&<><Label c={c} muted>多个前驱到达时</Label>
+    <Row>{(["any","all"] as const).map(v=><Button key={v} c={c} title={v==="any"?"分别启动":"等待汇合"} active={(n.join??"any")===v}
+      onPress={()=>edit({join:v})}/>)}</Row></>;
+  const outlets=n&&<><Label c={c} muted>出线</Label>
+    {allLinks.filter(e=>e.source===n.id).map(e=><Button key={e.port+":"+e.target} c={c} title={outletName[e.port]+" → "+nameOf(e.target)} onPress={()=>pick(e)}/>)}
+    {!readOnly&&<Label c={c} muted>从出口拖到目标节点，或依次点击出口和目标。</Label>}</>;
+  const saveLabel=runEdit?"应用到本次运行":"保存";
+  const saveDisabled=saving||(!dirty&&(!!runEdit||g.revision>0));
   const inspector=<ScrollView key={n?.id??(edge?"edge":"flow")} testID="flow-inspector-scroll" keyboardShouldPersistTaps="handled" style={{flex:1,minHeight:0}} contentContainerStyle={{padding:16,gap:14}}>
-    {n?<><View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:6}}>
+    {n&&(savedNode||readOnly)?<>
+      <Text style={{color:c.foreground,fontSize:17,fontWeight:"600"}}>{n.name}</Text>
+      {runEdit?.states[n.id]&&<Label c={c} muted>{phaseLabels[runEdit.states[n.id].phase]}</Label>}
+      {n.kind==="agent"&&!!n.prompt&&<Label c={c}>{n.prompt}</Label>}
+      {allLinks.filter(e=>e.target===n.id).length>1&&<Label c={c} muted>多个前驱到达时 · {n.join==="all"?"等待汇合":"分别启动"}</Label>}
+      {outlets}
+    </>:n?<><View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:6}}>
         <Text style={{color:c.foreground,fontSize:17,fontWeight:"600"}}>{kindName[n.kind]} 节点</Text>
-        <Button c={c} title={g.entry===n.id?"当前起点":"设为起点"} active={g.entry===n.id} onPress={()=>{if(g.entry!==n.id)change({...g,entry:n.id});}}/>
+        {!runEdit&&<Button c={c} title={g.entry===n.id?"当前起点":"设为起点"} active={g.entry===n.id} onPress={()=>{if(g.entry!==n.id)change({...g,entry:n.id});}}/>}
       </View>
       <Field c={c} title="节点名" heading value={n.name} maxLength={100} onChange={name=>edit({name})}/>
       {n.kind==="agent"&&<WorkFields c={c} node={n} edit={edit} profiles={profiles} workspaces={workspaces}/>}
       {n.kind==="metric"&&<MetricFields key={n.id} c={c} rule={n.rule} update={rule=>edit({rule})}/>}
       {n.kind==="webhook"&&<WebhookFields c={c} node={n} edit={edit}/>}
+      {runEdit&&mergeSetting}
       <Row><Button c={c} title={advanced?"收起节点设置":"更多节点设置"} active={advanced} onPress={()=>setAdvanced(!advanced)}/></Row>
       {advanced&&<>{n.kind==="agent"&&<>
         <Field c={c} title="节点 Skill（可选）" value={n.skill} hint="仓库中的名称或路径" onChange={skill=>edit({skill})}/>
-        <Label c={c} muted>多个前驱到达时</Label>
-        <Row>{(["any","all"] as WorkNode["join"][]).map(v=><Button key={v} c={c} title={v==="any"?"分别启动":"等待汇合"} active={n.join===v} onPress={()=>edit({join:v})}/>)}</Row>
+        {!runEdit&&mergeSetting}
       </>}
-      <Label c={c} muted>出线</Label>
-      {allLinks.filter(e=>e.source===n.id).map(e=><Button key={e.port+":"+e.target} c={c} title={outletName[e.port]+" → "+nameOf(e.target)} onPress={()=>pick(e)}/>)}
-      {!allLinks.some(e=>e.source===n.id)&&<Label c={c} muted>从节点的出口拖到目标节点。</Label>}
+      {outlets}
       <Button c={c} title="删除节点" onPress={remove}/>
       </>}
     </>:edge?<><Label c={c}>连线属性</Label><Label c={c}>{nameOf(edge.source)} → {nameOf(edge.target)}</Label>
-      <Label c={c} muted>{"出口 · "+outletName[edge.port]}</Label><Button c={c} title="删除连线" onPress={remove}/></>:
+      <Label c={c} muted>{"出口 · "+outletName[edge.port]}</Label>{!savedEdge&&!readOnly&&<Button c={c} title="删除连线" onPress={remove}/>}</>:
       <><Label c={c}>Flow 属性</Label>
         <Label c={c} muted>{"起点 · "+(g.entry?nameOf(g.entry):"待添加")}</Label>
         <Label c={c} muted>{g.nodes.length+" 个节点 · "+allLinks.length+" 条连线"}</Label>
-        <Label c={c} muted>选择节点，编辑任务、交付内容和 Agent Profile。</Label></>}
+        <Label c={c} muted>{runEdit?(readOnly?"选择节点查看运行状态和出线。":"从工具栏选择节点，在画布空白处点击放置。"):"选择节点，编辑任务、交付内容和 Agent Profile。"}</Label></>}
   </ScrollView>;
   return <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{flex:1,minHeight:0,minWidth:0,gap:7}}>
-    <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
-      <View style={{flexDirection:"row",alignItems:"center",flexGrow:1,flexShrink:1,flexBasis:wide?260:170,maxWidth:wide?420:undefined,
+    {(!runEdit||!wide||actions)&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",justifyContent:runEdit?"flex-end":undefined,gap:8}}>
+      {!runEdit&&<View style={{flexDirection:"row",alignItems:"center",flexGrow:1,flexShrink:1,flexBasis:wide?260:170,maxWidth:wide?420:undefined,
         minWidth:140,borderBottomWidth:1,borderColor:editingTitle?c.accent:c.border}}>
         <TextInput ref={titleInput} accessibilityLabel="Flow 名称" value={g.name} onChangeText={name=>change({...g,name})} maxLength={100}
           onFocus={()=>setEditingTitle(true)} onBlur={()=>setEditingTitle(false)} placeholder="输入 Flow 名称" placeholderTextColor={c.foregroundMuted}
@@ -86,23 +108,23 @@ export function FlowEditor({c,drawing:g,update,workspaces,workspaceId,profiles,d
         <Pressable accessibilityRole="button" accessibilityLabel="重命名 Flow" onPress={()=>titleInput.current?.focus()} style={{padding:7}}>
           <Text style={{color:c.foregroundMuted,fontSize:17}}>✎</Text>
         </Pressable>
-      </View>
+      </View>}
       {actions}{!wide&&<Button c={c} title={details?"收起属性":"属性"} active={details} onPress={()=>showDetails(!details)}/>}
-    </View>
-    <View style={{flex:1,minWidth:0,minHeight:0,flexDirection:wide?"row":"column",gap:wide?0:5}}>
-      <FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove}
-        move={(id,p)=>modify(id,v=>({...v,...p}))} undo={undo} redo={redo} canUndo={!!past.current.length} canRedo={!!future.current.length}/>
+    </View>}
+    <View pointerEvents={busy?"none":"auto"} style={{flex:1,minWidth:0,minHeight:0,flexDirection:wide?"row":"column",gap:wide?0:5}}>
+      {(!runEdit||width>0)&&<FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit?.states} readOnly={readOnly}
+        move={(id,p)=>modify(id,v=>({...v,...p}))} undo={undo} redo={redo} canUndo={!!history.past.length} canRedo={!!history.future.length}/>}
       {wide&&<InspectorDivider c={c} width={panelWidth} change={resize} finish={()=>{if(lastSize.current!==null)rememberWidth?.(lastSize.current);}}/>}
       {(wide||details)&&<View testID="flow-inspector" style={{width:wide?panelWidth:"100%",height:wide?undefined:"52%",minHeight:wide?0:72,
         borderWidth:1,borderColor:c.border,borderRadius:8,backgroundColor:c.surface1}}>{inspector}</View>}
     </View>
     {children}
     <View style={{flexDirection:"row",alignItems:"center",justifyContent:"flex-end",gap:12,borderTopWidth:1,borderColor:c.border,paddingTop:7,paddingBottom:2}}>
-      <Label c={c} muted>{dirty?"有未保存的修改":g.revision?"已保存 · v"+g.revision:"草图"}</Label>
-      <Pressable accessibilityRole="button" accessibilityLabel="保存" disabled={saving||(!dirty&&g.revision>0)} onPress={onSave}
-        style={({pressed})=>({borderRadius:7,minWidth:92,alignItems:"center",paddingVertical:9,backgroundColor:c.accent,opacity:pressed||saving?.72:1})}>
-        <Text style={{color:c.accentForeground,fontWeight:"700",fontSize:14}}>{saving?"保存中…":"保存"}</Text>
-      </Pressable>
+      <View style={{flex:1,minWidth:0,alignItems:"flex-end"}}><Label c={c} muted>{runEdit?.summary??(dirty?"有未保存的修改":g.revision?"已保存 · v"+g.revision:"草图")}</Label></View>
+      {!readOnly&&<Pressable accessibilityRole="button" accessibilityLabel={saveLabel} disabled={saveDisabled} onPress={onSave}
+        style={({pressed})=>({borderRadius:7,minWidth:92,alignItems:"center",paddingVertical:9,paddingHorizontal:10,backgroundColor:c.accent,opacity:saveDisabled?.55:pressed?.72:1})}>
+        <Text style={{color:c.accentForeground,fontWeight:"700",fontSize:14}}>{saving?(runEdit?"应用中…":"保存中…"):saveLabel}</Text>
+      </Pressable>}
     </View>
   </View>;
 }

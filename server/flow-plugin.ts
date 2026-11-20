@@ -4,7 +4,7 @@ import { z } from "zod";
 import { artifactRpc, localWebhook, webhookIntegration, profilesRpc, submittedItemSchema } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
-import { appendRunNode, badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
+import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { flowIndex } from "./flow-engine";
@@ -30,6 +30,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(startFlow,async({flow:id,revision,workspaceId,request},{paseo})=>({id:await attach(paseo).start(id,revision,workspaceId,request)}));
   server.handle(getRun,({run},{paseo})=>attach(paseo).store.run(run));
   server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
+  server.handle(applyRunGraph,async({run,...edit},{paseo})=>({run:await attach(paseo).applyGraph(run,edit)}));
   server.handle(artifactRpc,({run,sha,offset},{paseo})=>{const store=attach(paseo).store;const artifact=Object.values(store.run(run).states).flatMap(s=>s.artifacts).find(a=>a.sha===sha);if(!artifact)throw Error("预览不属于本次运行");return readArtifact(store.evidenceDirectory,artifact,offset);});
   server.handle(humanAction,async(i,{paseo})=>{await attach(paseo).action(i.run,i.node,i.visit,i.action);return true;});
   server.handle(localWebhook,({run,node,visit,event},{paseo})=>attach(paseo).localWebhook(run,node,visit,event));

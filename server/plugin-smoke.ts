@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { badgesRpc,catalogRpc,getRun,listFlows,profilesRpc } from "../shared/flow";
+import { applyRunGraph,badgesRpc,catalogRpc,getRun,listFlows,profilesRpc } from "../shared/flow";
 import { changesRpc,gitAvailableRpc,historyRpc,sidebarRpc } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
 import { projectIconRpc } from "../shared/project-icon";
@@ -23,6 +23,8 @@ try{
   assert(bundle&&bundle.length>100);
   assert(bundle.includes("flow-workspace-status") && !bundle.includes("sidebar-workspace-row-") && !bundle.includes('"flow-workspaces"'));
   assert(bundle.includes("flow-library") && bundle.includes("agent-flow-task") && bundle.includes("workspace-deck-entry-"));
+  assert(bundle.includes("flow-run-expand") && bundle.includes("flow-run-fullscreen"));
+  await assert.rejects(rpc(applyRunGraph.name,{run:randomUUID(),request:randomUUID(),nodes:[],links:[],moves:[]}),/找不到这次运行/);
   const directory=await client.listHosts();
   const projects=(await client.listProjects()).projects;
   const iconSamples=[projects.find(p=>p.projectCustomIconRevision),projects.find(p=>!p.projectCustomIconRevision)].filter(p=>p!=null);

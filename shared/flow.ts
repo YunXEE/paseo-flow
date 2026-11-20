@@ -39,10 +39,14 @@ export type ProfileChoice = z.infer<typeof profileChoiceSchema>;
 const launchProfileSchema = profileChoiceSchema.extend({ model:z.string(), options:z.record(z.string(),z.unknown()).optional() });
 export type LaunchProfile = z.infer<typeof launchProfileSchema>;
 // Older drawings and in-flight runs contain only provider. New drawings bind a native profile ID.
+const joinSchema = z.enum(["any", "all"]);
 const workSchema = z.object({ ...common, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180).optional(),
   profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(),
-  prompt: z.string().max(14000), skill: z.string().max(240), join: z.enum(["any", "all"]), next: z.array(id).max(64) });
-const decision = { ...common, yes: id.nullable(), no: id.nullable() };
+  prompt: z.string().max(14000), skill: z.string().max(240), join: joinSchema, next: z.array(id).max(64) });
+const decision = {
+  ...common, yes: id.nullable(), no: id.nullable(), join: joinSchema.optional(),
+  parallel: z.object({ yes: z.array(id).max(63).optional(), no: z.array(id).max(63).optional() }).optional(),
+};
 const webhookMode = z.enum(["check", "comment", "either"]);
 export type WebhookMode = z.infer<typeof webhookMode>;
 export const webhookModeNames = { check: "测试结果", comment: "评论", either: "测试结果或评论" } as const;
@@ -64,6 +68,12 @@ const outputSchema = z.enum(["next", "yes", "no"]);
 export type OutputPort = z.infer<typeof outputSchema>;
 const attachmentSchema = z.object({ source:id, port:outputSchema });
 export type Attachment = z.infer<typeof attachmentSchema>;
+const linkSchema = attachmentSchema.extend({target:id}).strict();
+const moveSchema = z.object({node:id, fromX:coordinate, fromY:coordinate, x:coordinate, y:coordinate}).strict();
+export const runGraphEditSchema = z.object({
+  request:id, nodes:z.array(nodeSchema).max(maxFlowNodes), links:z.array(linkSchema).max(maxFlowNodes * 128), moves:z.array(moveSchema).max(maxFlowNodes),
+}).strict();
+export type RunGraphEdit = z.infer<typeof runGraphEditSchema>;
 export const drawingSchema = z.object({ id, project: id, name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),
   entry: id.nullable(), nodes: z.array(nodeSchema).max(maxFlowNodes) });
 export type Drawing = z.infer<typeof drawingSchema>;
@@ -74,11 +84,17 @@ export type Artifact=z.infer<typeof artifactSchema>;
 const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
   reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
-  from: z.string().nullable(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
+  from: z.string().nullable(), joinWaiting:z.boolean().optional(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
   archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
+export const joinWaitReason = "汇合还缺前驱交付，请核对所选路径";
+export function isWaitingForJoin(state: Execution): boolean {
+  // Earlier runs recorded the pending arrivals and the reason without a dedicated flag.
+  return state.phase === "blocked" && (state.joinWaiting ?? (state.reason === joinWaitReason && Object.values(state.arrivals).some(Boolean)));
+}
 export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(launchProfileSchema).optional(), workspaceId: z.string(), cwd: z.string(), started: z.string(),
   extensions:z.array(attachmentSchema.extend({node:id})).optional(),
+  graphEdits:z.array(z.object({request:id, signature:z.string(), nodes:z.array(id), links:z.array(linkSchema)})).optional(),
   webhookReceipts:z.array(z.object({ path:z.string(), delivery:z.string(), fingerprint:z.string() })).optional(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
@@ -97,6 +113,7 @@ export const saveFlow = defineRpc({ name:"flow.save", input:drawingSchema, outpu
 export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id, revision:z.number().int(), workspaceId:z.string(), request:id }), output:z.object({ id }) });
 export const getRun = defineRpc({ name:"flow.run", input:z.object({ run:id }), output:runSchema });
 export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSchema.extend({run:id,node:nodeSchema}).strict(), output:z.object({node:id}) });
+export const applyRunGraph = defineRpc({ name:"flow.apply-graph", input:runGraphEditSchema.extend({run:id}), output:z.object({run:id}) });
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
 export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
   action:z.enum(["yes","no","retry"]) }), output:z.boolean() });
@@ -113,8 +130,32 @@ export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), out
   tag:z.string(), run:z.string(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string() })) });
 export type Badge = z.infer<typeof badgesRpc.output>[number];
 
+export function outputTargets(node: FlowNode, port: OutputPort): string[] {
+  if (node.kind === "agent") return port === "next" ? node.next : [];
+  if (port === "next") return [];
+  const first = node[port], rest = node.parallel?.[port] ?? [];
+  return first ? [first, ...rest] : [...rest];
+}
+
+export function withOutputTargets(node: FlowNode, port: OutputPort, targets: readonly string[]): FlowNode {
+  if (node.kind === "agent" && port === "next") return {...node, next:[...targets]};
+  if (node.kind === "agent" || port === "next") throw Error("这个节点没有所选出口");
+  const parallel = {...node.parallel};
+  if (targets.length > 1) parallel[port] = targets.slice(1);
+  else delete parallel[port];
+  const result = {...node, [port]: targets[0] ?? null};
+  if (parallel.yes?.length || parallel.no?.length) result.parallel = parallel;
+  else delete result.parallel;
+  return result;
+}
+
+export function addOutputTarget(node: FlowNode, port: OutputPort, target: string): FlowNode {
+  const current = outputTargets(node, port);
+  return current.includes(target) ? node : withOutputTargets(node, port, [...current, target]);
+}
+
 export function outputs(node: FlowNode): string[] {
-  return node.kind === "agent" ? node.next : [node.yes, node.no].filter((s): s is string => s !== null);
+  return node.kind === "agent" ? node.next : [...outputTargets(node,"yes"), ...outputTargets(node,"no")];
 }
 
 export function freeOutputs(node: FlowNode): OutputPort[] {
@@ -150,22 +191,22 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean) {
   if (!n.workspaceId || !n.profileId) throw Error("请为「"+n.name+"」选择 Workspace 和 Paseo Agent Profile");
 }
 
-export function validateDrawing(g: Drawing, runnable = false): void {
+export function validateDrawingTopology(g: Drawing, checkAutomaticLoops = true): void {
   const ids = new Set(g.nodes.map(n => n.id));
+  if (g.nodes.length > maxFlowNodes) throw Error("每张图最多支持 "+maxFlowNodes+" 个节点");
   if (ids.size !== g.nodes.length || [...ids].some(k => Object.prototype.hasOwnProperty.call(Object.prototype,k))) throw Error("节点 ID 重复或无效");
   if (g.entry !== null && !ids.has(g.entry)) throw Error("起点已不存在");
   for (const n of g.nodes) {
-    const edges = outputs(n);
-    if (edges.some(target => !ids.has(target))) throw Error(n.name + " 有无效连接");
-    if (n.kind === "agent" && new Set(edges).size !== edges.length) throw Error(n.name + " 有重复后继");
-    validateNodeSettings(n,runnable);
+    const ports: OutputPort[] = n.kind === "agent" ? ["next"] : ["yes","no"];
+    for (const port of ports) {
+      const edges = outputTargets(n,port);
+      if (edges.some(target => !ids.has(target))) throw Error(n.name + " 有无效连接");
+      if (new Set(edges).size !== edges.length) throw Error(n.name + " 有重复后继");
+      if (edges.length > 64) throw Error(n.name+" 的单个出口最多可连接 64 个节点");
+      if (n.kind !== "agent" && port !== "next" && !n[port] && edges.length) throw Error(n.name+" 的并行出口缺少首条连接");
+    }
   }
-  if (!runnable) return;
-  if (!g.entry || !g.nodes.some(n => n.kind === "agent" || n.kind === "webhook")) throw Error("请添加任务或 Webhook 节点并指定起点");
-  const seen = new Set<string>();
-  function visit(k: string) { if (!seen.has(k)) { seen.add(k); outputs(g.nodes.find(n => n.id === k)!).forEach(visit); } }
-  visit(g.entry);
-  if (seen.size !== ids.size) throw Error("画布有从起点无法到达的节点");
+  if (!checkAutomaticLoops) return;
   const checked = new Set<string>();
   function metricLoop(n: FlowNode, path: Set<string>) {
     if (n.kind !== "metric" || checked.has(n.id)) return;
@@ -174,6 +215,17 @@ export function validateDrawing(g: Drawing, runnable = false): void {
     path.delete(n.id); checked.add(n.id);
   }
   g.nodes.forEach(n => metricLoop(n, new Set()));
+}
+
+export function validateDrawing(g: Drawing, runnable = false): void {
+  validateDrawingTopology(g, runnable);
+  for (const node of g.nodes) validateNodeSettings(node, runnable);
+  if (!runnable) return;
+  if (!g.entry || !g.nodes.some(n => n.kind === "agent" || n.kind === "webhook")) throw Error("请添加任务或 Webhook 节点并指定起点");
+  const seen = new Set<string>();
+  function visit(k: string) { if (!seen.has(k)) { seen.add(k); outputs(g.nodes.find(n => n.id === k)!).forEach(visit); } }
+  visit(g.entry);
+  if (seen.size !== g.nodes.length) throw Error("画布有从起点无法到达的节点");
 }
 
 const scales: Record<z.infer<typeof unitSchema>, [string, number]> = {

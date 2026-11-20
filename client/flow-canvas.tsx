@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
-import type { Drawing, FlowNode } from "../shared/flow";
+import type { Drawing, FlowNode, Run } from "../shared/flow";
 import { Button, Row, type Colors } from "./flow-ui";
 import { contains, distance, fitCamera, lineHit, middle, nodeHeight, nodeWidth, outputPorts, place, portAt,
   route, routedLinks, toWorld, zoomAt, type Camera, type Link, type Output, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
@@ -19,6 +19,7 @@ interface Props {
   drawing:Drawing; c:Colors; selection:Selection; select:(s:Selection)=>void;
   add:(kind:Kind,position:Point)=>void; move:(id:string,position:Point)=>void; connect:(e:Link)=>void;
   remove:()=>void; undo:()=>void; redo:()=>void; canUndo:boolean; canRedo:boolean;
+  readOnly?:boolean; states?:Run["states"];
 }
 function ShapeTool({kind,active,c,onPress}:{kind:Kind;active:boolean;c:Colors;onPress:()=>void}) {
   const ref=useRef<View>(null);
@@ -65,6 +66,7 @@ export function FlowCanvas(props:Props) {
     return null;
   }
   function drop(kind:Kind,p:Point){
+    if(props.readOnly)return;
     const world=toWorld(p,cameraRef.current);
     reset();setTool("select");props.add(kind,place({x:world.x-nodeWidth/2,y:world.y-nodeHeight({kind})/2},snap));
   }
@@ -77,20 +79,20 @@ export function FlowCanvas(props:Props) {
     }
     const world=toWorld(p,cameraRef.current);
     if(pan||tool==="pan"){gesture.current={kind:"pan",id,start:p,camera:cameraRef.current};return;}
-    if(tool!=="select"){gesture.current={kind:"place",id,shape:tool,start:p};return;}
-    const sticky=wireRef.current;
+    if(!props.readOnly&&tool!=="select"){gesture.current={kind:"place",id,shape:tool,start:p};return;}
+    const sticky=!props.readOnly&&wireRef.current;
     if(sticky){
       const hit=nodeAt(world);
       if(hit)props.connect({...sticky,target:hit.id});
       wiring(null);return;
     }
-    const output=outputAt(world);
+    const output=!props.readOnly&&outputAt(world);
     if(output){
       select({node:output.source});gesture.current={kind:"wire",id,start:p,wire:output};
       wiring(output);setCursor(world);return;
     }
     const n=nodeAt(world);
-    if(n){select({node:n.id});gesture.current={kind:"move",id,node:n,start:p};return;}
+    if(n){select({node:n.id});if(!props.readOnly)gesture.current={kind:"move",id,node:n,start:p};return;}
     const edge=edges.slice().reverse().find(e=>lineHit(e.points,world,6/cameraRef.current.zoom));
     select(edge?{source:edge.source,port:edge.port,target:edge.target}:null);
     if(!edge)gesture.current={kind:"pan",id,start:p,camera:cameraRef.current};
@@ -134,12 +136,12 @@ export function FlowCanvas(props:Props) {
   const input=useRef<CanvasInput>(null!);
   input.current={down:begin,move:motion,up:end,cancel:reset,drop,wheel:(p,delta)=>zoom(Math.exp(-Math.max(-800,Math.min(800,delta))*.0017),p),
     key(k,cmd,shift){
-      if(cmd && (k==="z"||k==="y")){reset();if(k==="y"||shift)props.redo();else props.undo();return true;}
+      if(!props.readOnly && cmd && (k==="z"||k==="y")){reset();if(k==="y"||shift)props.redo();else props.undo();return true;}
       if(cmd)return false;
       switch(k){
         case "escape":choose("select");select(null);break;
-        case "delete":case "backspace":props.remove();break;
-        case "v":choose("select");break;case "h":choose("pan");break;case "a":choose("agent");break;
+        case "delete":case "backspace":if(props.readOnly)return false;props.remove();break;
+        case "v":choose("select");break;case "h":choose("pan");break;case "a":if(props.readOnly)return false;choose("agent");break;
         case "f":frame();break;case "+":case "=":zoom(1.25);break;case "-":zoom(.8);break;
         default:return false;
       }return true;
@@ -161,21 +163,21 @@ export function FlowCanvas(props:Props) {
     <View style={{backgroundColor:c.surface1,padding:6,borderBottomWidth:1,borderColor:c.border}}>
       <Row><Button c={c} title="选择" active={tool==="select"} onPress={()=>choose("select")}/>
         <Button c={c} title="平移" active={tool==="pan"} onPress={()=>choose("pan")}/>
-        {nodeKinds.map(k=><ShapeTool key={k} kind={k} c={c} active={tool===k} onPress={()=>choose(tool===k?"select":k)}/>)}
+        {!props.readOnly&&<>{nodeKinds.map(k=><ShapeTool key={k} kind={k} c={c} active={tool===k} onPress={()=>choose(tool===k?"select":k)}/>)}
         <Button c={c} title="撤销" disabled={!props.canUndo} onPress={()=>{reset();props.undo();}}/>
-        <Button c={c} title="重做" disabled={!props.canRedo} onPress={()=>{reset();props.redo();}}/></Row>
+        <Button c={c} title="重做" disabled={!props.canRedo} onPress={()=>{reset();props.redo();}}/></>}</Row>
     </View>
     <View ref={stage} testID="flow-drawing-surface" accessibilityLabel="Flow 绘图画布" {...native}
       onLayout={e=>resize(e.nativeEvent.layout)} style={{flex:1,minHeight:140,overflow:"hidden",backgroundColor:c.surface0}}>
       <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={selection}
-        entry={g.entry} preview={preview} target={candidate?.id??null}/>
+        entry={g.entry} preview={preview} target={candidate?.id??null} states={props.states}/>
       {!g.nodes.length&&tool==="select"&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,top:"46%",alignItems:"center"}}>
         <Text style={{color:c.foregroundMuted,backgroundColor:c.surface0,fontSize:13,padding:6}}>把节点拖到这里，或选择形状后点画布放置</Text></View>}
     </View>
     <View style={{paddingHorizontal:8,paddingVertical:4,borderTopWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
       <Row><Button c={c} title="−" onPress={()=>zoom(.8)}/><Text style={{color:c.foreground,minWidth:38,textAlign:"center",fontSize:12}}>{camera.zoom<.01?"<1":Math.round(camera.zoom*100)}%</Text>
         <Button c={c} title="＋" onPress={()=>zoom(1.25)}/><Button c={c} title="适合画面" onPress={frame}/>
-        <Button c={c} title="网格吸附" active={snap} onPress={()=>snapping(!snap)}/>
+        {!props.readOnly&&<Button c={c} title="网格吸附" active={snap} onPress={()=>snapping(!snap)}/>}
         {(wire||tool!=="select")&&<Text style={{fontSize:12,color:c.foregroundMuted}}>{wire?"松开或点目标节点":tool==="pan"?"拖动画布":tool!=="select"?"点画布放置"+kindName[tool]:""}</Text>}</Row>
     </View>
   </View>;

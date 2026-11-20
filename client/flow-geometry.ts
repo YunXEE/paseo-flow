@@ -1,4 +1,4 @@
-import type { Drawing, FlowNode, OutputPort } from "../shared/flow";
+import { outputTargets, withOutputTargets, type Drawing, type FlowNode, type OutputPort } from "../shared/flow";
 import {nodeHeight, nodeWidth} from "../shared/flow-layout";
 
 export interface Point { x: number; y: number }
@@ -59,23 +59,30 @@ export function contains(n: FlowNode, p: Point, margin = 0): boolean {
   return n.kind==="agent" ? dx <= 1 && dy <= 1 : dx+dy <= 1;
 }
 export function links(nodes: FlowNode[]): Link[] {
-  return nodes.flatMap(n => n.kind === "agent" ? n.next.map(target=>({source:n.id,port:"next" as Output,target})) :
-    (["yes","no"] as const).flatMap(port => n[port] ? [{source:n.id,port,target:n[port]}] : []));
+  return nodes.flatMap(node => outputPorts(node).flatMap(port =>
+    outputTargets(node, port).map(target => ({source:node.id, port, target}))));
 }
 export const sameLink = (a: Link, b: Link) => a.source===b.source && a.port===b.port && a.target===b.target;
-export function setLink(graph: Drawing, link: Link, remove = false): Drawing {
+export function setLink(graph: Drawing, link: Link, remove = false, append = false): Drawing {
   const source = graph.nodes.find(n=>n.id===link.source);
   if (!source || !outputPorts(source).includes(link.port) || !graph.nodes.some(n=>n.id===link.target)) return graph;
-  const exists = source.kind === "agent" ? source.next.includes(link.target) : source[link.port as "yes"|"no"] === link.target;
+  const targets = outputTargets(source, link.port);
+  const exists = targets.includes(link.target);
   if (remove ? !exists : exists) return graph;
-  const changed = source.kind==="agent" ? {...source,next:remove?source.next.filter(k=>k!==link.target):[...source.next,link.target]} :
-    {...source,[link.port]:remove?null:link.target};
+  const next = remove ? targets.filter(id=>id!==link.target) :
+    (source.kind === "agent" || append) ? [...targets, link.target] : [link.target];
+  const changed = withOutputTargets(source, link.port, next);
   return {...graph,nodes:graph.nodes.map(n=>n===source?changed:n)};
 }
 export function removeNode(graph: Drawing, id: string): Drawing {
   if (!graph.nodes.some(n=>n.id===id)) return graph;
-  const nodes = graph.nodes.filter(n=>n.id!==id).map(n=>n.kind==="agent" ? {...n,next:n.next.filter(k=>k!==id)} :
-    {...n,yes:n.yes===id?null:n.yes,no:n.no===id?null:n.no});
+  const nodes = graph.nodes.filter(n=>n.id!==id).map(node => {
+    for (const port of outputPorts(node)) {
+      const targets = outputTargets(node, port);
+      if (targets.includes(id)) node = withOutputTargets(node, port, targets.filter(target=>target!==id));
+    }
+    return node;
+  });
   return {...graph,nodes,entry:graph.entry===id?null:graph.entry};
 }
 // Orthogonal leads start outside the source and always enter the left side of the target.

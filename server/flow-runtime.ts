@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
-import { type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type Run, type WorkNode, validateDrawing } from "../shared/flow";
-import { append, attachSuccessor, checkSuccessor, finish, makeRun, retry, validateCurrent } from "./flow-engine";
+import { isWaitingForJoin, outputTargets, type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type Run, type RunGraphEdit, type WorkNode, validateDrawing } from "../shared/flow";
+import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, finish, makeRun, retry, validateCurrent } from "./flow-engine";
 import { readMetric } from "./flow-metric";
 import { FlowStore } from "./flow-store";
 import { repository } from "./git";
@@ -29,7 +29,8 @@ function eventSince(at: string, since: string) {
   return instant >= Math.floor(Date.parse(since) / 1000) * 1000 && instant <= Date.now() + 60000;
 }
 function nextWebhookNode(run:Run, node:Extract<FlowNode,{kind:"webhook"}>, port:"yes"|"no") {
-  return run.graph.nodes.find(n=>n.id===node[port])?.name ?? null;
+  const targets = outputTargets(node, port);
+  return targets.map(id => run.graph.nodes.find(n => n.id === id)?.name).filter(Boolean).join("、") || null;
 }
 export class FlowRuntime {
   private locks=new Map<string,Promise<unknown>>();
@@ -192,6 +193,7 @@ export class FlowRuntime {
     if (state.visit!==target.visit || run.status==="closing" || run.status==="closed")
       throw new WebhookError(410,"这一轮已结束，请查看当前节点");
     if (target.key!==undefined && target.key!==state.webhook.key) throw new WebhookError(404,"找不到这个 Webhook");
+    if (isWaitingForJoin(state)) throw new WebhookError(409,"此节点还在等待前驱汇合");
     return {run,node,state};
   }
   async localWebhook(id:string, node:string, visit:number, event?:LocalWebhookEvent): Promise<{url:string} & Partial<WebhookReply>> {
@@ -236,7 +238,7 @@ export class FlowRuntime {
     await Promise.all(this.store.current.runs.map(async r => {
       if (r.status !== "active" || seen(r)) return;
       const candidates = r.graph.nodes.filter((n): n is HookNode => n.kind === "webhook" && !!n.source && webhookPath(n.source) === path &&
-        r.states[n.id].phase === "blocked" && eventSince(delivery.at, r.states[n.id].webhook?.since ?? r.started));
+        r.states[n.id].phase === "blocked" && !isWaitingForJoin(r.states[n.id]) && eventSince(delivery.at, r.states[n.id].webhook?.since ?? r.started));
       const decisions = await Promise.all(candidates.map(async node => ({
         node:node.id, visit:r.states[node.id].visit, reply:await decideExternal(node, delivery, read),
       })));
@@ -246,7 +248,7 @@ export class FlowRuntime {
         const current = this.store.run(r.id);
         if (current.status !== "active" || seen(current)) return;
         // Take only gates that were already waiting at delivery time. A successor can itself be a matching gate.
-        const waiting = matches.filter(d => current.states[d.node]?.visit === d.visit && current.states[d.node].phase === "blocked");
+        const waiting = matches.filter(d => current.states[d.node]?.visit === d.visit && current.states[d.node].phase === "blocked" && !isWaitingForJoin(current.states[d.node]));
         if (!waiting.length) return;
         this.store.update(r.id, draft => {
           (draft.webhookReceipts ??= []).push({path, delivery:delivery.id, fingerprint:delivery.fingerprint});
@@ -281,18 +283,36 @@ export class FlowRuntime {
       return decision;
     });
   }
+  private async profilesForAddition(run: Run, nodes: FlowNode[]): Promise<LaunchProfile[]> {
+    const tasks = nodes.filter((n): n is WorkNode => n.kind === "agent");
+    for (const workspaceId of new Set(tasks.map(n => n.workspaceId))) {
+      const ws = this.api!.workspaces.ref(workspaceId);
+      await ws.refresh();
+      if (!ws.directory || ws.projectId !== run.graph.project) throw Error("节点所选 Workspace 已失效或属于其他项目");
+    }
+    const missing = tasks.filter(n => !run.profiles?.some(p => p.id === n.profileId));
+    return missing.length ? snapshotProfiles(this.api!, missing, run.cwd) : [];
+  }
+  async applyGraph(id: string, edit: RunGraphEdit) {
+    return this.locked(id, async () => {
+      const run = this.store.run(id);
+      if (alreadyAppliedRunIncrement(run, edit)) return id;
+      if (run.status !== "active" && run.status !== "ready") throw Error("本次运行已结束，无法修改运行图");
+      const profiles = await this.profilesForAddition(run, edit.nodes);
+      this.store.update(id, current => {
+        applyRunIncrement(current, edit);
+        if (profiles.length) current.profiles = [...(current.profiles ?? []), ...profiles];
+      });
+      await this.pump(id);
+      return id;
+    });
+  }
   async appendNode(id:string, at:Attachment, node:FlowNode) {
     return this.locked(id,async()=>{
       const run=this.store.run(id);
       if (run.extensions?.some(e=>e.node===node.id && e.source===at.source && e.port===at.port)) return node.id;
-      let profiles:LaunchProfile[]=[];
-      if (node.kind==="agent") {
-        checkSuccessor(run,at,node);
-        const ws=this.api!.workspaces.ref(node.workspaceId);
-        await ws.refresh();
-        if (!ws.directory || ws.projectId!==run.graph.project) throw Error("节点所选 Workspace 已失效或属于其他项目");
-        if (!run.profiles?.some(p=>p.id===node.profileId)) profiles=await snapshotProfiles(this.api!,[node],run.cwd);
-      }
+      checkSuccessor(run,at,node);
+      const profiles=await this.profilesForAddition(run,[node]);
       this.store.update(id,current=>{
         attachSuccessor(current,at,node);
         if (profiles.length) current.profiles=[...(current.profiles??[]),...profiles];
@@ -318,7 +338,7 @@ export class FlowRuntime {
       }
     }
     const run = this.store.run(id);
-    if (run.graph.nodes.some(n => n.kind === "webhook" && n.source && run.states[n.id].phase === "blocked")) {
+    if (run.graph.nodes.some(n => n.kind === "webhook" && n.source && run.states[n.id].phase === "blocked" && !isWaitingForJoin(run.states[n.id]))) {
       await this.webhook.start();
     }
     await this.deliver(id);
