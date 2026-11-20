@@ -3,18 +3,20 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import type { RunSummary } from "../shared/flow";
 import { useFlowLibraryHosts } from "./flow-library-hosts";
+import { hostForeground, useHostAppearances } from "./host-appearance";
+import { statusPalette } from "./status-colors";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { openLibraryEntry } from "./flow-task-navigation";
 import { Button, Label, Row, runStatusLabel, type Colors } from "./flow-ui";
 
 type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
 
-function LibraryRow({ c, title, detail, onOpen }: { c:Colors; title:string; detail:string; onOpen:()=>void }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={title+" · "+detail} onPress={onOpen}
+function LibraryRow({ c, title, owner, detail, onOpen }: { c:Colors; title:string; owner?:{name:string;color:string}; detail:string; onOpen:()=>void }) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={[title,owner?.name,detail].filter(Boolean).join(" · ")} onPress={onOpen}
     style={({pressed})=>({gap:4,paddingHorizontal:12,paddingVertical:9,borderWidth:1,borderColor:c.border,
       borderRadius:6,backgroundColor:pressed?c.surface2:c.surface1})}>
     <Text style={{color:c.foreground,fontSize:14,fontWeight:"600"}}>{title}</Text>
-    <Text style={{color:c.foregroundMuted,fontSize:12}}>{detail}</Text>
+    <Text style={{color:c.foregroundMuted,fontSize:12}}>{owner && <Text style={{color:owner.color}}>{owner.name}</Text>}{owner && " · "}{detail}</Text>
   </Pressable>;
 }
 
@@ -22,6 +24,8 @@ export function FlowLibrary({ host, theme, params, client }: PluginScreenProps &
   const c = theme.colors;
   const {ref, visible} = useFlowVisibility<ScrollView>();
   const sources = useFlowLibraryHosts(host, client, visible);
+  const appearances = useHostAppearances();
+  const dark = statusPalette(c).dim;
   const selected = sources.find(s => s.id === host.id)!;
   const [creating, choose] = useState(false), [history, expandHistory] = useState(false);
   const activeHost = params.workspaceHost ?? host.id;
@@ -38,11 +42,14 @@ export function FlowLibrary({ host, theme, params, client }: PluginScreenProps &
   function open(source: LibraryHost, parameters: Record<string, string>) {
     openLibraryEntry(host.id, client, source.id, parameters);
   }
+  function ownerLabel(source: LibraryHost) {
+    return multiple ? { name: source.label, color: hostForeground(appearances.get(source.id), dark, c.foregroundMuted) } : undefined;
+  }
   function runRow({ source, run }: { source: LibraryHost; run: RunSummary }) {
-    const detail = [multiple && source.label, source.projects.get(run.project) ?? run.project, runStatusLabel(run.status,run.pendingArchive),
+    const detail = [source.projects.get(run.project) ?? run.project, runStatusLabel(run.status,run.pendingArchive),
       run.completed + "/" + run.total + " 节点已完成", run.status === "active" && run.decisions > 0 && run.decisions + " 处等你判断",
       new Date(run.started).toLocaleString()].filter(Boolean).join(" · ");
-    return <LibraryRow key={JSON.stringify([source.id, run.id])} c={c} title={run.name} detail={detail}
+    return <LibraryRow key={JSON.stringify([source.id, run.id])} c={c} title={run.name} owner={ownerLabel(source)} detail={detail}
       onOpen={() => open(source, { run: run.id, project: run.project, workspace: run.workspaceId })}/>;
   }
   return <ScrollView ref={ref} testID="flow-library" style={{flex:1,backgroundColor:c.surface0}} contentContainerStyle={{padding:16,gap:16}}>
@@ -72,7 +79,7 @@ export function FlowLibrary({ host, theme, params, client }: PluginScreenProps &
     {waiting.length>0&&<View style={{gap:7}}><Label c={c}>待结束与待归档</Label>{waiting.map(runRow)}</View>}
     <View style={{gap:7}}><Label c={c}>Flow 库</Label>
       {drawings.map(({source, drawing: d}) => <LibraryRow c={c} key={JSON.stringify([source.id, d.id])} title={d.name}
-        detail={[multiple && source.label, source.projects.get(d.project) ?? d.project, "v" + d.revision, d.nodes.length + " 个节点"].filter(Boolean).join(" · ")}
+        owner={ownerLabel(source)} detail={[source.projects.get(d.project) ?? d.project, "v" + d.revision, d.nodes.length + " 个节点"].filter(Boolean).join(" · ")}
         onOpen={() => {
           const start = d.nodes.find(n => n.id === d.entry);
           const preferred = source.id === host.id && active?.project === d.project ? active.id : start?.kind === "agent" ? start.workspaceId : undefined;

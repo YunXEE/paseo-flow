@@ -4,10 +4,11 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PaseoWorkspace } from "@getpaseo/client";
 import type { SidebarDisplay } from "./sidebar-display";
 import type { SidebarIcon, SidebarIconName } from "./sidebar-status";
+import { hostForeground, type HostBadge } from "./host-appearance";
 
 export type ServiceSummary = { name: string; health: "healthy" | "unhealthy" | null };
 export type WorkspaceMetadata = {
-  branch?: string | null; project: string; host?: string; service?: ServiceSummary | null;
+  branch?: string | null; project: string; host?: HostBadge; service?: ServiceSummary | null;
   request?: { number: number; merged: boolean; closed: boolean }; ci?: { state: "passed" | "failed" | "running"; label: string };
 };
 
@@ -32,7 +33,10 @@ export function WorkspaceMetaLine({ data, display, inProject, colors, dark, size
   const items: { key: string; icon: SidebarIconName; text?: string; color: string; iconOnly?: boolean }[] = [];
   if (display.branch && display.title !== "branch" && data.branch) items.push({ key: "GitBranch", icon: "GitBranch", text: data.branch, color: muted });
   if (display.project && !inProject) items.push({ key: "Folder", icon: "Folder", text: data.project, color: muted });
-  if (display.host && data.host) items.push({ key: "Server", icon: "Server", text: data.host, color: dark ? "#6cae96" : "#3e6e5d" });
+  if (display.host && data.host && data.host.appearance?.badgeDisplay !== "hidden") {
+    items.push({ key: "Server", icon: "Server", text: data.host.label, iconOnly: data.host.appearance?.badgeDisplay === "icon",
+      color: hostForeground(data.host.appearance, dark, muted) });
+  }
   if (display.changeRequest && data.request) items.push({ key: "request", icon: data.request.merged ? "GitMerge" : "GitPullRequest",
     text: "#" + data.request.number, color: data.request.closed ? muted : colors.accent });
   if (display.checks !== "none" && data.ci) items.push({ key: "checks", icon: data.ci.state === "passed" ? "CircleCheck" : data.ci.state === "failed" ? "CircleX" : "CircleDot",

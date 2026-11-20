@@ -137,7 +137,7 @@ function App() {
                         w.native.some(Boolean) ? {added:w.native[0],deleted:w.native[1]} : null;
                       const name = names[w.name] || w.name;
                       return <SidebarWorkspace key={w.name} name={name} inProject={inProject} timestamp={row.statusAt}
-                        metadata={{ project:w.project, branch:w.branch, host:row.hostId,
+                        metadata={{ project:w.project, branch:w.branch, host:{label:row.hostId},
                         request:w.background ? { number:12, merged:false, closed:false } : undefined, ci:w.background ? { state:"running", label:"2/3" } : undefined,
                         service:w.service ? { name:w.service, health:"healthy" } : null }} identity={w.identity} image={w.image} status={w.status} counts={counts} taskCount={taskCount}
                         expandable={expandable} expanded={expanded.includes(w.name)} selected={selected===w.name && (!agent || !expandable || !expanded.includes(w.name))}

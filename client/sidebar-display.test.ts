@@ -4,6 +4,7 @@ import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, reorder, 
 import type { PluginClientContext, ProjectRef } from "@getpaseo/plugin/client";
 import { hostRpcSources } from "./host-rpc";
 import { readPlacementArtwork, selectProjectArtwork } from "./sidebar-project-icons";
+import { hostForeground } from "./host-appearance";
 
 const placements = [
   { key: "win/u", hostId: "win", name: "Umbra", identity: "remote:u" },
@@ -12,6 +13,14 @@ const placements = [
 ];
 const projects = projectCatalog(placements);
 const day = (n: number) => new Date(2026, 10, n).toISOString();
+test("host badges follow the configured identity in each theme and use muted text for unset or unknown colors", () => {
+  assert.equal(hostForeground({color:"pink"}, true, "muted"), "#d87da3");
+  assert.equal(hostForeground({color:"pink"}, false, "muted"), "#974168");
+  assert.equal(hostForeground({color:"blue"}, true, "muted"), "#7ba1d5");
+  for (const color of [undefined, "none", "future-color", "constructor"]) {
+    assert.equal(hostForeground({color}, true, "muted"), "muted");
+  }
+});
 const row = (n: number, extra: Partial<DirectoryRow> = {}): DirectoryRow => ({
   key: "row" + n, name: "Task " + n, placement: "win/u", hostId: "win", status: "done",
   created: day(n + 1), prompt: day(12 - n), statusAt: day(n + 2), ...extra,

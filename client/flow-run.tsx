@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc, useWorkspace } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, type Attachment, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
@@ -12,6 +12,7 @@ import { RunChat } from "./flow-run-chat";
 import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { changesRpc, historyRpc, diffRpc } from "../shared/changes";
 import { useProjectMode } from "./project-mode";
+import { useFlowWorkspaces } from "./flow-workspaces";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery } from "./flow-room-query";
 import { Button, Field, Label, Row, phaseLabels, runStatusLabel, type Colors } from "./flow-ui";
@@ -40,8 +41,10 @@ function HumanDecision({c,run,node,visit,refresh}:{c:Colors;run:string;node:stri
   </View>;
 }
 function NodeChangesButton({c,host,workspaceId,visible,open}:{c:Colors;host:string;workspaceId:string;visible:boolean;open:()=>void}) {
-  const cwd = useWorkspace(workspaceId, w => w.archivingAt ? "" : w.directory || w.projectRootPath);
-  const mode = useProjectMode(host, cwd ?? "", workspaceId, visible);
+  // Run details also open as a top-level screen, outside the workspace state provider.
+  const workspaces = useFlowWorkspaces(host, visible);
+  const cwd = workspaces.data?.find(w => w.id === workspaceId)?.cwd ?? "";
+  const mode = useProjectMode(host, cwd, workspaceId, visible);
   return mode.isSuccess && mode.data.aggregateCommits ? <Button c={c} title="Agent 分类更改" onPress={open}/> : null;
 }
 function CommitReview({c,record,host,visible}:{c:Colors;record:Commit;host:string;visible:boolean}) {

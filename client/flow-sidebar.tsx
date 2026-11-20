@@ -20,6 +20,7 @@ import { projectIconRpc } from "../shared/project-icon";
 import { useAgentChangeSummary } from "./agent-changes";
 import { selectRunningService, useSidebarDirectory } from "./sidebar-services";
 import { forgeMetadata } from "./sidebar-metadata";
+import { useHostAppearances, type HostAppearance } from "./host-appearance";
 import { projectCatalog, sidebarSections, workspaceOrder, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 import { ProjectImage, SidebarDirectory, type MoveActions } from "./sidebar-directory";
 import { readPlacementArtwork, selectProjectArtwork } from "./sidebar-project-icons";
@@ -93,6 +94,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
   const iconsRpc = useRpc(projectIconRpc), cache = useQueryClient();
   useEffect(() => hostRpcSources.subscribe(id => { void cache.invalidateQueries({queryKey:["coco-project-icon", id]}); }), [cache]);
   const iconTargets = useMemo(() => [...refs.values()].map(ref => ({ ref, record: directories[ref.hostId]?.projects[ref.id] })), [refs, directories]);
+  const appearances = useHostAppearances();
   const hostInfo = useMemo(() => new Map(hosts.map(h => [h.serverId, h])), [hosts]);
   const online = useMemo(() => new Set(hosts.filter(h => h.status === "online").map(h => h.serverId)), [hosts]);
   const images = useQueries({ combine: iconImages, queries: iconTargets.map(({ref, record}) => ({
@@ -169,7 +171,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
           w={w} inProject={inProject} moves={moves} trailing={display.trailing} local={w.hostId === host} identifyingHost={host === null} online={online.has(w.hostId)}
           artworkIdentity={art?.identity} image={art?.image}
           tileIntent={tileIntent} agents={agentsByWorkspace.get(w.key) ?? emptyAgents} expanded={expanded.has(w.key)} expand={expand}
-          hostLabel={hostInfo.get(w.hostId)?.label} raw={directories[w.hostId]?.rows[w.id]}/>;
+          hostLabel={hostInfo.get(w.hostId)?.label} hostAppearance={appearances.get(w.hostId)} raw={directories[w.hostId]?.rows[w.id]}/>;
       }}/>}
   </SidebarFrame>;
 });
@@ -184,7 +186,7 @@ function sidebarWorkspace(w: PluginWorkspaceSnapshot) {
 }
 type WorkspaceProps = Pick<Props,"client" | "navigation"> & { active: ActiveSelection; compact: boolean; isCurrent: boolean;
   w: WorkspaceRef; tileIntent: RefObject<TileIntent | null>; artworkIdentity?: string; image?: string | null; child?: string | null; opening?: string | null;
-  agents: readonly AgentRef[]; expanded: boolean; expand: (key:string, open?: boolean) => void; hostLabel?: string; raw?: PaseoWorkspace;
+  agents: readonly AgentRef[]; expanded: boolean; expand: (key:string, open?: boolean) => void; hostLabel?: string; hostAppearance?: HostAppearance; raw?: PaseoWorkspace;
   inProject: boolean; moves?: MoveActions; trailing: SidebarDisplay["trailing"] };
 const WorkspaceRow = memo(function WorkspaceRow(p: Omit<WorkspaceProps,"isCurrent"> & { local: boolean; online: boolean; identifyingHost: boolean }) {
   const ws = useWorkspace(p.w, sidebarWorkspace);
@@ -240,7 +242,8 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
   if (aggregate) counts = diff && !diff.error ? { added: diff.codeAdded, deleted: diff.codeDeleted, binary: diff.binaryFiles, commits: diff.unpushed } : null;
   const handle = () => p.client.paseo.workspaces.ref(p.w);
   return <SidebarWorkspace name={ws.title || ws.name}
-    metadata={{ project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null, host: p.hostLabel,
+    metadata={{ project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null,
+      host: p.hostLabel ? { label: p.hostLabel, appearance: p.hostAppearance } : undefined,
       service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}
     inProject={p.inProject} timestamp={ws.statusEnteredAt}
     identity={p.artworkIdentity || JSON.stringify([p.w.hostId, ws.projectId])} image={p.image}

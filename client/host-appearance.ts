@@ -1,0 +1,40 @@
+import { useMemo, useSyncExternalStore } from "react";
+
+// Foreground pairs (light, dark) from Paseo's identity-colors. The swatch in
+// Settings is a fill color; sidebar text and icons use these foregrounds.
+const foregrounds = {
+  violet: ["#6d49b5", "#a392d5"], sky: ["#3d6985", "#6aa6ce"],
+  emerald: ["#3e6e5d", "#6cae96"], orange: ["#845838", "#cc8f64"],
+  pink: ["#974168", "#d87da3"], indigo: ["#5251c2", "#9299d5"],
+  teal: ["#3e6d6c", "#6cacab"], red: ["#9c4243", "#d88381"],
+  amber: ["#716239", "#b29d64"], blue: ["#39649e", "#7ba1d5"],
+} as const;
+
+export type HostAppearance = { color?: string; badgeDisplay?: "name" | "icon" | "hidden" | null };
+type HostProfile = { serverId: string; appearance?: HostAppearance };
+export type HostBadge = { label: string; appearance?: HostAppearance };
+
+export function hostForeground(appearance: HostAppearance | undefined, dark: boolean, muted: string) {
+  const color = appearance?.color;
+  return color && Object.hasOwn(foregrounds, color)
+    ? foregrounds[color as keyof typeof foregrounds][dark ? 1 : 0] : muted;
+}
+
+// Paseo 0.16.2's public useHosts() omits device appearance and suppresses
+// appearance-only updates. Observe its backing host list once per surface.
+interface HostRegistry {
+  getHosts(): readonly HostProfile[];
+  subscribeHostList(listener: () => void): () => void;
+}
+function registry() {
+  const source = (globalThis as { __paseoHostRuntimeStore?: Partial<HostRegistry> }).__paseoHostRuntimeStore;
+  if (typeof source?.getHosts === "function" && typeof source.subscribeHostList === "function") return source as HostRegistry;
+}
+const empty: readonly HostProfile[] = [];
+const getProfiles = () => registry()?.getHosts() ?? empty;
+const subscribe = (listener: () => void) => registry()?.subscribeHostList(listener) ?? (() => {});
+
+export function useHostAppearances() {
+  const profiles = useSyncExternalStore(subscribe, getProfiles, () => empty);
+  return useMemo(() => new Map(profiles.map(p => [p.serverId, p.appearance])), [profiles]);
+}
