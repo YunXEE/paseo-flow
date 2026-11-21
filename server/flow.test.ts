@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
-import { deliveryItemSchema, drawingSchema, evaluate, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { addOutputTarget, deliveryItemSchema, drawingSchema, evaluate, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { attachSuccessor, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowRuntime } from "./flow-runtime";
@@ -557,7 +557,7 @@ test("旧版 Provider 草图能打开和保存；新运行选用 Profile，已�
   assert.throws(()=>validateDrawing(graph({...node,profileId:undefined}),true),/Agent Profile/);
   assert.throws(()=>validateDrawing(graph({...node,deliverables:[{id:"one",name:" ",des:""}]}),true),/命名/);
 });
-test("重开旧草图和运行记录，编辑后的坐标和两条判断出口按新图版本保存",async t=>{
+test("旧草图可追加判断后继，保存重开后只派发所选出口的全部节点",async t=>{
   const cwd=await mkdtemp(join(tmpdir(),"flow-canvas-"));
   t.after(()=>rm(cwd,{recursive:true,force:true}));
   const file=join(cwd,"state.json");
@@ -566,10 +566,23 @@ test("重开旧草图和运行记录，编辑后的坐标和两条判断出口�
   await writeFile(file,JSON.stringify({version:1,drawings:[old],runs:[previous]}));
   const runtime=new FlowRuntime(new FlowStore(file));t.after(()=>runtime.dispose());
   const g=runtime.store.current.drawings[0];
-  const changed=runtime.save({...g,nodes:g.nodes.map(n=>n.id==="look"?{...n,x:-600,y:720}:n)});
+  const nodes=g.nodes.map(n=>n.id==="look"
+    ? addOutputTarget(addOutputTarget({...n,x:-600,y:720},"yes","also-end"),"no","also-retry") : n);
+  const changed=runtime.save({...g,nodes:[...nodes,work("also-end"),work("also-retry")]});
   const reopened=new FlowStore(file).current;
   assert.equal(changed.revision,8);assert.deepEqual(reopened.drawings,[changed]);
   assert.equal(reopened.runs[0].graph.revision,7);assert.deepEqual(reopened.runs[0].graph.nodes,old.nodes);
+  const saved=reopened.drawings[0];
+  validateDrawing(saved,true);
+  for (const choice of [true,false]) {
+    const run=makeRun(saved,choice?"yes":"no");
+    finish(run,"start",1,"交付待判断");
+    finish(run,"look",1,choice?"通过":"返回修改",choice);
+    assert.equal(run.states.end.visit,choice?1:0);
+    assert.equal(run.states["also-end"].visit,choice?1:0);
+    assert.equal(run.states.start.visit,choice?1:2);
+    assert.equal(run.states["also-retry"].visit,choice?0:1);
+  }
 });
 test("旧模板和运行快照只校正一次网格偏移，浏览不写盘，之后自由摆放可原样保存",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-port-grid-"));

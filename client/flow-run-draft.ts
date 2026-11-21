@@ -41,5 +41,5 @@ export function rebaseRunDraft(latest: Drawing, changes: Changes, states?: Run["
     return node;
   });
   nodes.push(...changes.nodes);
-  return changes.links.reduce((graph, edge) => setLink(graph, edge, false, true), {...latest, nodes});
+  return changes.links.reduce((graph, edge) => setLink(graph, edge), {...latest, nodes});
 }

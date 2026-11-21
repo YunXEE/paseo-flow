@@ -2,33 +2,56 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { alignLegacyPortRows } from "../shared/flow-layout";
-import { arrowAtMidpoint, contains, fitCamera, lineHit, links, nodeHeight, nodeWidth, place, portAt, removeNode, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
+import { arrowAtMidpoint, contains, fitCamera, lineHit, links, nodeHeight, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
 import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
 
 const actor=(id:string,x=0,y=0):WorkNode=>({id,x,y,name:id,kind:"agent",workspaceId:"ws",provider:"codex",skill:"",prompt:"",next:[],join:"any"});
 const gate:FlowNode={id:"gate",x:-450,y:100,name:"Gate",kind:"human",yes:null,no:null};
 const graph:Drawing={id:"g",project:"p",revision:3,name:"G",entry:"a",nodes:[actor("a"),gate]};
-test("运行中的判断同一出口可并联，移除新边或草稿节点保留原分支",()=>{
+test("画布从判断的同一出口可反复接线，删除单条连线或节点保留其余分支",()=>{
   const existing=setLink(graph,{source:"gate",port:"yes",target:"a"});
   const staged={...existing,nodes:[...existing.nodes,actor("b"),actor("c")]};
   const b={source:"gate",port:"yes",target:"b"} as const;
   const c={...b,target:"c"} as const;
   const no={...b,port:"no"} as const;
-  const branches=setLink(setLink(setLink(staged,b,false,true),c,false,true),no,false,true);
-  assert.deepEqual(links(branches.nodes).map(e=>[e.port,e.target]),[["yes","a"],["yes","b"],["yes","c"],["no","b"]]);
-  assert.equal(setLink(branches,b,false,true),branches);
-  assert.equal(routedLinks(branches.nodes).length,4);
-  assert.deepEqual(links(setLink(branches,b,true).nodes).map(e=>e.target),["a","c","b"]);
-  assert.deepEqual(links(removeNode(branches,"b").nodes).map(e=>e.target),["a","c"]);
-  assert.deepEqual(links(removeNode(branches,"a").nodes).map(e=>e.target),["b","c","b"]);
+  const otherNo={...no,target:"c"};
+  const branches=[b,c,no,otherNo].reduce((draft,edge)=>setLink(draft,edge),staged);
+  assert.deepEqual(links(drawingSchema.parse(branches).nodes).map(e=>[e.port,e.target]),
+    [["yes","a"],["yes","b"],["yes","c"],["no","b"],["no","c"]]);
+  assert.equal(setLink(branches,b),branches);
+  assert.equal(routedLinks(branches.nodes).length,5);
+  assert.deepEqual(links(setLink(branches,b,true).nodes).map(e=>e.target),["a","c","b","c"]);
+  assert.deepEqual(links(removeNode(branches,"b").nodes).map(e=>e.target),["a","c","c"]);
+  assert.deepEqual(links(removeNode(branches,"a").nodes).map(e=>e.target),["b","c","b","c"]);
   assert.deepEqual(links(existing.nodes).map(e=>e.target),["a"]);
+});
+test("反拖到来源出口只断开指定的节点和分支",()=>{
+  const yes={source:"gate",port:"yes",target:"a"} as const;
+  const no={...yes,port:"no"} as const;
+  const sibling={...yes,target:"b"};
+  const incoming={source:"b",port:"next",target:"a"} as const;
+  const staged={...graph,nodes:[...graph.nodes,actor("b",420,100),actor("unrelated",-440,100)]};
+  const drawing=[yes,no,sibling,incoming].reduce((draft,edge)=>setLink(draft,edge),staged);
+  const edges=links(drawing.nodes);
+  const hit=(target:string,p:ReturnType<typeof portAt>,eligible=edges,radius=10)=>
+    reverseLinkAt(eligible,drawing.nodes,target,p,radius);
+  const yesPort=portAt(gate,"yes");
+  const edge=hit("a",yesPort);
+  assert.deepEqual(edge,yes);
+  assert.deepEqual(links(setLink(drawing,edge!,true).nodes),[sibling,no,incoming]);
+  assert.deepEqual(hit("a",portAt(gate,"no")),no);
+  assert.deepEqual(hit("a",portAt(drawing.nodes[2],"next")),incoming);
+  assert.equal(hit("b",portAt(gate,"no")),undefined);
+  assert.equal(hit("a",yesPort,edges.filter(edge=>edge!==edges[0])),undefined);
+  assert.equal(hit("a",portAt(drawing.nodes[3],"next"),edges,20),undefined);
+  assert.equal(hit("a",gate),undefined);
 });
 test("新根、汇合和旧节点坐标计入运行增量，独立节点定义不携带出边",()=>{
   const original=setLink(graph,{source:"a",port:"next",target:"gate"});
   const moved={...original,nodes:[{...original.nodes[0],x:12,y:36},original.nodes[1],actor("root"),{...actor("join"),join:"all" as const}]};
   const first={source:"root",port:"next",target:"join"} as const;
   const second={source:"a",port:"next",target:"join"} as const;
-  const draft=setLink(setLink(moved,first,false,true),second,false,true);
+  const draft=setLink(setLink(moved,first),second);
   const changes=runGraphChanges(original,draft);
   assert.deepEqual(changes.nodes,[actor("root"),{...actor("join"),join:"all"}]);
   assert.deepEqual(changes.links,[second,first]);
@@ -124,11 +147,13 @@ test("适合画面包含所有节点，滚轮与双指以指定屏幕位置为�
   const entire=fitCamera(distant,size);
   assert(toScreen(distant[0],entire).x>=0 && toScreen({x:distant[1].x+nodeWidth,y:0},entire).x<=size.width);
 });
-test("端口连线区分两条判断分支，换线、断线和删除节点维持可执行拓扑",()=>{
+test("端口连线区分两条判断分支，同一出口可接回路并单独断线",()=>{
   const yes={source:"gate",port:"yes",target:"a"} as const,no={...yes,port:"no"} as const;
   let g=setLink(setLink(graph,yes),no);assert.equal(links(g.nodes).length,2);
   assert.equal(setLink(g,no),g);
-  g=setLink(g,{...yes,target:"gate"});assert(links(g.nodes).some(e=>e.port==="yes"&&e.target==="gate"));
+  const loop={...yes,target:"gate"};
+  g=setLink(g,loop);assert.deepEqual(links(g.nodes),[yes,loop,no]);
+  g=setLink(g,yes,true);assert.deepEqual(links(g.nodes),[loop,no]);
   assert.equal(setLink(g,yes,true),g);
   g=setLink(g,no,true);assert.equal(links(g.nodes).length,1);
   g=setLink(g,{source:"a",port:"next",target:"gate"});

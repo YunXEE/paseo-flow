@@ -5,7 +5,8 @@ export interface Point { x: number; y: number }
 export interface Size { width: number; height: number }
 export interface Camera extends Point { zoom: number }
 export type Output = OutputPort;
-export interface Link { source: string; port: Output; target: string }
+export interface Outlet { source: string; port: Output }
+export interface Link extends Outlet { target: string }
 export type RoutedLink = Link & {points:Point[]};
 export type Selection = { node: string } | Link | null;
 export type Tool = "select" | "pan" | FlowNode["kind"];
@@ -70,6 +71,20 @@ export function portAt(n: FlowNode, port: Output | "in"): Point {
   return {x:n.x+(port === "in"?0:nodeWidth), y:n.y+h/2};
 }
 export const outputPorts = (n: FlowNode): Output[] => n.kind==="agent" ? ["next"] : ["yes","no"];
+export function outletAt(nodes: readonly FlowNode[], p: Point, radius: number): Outlet | null {
+  let closest: Outlet | null = null, best = radius;
+  for (let i=nodes.length-1;i>=0;i--) {
+    const n = nodes[i];
+    for (const port of outputPorts(n)) {
+      const offset = distance(portAt(n,port),p);
+      if(offset<=best&&(!closest||offset<best)){
+        best=offset;
+        closest={source:n.id,port};
+      }
+    }
+  }
+  return closest;
+}
 export function contains(n: FlowNode, p: Point, margin = 0): boolean {
   const w = nodeWidth / 2, h = nodeHeight(n) / 2;
   const dx = Math.abs(p.x - n.x - w) / (w+margin), dy = Math.abs(p.y - n.y - h) / (h+margin);
@@ -80,14 +95,19 @@ export function links(nodes: FlowNode[]): Link[] {
     outputTargets(node, port).map(target => ({source:node.id, port, target}))));
 }
 export const sameLink = (a: Link, b: Link) => a.source===b.source && a.port===b.port && a.target===b.target;
-export function setLink(graph: Drawing, link: Link, remove = false, append = false): Drawing {
+export function reverseLinkAt(edges: readonly Link[], nodes: readonly FlowNode[], target: string, p: Point, radius: number): Link | undefined {
+  const outlet=outletAt(nodes,p,radius);
+  if(!outlet)return;
+  const candidate={...outlet,target};
+  return edges.find(edge=>sameLink(edge,candidate));
+}
+export function setLink(graph: Drawing, link: Link, remove = false): Drawing {
   const source = graph.nodes.find(n=>n.id===link.source);
   if (!source || !outputPorts(source).includes(link.port) || !graph.nodes.some(n=>n.id===link.target)) return graph;
   const targets = outputTargets(source, link.port);
   const exists = targets.includes(link.target);
   if (remove ? !exists : exists) return graph;
-  const next = remove ? targets.filter(id=>id!==link.target) :
-    (source.kind === "agent" || append) ? [...targets, link.target] : [link.target];
+  const next = remove ? targets.filter(id=>id!==link.target) : [...targets, link.target];
   const changed = withOutputTargets(source, link.port, next);
   return {...graph,nodes:graph.nodes.map(n=>n===source?changed:n)};
 }

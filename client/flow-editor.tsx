@@ -32,11 +32,13 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const allLinks=useMemo(()=>links(g.nodes),[g.nodes]);
   const delivered=useMemo(()=>runEdit?deliveredOutputs(runEdit.run):undefined,[runEdit?.run]);
   const originalLinks=useMemo(()=>runEdit?links(runEdit.base.nodes):[],[runEdit?.base.nodes]);
+  const removableLinks=useMemo(()=>originalLinks.length?allLinks.filter(e=>!originalLinks.some(other=>sameLink(e,other))):allLinks,
+    [allLinks,originalLinks]);
   const n=selection&&"node" in selection?g.nodes.find(x=>x.id===selection.node):undefined;
   const edge=selection&&"source" in selection?allLinks.find(e=>sameLink(e,selection)):undefined;
   const selected:Selection=n?{node:n.id}:edge??null;
   const savedNode=!!n&&!!runEdit?.base.nodes.some(node=>node.id===n.id);
-  const savedEdge=!!edge&&originalLinks.some(other=>sameLink(edge,other));
+  const savedEdge=!!edge&&!removableLinks.includes(edge);
   const readOnly=runEdit?.readOnly??false;
   const settingsLocked=readOnly || (!!n && savedNode && !canEditPendingNode(runEdit?.run.states[n.id]));
   const busy=!!runEdit&&saving;
@@ -57,11 +59,15 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     change({...g,entry:runEdit?g.entry:g.entry??node.id,nodes:[...g.nodes,node]});pick({node:node.id});
     if(runEdit&&!wide)showDetails(true);
   }
-  function connect(e:Link){if(readOnly||busy)return;change(setLink(g,e,false,!!runEdit));pick(e);}
+  function connect(e:Link){if(readOnly||busy)return;change(setLink(g,e));pick(e);}
+  function disconnect(e:Link){
+    if(readOnly||busy||!removableLinks.some(other=>sameLink(e,other)))return;
+    change(setLink(g,e,true));pick(null);
+  }
   function remove(){
-    if(readOnly||busy||savedNode||savedEdge)return;
-    if(n)change(removeNode(g,n.id));else if(edge)change(setLink(g,edge,true));else return;
-    pick(null);
+    if(edge){disconnect(edge);return;}
+    if(readOnly||busy||savedNode||!n)return;
+    change(removeNode(g,n.id));pick(null);
   }
   const nameOf=(id:string)=>g.nodes.find(v=>v.id===id)?.name??id;
   const mergeSetting=n&&<><Label c={c} muted>多个前驱到达时</Label>
@@ -69,7 +75,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
       onPress={()=>edit({join:v})}/>)}</Row></>;
   const outlets=n&&<><Label c={c} muted>出线</Label>
     {allLinks.filter(e=>e.source===n.id).map(e=><Button key={e.port+":"+e.target} c={c} title={outletName[e.port]+" → "+nameOf(e.target)} onPress={()=>pick(e)}/>)}
-    {!readOnly&&<Label c={c} muted>从出口拖到目标节点，或依次点击出口和目标。</Label>}</>;
+    {!readOnly&&<Label c={c} muted>从出口拖到目标节点可接线，也可依次点击出口和目标。断线时，从目标入口拖回来源出口。</Label>}</>;
   const saveLabel=runEdit?"应用到本次运行":"保存";
   const saveDisabled=saving||(!dirty&&(!!runEdit||g.revision>0));
   const inspector=<ScrollView key={n?.id??(edge?"edge":"flow")} testID="flow-inspector-scroll" keyboardShouldPersistTaps="handled" style={{flex:1,minHeight:0}} contentContainerStyle={{padding:16,gap:14}}>
@@ -114,6 +120,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     </View>}
     <View pointerEvents={busy?"none":"auto"} style={{flex:1,minWidth:0,minHeight:0,flexDirection:wide?"row":"column",gap:wide?0:5}}>
       {(!runEdit||width>0)&&<FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit?.run.states} delivered={delivered} readOnly={readOnly}
+        removableLinks={removableLinks} disconnect={disconnect}
         move={(id,p)=>modify(id,v=>({...v,...p}))} undo={undo} redo={redo} canUndo={!!history.past.length} canRedo={!!history.future.length}/>}
       {wide&&<InspectorDivider c={c} width={panelWidth} change={resize} finish={()=>{if(lastSize.current!==null)rememberWidth?.(lastSize.current);}}/>}
       {(wide||details)&&<View testID="flow-inspector" style={{width:wide?panelWidth:"100%",height:wide?undefined:"52%",minHeight:wide?0:72,

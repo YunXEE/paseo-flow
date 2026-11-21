@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
 import type { Drawing, FlowNode, OutputPort, Run } from "../shared/flow";
 import { Button, Row, type Colors } from "./flow-ui";
-import { contains, distance, fitCamera, lineHit, middle, nodeHeight, nodeWidth, outputPorts, place, portAt,
-  route, routedLinks, toWorld, zoomAt, type Camera, type Link, type Output, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
-import { FlowSurface, kindName, nodeKinds } from "./flow-surface";
+import { contains, distance, fitCamera, lineHit, middle, nodeHeight, nodeWidth, outletAt, place, portAt,
+  reverseLinkAt, route, routedLinks, sameLink, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
+import { FlowSurface, kindName, nodeKinds, outletColor } from "./flow-surface";
 import { canvasDesktopInput, canvasPaletteDrag, type CanvasInput } from "./web";
 
 type Kind = FlowNode["kind"];
-type Wire = {source:string;port:Output};
+const portHitRadius = 10;
+type Wire = Outlet | {target:string};
 type Gesture =
   | {kind:"pan";id:number;start:Point;camera:Camera}
   | {kind:"pinch";start:Point;span:number;camera:Camera}
@@ -18,6 +19,7 @@ type Gesture =
 interface Props {
   drawing:Drawing; c:Colors; selection:Selection; select:(s:Selection)=>void;
   add:(kind:Kind,position:Point)=>void; move:(id:string,position:Point)=>void; connect:(e:Link)=>void;
+  removableLinks:readonly Link[]; disconnect:(e:Link)=>void;
   remove:()=>void; undo:()=>void; redo:()=>void; canUndo:boolean; canRedo:boolean;
   readOnly?:boolean; states?:Run["states"]; delivered?:ReadonlyMap<string,OutputPort>;
 }
@@ -59,12 +61,7 @@ export function FlowCanvas(props:Props) {
     if(graphId.current!==g.id){graphId.current=g.id;view(fitCamera(g.nodes,s));}
     else view({...cameraRef.current,x:cameraRef.current.x+(s.width-old.width)/2,y:cameraRef.current.y+(s.height-old.height)/2});
   }
-  function nodeAt(p:Point){return nodes.slice().reverse().find(n=>contains(n,p)||distance(portAt(n,"in"),p)<=10/cameraRef.current.zoom);}
-  function outputAt(p:Point):Wire|null {
-    const radius=10/cameraRef.current.zoom;
-    for(const n of nodes.slice().reverse())for(const port of outputPorts(n))if(distance(portAt(n,port),p)<=radius)return {source:n.id,port};
-    return null;
-  }
+  function nodeAt(p:Point){return nodes.slice().reverse().find(n=>contains(n,p)||distance(portAt(n,"in"),p)<=portHitRadius/cameraRef.current.zoom);}
   function drop(kind:Kind,p:Point){
     if(props.readOnly)return;
     const world=toWorld(p,cameraRef.current);
@@ -81,15 +78,25 @@ export function FlowCanvas(props:Props) {
     if(pan||tool==="pan"){gesture.current={kind:"pan",id,start:p,camera:cameraRef.current};return;}
     if(!props.readOnly&&tool!=="select"){gesture.current={kind:"place",id,shape:tool,start:p};return;}
     const sticky=!props.readOnly&&wireRef.current;
-    if(sticky){
+    if(sticky&&"source" in sticky){
       const hit=nodeAt(world);
       if(hit)props.connect({...sticky,target:hit.id});
       wiring(null);return;
     }
-    const output=!props.readOnly&&outputAt(world);
+    const radius=portHitRadius/cameraRef.current.zoom;
+    const output=!props.readOnly&&outletAt(nodes,world,radius);
     if(output){
       select({node:output.source});gesture.current={kind:"wire",id,start:p,wire:output};
       wiring(output);setCursor(world);return;
+    }
+    if(!props.readOnly){
+      const target=nodes.slice().reverse().find(n=>distance(portAt(n,"in"),world)<=radius
+        && props.removableLinks.some(edge=>edge.target===n.id));
+      if(target){
+        const reverse={target:target.id};
+        select({node:target.id});gesture.current={kind:"wire",id,start:p,wire:reverse};
+        wiring(reverse);setCursor(world);return;
+      }
     }
     const n=nodeAt(world);
     if(n){select({node:n.id});if(!props.readOnly)gesture.current={kind:"move",id,node:n,start:p};return;}
@@ -125,10 +132,18 @@ export function FlowCanvas(props:Props) {
     if(active.kind==="move"){
       if(distance(p,active.start)>=3)props.move(active.node.id,nodePosition(active,p));
       setGhost(null);
-    }else if(active.kind==="wire"&&distance(p,active.start)>4){
-      const hit=nodeAt(toWorld(p,cameraRef.current));
-      if(hit)props.connect({...active.wire,target:hit.id});
-      wiring(null);
+    }else if(active.kind==="wire"){
+      const drag=distance(p,active.start)>4;
+      const world=toWorld(p,cameraRef.current);
+      if("target" in active.wire){
+        const edge=drag&&!props.readOnly&&reverseLinkAt(props.removableLinks,nodes,active.wire.target,world,portHitRadius/cameraRef.current.zoom);
+        if(edge)props.disconnect(edge);
+        wiring(null);
+      }else if(drag){
+        const hit=nodeAt(world);
+        if(hit)props.connect({...active.wire,target:hit.id});
+        wiring(null);
+      }
     }else if(active.kind==="place")drop(active.shape,p);
     else if(active.kind==="pan")view({...active.camera,x:active.camera.x+p.x-active.start.x,y:active.camera.y+p.y-active.start.y});
   }
@@ -156,9 +171,17 @@ export function FlowCanvas(props:Props) {
   const native=Platform.OS==="web"?{}:{onStartShouldSetResponder:()=>true,
     onTouchStart:(e:GestureResponderEvent)=>dispatchTouches(e,"down"),onTouchMove:(e:GestureResponderEvent)=>dispatchTouches(e,"move"),
     onTouchEnd:(e:GestureResponderEvent)=>dispatchTouches(e,"up"),onTouchCancel:reset,onResponderTerminate:reset};
-  const origin=wire&&lookup.get(wire.source);
-  const candidate=wire&&cursor?nodeAt(cursor):undefined;
-  const preview=origin&&wire&&cursor?{port:wire.port,points:route(origin,wire.port,candidate?portAt(candidate,"in"):cursor,candidate)}:null;
+  const forward=wire&&"source" in wire?wire:null;
+  const origin=forward&&lookup.get(forward.source);
+  const candidate=forward&&cursor?nodeAt(cursor):undefined;
+  const reverse=wire&&"target" in wire?lookup.get(wire.target):undefined;
+  let preview=origin&&forward&&cursor?{tone:outletColor(c,forward.port),points:route(origin,forward.port,candidate?portAt(candidate,"in"):cursor,candidate)}:null;
+  if(reverse&&cursor){
+    const edge=reverseLinkAt(props.removableLinks,nodes,reverse.id,cursor,portHitRadius/cameraRef.current.zoom);
+    const path=edge&&edges.find(other=>sameLink(edge,other));
+    const from=portAt(reverse,"in");
+    preview={tone:c.statusDanger,points:path?path.points:[from,{x:cursor.x,y:from.y},cursor]};
+  }
   return <View style={{flex:1,minWidth:0,minHeight:215,borderColor:c.border,borderWidth:1,borderRadius:8,overflow:"hidden"}}>
     <View style={{backgroundColor:c.surface1,padding:6,borderBottomWidth:1,borderColor:c.border}}>
       <Row><Button c={c} title="选择" active={tool==="select"} onPress={()=>choose("select")}/>
@@ -171,6 +194,9 @@ export function FlowCanvas(props:Props) {
       onLayout={e=>resize(e.nativeEvent.layout)} style={{flex:1,minHeight:140,overflow:"hidden",backgroundColor:c.surface0}}>
       <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={selection}
         entry={g.entry} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}/>
+      {reverse&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,bottom:8,alignItems:"center"}}>
+        <Text style={{fontSize:12,color:c.foreground,backgroundColor:c.surface1,padding:6,borderRadius:5}}>拖回来源出口以断开连线</Text>
+      </View>}
       {!g.nodes.length&&tool==="select"&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,top:"46%",alignItems:"center"}}>
         <Text style={{color:c.foregroundMuted,backgroundColor:c.surface0,fontSize:13,padding:6}}>把节点拖到这里，或选择形状后点画布放置</Text></View>}
     </View>
@@ -178,7 +204,7 @@ export function FlowCanvas(props:Props) {
       <Row><Button c={c} title="−" onPress={()=>zoom(.8)}/><Text style={{color:c.foreground,minWidth:38,textAlign:"center",fontSize:12}}>{camera.zoom<.01?"<1":Math.round(camera.zoom*100)}%</Text>
         <Button c={c} title="＋" onPress={()=>zoom(1.25)}/><Button c={c} title="适合画面" onPress={frame}/>
         {!props.readOnly&&<Button c={c} title="网格吸附" active={snap} onPress={()=>snapping(!snap)}/>}
-        {(wire||tool!=="select")&&<Text style={{fontSize:12,color:c.foregroundMuted}}>{wire?"松开或点目标节点":tool==="pan"?"拖动画布":tool!=="select"?"点画布放置"+kindName[tool]:""}</Text>}</Row>
+        {(forward||tool!=="select")&&<Text style={{fontSize:12,color:c.foregroundMuted}}>{forward?"松开或点目标节点":tool==="pan"?"拖动画布":tool!=="select"?"点画布放置"+kindName[tool]:""}</Text>}</Row>
     </View>
   </View>;
 }

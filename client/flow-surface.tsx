@@ -75,14 +75,14 @@ function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend,delivered}
   </>;
 }
 export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,delivered,canAppend=false}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
-  routes:RoutedLink[];selection:Selection;entry:string|null;preview:{points:Point[];port:Link["port"]}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean}) {
+  routes:RoutedLink[];selection:Selection;entry:string|null;preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean}) {
   const phaseColors={pending:c.foregroundMuted,running:statusPalette(c).running,blocked:c.statusWarning,done:c.statusSuccess};
   return <View pointerEvents="none" style={{position:absolute,left:0,right:0,top:0,bottom:0,overflow:"hidden"}}>
     <Grid c={c} size={size} camera={camera}/>
     {routes.map(e=>{const active=selection&&"source" in selection&&sameLink(selection,e);
       return <Wire key={JSON.stringify([e.source,e.port,e.target])} points={e.points.map(p=>toScreen(p,camera))}
         tone={delivered?runOutletColor(c,delivered.get(e.source),e.port):active?c.accent:e.port==="next"?c.foregroundMuted:outletColor(c,e.port)} weight={active?3:1.7}/>;})}
-    {preview&&<Wire points={preview.points.map(p=>toScreen(p,camera))} tone={outletColor(c,preview.port)} weight={2.5} preview/>}
+    {preview&&<Wire points={preview.points.map(p=>toScreen(p,camera))} tone={preview.tone} weight={2.5} preview/>}
     {nodes.map(n=>{const p=toScreen(n,camera);
       if(p.x+nodeWidth*camera.zoom < -20||p.y+nodeHeight(n)*camera.zoom < -20||p.x>size.width+20||p.y>size.height+20)return null;
       return <Tile key={n.id} n={n} c={c} v={camera} selected={!!selection&&"node" in selection&&selection.node===n.id}
