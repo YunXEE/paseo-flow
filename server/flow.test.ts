@@ -227,6 +227,24 @@ test("工作台首页跨项目收录流程与运行，保留按项目查询和�
   assert.deepEqual(flowIndex(db,"other"),{drawings:[],runs:[]});
   assert.equal(first.messages.at(-1)?.visit,1);
 });
+test("旧主机可读取包含无项目 Flow 的完整列表，兼容字段只出现在旧响应里",()=>{
+  const {project: _legacyProject,...unscoped}=graph(work("start"));
+  const legacy={...graph(work("legacy")),id:"legacy"};
+  const run=makeRun(unscoped,"new");
+  const saved={...makeRun(legacy,"old"),workspaceId:"ws"};
+  const db={version:1 as const,drawings:[legacy,unscoped],runs:[saved,run]};
+
+  const previous=flowIndex(db,undefined,1);
+  assert.deepEqual(previous.drawings.map(d=>[d.id,d.project]),[["legacy","project"],["flow","flow"]]);
+  assert.deepEqual(previous.runs.map(r=>[r.id,r.project,r.workspaceId]),[[run.id,"flow",""],[saved.id,"project","ws"]]);
+  assert.deepEqual(flowIndex(db,"flow",1),{drawings:[],runs:[]});
+
+  const current=flowIndex(db,undefined,2);
+  assert.equal(current.drawings[1].project,undefined);
+  assert.equal(current.runs[0].project,undefined);
+  assert.equal(current.runs[0].workspaceId,undefined);
+  assert.equal(db.runs[1].graph.project,undefined);
+});
 test("度量使用同维单位和包含边界的阈值",()=>{
   const baseline={value:16,unit:"ms"} as const;
   assert.equal(evaluate(rule,{baseline,current:{unit:"ms",value:10}}).yes,true);

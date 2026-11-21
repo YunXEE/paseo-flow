@@ -33,7 +33,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
   const panelWorkspace=ws.data?.find(w=>w.id===workspaceId);
   const mode=useProjectMode(host.id,panelWorkspace?.cwd??"",panelWorkspace?.id??"",visible);
   const showIndex=visible&&section==="flows"&&!run&&!graph;
-  const q=useQuery({queryKey:["flow-index",host.id,null],enabled:showIndex,queryFn:()=>list({}),
+  const q=useQuery({queryKey:["flow-index",host.id,null],enabled:showIndex,queryFn:()=>list({version:2}),
     refetchInterval:showIndex?12000:false,notifyOnChangeProps:showIndex?undefined:[]});
   const settings=useSettings(editorSettings),getProfiles=useRpc(profilesRpc);
   const profiles=useQuery({queryKey:["flow-native-profiles",host.id],queryFn:()=>getProfiles({}),enabled:visible&&section==="flows"&&!run&&!!graph,

@@ -235,7 +235,7 @@ export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({})
 const runSummarySchema = z.object({ id, flow:id, project:z.string().optional(), workspaceId:z.string().optional(), name:z.string(), status:runSchema.shape.status,
   started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int(), pendingArchive:z.number().int().optional() });
 export type RunSummary = z.infer<typeof runSummarySchema>;
-export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional() }), output:z.object({
+export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional(), version:z.literal(2).optional() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(runSummarySchema) }) });
 export const saveFlow = defineRpc({ name:"flow.save", input:drawingSchema, output:drawingSchema });
 export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id, revision:z.number().int(), request:id }), output:z.object({ id }) });

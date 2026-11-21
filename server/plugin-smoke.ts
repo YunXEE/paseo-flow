@@ -40,8 +40,13 @@ try{
   const native=(await client.getDaemonConfig()).config.agentProfiles??[];
   assert.deepEqual(profiles.map(p=>[p.id,p.name]),native.map(p=>[p.id,p.name]));
   assert(ws.length);const project=process.env.FLOW_PROJECT||ws[0].project;
-  const index=listFlows.output.parse(await rpc(listFlows.name,{project}));
-  const library=listFlows.output.parse(await rpc(listFlows.name,{}));
+  const index=listFlows.output.parse(await rpc(listFlows.name,{project,version:2}));
+  const library=listFlows.output.parse(await rpc(listFlows.name,{version:2}));
+  const legacyLibrary=listFlows.output.parse(await rpc(listFlows.name,{}));
+  assert.deepEqual(legacyLibrary.drawings.map(d=>d.id),library.drawings.map(d=>d.id));
+  assert.deepEqual(legacyLibrary.runs.map(r=>r.id),library.runs.map(r=>r.id));
+  assert(legacyLibrary.drawings.every(d=>typeof d.project==="string"));
+  assert(legacyLibrary.runs.every(r=>typeof r.project==="string" && typeof r.workspaceId==="string"));
   assert(index.drawings.every(d=>library.drawings.some(item=>item.id===d.id)));
   assert(index.runs.every(r=>library.runs.some(item=>item.id===r.id&&item.project===project)));
   const badges=badgesRpc.output.parse(await rpc(badgesRpc.name,{}));

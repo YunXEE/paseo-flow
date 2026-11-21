@@ -24,7 +24,7 @@ export function useFlowLibraryHosts(selected: PluginScreenProps["host"], client:
     owner: h.status === "online" ? (h.serverId === selected.id ? client : hostRpcSources.getCommands(h.serverId)) : undefined,
   }));
   const indexes = useQueries({ queries: sources.map(({ id, owner }) => ({
-    queryKey: ["flow-index", id, null], queryFn: owner ? () => owner.rpc(listFlows, {}) : skipToken,
+    queryKey: ["flow-index", id, null], queryFn: owner ? () => owner.rpc(listFlows, {version:2}) : skipToken,
     enabled:visible && !!owner, refetchInterval:visible ? 5000 : false, retry:false,
     notifyOnChangeProps:visible ? undefined : [] as const,
   })) });

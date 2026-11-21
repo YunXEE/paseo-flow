@@ -13,10 +13,14 @@ export function append(run: Run, actor: Message["actor"], by: string, text: stri
   run.messages.push({ seq: run.messages.length + 1, at: new Date().toISOString(), actor, by, text, node, ...(visit && {visit}) });
 }
 
-export function flowIndex(db: Database, project?: string) {
-  const drawings = db.drawings.filter(d => project === undefined || d.project === project);
+export function flowIndex(db: Database, project?: string, version:1|2=2) {
+  // Older host bundles validate the shared list before they can render any entry.
+  const legacyProject=version===1 ? "flow" : undefined;
+  const legacyWorkspace=version===1 ? "" : undefined;
+  const drawings = db.drawings.filter(d => project === undefined || d.project === project)
+    .map(d=>d.project===undefined && legacyProject ? {...d,project:legacyProject} : d);
   const runs = db.runs.filter(r => project === undefined || r.graph.project === project).slice().reverse().map((r): RunSummary => ({
-    id:r.id, flow:r.graph.id, name:r.graph.name, project:r.graph.project, workspaceId:r.workspaceId, status:r.status, started:r.started,
+    id:r.id, flow:r.graph.id, name:r.graph.name, project:r.graph.project??legacyProject, workspaceId:r.workspaceId??legacyWorkspace, status:r.status, started:r.started,
     completed:r.graph.nodes.filter(n => r.states[n.id]?.phase === "done").length, total:r.graph.nodes.length,
     pendingArchive:r.graph.nodes.filter(n => deliveryReview(r,n.id)?.archive === "manual").length,
     decisions:r.graph.nodes.filter(n => n.kind === "human" && r.states[n.id]?.phase === "blocked" && !isWaitingForJoin(r.states[n.id])).length,
