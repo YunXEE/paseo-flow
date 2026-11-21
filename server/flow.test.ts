@@ -557,6 +557,16 @@ test("旧版 Provider 草图能打开和保存；新运行选用 Profile，已�
   assert.throws(()=>validateDrawing(graph({...node,profileId:undefined}),true),/Agent Profile/);
   assert.throws(()=>validateDrawing(graph({...node,deliverables:[{id:"one",name:" ",des:""}]}),true),/命名/);
 });
+test("远端节点按工作区模式提示缺项，新建模式只需要项目和 Profile",()=>{
+  const node:WorkNode={...work("CoCoFlow对接调整"),workspaceId:"",remote:{hostId:"mac",mode:"existing"}};
+  assert.throws(()=>validateDrawing(graph(node),true),{message:/选择已有工作区，或切换到「运行时新建工作区」$/});
+  const draft:WorkNode={...node,remote:{hostId:"mac",mode:"new"}};
+  validateDrawing(graph(draft));
+  assert.throws(()=>validateDrawing(graph(draft),true),{message:/选择新建工作区所在项目$/});
+  const configured:WorkNode={...draft,remote:{hostId:"mac",mode:"new",projectId:"cocoflow"}};
+  validateDrawing(graph(configured),true);
+  assert.throws(()=>validateDrawing(graph({...configured,profileId:undefined}),true),{message:/选择 Paseo Agent Profile$/});
+});
 test("旧草图可追加判断后继，保存重开后只派发所选出口的全部节点",async t=>{
   const cwd=await mkdtemp(join(tmpdir(),"flow-canvas-"));
   t.after(()=>rm(cwd,{recursive:true,force:true}));

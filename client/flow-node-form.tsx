@@ -77,11 +77,14 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
     queryFn:()=>remoteRpc!(profilesRpc,{}),staleTime:15000,retry:false});
   const remoteWorkspaces=useQuery({queryKey:["flow-workspace-list",remote?.hostId],enabled:!!remoteRpc&&remote?.mode==="existing",
     queryFn:()=>remoteRpc!(catalogRpc,{}),staleTime:15000,retry:false});
-  const projects=useQuery({queryKey:["flow-remote-projects",remote?.hostId],enabled:!!remoteRpc&&remote?.mode==="new",
+  const projects=useQuery({queryKey:["flow-remote-projects",remote?.hostId],enabled:target?.status==="online"&&remote?.mode==="new",
     queryFn:async()=>(await getPaseoClient(remote!.hostId).projects.list()).projects,staleTime:15000,retry:false});
   const profiles=remote?{choices:remoteProfiles.data??[],loading:remoteProfiles.isFetching,error:remoteRpc?remoteProfiles.error?.message:"请连接运行 CoCo 工作台的执行主机。",
     refresh:()=>{if(remoteRpc) void remoteProfiles.refetch();}}:localProfiles;
   const workspaces=remote?remoteWorkspaces.data??[]:localWorkspaces;
+  const hostName=remote?target?.label??remote.hostId:hosts.find(host=>host.serverId===hostId)?.label??"当前主机";
+  const newWorkspace=remote?.mode==="new";
+  const projectChoices=projects.data?.filter(project=>project.projectRootPath)??[];
   function chooseHost(value?:string) {
     setShowHosts(false);
     if (value===remote?.hostId) return;
@@ -97,21 +100,34 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
       provider={chosen?.provider??(node.profileId?undefined:node.provider)}/>
     <View style={{gap:6}}>
       <Label c={c}>执行主机</Label>
-      <Selector c={c} label="选择执行主机" value={remote?target?.label??remote.hostId:hosts.find(host=>host.serverId===hostId)?.label??"当前主机"}
+      <Selector c={c} label="选择执行主机" value={hostName}
         expanded={showHosts} toggle={()=>setShowHosts(!showHosts)}/>
       {showHosts&&<Row>
         <Button c={c} title={hosts.find(host=>host.serverId===hostId)?.label??"当前主机"} active={!remote} onPress={()=>chooseHost()}/>
         {hosts.filter(host=>host.serverId!==hostId).map(host=><Button key={host.serverId} c={c} title={host.label}
           active={remote?.hostId===host.serverId} onPress={()=>chooseHost(host.serverId)}/>)}
       </Row>}
-      {remote&&<Row>{(["existing","new"] as const).map(mode=><Button key={mode} c={c} title={mode==="existing"?"沿用工作区":"新建工作区"}
+    </View>
+    <View style={{gap:6}}>
+      {remote&&<Label c={c}>执行工作区</Label>}
+      {remote&&<Row>{(["existing","new"] as const).map(mode=><Button key={mode} c={c} title={mode==="existing"?"沿用工作区":"运行时新建工作区"}
         active={remote.mode===mode} onPress={()=>{if(remote.mode!==mode)edit({remote:{hostId:remote.hostId,mode},workspaceId:""});}}/>)}</Row>}
-      {remote?.mode==="new"&&<View style={{gap:6}}><Label c={c}>新工作区所在项目</Label>
-        <Row>{projects.data?.map(project=><Button key={project.projectId} c={c} title={project.projectDisplayName}
-          active={project.projectId===remote.projectId} onPress={()=>edit({remote:{...remote,projectId:project.projectId}})}/>)}</Row>
-        {projects.error&&<Label c={c}>{projects.error.message}</Label>}
-        {!projects.data?.length&&remoteRpc&&<Label c={c} muted>{projects.isFetching?"读取项目中…":"此主机暂无可选项目。"}</Label>}
-      </View>}
+      {newWorkspace?<>
+        <Label c={c} muted>选择 {hostName} 上的项目。Flow 到达此节点时会在该项目中新建工作区。</Label>
+        {target?.status!=="online"?<Label c={c} muted>连接 {hostName} 后可读取项目。</Label>:<>
+          <Row>{projectChoices.map(project=><Button key={project.projectId} c={c}
+            title={project.projectCustomName||project.projectDisplayName} active={project.projectId===remote.projectId}
+            onPress={()=>edit({remote:{...remote,projectId:project.projectId}})}/>)}</Row>
+          {projects.isFetching&&<Label c={c} muted>读取项目中…</Label>}
+          {projects.error&&<Text style={{color:c.statusDanger}}>读取 {hostName} 的项目失败。{projects.error.message}</Text>}
+          {projects.isSuccess&&!projectChoices.length&&<Label c={c} muted>请在 {hostName} 的 Paseo 中添加项目，再刷新列表。</Label>}
+          {projects.isSuccess&&remote.projectId&&!projectChoices.some(project=>project.projectId===remote.projectId)&&
+            <Text style={{color:c.statusWarning}}>原项目在 {hostName} 已不可用，请重新选择。</Text>}
+          {!projects.isFetching&&(projects.isError||!projectChoices.length)&&
+            <Row><Button c={c} title="刷新项目列表" onPress={()=>void projects.refetch()}/></Row>}
+        </>}
+      </>:<WorkspaceField c={c} label={remote?"已有工作区":"执行工作区"} workspaces={workspaces} workspaceId={node.workspaceId}
+        select={workspaceId=>edit({workspaceId})}/>}
     </View>
     <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
       <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}>
@@ -131,7 +147,5 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
       {profiles.error?<Text style={{color:c.statusDanger,fontSize:12}}>{profiles.error}</Text>:
         !profiles.choices.length&&<Label c={c} muted>{profiles.loading?"正在读取主机配置…":"此主机暂无 Agent Profile。在 Paseo 设置的 Agent Profiles 中新建后，点刷新。"}</Label>}
     </View>
-    {remote?.mode!=="new"&&<WorkspaceField c={c} label="执行工作区" workspaces={workspaces} workspaceId={node.workspaceId}
-      select={workspaceId=>edit({workspaceId})}/>}
   </>;
 }

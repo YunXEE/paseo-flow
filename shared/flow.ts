@@ -337,7 +337,11 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   if (n.remote?.mode==="new" && !n.remote.projectId) throw Error("请为「"+n.name+"」选择新建工作区所在项目");
   if (n.remote?.mode==="existing" && n.remote.projectId) throw Error("「"+n.name+"」的沿用模式须直接选择工作区");
   if (n.remote?.projectId && n.workspaceId) throw Error("「"+n.name+"」同时指定了新建和沿用工作区");
-  if ((!n.workspaceId && !n.remote?.projectId) || (!n.profileId && !(legacyProvider && n.provider === legacyProvider))) throw Error("请为「"+n.name+"」选择 Workspace 和 Paseo Agent Profile");
+  if (!n.workspaceId && n.remote?.mode!=="new") {
+    const choice=n.remote?"在「执行工作区」中选择已有工作区，或切换到「运行时新建工作区」":"选择执行工作区";
+    throw Error("请为「"+n.name+"」"+choice);
+  }
+  if (!n.profileId && !(legacyProvider && n.provider === legacyProvider)) throw Error("请为「"+n.name+"」选择 Paseo Agent Profile");
 }
 
 export function validateDrawingTopology(g: Drawing, checkAutomaticLoops = true): void {
