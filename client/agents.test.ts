@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PaseoAgentListResult } from "@getpaseo/client";
-import { listWorkspaceAgents, sidebarAgentState } from "./agents";
+import { listWorkspaceAgents, showAgentInSidebar, sidebarAgentState } from "./agents";
+
+test("the sidebar shows top-level conversations and Flow tasks while hiding subagents and background helpers", () => {
+  const root = { background: false, parentAgent: null, parentAgentId: null, labels: {} };
+  const parent = { kind: "agent", id: "flow", hostId: "host", key: "host/flow" } as const;
+  const agents: Array<Parameters<typeof showAgentInSidebar>[0] & { id: string }> = [
+    { ...root, id: "manual" },
+    { ...root, id: "flow", labels: { "flow.run": "run", "flow.node": "node" } },
+    { ...root, id: "subagent", parentAgentId: "flow" },
+    { ...root, id: "remote-subagent", parentAgent: parent },
+    { ...root, id: "open-montage-subagent", labels: { "paseo.parent-agent-id": "flow", "paseo.open-agent-tab.desktop": "true" } },
+    { ...root, id: "background", background: true },
+  ];
+  assert.deepEqual(agents.filter(showAgentInSidebar).map(agent => agent.id), ["manual", "flow"]);
+});
 
 test("Flow child icons and labels follow the same delivery and Agent state", () => {
   const idle = { status: "idle", attentionReason: null, requiresAttention: false } as const;

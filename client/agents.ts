@@ -8,6 +8,10 @@ type AgentState = Pick<PluginAgentSnapshot, "status" | "attentionReason" | "requ
 type DeliveryState = Pick<Badge, "phase" | "unviewed" | "pendingArchive">;
 type RowState = { status: RowStatus; state: string };
 
+export function showAgentInSidebar(agent: Pick<PluginAgentSnapshot, "background" | "parentAgent" | "parentAgentId" | "labels">) {
+  return !agent.background && !agent.parentAgent && !agent.parentAgentId && !agent.labels["paseo.parent-agent-id"]?.trim();
+}
+
 const flowRowStates = {
   pending: { status: "pending", state: "未开始" },
   running: { status: "running", state: "进行中" },
