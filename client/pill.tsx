@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import { Text, View, Pressable } from "react-native";
+import { Platform, Text, View, Pressable } from "react-native";
 import { useAgentChanges } from "./agent-changes";
 import { type PluginButtonContentProps, type PluginButtonIconProps, type PluginClientContext, type PluginButtonRegistration } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -9,7 +9,7 @@ import { gitPillTargets } from "./pill-eligibility";
 import { agentCommitLines, agentPillLabel, agentPillTokens, type PillToken } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
 import { useFlowVisibility } from "./flow-delivery-visibility";
-import { adaptAgentComposerPill, type AgentPillBridge } from "./web";
+import { adaptAgentComposerPill, installAgentComposerDiffStyle, readyAgentDiffMarker, type AgentPillBridge } from "./web";
 
 type Publish = (label: string, title: string) => void;
 function AgentPillIndicator(props: PluginButtonIconProps & { publish: Publish }) {
@@ -18,7 +18,8 @@ function AgentPillIndicator(props: PluginButtonIconProps & { publish: Publish })
 function AgentPillIndicatorBody(props: Extract<PluginButtonIconProps, { context: "agent" }> & { publish: Publish }) {
   const { ref: element, visible } = useFlowVisibility();
   const { query, agent } = useAgentChanges(props, visible), bridge = useRef<AgentPillBridge | null>(null);
-  const instance = useId(), marker = `categorized-agent-pill-${props.host.id}:${props.agentId}:${instance}`, c = props.theme.colors;
+  const instance = useId(), markerPrefix = query.data ? readyAgentDiffMarker : "categorized-agent-pill-";
+  const marker = `${markerPrefix}${props.host.id}:${props.agentId}:${instance}`, c = props.theme.colors;
   useEffect(() => {
     if (!visible) return;
     bridge.current = adaptAgentComposerPill(props.layout.platform, element.current, c);
@@ -71,6 +72,7 @@ function AgentPillDetailsBody(props: Extract<PluginButtonContentProps, { context
   </View>;
 }
 export function contributeAgentPills(client: PluginClientContext) {
+  const stopDiffStyle = installAgentComposerDiffStyle(Platform.OS);
   const pills = new Map<string, { workspaceId: string; registration: PluginButtonRegistration }>();
   const remove = (id: string) => { pills.get(id)?.registration.remove(); pills.delete(id); };
   const eligible = gitPillTargets(async (cwd, workspaceId) => (await client.rpc(projectModeRpc, {cwd, workspaceId})).aggregateCommits, (agent) => {
@@ -95,5 +97,5 @@ export function contributeAgentPills(client: PluginClientContext) {
   }, remove);
   const stop = observePillTargets((options)=>client.paseo.agents.list(options),eligible.check,eligible.remove);
   const timer=setInterval(eligible.refresh,45000);
-  return () => { clearInterval(timer); stop(); eligible.dispose(); for (const id of [...pills.keys()]) remove(id); };
+  return () => { clearInterval(timer); stop(); eligible.dispose(); for (const id of [...pills.keys()]) remove(id); stopDiffStyle(); };
 }

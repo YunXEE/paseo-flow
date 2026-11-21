@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
-import { adaptAgentComposerPill } from "./web";
+import { adaptAgentComposerPill, installAgentComposerDiffStyle, readyAgentDiffMarker } from "./web";
 import { agentPillLabel, agentPillTokens, sidebarChangeCounts } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
 import { gitPillTargets } from "./pill-eligibility";
@@ -25,13 +25,11 @@ test("Agent pill shows code, optional binary and unpublished Commit count, inclu
   assert.equal(agentPillLabel(agentPillTokens(stats(0, 0, 0, 0))), "- · 0 Commit");
   assert.equal(agentPillLabel(agentPillTokens(stats(71000, 7500, 0, 1))), "+71k −7.5k · 1 Commit");
 });
-test("Agent pill colors its own label, replaces only its track's Workspace pill, and restores on errors/teardown", () => {
+test("Agent pill colors its own label and restores the original label on errors and teardown", () => {
   const value = stats(926, 17, 6, 3), tokens = agentPillTokens(value), label = agentPillLabel(tokens), marker = "categorized-agent-pill-host:agent:instance";
   const { document, window } = parseHTML(`<html><body>
-    <div id="pane"><div id="track"><div role="button" id="pill" style="max-width:160px;flex-shrink:1;min-height:32px;padding:4px 12px"><div><span data-testid="${marker}">±</span></div><span id="label">${label}</span><div>⌃</div></div><button data-testid="composer-diff-stat-pill" id="native">+71.8k -7.5k</button></div></div>
-    <div id="other-pane"><button data-testid="composer-diff-stat-pill" id="other">+99 -1</button></div>
+    <div role="button" id="pill" style="max-width:160px;flex-shrink:1;min-height:32px;padding:4px 12px"><div><span data-testid="${marker}">±</span></div><span id="label">${label}</span><div>⌃</div></div>
   </body></html>`);
-  const native = document.getElementById("native")!, nativeHtml = native.innerHTML;
   const bridge = adaptAgentComposerPill("web", document.querySelector('[data-testid="'+marker+'"]'), { foreground: "white", foregroundMuted: "gray", statusSuccess: "green", statusDanger: "red" },
     { document, Observer: window.MutationObserver } as unknown as NonNullable<Parameters<typeof adaptAgentComposerPill>[3]>);
   bridge.update(label, tokens);
@@ -43,20 +41,40 @@ test("Agent pill colors its own label, replaces only its track's Workspace pill,
   assert.equal((display.children[0] as unknown as { style: { color: string } }).style.color, "green");
   assert.equal((display.children[1] as unknown as { style: { color: string } }).style.color, "red");
   assert.equal((display.children[2] as unknown as { style: { fontWeight: string } }).style.fontWeight, "700");
-  assert.equal(native.style.display, "none"); assert.equal(native.innerHTML, nativeHtml);
-  assert.notEqual(document.getElementById("other")?.style.display, "none");
   bridge.update(null, []);
-  assert.notEqual(native.style.display, "none"); assert.equal(document.querySelectorAll("[data-categorized-agent-stats]").length, 0);
+  assert.equal(document.querySelectorAll("[data-categorized-agent-stats]").length, 0);
   assert.notEqual(document.getElementById("label")?.style.display, "none");
   assert.equal(pill.style.maxWidth, "160px"); assert.equal(pill.style.flexShrink, "1"); assert.equal(pill.style.width, undefined);
-  native.remove(); bridge.update(label, tokens);
-  assert.notEqual(document.getElementById("other")?.style.display, "none", "missing local native pill must not hide another pane's pill");
-  const replacement = document.createElement("button"); replacement.setAttribute("data-testid", "composer-diff-stat-pill"); document.getElementById("track")!.appendChild(replacement);
-  bridge.update(label, tokens); assert.equal(replacement.style.display, "none");
-  bridge.dispose(); assert.notEqual(replacement.style.display, "none");
+  bridge.update(label, tokens);
+  bridge.dispose();
   assert.equal(document.querySelectorAll("[data-categorized-agent-stats]").length, 0);
   const nativeBridge = adaptAgentComposerPill("ios", marker, { foreground: "white", foregroundMuted: "gray", statusSuccess: "green", statusDanger: "red" });
   nativeBridge.update(label, tokens); nativeBridge.dispose();
+});
+
+test("a ready stats marker replaces the Workspace diff in its own track across label updates and button remounts", () => {
+  const diff = '<button data-testid="composer-diff-stat-pill">Workspace diff</button>';
+  const { document } = parseHTML(`<html><head></head><body>
+    <div data-testid="composer-track-scroll" id="task"><div id="marker"></div><div id="native">${diff}</div></div>
+    <div data-testid="composer-track-scroll" id="other">${diff}</div>
+    <div id="explorer">${diff}</div>
+  </body></html>`);
+  const stop = installAgentComposerDiffStyle("web", document as unknown as Parameters<typeof installAgentComposerDiffStyle>[1]);
+  const rule = document.head.querySelector("style")!.textContent!;
+  const selector = rule.slice(0, rule.indexOf("{")).trim();
+  assert.match(rule, /display: none !important/);
+  const hidden = () => Array.from(document.querySelectorAll(selector), node => node.parentElement?.id);
+  assert.deepEqual(hidden(), []);
+  const marker = document.getElementById("marker")!;
+  marker.setAttribute("data-testid", `${readyAgentDiffMarker}host:agent:instance`);
+  assert.deepEqual(hidden(), ["native"]);
+  document.getElementById("native")!.innerHTML = diff;
+  marker.textContent = "Refreshing label";
+  assert.deepEqual(hidden(), ["native"]);
+  marker.remove();
+  assert.deepEqual(hidden(), []);
+  stop();
+  assert.equal(document.head.querySelector("style"), null);
 });
 
 test("普通目录不登记更改徽标，多个 Agent 共用探测，迁移和过期结果不会串会话",async()=>{

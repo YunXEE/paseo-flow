@@ -6,9 +6,9 @@ import type { FlowNode } from "../shared/flow";
 type Style = { getPropertyValue(name: string): string; setProperty(name: string, value: string): void; removeProperty(name: string): void };
 type Element = { textContent: string | null; children: ArrayLike<Element>; parentElement: Element | null; style: Style;
   getAttribute(name: string): string | null; setAttribute(name: string, value: string): void;
-  querySelectorAll(selector: string): ArrayLike<Element>; appendChild(child: Element): unknown; insertBefore(child: Element, before: Element | null): unknown; remove(): void };
-type Doc = { body: Element; createElement(tag: string): Element };
-type Observer = { observe(node: Element, options: { childList: boolean; subtree: boolean }): void; disconnect(): void };
+  appendChild(child: Element): unknown; insertBefore(child: Element, before: Element | null): unknown; remove(): void };
+type Doc = { head: Element; createElement(tag: string): Element };
+type Observer = { observe(node: Element, options: { childList: boolean; subtree: boolean; characterData: boolean }): void; disconnect(): void };
 type ObserverConstructor = new (callback: () => void) => Observer;
 declare const document: Doc;
 declare const MutationObserver: ObserverConstructor;
@@ -112,8 +112,19 @@ export function canvasPaletteDrag(platform:string,view:unknown,kind:FlowNode["ki
   el.draggable=true;el.addEventListener("dragstart",start);
   return ()=>{el.draggable=previous;el.removeEventListener("dragstart",start);};
 }
-// The official contribution owns the trigger, popover, routing and lifetime.
-// On desktop/web, color its label and suppress only its own track's old Workspace pill.
+export const readyAgentDiffMarker = "categorized-agent-pill-ready-";
+
+// Paseo renders one composer track per pane. Keep Workspace diff as the fallback
+// until that track has task/agent data, even when its native button remounts.
+export function installAgentComposerDiffStyle(platform: string, doc = typeof document === "undefined" ? null : document) {
+  if (platform !== "web" || !doc) return () => {};
+  const style = doc.createElement("style");
+  style.textContent = `[data-testid="composer-track-scroll"]:has([data-testid^="${readyAgentDiffMarker}"]) [data-testid="composer-diff-stat-pill"] { display: none !important; }`;
+  doc.head.appendChild(style);
+  return () => style.remove();
+}
+
+// Paseo owns the trigger, popover, routing and lifetime. Color its label on web.
 export function adaptAgentComposerPill(platform: string, view: unknown, colors: SidebarColors,
   environment?: { document: Doc; Observer: ObserverConstructor }): AgentPillBridge {
   const noop: AgentPillBridge = { update() {}, dispose() {} };
@@ -129,7 +140,6 @@ export function adaptAgentComposerPill(platform: string, view: unknown, colors: 
   const button = trigger;
   let value: { label: string; tokens: PillToken[] } | null = null, timer: ReturnType<typeof setTimeout> | null = null, disposed = false;
   let entry: { button: Element; label: Element; display: string; buttonStyles: Record<string, string>; replacement: Element; fingerprint: string } | null = null;
-  const hidden = new Map<Element, string>();
   const restoreStyle = (element: Element, display: string) => { if (display) element.style.setProperty("display", display); else element.style.removeProperty("display"); };
   function restore() {
     if (entry) {
@@ -137,8 +147,6 @@ export function adaptAgentComposerPill(platform: string, view: unknown, colors: 
       for (const [key, val] of Object.entries(entry.buttonStyles)) { if (val) entry.button.style.setProperty(key, val); else entry.button.style.removeProperty(key); }
       entry.replacement.remove(); entry = null;
     }
-    for (const [native, display] of hidden) restoreStyle(native, display);
-    hidden.clear();
   }
   function render() {
     if (disposed || !doc) return;
@@ -170,30 +178,9 @@ export function adaptAgentComposerPill(platform: string, view: unknown, colors: 
       entry.fingerprint = fingerprint;
     }
     label.style.setProperty("display", "none");
-    // ComposerTrackBar renders its pills as siblings. Requiring a direct
-    // sibling avoids hiding a diff pill in another pane or another host.
-    let branch: Element | null = button;
-    let natives: Element[] = [];
-    for (let depth = 0; branch?.parentElement && depth < 7; depth++, branch = branch.parentElement) {
-      natives = Array.from(branch.parentElement.children).filter((node) => node.getAttribute("data-testid") === "composer-diff-stat-pill");
-      if (natives.length) break;
-    }
-    for (const [old, display] of hidden) {
-      if (!natives.includes(old)) { restoreStyle(old, display); hidden.delete(old); }
-    }
-    for (const native of natives) {
-      if (!hidden.has(native)) hidden.set(native, native.style.getPropertyValue("display"));
-      native.style.setProperty("display", "none");
-    }
   }
   const observer = new ObserverType(() => { if (!timer && !disposed) timer = setTimeout(() => { timer = null; render(); }, 120); });
-  observer.observe(button, { childList: true, subtree: true });
-  // Host labels are inside the button. The native diff pill can be added as a
-  // direct sibling of its wrapper. Neither case requires observing a timeline.
-  let parent = button.parentElement;
-  for (let depth = 0; parent && parent !== doc.body && depth < 7; depth++, parent = parent.parentElement) {
-    observer.observe(parent, { childList: true, subtree: false });
-  }
+  observer.observe(button, { childList: true, subtree: true, characterData: true });
   return {
     update(label, tokens) { value = label ? { label, tokens } : null; render(); },
     dispose() { disposed = true; observer.disconnect(); if (timer) clearTimeout(timer); restore(); },
