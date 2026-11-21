@@ -18,6 +18,7 @@ export type SidebarIcon = JSXElementConstructor<{
   svg?: string; rotate?: number; size: number; color?: string;
 }>;
 export type RowStatus = WorkspaceIndicator | "idle" | "pending";
+export type RowState = { status: RowStatus; state: string };
 
 const period = 900;
 const center = { alignItems: "center", justifyContent: "center" } as const;

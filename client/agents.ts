@@ -2,11 +2,10 @@ import type { PaseoAgentListOptions, PaseoAgentListResult } from "@getpaseo/clie
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import type { Badge } from "../shared/flow";
 import { workspaceConversations } from "../shared/workspace-agents";
-import type { RowStatus } from "./sidebar-status";
+import type { RowState } from "./sidebar-status";
 
-type AgentState = Pick<PluginAgentSnapshot, "status" | "attentionReason" | "requiresAttention">;
+type AgentState = Pick<PluginAgentSnapshot, "status" | "attentionReason" | "requiresAttention" | "backgroundWork">;
 type DeliveryState = Pick<Badge, "phase" | "unviewed" | "pendingArchive">;
-type RowState = { status: RowStatus; state: string };
 
 export function showAgentInSidebar(agent: Pick<PluginAgentSnapshot, "background" | "parentAgent" | "parentAgentId" | "labels">) {
   return !agent.background && !agent.parentAgent && !agent.parentAgentId && !agent.labels["paseo.parent-agent-id"]?.trim();
@@ -27,13 +26,18 @@ const agentRowStates = {
   closed: { status: "done", state: "已关闭" },
 } as const satisfies Record<AgentState["status"], RowState>;
 
-export function sidebarAgentState(agent: AgentState, badge?: DeliveryState): RowState {
+export function sidebarAgentState(agent: AgentState): RowState {
   if (agent.attentionReason === "permission") return { status: "needs_input", state: "需要输入" };
   if (agent.status === "error" || agent.attentionReason === "error") return agentRowStates.error;
-  if (badge?.pendingArchive) return { status: "done", state: "待归档" };
-  const unread = badge ? badge.unviewed : agent.requiresAttention && agent.attentionReason === "finished";
-  if (unread) return { status: "attention", state: "待查看" };
-  return badge ? flowRowStates[badge.phase] : agentRowStates[agent.status];
+  if (agent.status === "running" || agent.backgroundWork.count > 0) return agentRowStates.running;
+  if (agent.requiresAttention && agent.attentionReason === "finished") return { status: "attention", state: "待查看" };
+  return agentRowStates[agent.status];
+}
+
+export function sidebarFlowState(badge: DeliveryState): RowState {
+  if (badge.pendingArchive) return { status: "done", state: "待归档" };
+  if (badge.unviewed) return { status: "attention", state: "待查看" };
+  return flowRowStates[badge.phase];
 }
 
 export type WorkspaceAgent = { id: string; title: string; cwd: string; status: string; flowRun?: string };

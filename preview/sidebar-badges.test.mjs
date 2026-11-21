@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
+import { sidebarAgentState, sidebarFlowState } from "../client/agents.ts";
 import { defaultDisplay } from "../client/sidebar-display.ts";
 import { defaultSidebarStyle } from "../client/sidebar-style.ts";
 
@@ -19,10 +20,23 @@ const previewImports = registerHooks({
       source: "export default " + JSON.stringify(readFileSync(new URL(url), "utf8")) };
   },
 });
-const { SidebarFrame, SidebarGroup, SidebarWorkspace } = await import("../client/sidebar-rows.tsx");
+const { SidebarAgent, SidebarFrame, SidebarGroup, SidebarWorkspace } = await import("../client/sidebar-rows.tsx");
 previewImports.deregister();
 
 const groupIcons = { attention: "CircleCheck", running: "CircleDot", needs_input: "CircleAlert", done: "CircleCheck", failed: "CircleX" };
+
+test("a completed Flow node still shows its Agent's running marker", () => {
+  const activity = sidebarAgentState({ status: "running", attentionReason: null, requiresAttention: false, backgroundWork: { count: 0 } });
+  const html = renderToStaticMarkup(h(SidebarFrame, {
+    colors: { surface0: "#181b1a", surface2: "#888888", foregroundMuted: "#999999" },
+    Icon: () => null, style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [],
+  }, h(SidebarAgent, { name: "Montage Blend", tag: "Umbra结构化调整", round: 5, activity,
+    flowState: sidebarFlowState({ phase: "done" }), selected: true, last: true })));
+  const { document } = parseHTML(html);
+  const row = document.querySelector('[data-testid="coco-agent-row"]');
+  assert.equal(row.querySelector('[data-testid="coco-workspace-status-running"]').getAttribute("aria-label"), "运行中");
+  assert.match(row.textContent, /Montage Blend已完成/);
+});
 
 for (const surface0 of ["#181b1a", "#ffffff"]) {
   test("workspace avatar badges and group headings use independent glyphs on " + surface0, () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PaseoAgentListResult } from "@getpaseo/client";
-import { listWorkspaceAgents, showAgentInSidebar, sidebarAgentState } from "./agents";
+import { listWorkspaceAgents, showAgentInSidebar, sidebarAgentState, sidebarFlowState } from "./agents";
 
 test("the sidebar shows top-level conversations and Flow tasks while hiding subagents and background helpers", () => {
   const root = { background: false, parentAgent: null, parentAgentId: null, labels: {} };
@@ -17,27 +17,29 @@ test("the sidebar shows top-level conversations and Flow tasks while hiding suba
   assert.deepEqual(agents.filter(showAgentInSidebar).map(agent => agent.id), ["manual", "flow"]);
 });
 
-test("Flow child icons and labels follow the same delivery and Agent state", () => {
-  const idle = { status: "idle", attentionReason: null, requiresAttention: false } as const;
+const idle = { status: "idle", attentionReason: null, requiresAttention: false, backgroundWork: { count: 0 } } as const;
+
+test("Flow labels retain their delivery phase and review state", () => {
   const delivered = { phase: "done" } as const;
   const unread = { ...delivered, unviewed: true };
   const pendingArchive = { ...unread, pendingArchive: true };
-  assert.deepEqual(sidebarAgentState(idle, { phase: "pending" }), { status: "pending", state: "未开始" });
-  assert.deepEqual(sidebarAgentState(idle, { phase: "running" }), { status: "running", state: "进行中" });
-  assert.deepEqual(sidebarAgentState(idle, { phase: "blocked" }), { status: "needs_input", state: "阻断" });
-  assert.deepEqual(sidebarAgentState(idle, delivered), { status: "done", state: "已完成" });
-  assert.deepEqual(sidebarAgentState(idle, unread), { status: "attention", state: "待查看" });
-  assert.deepEqual(sidebarAgentState(idle, pendingArchive), { status: "done", state: "待归档" });
-  assert.deepEqual(sidebarAgentState({ ...idle, attentionReason: "permission" }, pendingArchive), { status: "needs_input", state: "需要输入" });
-  assert.deepEqual(sidebarAgentState({ ...idle, status: "error" }, unread), { status: "failed", state: "出错" });
-  assert.deepEqual(sidebarAgentState(idle), { status: "idle", state: "空闲" });
+  assert.deepEqual(sidebarFlowState({ phase: "pending" }), { status: "pending", state: "未开始" });
+  assert.deepEqual(sidebarFlowState({ phase: "running" }), { status: "running", state: "进行中" });
+  assert.deepEqual(sidebarFlowState({ phase: "blocked" }), { status: "needs_input", state: "阻断" });
+  assert.deepEqual(sidebarFlowState(delivered), { status: "done", state: "已完成" });
+  assert.deepEqual(sidebarFlowState(unread), { status: "attention", state: "待查看" });
+  assert.deepEqual(sidebarFlowState(pendingArchive), { status: "done", state: "待归档" });
 });
 
-test("ordinary unread sessions use the attention dot while Flow sessions follow delivery review", () => {
-  const finished = { status: "idle", attentionReason: "finished", requiresAttention: true } as const;
+test("the marker follows live Agent activity including permission, errors and unread turns", () => {
+  const finished = { ...idle, attentionReason: "finished", requiresAttention: true } as const;
+  assert.deepEqual(sidebarAgentState(idle), { status: "idle", state: "空闲" });
   assert.deepEqual(sidebarAgentState(finished), { status: "attention", state: "待查看" });
   assert.deepEqual(sidebarAgentState({ ...finished, requiresAttention: false }), { status: "idle", state: "空闲" });
-  assert.deepEqual(sidebarAgentState(finished, { phase: "done" }), { status: "done", state: "已完成" });
+  assert.deepEqual(sidebarAgentState({ ...finished, status: "running" }), { status: "running", state: "运行中" });
+  assert.deepEqual(sidebarAgentState({ ...idle, backgroundWork: { count: 1 } }), { status: "running", state: "运行中" });
+  assert.deepEqual(sidebarAgentState({ ...idle, status: "running", attentionReason: "permission" }), { status: "needs_input", state: "需要输入" });
+  assert.deepEqual(sidebarAgentState({ ...idle, status: "error" }), { status: "failed", state: "出错" });
 });
 
 function page(agents: Array<{ id: string; workspaceId: string; title: string; status?: string; archivedAt?: string }>, hasMore = false, nextCursor?: string) {

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { Platform, Pressable, ScrollView, Text, View, type FocusEvent } from "react-native";
 import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import type { SidebarStyle } from "./sidebar-style";
-import { groupIcons, statusLabels, SidebarRowStatusMark, type SidebarIcon, type RowStatus } from "./sidebar-status";
+import { groupIcons, statusLabels, SidebarRowStatusMark, type SidebarIcon, type RowState } from "./sidebar-status";
 import { statusPalette } from "./status-colors";
 
 import { ProjectTile, projectTileSize, sidebarIconGap, workspaceTreeAxis } from "./sidebar-project-tile";
@@ -213,8 +213,8 @@ export function SidebarAgentNotice({ warning, children }: { warning?: boolean; c
     : { paddingLeft: style.indent + 22, fontSize: 12, color: c.foregroundMuted }}>{children}</Text>;
 }
 
-export function SidebarAgent({ name, tag: liveTag, round, state, status, selected, last, counts, onOpen, onRun, opening }: {
-  name: string; tag?: string; round?: number; state: string; status: RowStatus; selected: boolean; last: boolean;
+export function SidebarAgent({ name, tag: liveTag, round, activity, flowState, selected, last, counts, onOpen, onRun, opening }: {
+  name: string; tag?: string; round?: number; activity: RowState; flowState?: RowState; selected: boolean; last: boolean;
   counts?: DiffCounts | null; onOpen: () => void; onRun?: () => void; opening?: boolean;
 }) {
   const { c, style: s, statusColors, Icon, display } = useSidebarLook();
@@ -254,10 +254,10 @@ export function SidebarAgent({ name, tag: liveTag, round, state, status, selecte
   const nameStyle = { fontSize: 12 + delta, lineHeight: 15 + delta } as const;
   const showDiff = display.trailing === "diff" && !!counts;
   const press = { accessibilityRole: "button" as const, accessibilityLabel: "打开会话 " + name,
-    accessibilityHint: opening ? "正在打开…" : state, accessibilityState: { selected, busy: opening }, "aria-selected": selected, onPress: onOpen };
+    accessibilityHint: opening ? "正在打开…" : (flowState ?? activity).state, accessibilityState: { selected, busy: opening }, "aria-selected": selected, onPress: onOpen };
   const marker = <View style={{ position: "absolute", top: markerTop, marginTop: -nodeIconSize / 2, left: iconLeft,
     width: nodeIconSize, height: nodeIconSize, alignItems: "center", justifyContent: "center" }}>
-    <SidebarRowStatusMark status={status} label={state} color={statusColors[status]} backdrop={backdrop} dim={statusColors.dim} size={nodeIconSize} Icon={Icon}/>
+    <SidebarRowStatusMark status={activity.status} label={activity.state} color={statusColors[activity.status]} backdrop={backdrop} dim={statusColors.dim} size={nodeIconSize} Icon={Icon}/>
   </View>;
   return <View testID="coco-agent-row" onLayout={last ? e => setMeasuredHeight(e.nativeEvent.layout.height) : undefined}
     style={{ minHeight, marginBottom: last ? 0 : nodeSpacing }}>
@@ -279,8 +279,8 @@ export function SidebarAgent({ name, tag: liveTag, round, state, status, selecte
         </View>
         <View style={{ ...line, justifyContent: "space-between", gap: 6, minHeight: 16 + delta }}>
           <Text testID="coco-node-name" numberOfLines={1} style={{ ...nameStyle, flexShrink: 1, color: statusColors.node }}>{name}</Text>
-          <Text numberOfLines={1} accessibilityLiveRegion={opening ? "polite" : undefined}
-            style={{ color: statusColors[status], fontSize: 10 + delta, lineHeight: 14 + delta }}>{opening ? "正在打开…" : state}</Text>
+          {(opening || flowState) && <Text numberOfLines={1} accessibilityLiveRegion={opening ? "polite" : undefined}
+            style={{ color: flowState ? statusColors[flowState.status] : c.foregroundMuted, fontSize: 10 + delta, lineHeight: 14 + delta }}>{opening ? "正在打开…" : flowState?.state}</Text>}
         </View>
         </> : <>
           <Text testID="coco-node-name" numberOfLines={1} ellipsizeMode="tail" style={{ ...nameStyle, flex: 1, minWidth: 0, color: c.foreground }}>{name}</Text>

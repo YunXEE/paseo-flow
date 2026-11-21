@@ -8,14 +8,14 @@ import { SidebarAgent, SidebarFrame, SidebarWorkspace } from "../client/sidebar-
 import { ProjectImage, SidebarDirectory } from "../client/sidebar-directory";
 import { defaultDisplay, displaySchema, projectCatalog, sidebarSections, type SidebarDisplay, type SidebarProject } from "../client/sidebar-display";
 import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleControls, sidebarStyleSchema, type SidebarStyle } from "../client/sidebar-style";
-import type { SidebarIcon, RowStatus } from "../client/sidebar-status";
+import type { SidebarIcon, RowState } from "../client/sidebar-status";
 
 import umbraIcon from "./umbra.png";
 
 type Colors = PluginTheme["colors"];
 const light: Colors = { surface0:"#ffffff",surface1:"#fafafa",surface2:"#f4f4f5",border:"#e4e4e7",foreground:"#1a1a1e",foregroundMuted:"#71717a",accent:"#20744a",accentForeground:"#ffffff",statusSuccess:"#3e704a",statusWarning:"#7b5d39",statusDanger:"#9d433b" };
 const dark: Colors = { surface0:"#181b1a",surface1:"#1e2120",surface2:"#272a29",border:"#252b2a",foreground:"#fafafa",foregroundMuted:"#a1a5a4",accent:"#20744a",accentForeground:"#ffffff",statusSuccess:"#6cb17b",statusWarning:"#c09664",statusDanger:"#d8847b" };
-type SampleAgent = { name: string; tag?: string; round?: number; state: string; status: RowStatus; added: number; deleted: number; commits: number };
+type SampleAgent = { name: string; tag?: string; round?: number; activity: RowState; flowState?: RowState; added: number; deleted: number; commits: number };
 type Sample = { name: string; project: string; status: WorkspaceIndicator; branch: string; identity: string; image?: string;
   native: [number, number]; aggregate: [number, number, number]; agents?: SampleAgent[]; service?: string; background?: boolean; host?: string };
 const umbra = { project: "Umbra", identity: "remote:github.com/yunxee/umbra", image: umbraIcon, branch: "main" };
@@ -25,12 +25,12 @@ const samples: Sample[] = [
   {...umbra, name:"来，我给你一个权限：你可以随意使用OMP的子代理", status:"done", native:[55700,939], aggregate:[55700,939,0]},
   {name:"Investigate why Paseo sessions rely on Computer Use", project:"Superbrain", identity:"host:srv_K0F3JNpWsKx-:d:\\superbrain", branch:"", status:"done", native:[0,0], aggregate:[0,0,0]},
   {...umbra, name:"【玩法开发】", status:"done", native:[48,12], aggregate:[976,3,3], agents:[
-    {name:"问题调查", tag:"技能输入干扰修复", round:3, state:"已完成", status:"done", added:893, deleted:0, commits:1},
-    {name:"验证输入仲裁", tag:"技能输入干扰修复", round:3, state:"进行中", status:"running", added:65, deleted:0, commits:1},
-    {name:"核对 Agents.md 与项目文档，整理本轮需要更新的操作说明", state:"空闲", status:"idle", added:18, deleted:3, commits:1},
+    {name:"问题调查", tag:"技能输入干扰修复", round:3, activity:{state:"运行中",status:"running"}, flowState:{state:"已完成",status:"done"}, added:893, deleted:0, commits:1},
+    {name:"验证输入仲裁", tag:"技能输入干扰修复", round:3, activity:{state:"运行中",status:"running"}, flowState:{state:"进行中",status:"running"}, added:65, deleted:0, commits:1},
+    {name:"核对 Agents.md 与项目文档，整理本轮需要更新的操作说明", activity:{state:"空闲",status:"idle"}, added:18, deleted:3, commits:1},
   ]},
   {...umbra, name:"【动画系统】", status:"done", native:[8,4], aggregate:[18,6,1], agents:[
-    {name:"确认过渡姿态", tag:"动作衔接", round:2, state:"阻断", status:"needs_input", added:18, deleted:6, commits:1},
+    {name:"确认过渡姿态", tag:"动作衔接", round:2, activity:{state:"空闲",status:"idle"}, flowState:{state:"阻断",status:"needs_input"}, added:18, deleted:6, commits:1},
   ]},
   ...["框架开发", "地图", "Editor工具", "视觉特效", "UI & UX", "QA", "性能优化"].map((label): Sample =>
     ({...umbra, name: "【" + label + "】", status: "done", native: [0, 0], aggregate: [0, 0, 0], agents: []})),
@@ -149,7 +149,7 @@ function App() {
                         actions={{moves, pinned:pinned.includes(w.name), pin:async()=>setPinned(prev=>prev.includes(w.name)?prev.filter(v=>v!==w.name):[...prev,w.name]),
                           rename:async title=>setNames(prev=>({...prev,[w.name]:title})), copy:async()=>{await navigator.clipboard.writeText(w.project);},
                           archive:async()=>setArchived(prev=>[...prev,w.name])}}>
-                        {w.agents?.map((a,i)=><SidebarAgent key={a.name} name={a.name} tag={a.tag} round={a.round} state={a.state} status={a.status}
+                        {w.agents?.map((a,i)=><SidebarAgent key={a.name} name={a.name} tag={a.tag} round={a.round} activity={a.activity} flowState={a.flowState}
                           last={i===w.agents!.length-1} counts={mode==="aggregate"?{added:a.added,deleted:a.deleted,commits:a.commits}:null}
                           selected={agent===a.name} onOpen={()=>{select(w.name);selectAgent(a.name);setMessage("示例会话 · "+a.name+(a.tag?" / 运行图与节点记录":""));}}
                           onRun={a.tag?()=>setMessage("示例 Flow · "+a.tag+" / 群聊"):undefined}/>)}
