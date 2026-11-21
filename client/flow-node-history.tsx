@@ -32,6 +32,8 @@ function VisitRecord({c,host,run,node,record,current,active,readingVisit,onReadV
   const expanded=open??(readingVisit!==undefined?readingVisit===record.visit:current), state=run.states[node.id];
   const latest=deliveryReview(run,node.id);
   const review=latest?.visit===record.visit?latest:undefined;
+  const remote=node.kind==="agent"?node.remote:undefined;
+  const binding=state.remoteVisits?.find(value=>value.visit===record.visit);
   const delivery=review?record.events.findLast(m=>m.actor==="system"&&m.text.startsWith("已交付 · ")):undefined;
   const items=node.kind==="agent"?node.deliverables??[]:[];
   const remaining=current?items.filter(item=>!record.receipts.some(r=>r.itemId===item.id)):[];
@@ -69,7 +71,7 @@ function VisitRecord({c,host,run,node,record,current,active,readingVisit,onReadV
         active={preview?.sha===a.sha} onPress={()=>showArtifact(a)}/>)}
         {record.commits.map((v,i)=><Button key={v.cwd+v.hash+i} c={c} title={"Commit "+v.hash.slice(0,10)}
           active={commit?.hash===v.hash} onPress={()=>{showCommit(commit?.hash===v.hash?null:v);show(null);}}/>)}</Row>
-      {preview&&<Preview c={c} run={run.id} a={preview}/>}
+      {preview&&<Preview c={c} run={run.id} a={preview} remote={remote&&binding?{hostId:remote.hostId,workerRun:binding.workerRun}:undefined}/>}
       {commit&&renderCommit(commit)}
       {!!error&&<Text style={{color:c.statusDanger}}>{error}</Text>}
     </>}

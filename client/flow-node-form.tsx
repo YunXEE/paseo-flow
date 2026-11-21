@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { units, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
+import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
+import { useQuery } from "@tanstack/react-query";
+import { catalogRpc, profilesRpc, units, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
 import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { Deliverables } from "./flow-deliverables";
 import { GuidanceFields } from "./flow-guidance-fields";
 import type { Point } from "./flow-geometry";
+import { hostRpcSources } from "./host-rpc";
 
 export function createDraftNode(kind:FlowNode["kind"],position:Point):FlowNode {
   const base={id:key(),...position};
@@ -61,15 +64,55 @@ function WorkspaceField({c,label,workspaces,workspaceId,select}:{
     </Row>}
   </View>;
 }
-export function WorkFields({c,node,hostId,edit,profiles,workspaces}:{c:Colors;node:WorkNode;hostId:string;edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
+export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;node:WorkNode;hostId:string;edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
   const [showProfiles,setShowProfiles]=useState(false);
+  const [showHosts,setShowHosts]=useState(false);
+  const [,updateHosts]=useReducer((value:number)=>value+1,0);
+  useEffect(()=>hostRpcSources.subscribe(()=>updateHosts()),[]);
+  const hosts=useHosts();
+  const remote=node.remote;
+  const target=hosts.find(host=>host.serverId===remote?.hostId);
+  const remoteRpc=target?.status==="online"?hostRpcSources.get(target.serverId):undefined;
+  const remoteProfiles=useQuery({queryKey:["flow-native-profiles",remote?.hostId],enabled:!!remoteRpc,
+    queryFn:()=>remoteRpc!(profilesRpc,{}),staleTime:15000,retry:false});
+  const remoteWorkspaces=useQuery({queryKey:["flow-workspace-list",remote?.hostId],enabled:!!remoteRpc&&remote?.mode==="existing",
+    queryFn:()=>remoteRpc!(catalogRpc,{}),staleTime:15000,retry:false});
+  const projects=useQuery({queryKey:["flow-remote-projects",remote?.hostId],enabled:!!remoteRpc&&remote?.mode==="new",
+    queryFn:async()=>(await getPaseoClient(remote!.hostId).projects.list()).projects,staleTime:15000,retry:false});
+  const profiles=remote?{choices:remoteProfiles.data??[],loading:remoteProfiles.isFetching,error:remoteRpc?remoteProfiles.error?.message:"请连接运行 CoCo 工作台的执行主机。",
+    refresh:()=>{if(remoteRpc) void remoteProfiles.refetch();}}:localProfiles;
+  const workspaces=remote?remoteWorkspaces.data??[]:localWorkspaces;
+  function chooseHost(value?:string) {
+    setShowHosts(false);
+    if (value===remote?.hostId) return;
+    setShowProfiles(false);
+    edit({remote:value?{hostId:value,mode:"existing"}:undefined,workspaceId:"",profileId:"",provider:undefined});
+  }
   const chosen=profiles.choices.find(p=>p.id===node.profileId);
   const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
   return <>
     <Field c={c} title="任务说明" value={node.prompt} maxLength={14000} minHeight={140} autoGrow heading hint="说明这个节点要完成什么" onChange={prompt=>edit({prompt})}/>
     <Deliverables c={c} items={node.deliverables??[]} change={deliverables=>edit({deliverables})}/>
-    <GuidanceFields c={c} node={node} edit={edit} hostId={hostId} cwd={workspaces.find(w=>w.id===node.workspaceId)?.cwd}
+    <GuidanceFields c={c} node={node} edit={edit} hostId={remote?.hostId??hostId} cwd={workspaces.find(w=>w.id===node.workspaceId)?.cwd}
       provider={chosen?.provider??(node.profileId?undefined:node.provider)}/>
+    <View style={{gap:6}}>
+      <Label c={c}>执行主机</Label>
+      <Selector c={c} label="选择执行主机" value={remote?target?.label??remote.hostId:hosts.find(host=>host.serverId===hostId)?.label??"当前主机"}
+        expanded={showHosts} toggle={()=>setShowHosts(!showHosts)}/>
+      {showHosts&&<Row>
+        <Button c={c} title={hosts.find(host=>host.serverId===hostId)?.label??"当前主机"} active={!remote} onPress={()=>chooseHost()}/>
+        {hosts.filter(host=>host.serverId!==hostId).map(host=><Button key={host.serverId} c={c} title={host.label}
+          active={remote?.hostId===host.serverId} onPress={()=>chooseHost(host.serverId)}/>)}
+      </Row>}
+      {remote&&<Row>{(["existing","new"] as const).map(mode=><Button key={mode} c={c} title={mode==="existing"?"沿用工作区":"新建工作区"}
+        active={remote.mode===mode} onPress={()=>{if(remote.mode!==mode)edit({remote:{hostId:remote.hostId,mode},workspaceId:""});}}/>)}</Row>}
+      {remote?.mode==="new"&&<View style={{gap:6}}><Label c={c}>新工作区所在项目</Label>
+        <Row>{projects.data?.map(project=><Button key={project.projectId} c={c} title={project.projectDisplayName}
+          active={project.projectId===remote.projectId} onPress={()=>edit({remote:{...remote,projectId:project.projectId}})}/>)}</Row>
+        {projects.error&&<Label c={c}>{projects.error.message}</Label>}
+        {!projects.data?.length&&remoteRpc&&<Label c={c} muted>{projects.isFetching?"读取项目中…":"此主机暂无可选项目。"}</Label>}
+      </View>}
+    </View>
     <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
       <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}>
         <Label c={c}>Agent Profile</Label>
@@ -88,7 +131,7 @@ export function WorkFields({c,node,hostId,edit,profiles,workspaces}:{c:Colors;no
       {profiles.error?<Text style={{color:c.statusDanger,fontSize:12}}>{profiles.error}</Text>:
         !profiles.choices.length&&<Label c={c} muted>{profiles.loading?"正在读取主机配置…":"此主机暂无 Agent Profile。在 Paseo 设置的 Agent Profiles 中新建后，点刷新。"}</Label>}
     </View>
-    <WorkspaceField c={c} label="执行工作区" workspaces={workspaces} workspaceId={node.workspaceId}
-      select={workspaceId=>edit({workspaceId})}/>
+    {remote?.mode!=="new"&&<WorkspaceField c={c} label="执行工作区" workspaces={workspaces} workspaceId={node.workspaceId}
+      select={workspaceId=>edit({workspaceId})}/>}
   </>;
 }

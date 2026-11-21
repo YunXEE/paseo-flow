@@ -31,7 +31,7 @@ export const deliveryItemSchema = z.object({ id:id.default(newItemId), name:z.st
 export type DeliveryItem = z.infer<typeof deliveryItemSchema>;
 export const submittedItemSchema = z.object({ itemId:id, value:z.string().trim().min(1).max(8000) });
 export type SubmittedItem = z.infer<typeof submittedItemSchema>;
-const receiptSchema = z.object({ itemId:id, visit:z.number().int(), value:z.string(), sha256:z.string().optional(), bytes:z.number().optional() });
+export const receiptSchema = z.object({ itemId:id, visit:z.number().int(), value:z.string(), sha256:z.string().optional(), bytes:z.number().optional() });
 export type Receipt = z.infer<typeof receiptSchema>;
 const profileChoiceSchema = z.object({ id:z.string(), name:z.string(), provider:z.string(), model:z.string().optional(),
   modeId:z.string().optional(), thinkingOptionId:z.string().optional() });
@@ -68,7 +68,13 @@ export function readNodeGuidance(node: {skill?:string; constraints?:NodeGuidance
 
 // Older drawings and in-flight runs contain only provider. New drawings bind a native profile ID.
 const joinSchema = z.enum(["any", "all"]);
+export const remotePlacementSchema = z.object({
+  hostId: z.string().min(1).max(160),
+  mode: z.enum(["existing","new"]),
+  projectId: z.string().min(1).max(160).optional(),
+}).strict();
 const workFields = { name:common.name, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180).optional(),
+  remote: remotePlacementSchema.optional(),
   profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(),
   prompt: z.string().max(14000), skill: z.string().max(guidanceValueLimits.skill).default(""), join: joinSchema,
 };
@@ -178,6 +184,7 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   from: z.string().nullable(), joinWaiting:z.boolean().optional(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
   review:deliveryReviewSchema.optional(), sessionStartVisit:z.number().int().positive().optional(), handoff:handoffSchema.optional(),
   arriving:z.record(z.string(),z.array(handoffSchema.nullable())).optional(), queuedHandoffs:z.array(handoffSchema.nullable()).optional(),
+  remoteVisits:z.array(z.object({ visit:z.number().int().positive(), workerRun:id, workspaceId:z.string().min(1), chatSeq:z.number().int().nonnegative().optional() })).optional(),
   archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
 export function canEditPendingNode(state?: Execution): boolean {
@@ -192,6 +199,7 @@ export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(l
   extensions:z.array(attachmentSchema.extend({node:id})).optional(),
   graphEdits:z.array(z.object({request:id, signature:z.string(), nodes:z.array(id), links:z.array(linkSchema)})).optional(),
   webhookReceipts:z.array(z.object({ path:z.string(), delivery:z.string(), fingerprint:z.string() })).optional(),
+  remoteContextSeq:z.number().int().nonnegative().optional(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string() });
@@ -326,7 +334,10 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
   if(incomplete)throw Error("请填写交付项「"+incomplete.name+"」的校验命令");
   const legacyProvider=existing?.node.kind==="agent" && !existing.node.profileId && existing.node.provider;
-  if (!n.workspaceId || (!n.profileId && !(legacyProvider && n.provider === legacyProvider))) throw Error("请为「"+n.name+"」选择 Workspace 和 Paseo Agent Profile");
+  if (n.remote?.mode==="new" && !n.remote.projectId) throw Error("请为「"+n.name+"」选择新建工作区所在项目");
+  if (n.remote?.mode==="existing" && n.remote.projectId) throw Error("「"+n.name+"」的沿用模式须直接选择工作区");
+  if (n.remote?.projectId && n.workspaceId) throw Error("「"+n.name+"」同时指定了新建和沿用工作区");
+  if ((!n.workspaceId && !n.remote?.projectId) || (!n.profileId && !(legacyProvider && n.provider === legacyProvider))) throw Error("请为「"+n.name+"」选择 Workspace 和 Paseo Agent Profile");
 }
 
 export function validateDrawingTopology(g: Drawing, checkAutomaticLoops = true): void {

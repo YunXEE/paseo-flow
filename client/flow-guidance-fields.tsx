@@ -36,7 +36,7 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit}:Props) {
   const original = draft.original;
   const editing = original ? entries.findIndex(item=>same(item,original)) : -1;
   const raw = draft.value.trim(), slash = raw.startsWith("/"), showSkills = !!edit && slash && !dismissed;
-  const catalog = useWorkspaceSkills({hostId,workspaceId:node.workspaceId,cwd,provider,profileId:node.profileId,enabled:showSkills});
+  const catalog = useWorkspaceSkills({hostId,workspaceId:node.workspaceId,cwd,provider,profileId:node.profileId,enabled:showSkills,remote:!!node.remote});
   const query = raw.slice(1).trim().toLowerCase();
   const matches = showSkills ? matchingSkills(catalog.skills,query) : [];
   const selected = Math.min(index, matches.length - 1);

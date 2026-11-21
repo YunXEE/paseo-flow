@@ -10,10 +10,28 @@ import { FlowStore } from "./flow-store";
 import { flowIndex } from "./flow-engine";
 import { workspaceSkillsRpc } from "../shared/flow-skills";
 import { workspaceSkills } from "./flow-skills";
+import { dirname, join } from "node:path";
+import { remoteArchiveResultRpc, remoteArchiveRpc, remoteArtifactRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
+import { RemoteFlowWorker } from "./flow-remote-worker";
 
 export function contributeFlow(server: PluginServerContext) {
   const flow=new FlowRuntime(new FlowStore());
   const attach=(api:PaseoApi)=>{flow.attach(api);return flow;};
+  const worker=new RemoteFlowWorker(join(dirname(flow.store.evidenceDirectory),"remote","state.json"));
+  const withAgent=(id:string,api:PaseoApi)=>{
+    const owner=worker.flow.find(id)?worker.flow:flow;
+    owner.attach(api);
+    return owner;
+  };
+  server.handle(remotePendingRpc,({origin},{paseo})=>{
+    attach(paseo);
+    return {jobs:flow.remoteJobs(origin),archives:flow.remoteArchives(origin)};
+  });
+  server.handle(remoteWorkerRpc,(job,{paseo})=>worker.execute(job,paseo));
+  server.handle(remoteResultRpc,({identity,hostId,result},{paseo})=>attach(paseo).receiveRemoteResult(identity,hostId,result));
+  server.handle(remoteArtifactRpc,({run,sha,offset})=>worker.artifact(run,sha,offset));
+  server.handle(remoteArchiveRpc,(remote,{paseo})=>worker.archive(remote,paseo));
+  server.handle(remoteArchiveResultRpc,(remote,{paseo})=>attach(paseo).receiveRemoteArchive(remote));
   server.handle(profilesRpc,(_,{paseo})=>profileChoices(paseo));
   server.handle(workspaceSkillsRpc,(scope,{paseo})=>workspaceSkills(paseo,scope));
   server.handle(catalogRpc,async(_,{paseo})=>{
@@ -46,29 +64,28 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(badgesRpc,(_,{paseo})=>attach(paseo).badges());
   const messages=defineAgentTool({name:"flow_read_chat",title:"读取 Flow 群聊",description:"Read the shared messages and the current node visit for your Flow. Use after=0 for the start, or the last returned sequence.",
     input:z.object({after:z.number().int().nonnegative().default(0)}),async execute({after},{agent,paseo}){
-      attach(paseo);const a=flow.required(agent.id),r=flow.store.run(a.run);
+      const owner=withAgent(agent.id,paseo),a=owner.required(agent.id),r=owner.store.run(a.run);
       const page=r.messages.filter(m=>m.seq>after).slice(0,100);
       const node=r.graph.nodes.find(n=>n.id===a.node);
       return {text:JSON.stringify({run:a.run,node:a.node,visit:r.states[a.node].visit,deliverables:node?.kind==="agent"?node.deliverables??[]:[],messages:page,more:(page.at(-1)?.seq??after)<r.messages.length})};
     }});
   const chat=defineAgentTool({name:"flow_post_message",title:"发送到 Flow 群聊",description:"Post to everyone in this run, including the user. Use for coordination, questions or handoff. Posting leaves the node running.",
     input:z.object({text:z.string().trim().min(1).max(8000)}),async execute({text},{agent,paseo}){
-      attach(paseo);const a=flow.required(agent.id),r=flow.store.run(a.run);
-      await flow.chat(a.run,r.graph.nodes.find(n=>n.id===a.node)!.name,"agent",text,a.node);return {text:"已发到本次 Flow 群聊"};
+      const owner=withAgent(agent.id,paseo),a=owner.required(agent.id),r=owner.store.run(a.run);
+      await owner.chat(a.run,r.graph.nodes.find(n=>n.id===a.node)!.name,"agent",text,a.node);return {text:"已发到本次 Flow 群聊"};
     }});
   const report=z.object({visit:z.number().int().positive(),summary:z.string().trim().min(1).max(8000),deliveries:z.array(submittedItemSchema).max(64).default([]),commits:z.array(z.string().regex(/^[0-9a-f]{7,64}$/i)).max(32).default([]),artifacts:z.array(z.string().min(1).max(512)).max(8).default([])});
   const deliver=(block:boolean)=>defineAgentTool({name:block?"flow_block":"flow_finish",title:block?"报告节点阻断":"交付节点结果",
     description:block?"Report an actual blocker for your current node visit.":"Submit each itemId and its actual value as requested in the author's name and des. The saved optional check runs on the host. Use flow_read_chat for the item definitions. Successful delivery routes the next node.",
-    input:report,async execute({visit,summary,deliveries,commits,artifacts},{agent,paseo}){await attach(paseo).report(agent.id,visit,summary,block,commits,artifacts,deliveries);return {text:block?"阻断已记录":"交付已记录"};}});
+    input:report,async execute({visit,summary,deliveries,commits,artifacts},{agent,paseo}){await withAgent(agent.id,paseo).report(agent.id,visit,summary,block,commits,artifacts,deliveries);return {text:block?"阻断已记录":"交付已记录"};}});
   const tools=[messages,chat,deliver(false),deliver(true)];
   server.before("agent.session_open",({request},{paseo})=>{
-    attach(paseo);
-    if(request.purpose==="history"||!flow.find(request.agentId))return;
+    if(request.purpose==="history"||!withAgent(request.agentId,paseo).find(request.agentId))return;
     return {...request,tools:[...request.tools,...tools]};
   });
-  server.on("agent.turn_started",({agent,turnId},{paseo})=>attach(paseo).onTurn(agent.id,turnId,true));
-  server.on("agent.turn_ended",({agent,turnId},{paseo})=>attach(paseo).onTurn(agent.id,turnId,false));
-  server.on("agent.created",({agent},{paseo})=>attach(paseo).noteChild(agent.id,agent.parentAgentId));
-  server.on("agent.archived",({agent},{paseo})=>attach(paseo).noteNativeArchive(agent.id));
-  return ()=>flow.dispose();
+  server.on("agent.turn_started",({agent,turnId},{paseo})=>withAgent(agent.id,paseo).onTurn(agent.id,turnId,true));
+  server.on("agent.turn_ended",({agent,turnId},{paseo})=>withAgent(agent.id,paseo).onTurn(agent.id,turnId,false));
+  server.on("agent.created",({agent},{paseo})=>withAgent(agent.parentAgentId??agent.id,paseo).noteChild(agent.id,agent.parentAgentId));
+  server.on("agent.archived",({agent},{paseo})=>withAgent(agent.id,paseo).noteNativeArchive(agent.id));
+  return ()=>{flow.dispose();worker.flow.dispose();};
 }

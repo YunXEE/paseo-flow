@@ -96,7 +96,7 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
       {!!mode.data?.configError&&<Text selectable style={{color:c.statusWarning}}>{mode.data.configError}</Text>}
     </View>
     {section==="pulse"?<PulseCard c={c} host={host.id} visible={visible}/>:
-    run?<RunRoom key={run} c={c} runId={run} host={host.id} openAgent={agentId=>navigation?.openAgent({agentId,serverId:host.id})} openChanges={changes}/>:
+    run?<RunRoom key={run} c={c} runId={run} host={host.id} openAgent={(agentId,serverId)=>navigation?.openAgent({agentId,serverId:serverId??host.id})} openChanges={changes}/>:
     opening?<View style={{padding:14}}><Label c={c} muted>{q.error?.message||"正在打开 Flow…"}</Label>
       {q.error&&<Button c={c} title="重新读取" onPress={()=>void q.refetch()}/>}</View>:
     graph?<View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:6}}>

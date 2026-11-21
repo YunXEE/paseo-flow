@@ -37,7 +37,7 @@ export function TaskPanel(p: (PluginWorkspacePanelProps | PluginAgentPanelProps)
   return <View ref={marker} testID="coco-flow-task" style={{flex:1,minHeight:0,minWidth:0}}>
     {target ? <RunRoom key={JSON.stringify([host.id,workspaceId,target.run,target.agent])} c={theme.colors} host={host.id} runId={target.run}
     taskWorkspace={workspaceId} initialAgent={target.agent} initialView={target.view} request={request}
-    openAgent={agentId => navigation?.openAgent({ agentId, serverId:host.id })}
+    openAgent={(agentId,serverId) => navigation?.openAgent({ agentId, serverId:serverId??host.id })}
     openChanges={(workspaceId,agentId) => client.openPanel("agent-changes", { workspaceId,agentId,location:"explorer" })}/> :
     <Label c={theme.colors} muted>{agent ? lookup.error?.message || (lookup.isPending ? "读取任务…" : "这个 Agent 没有关联的 Flow 任务。") : "在侧栏展开工作区，选择一个 Flow 任务。"}</Label>}
   </View>;

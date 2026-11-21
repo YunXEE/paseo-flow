@@ -1,4 +1,5 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { remoteArchiveResultRpc, remoteArchiveRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 
 type HostRpc = PluginClientContext["rpc"];
 type HostCommands = Pick<PluginClientContext, "rpc" | "openPanel" | "openScreen">;
@@ -29,12 +30,51 @@ const registryKey = Symbol.for("paseo-flow.host-rpc.v1");
 const renderer = globalThis as typeof globalThis & { [registryKey]?: HostRpcSources };
 export const hostRpcSources = renderer[registryKey] ??= new HostRpcSources();
 
+function relayRemoteJobs(origin: string, rpc: HostRpc) {
+  let disposed=false, reading=false;
+  const inFlight=new Set<string>();
+  async function poll() {
+    if (disposed || reading) return;
+    reading=true;
+    try {
+      const {jobs,archives}=await rpc(remotePendingRpc,{origin});
+      if (disposed) return;
+      for (const job of jobs) {
+        const target=hostRpcSources.get(job.target.hostId);
+        const key=job.agent;
+        if (!target || inFlight.has(key)) continue;
+        inFlight.add(key);
+        const {run,node,visit,agent}=job;
+        void target(remoteWorkerRpc,job).then(result=>{
+          if (!disposed) return rpc(remoteResultRpc,{identity:{origin,run,node,visit,agent},hostId:job.target.hostId,result});
+        }).catch(()=>{/* The next poll resumes this same visit after reconnect. */}).finally(()=>inFlight.delete(key));
+      }
+      for (const archive of archives) {
+        const target=hostRpcSources.get(archive.hostId), key="archive:"+archive.identity.agent;
+        if (!target || inFlight.has(key)) continue;
+        inFlight.add(key);
+        void target(remoteArchiveRpc,archive).then(ok=>{
+          if (ok && !disposed) return rpc(remoteArchiveResultRpc,archive);
+        }).catch(()=>{/* The next poll resumes this same archive after reconnect. */}).finally(()=>inFlight.delete(key));
+      }
+    } catch { /* An older or disconnected origin can recover on the next poll. */ }
+    finally { reading=false; }
+  }
+  const timer=setInterval(()=>void poll(),3000);
+  void poll();
+  return ()=>{disposed=true;clearInterval(timer);};
+}
+
 export function contributeHostRpc(client: PluginClientContext) {
-  let disposed = false, remove: (() => void) | undefined;
+  let disposed = false, remove: (() => void) | undefined, stopRelay: (() => void) | undefined;
   void client.paseo.hosts.list().then(({ self }) => {
-    if (!disposed) remove = hostRpcSources.register(self.serverId, {
-      rpc: client.rpc.bind(client), openPanel: client.openPanel.bind(client), openScreen: client.openScreen.bind(client),
-    });
+    if (!disposed) {
+      const rpc=client.rpc.bind(client);
+      remove=hostRpcSources.register(self.serverId,{
+        rpc,openPanel:client.openPanel.bind(client),openScreen:client.openScreen.bind(client),
+      });
+      stopRelay=relayRemoteJobs(self.serverId,rpc);
+    }
   }, () => {});
-  return () => { disposed = true; remove?.(); };
+  return () => { disposed = true; stopRelay?.(); remove?.(); };
 }

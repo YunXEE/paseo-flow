@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useHosts, useRpc } from "@getpaseo/plugin/client";
 import { getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, type Attachment, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
@@ -16,6 +16,7 @@ import { useFlowWorkspaces } from "./flow-workspaces";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery } from "./flow-room-query";
 import { Button, Field, Label, Row, phaseLabels, runStatusLabel, type Colors } from "./flow-ui";
+import { hostRpcSources } from "./host-rpc";
 
 type Commit={hash:string;cwd:string;workspaceId:string};
 function HumanDecision({c,run,node,visit,refresh}:{c:Colors;run:string;node:string;visit:number;refresh:()=>Promise<unknown>}) {
@@ -47,14 +48,24 @@ function NodeChangesButton({c,host,workspaceId,visible,open}:{c:Colors;host:stri
   const mode = useProjectMode(host, cwd, workspaceId, visible);
   return mode.isSuccess && mode.data.aggregateCommits ? <Button c={c} title="Agent 分类更改" onPress={open}/> : null;
 }
-function CommitReview({c,record,host,visible}:{c:Colors;record:Commit;host:string;visible:boolean}) {
+function CommitReview({c,record,host,visible,remote}:{c:Colors;record:Commit;host:string;visible:boolean;remote?:boolean}) {
   const rpc=useRpc(changesRpc), history=useRpc(historyRpc), diff=useRpc(diffRpc);
   const [offset,page]=useState(0),[path,select]=useState("");
-  const mode=useProjectMode(host,record.cwd,record.workspaceId,visible), enabled=visible&&mode.isSuccess&&mode.data.aggregateCommits;
-  const q=useQuery({queryKey:["flow-commit",host,record,offset],enabled,queryFn:()=>rpc({cwd:record.cwd,workspaceId:record.workspaceId,scope:"repository",mode:"commit",pinned:true,commit:record.hash,offset,limit:30}),staleTime:60000});
+  const owner=remote?hostRpcSources.getCommands(host)??null:undefined;
+  const mode=useProjectMode(host,record.cwd,record.workspaceId,visible,owner), enabled=visible&&owner!==null&&mode.isSuccess&&mode.data.aggregateCommits;
+  const q=useQuery({queryKey:["flow-commit",host,record,offset],enabled,queryFn:()=>{
+    const request={cwd:record.cwd,workspaceId:record.workspaceId,scope:"repository",mode:"commit",pinned:true,commit:record.hash,offset,limit:30} as const;
+    return owner?owner.rpc(changesRpc,request):rpc(request);
+  },staleTime:60000});
   const file=q.data?.files.find(f=>f.path===path);
-  const h=useQuery({queryKey:["flow-history",host,record,path],enabled:enabled&&!!file,queryFn:()=>history({cwd:record.cwd,workspaceId:record.workspaceId,path:file!.historyPath,ref:record.hash})});
-  const d=useQuery({queryKey:["flow-diff",host,record,path],enabled:enabled&&file?.category==="code",queryFn:()=>diff({cwd:record.cwd,workspaceId:record.workspaceId,path,commit:record.hash})});
+  const h=useQuery({queryKey:["flow-history",host,record,path],enabled:enabled&&!!file,queryFn:()=>{
+    const request={cwd:record.cwd,workspaceId:record.workspaceId,path:file!.historyPath,ref:record.hash};
+    return owner?owner.rpc(historyRpc,request):history(request);
+  }});
+  const d=useQuery({queryKey:["flow-diff",host,record,path],enabled:enabled&&file?.category==="code",queryFn:()=>{
+    const request={cwd:record.cwd,workspaceId:record.workspaceId,path,commit:record.hash};
+    return owner?owner.rpc(diffRpc,request):diff(request);
+  }});
   if(!enabled)return <Text selectable style={{color:c.foreground}}>{record.hash}</Text>;
   return <View style={{gap:6,padding:10,backgroundColor:c.surface1,borderRadius:6}}>
     <Label c={c}>{q.data?.selectedCommit?.title||record.hash.slice(0,10)}</Label>
@@ -70,7 +81,7 @@ function CommitReview({c,record,host,visible}:{c:Colors;record:Commit;host:strin
 }
 interface Props {
   c:Colors; runId:string; host:string; taskWorkspace?:string; initialAgent?:string; initialView?:TaskTarget["view"]; request?:TaskTarget;
-  openAgent:(id:string)=>void; openChanges:(workspace:string,agent:string)=>void;
+  openAgent:(id:string,serverId?:string)=>void; openChanges:(workspace:string,agent:string)=>void;
 }
 export function RunRoom(props:Props) {
   const get=useRpc(getRun);
@@ -91,6 +102,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>;
 }) {
   const act=useRpc(humanAction),post=useRpc(sendChat),close=useRpc(closeRun);
+  const hosts=useHosts();
   const bound=initialAgent?r.graph.nodes.find(n=>n.kind==="agent"&&n.workspaceId===taskWorkspace&&r.states[n.id]?.agentId===initialAgent):undefined;
   const manual=r.graph.nodes.filter(n=>deliveryReview(r,n.id)?.archive==="manual");
   const [nodeId,select]=useState(()=>bound?.id??manual[0]?.id??r.graph.nodes.find(n=>r.states[n.id]?.phase==="blocked")?.id??r.graph.entry);
@@ -152,16 +164,22 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
         view==="records"&&n&&s?<><Label c={c}>{n.name} · {phaseLabels[s.phase]}</Label>
         {initialAgent&&!bound&&<Label c={c} muted>本次运行中找不到这个 Agent 的节点。</Label>}
         {n.kind==="agent"&&r.profiles?.some(p=>p.id===n.profileId)&&<Label c={c} muted>Agent Profile · {r.profiles.find(p=>p.id===n.profileId)?.name}</Label>}
-        {n.kind==="agent"&&s.agentId&&<Row><Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!)}/>
-          <NodeChangesButton c={c} host={host} workspaceId={n.workspaceId} visible={visible} open={()=>openChanges(n.workspaceId,s.agentId!)}/></Row>}
+        {n.kind==="agent"&&n.remote&&<Label c={c} muted>{hosts.find(target=>target.serverId===n.remote!.hostId)?.label??n.remote.hostId}
+          {s.phase==="running"&&!s.remoteVisits?.some(record=>record.visit===s.visit)?" · 等待执行主机接单":""}</Label>}
+        {n.kind==="agent"&&s.agentId&&(!n.remote||s.remoteVisits?.some(record=>record.visit===s.visit))&&<Row>
+          <Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!,n.remote?.hostId)}/>
+          {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={n.workspaceId} visible={visible} open={()=>openChanges(n.workspaceId,s.agentId!)}/>}</Row>}
         {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
           run={r.id} node={n} visit={s.visit} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
         {waitingForAction&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}
           c={c} run={r.id} node={n.id} visit={s.visit} refresh={refresh}/>:
           s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
         <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} readingVisit={reading?.node===n.id?reading.visit:undefined}
-          onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={v=><CommitReview key={v.cwd+v.hash} c={c} host={host} visible={visible}
-          record={{hash:v.hash,cwd:v.cwd,workspaceId:n.kind==="agent"?n.workspaceId:r.workspaceId??""}}/>}/>
+          onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={v=>{
+            const remote=n.kind==="agent"?n.remote:undefined;
+            const workspaceId=remote?s.remoteVisits?.find(record=>record.visit===v.visit)?.workspaceId??"":n.kind==="agent"?n.workspaceId:r.workspaceId??"";
+            return <CommitReview key={v.cwd+v.hash} c={c} host={remote?.hostId??host} remote={!!remote} visible={visible} record={{hash:v.hash,cwd:v.cwd,workspaceId}}/>;
+          }}/>
       </>:<Label c={c} muted>此运行没有节点记录。</Label>}
     </ScrollView>}
     {fullGraph&&<FullRunGraph c={c} host={host} run={r} nodeId={n?.id} refresh={refresh} onClose={()=>setFullGraph(false)}/>}

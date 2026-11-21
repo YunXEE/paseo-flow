@@ -23,6 +23,9 @@ import { ExternalWebhookReceiver, webhookPath } from "./external-webhook";
 import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-decision";
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
 import { recordView, requireReview, scheduleClosedDeliveries } from "./flow-delivery-review";
+import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
+
+type WorkerStart = { agent: string; context: RemoteJob["context"] };
 
 function messageId(key: string) {
   const h=createHash("sha256").update(key).digest("hex");
@@ -41,6 +44,11 @@ function nextWebhookNode(run:Run, node:Extract<FlowNode,{kind:"webhook"}>, port:
 function guidanceSection(heading: string, items: NodeGuidance[]) {
   if (!items.length) return "";
   return [heading, ...items.map(item => "- " + (item.kind === "skill" ? "使用 Skill " : "") + item.value)].join("\n");
+}
+function appendDeliveryManifest(run: Run, node: WorkNode, workspaceId: string, visit: number, receipts: Receipt[]) {
+  if (!receipts.length) return;
+  const manifest=receipts.map(receipt=>node.deliverables!.find(item=>item.id===receipt.itemId)!.name+" · "+receipt.value);
+  append(run,"system",node.name,["已交付清单 · 第 "+visit+" 次 · Workspace "+workspaceId,...manifest].join("\n"),node.id);
 }
 export class FlowRuntime {
   private locks=new Map<string,Promise<unknown>>();
@@ -97,7 +105,7 @@ export class FlowRuntime {
       return saved;
     });
   }
-  async start(flow: string, rev: number, key: string) {
+  async start(flow: string, rev: number, key: string, worker?: WorkerStart) {
     return this.locked("start:"+key,async()=>{
       const existing=this.store.current.runs.find(r=>r.launchKey===key);
       if(existing)return existing.id;
@@ -107,6 +115,11 @@ export class FlowRuntime {
       const profiles=await this.prepareNodes(d.nodes);
       const {project: _legacyProject,...graph}=d;
       const r=makeRun(graph,key);
+      if (worker) {
+        r.states[graph.entry!].agentId = worker.agent;
+        for (const {by, text} of worker.context) append(r, "agent", by, text);
+        r.remoteContextSeq=worker.context.at(-1)?.seq??0;
+      }
       if(profiles.length)r.profiles=profiles;
       this.store.change(db=>db.runs.push(r));
       await this.locked(r.id,()=>this.pump(r.id));
@@ -116,12 +129,110 @@ export class FlowRuntime {
   find(agentId: string) {
     for(const r of this.store.current.runs){
       if(r.status==="closed")continue;
-      const n=r.graph.nodes.find(n=>r.states[n.id].agentId===agentId);
+      const n=r.graph.nodes.find(n=>n.kind==="agent" && !n.remote && r.states[n.id].agentId===agentId);
       if(n)return {run:r.id,node:n.id};
     }
     return null;
   }
   required(agent: string) {const a=this.find(agent);if (!a) throw Error("当前会话没有绑定 Flow 节点");return a;}
+  remoteJobs(origin: string): RemoteJob[] {
+    return this.store.current.runs.filter(run=>run.status==="active").flatMap(run=>run.graph.nodes.flatMap(node=>{
+      const state=run.states[node.id];
+      if (node.kind!=="agent" || !node.remote || state.phase!=="running" || state.launch!=="none" || !state.agentId) return [];
+      const context=run.messages.filter(m=>m.node!==node.id && (m.actor!=="system" || /^(已交付|是|否)/.test(m.text)))
+        .slice(-16).map(({seq,by,text})=>({seq,by,text}));
+      const after=state.remoteVisits?.find(record=>record.visit===state.visit)?.chatSeq??0;
+      return [{origin,run:run.id,node:node.id,visit:state.visit,agent:state.agentId,name:run.graph.name,target:node.remote,task:node,context,after}];
+    }));
+  }
+  async syncWorkerContext(id: string, context: RemoteJob["context"]) {
+    await this.locked(id,async()=>{
+      const run=this.store.run(id);
+      if (run.status!=="active") return;
+      const after=run.remoteContextSeq??0, messages=context.filter(item=>item.seq>after);
+      if (!messages.length) return;
+      this.store.update(id,current=>{
+        for (const {by,text} of messages) append(current,"agent",by,text);
+        current.remoteContextSeq=messages.at(-1)!.seq;
+      });
+      await this.deliver(id);
+    });
+  }
+  remoteArchives(origin: string): RemoteArchive[] {
+    return this.store.current.runs.flatMap(run=>run.graph.nodes.flatMap(node=>{
+      if (node.kind!=="agent" || !node.remote) return [];
+      const state=run.states[node.id], review=deliveryReview(run,node.id);
+      const binding=state.remoteVisits?.find(record=>record.visit===review?.visit);
+      if (!binding || !state.agentId || review?.archive!=="queued" || !review.viewed) return [];
+      return [{identity:{origin,run:run.id,node:node.id,visit:review.visit,agent:state.agentId},hostId:node.remote.hostId,workerRun:binding.workerRun}];
+    }));
+  }
+  async receiveRemoteArchive(remote: RemoteArchive) {
+    const {run:id,node:nodeId,visit,agent}=remote.identity;
+    return this.locked(id,async()=>{
+      const run=this.store.current.runs.find(candidate=>candidate.id===id);
+      if (!run) return false;
+      const state=run.states[nodeId], review=deliveryReview(run,nodeId);
+      const node=run.graph.nodes.find(candidate=>candidate.id===nodeId);
+      if (node?.kind!=="agent" || node.remote?.hostId!==remote.hostId || state?.agentId!==agent ||
+          state.remoteVisits?.find(binding=>binding.visit===visit)?.workerRun!==remote.workerRun ||
+          !review?.viewed || review.visit!==visit || review.archive!=="queued") return false;
+      this.store.update(id,current=>{
+        current.states[nodeId].archived=true;
+        current.states[nodeId].review={visit,viewed:true,archive:"archived"};
+      });
+      return true;
+    });
+  }
+  async receiveRemoteResult(identity: Pick<RemoteJob,"run"|"node"|"visit"|"agent">, hostId: string, result: RemoteResult) {
+    const {run:id,node:nodeId,visit,agent}=identity;
+    return this.locked(id,async()=>{
+      const run=this.store.current.runs.find(candidate=>candidate.id===id);
+      const node=run?.graph.nodes.find(candidate=>candidate.id===nodeId), state=run?.states[nodeId];
+      if (run?.status!=="active" || node?.kind!=="agent" || node.remote?.hostId!==hostId ||
+          state?.phase!=="running" || state.visit!==visit || state.agentId!==agent) return false;
+      const binding=state.remoteVisits?.find(record=>record.visit===visit);
+      if (node.remote.mode==="existing" && result.binding && result.binding.workspaceId!==node.workspaceId)
+        throw Error("执行端返回了另一工作区");
+      if (binding && result.binding && (binding.workerRun!==result.binding.workerRun || binding.workspaceId!==result.binding.workspaceId))
+        throw Error("远端工作区或运行与本轮记录不符");
+      const messages=(result.chat??[]).filter(message=>message.seq>(binding?.chatSeq??0)).sort((a,b)=>a.seq-b.seq);
+      if (result.phase==="running" && binding && result.turns.length===state.turns.length && !messages.length) return true;
+      if (result.phase==="done") {
+        const expected=new Set((node.deliverables??[]).map(item=>item.id));
+        if (result.receipts.some(receipt=>!expected.delete(receipt.itemId)) || expected.size)
+          throw Error("远端交付清单与本轮任务不符");
+      }
+      this.store.update(id,current=>{
+        validateCurrent(current,nodeId,visit,agent);
+        const currentState=current.states[nodeId];
+        if (result.binding && !binding) (currentState.remoteVisits??=[]).push({visit,...result.binding});
+        const currentBinding=currentState.remoteVisits?.find(record=>record.visit===visit);
+        if (currentBinding) for (const message of messages) {
+          if (message.seq<=(currentBinding.chatSeq??0)) continue;
+          append(current,"agent",node.name,message.text,nodeId);
+          currentBinding.chatSeq=message.seq;
+        }
+        if (result.phase==="blocked") {
+          currentState.phase="blocked";
+          currentState.reason=result.reason;
+          append(current,"system",node.name,"阻断 · "+result.reason,nodeId);
+          return;
+        }
+        currentState.turns=result.turns;
+        if (result.phase==="done") {
+          currentState.receipts.push(...result.receipts.map(receipt=>({...receipt,visit})));
+          currentState.commits.push(...result.commits.map(commit=>({...commit,visit})));
+          currentState.artifacts.push(...result.artifacts.map(artifact=>({...artifact,visit})));
+          appendDeliveryManifest(current,node,result.binding.workspaceId,visit,result.receipts);
+          finish(current,nodeId,visit,result.summary);
+        }
+      });
+      if (result.phase==="done") await this.pump(id);
+      else if (messages.length) await this.deliver(id);
+      return true;
+    });
+  }
   async chat(id: string, by: string, actor: "agent"|"user", text: string, node: string|null) {
     this.store.update(id,r=>{
       if(r.status==="closing"||r.status==="closed")throw Error("本次运行已关闭");
@@ -172,10 +283,7 @@ export class FlowRuntime {
         r.states[a.node].artifacts.push(...previews);
         if (block) {const s=r.states[a.node];s.phase="blocked";s.reason=result;append(r,"system",node.name,"阻断 · "+result,a.node);}
         else {
-          if(receipts.length){
-            const manifest=receipts.map(v=>node.deliverables!.find(item=>item.id===v.itemId)!.name+" · "+v.value);
-            append(r,"system",node.name,["已交付清单 · 第 "+visit+" 次 · Workspace "+node.workspaceId,...manifest].join("\n"),a.node);
-          }
+          appendDeliveryManifest(r,node,node.workspaceId,visit,receipts);
           finish(r,a.node,visit,result).pendingTimelineAgent=agent;
         }
       });
@@ -309,11 +417,11 @@ export class FlowRuntime {
   private async prepareNodes(nodes: FlowNode[], run?: Run): Promise<LaunchProfile[]> {
     const directories=new Map<string,string>();
     for (const node of nodes) {
-      if ((node.kind==="agent" || node.kind==="metric") && node.workspaceId && !directories.has(node.workspaceId)) {
+      if ((node.kind==="metric" || (node.kind==="agent" && !node.remote)) && node.workspaceId && !directories.has(node.workspaceId)) {
         directories.set(node.workspaceId,(await this.nodeWorkspace(node)).directory);
       }
     }
-    const tasks = nodes.filter((n): n is WorkNode => n.kind === "agent");
+    const tasks = nodes.filter((n): n is WorkNode => n.kind === "agent" && !n.remote);
     const missing = tasks.filter(n => {
       const existingBinding=run?.graph.nodes.some(old=>old.kind==="agent" && old.workspaceId===n.workspaceId && old.profileId===n.profileId);
       return n.profileId && !findLaunchProfile(run?.profiles,n,!!existingBinding);
@@ -397,6 +505,16 @@ export class FlowRuntime {
   }
   private async launch(r: Run,n: WorkNode) {
     const s=r.states[n.id], agentId=s.agentId!;
+    if (n.remote) {
+      this.store.update(r.id,current=>{
+        const state=current.states[n.id];
+        state.agentId=messageId(r.id+"/remote/"+n.id+"/"+s.visit);
+        if (s.visit>1) state.sessionStartVisit=s.visit;
+        state.turns=[];
+        state.launch="none";
+      });
+      return;
+    }
     const handle=this.api!.agents.ref(agentId);
     const seen=await handle.refresh();
     if (seen?.agent.archivedAt) throw Error("绑定会话已经归档");
@@ -429,7 +547,7 @@ export class FlowRuntime {
     if(r.status!=="active")return;
     for(const n of r.graph.nodes) {
       const s=r.states[n.id];
-      if(!s.agentId || s.phase!=="running" || s.launch!=="none")continue;
+      if(n.kind!=="agent" || n.remote || !s.agentId || s.phase!=="running" || s.launch!=="none")continue;
       const messages=r.messages.filter(m=>m.seq>s.delivery && m.actor!=="system" && m.node!==n.id);
       if(!messages.length)continue;
       const h=this.api!.agents.ref(s.agentId);
@@ -475,7 +593,7 @@ export class FlowRuntime {
     // Read native metadata once per open session. Later manual archives arrive through the host hook.
     for (const run of this.store.current.runs) for (const node of run.graph.nodes) {
       const state = run.states[node.id], agent = state.agentId;
-      if (!agent || state.archived || this.checkedNativeArchives.has(agent) || !deliveryReview(run,node.id)) continue;
+      if ((node.kind==="agent" && node.remote) || !agent || state.archived || this.checkedNativeArchives.has(agent) || !deliveryReview(run,node.id)) continue;
       this.checkedNativeArchives.add(agent);
       try {
         const record = (await this.api!.agents.ref(agent).refresh())?.agent;
@@ -490,7 +608,7 @@ export class FlowRuntime {
     const rows: Badge[]=[];
     for(const r of this.store.current.runs)for(const n of r.graph.nodes) {
       const s=r.states[n.id];
-      if(n.kind!=="agent"||!s.agentId||s.archived)continue;
+      if(n.kind!=="agent"||n.remote||!s.agentId||s.archived)continue;
       const review=deliveryReview(r,n.id);
       const pending=review?.archive==="manual";
       if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
@@ -536,7 +654,7 @@ export class FlowRuntime {
   async archiveWorkspace(workspace: string) {
     await this.locked("workspace:"+workspace, async () => {
       for (const run of this.store.current.runs) for (const node of run.graph.nodes) {
-        if (node.kind !== "agent" || node.workspaceId !== workspace) continue;
+        if (node.kind !== "agent" || node.remote || node.workspaceId !== workspace) continue;
         const state = run.states[node.id];
         const review = deliveryReview(run, node.id) ?? state.review;
         if (review && !review.viewed && review.archive !== "archived" && !state.archived)
@@ -556,6 +674,7 @@ export class FlowRuntime {
   private async drainArchives(id: string) {
     if (!this.api) return;
     for (const node of this.store.run(id).graph.nodes) {
+      if (node.kind==="agent" && node.remote) continue;
       const review = deliveryReview(this.store.run(id), node.id);
       if (review?.archive === "queued" && review.viewed) await this.archiveReviewedNode(id, node.id, review.visit, false);
     }
@@ -566,6 +685,11 @@ export class FlowRuntime {
     const review = requireReview(run, node, visit);
     if (!review.viewed) throw Error("请先查看本轮交付记录，再归档会话");
     if (review.archive === "archived" || (!manual && review.archive !== "queued")) return;
+    const task=run.graph.nodes.find(candidate=>candidate.id===node);
+    if (task?.kind==="agent" && task.remote) {
+      if (review.archive!=="queued") this.store.update(id,current=>{current.states[node].review={...review,archive:"queued"};});
+      return;
+    }
     const state = run.states[node];
     const agent = state.agentId!;
     try {

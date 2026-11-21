@@ -3,13 +3,17 @@ import { Image, Platform, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
 import { artifactRpc, type Artifact } from "../shared/flow";
+import { remoteArtifactRpc } from "../shared/flow-remote";
+import { hostRpcSources } from "./host-rpc";
 import { Label, type Colors } from "./flow-ui";
 
-export function Preview({run,a,c}:{run:string;a:Artifact;c:Colors}) {
+export function Preview({run,a,c,remote}:{run:string;a:Artifact;c:Colors;remote?:{hostId:string;workerRun:string}}) {
   const rpc=useRpc(artifactRpc);
-  const q=useQuery({queryKey:["flow-preview",run,a.sha],staleTime:Infinity,retry:false,queryFn:async()=>{
+  const q=useQuery({queryKey:["flow-preview",run,a.sha,remote],staleTime:Infinity,retry:false,queryFn:async()=>{
     const chunks:string[]=[];let offset=0;
-    while(offset<a.bytes){const part=await rpc({run,sha:a.sha,offset});
+    const read=remote?hostRpcSources.get(remote.hostId):undefined;
+    if(remote&&!read)throw Error("请连接执行主机后查看预览");
+    while(offset<a.bytes){const part=remote?await read!(remoteArtifactRpc,{run:remote.workerRun,sha:a.sha,offset}):await rpc({run,sha:a.sha,offset});
       if(part.next<=offset||part.total!==a.bytes)throw Error("预览内容不完整");chunks.push(part.chunk);offset=part.next;}
     return chunks.join("");
   }});

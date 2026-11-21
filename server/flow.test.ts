@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import { deliveryItemSchema, drawingSchema, evaluate, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { attachSuccessor, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowRuntime } from "./flow-runtime";
+import { RemoteFlowWorker } from "./flow-remote-worker";
 import { readMetric } from "./flow-metric";
 import { git, inGitWorkTree } from "./git";
 import { snapshot } from "./changes";
@@ -296,6 +297,106 @@ function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"
     }}} as unknown as PaseoApi;
   return {api,member,created,createdIn,archived,sent,configs,profiles};
 }
+
+test("跨机节点沿用或新建工作区，执行端校验文件和提交，原运行接力并归档",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-cross-host-"));
+  const originDir=join(dir,"origin"),remoteDir=join(dir,"remote");
+  await Promise.all([mkdir(originDir),mkdir(remoteDir)]);
+  const origin=new FlowRuntime(new FlowStore(join(originDir,"state.json")));
+  const workerFile=join(remoteDir,"state.json");
+  let worker=new RemoteFlowWorker(workerFile);
+  t.after(async()=>{origin.dispose();worker.flow.dispose();await rm(dir,{recursive:true,force:true});});
+  await git(remoteDir,["init","-b","main"]);
+  await writeFile(join(remoteDir,"result.md"),"verified on the remote checkout");
+  await git(remoteDir,["add","result.md"]);
+  await git(remoteDir,["-c","user.name=Test","-c","user.email=test@localhost","commit","-m","remote evidence"]);
+  const hash=(await git(remoteDir,["rev-parse","HEAD"])).trim();
+  const root=native(originDir), placement=new Map([["remote-existing",{directory:remoteDir,projectId:"remote-project"}]]);
+  const target=native(remoteDir,placement);
+  const targetApi=target.api;
+  const createdWorkspaces:string[]=[];
+  const remoteApi={
+    ...targetApi,
+    hosts:{list:async()=>({self:{serverId:"mac"},hosts:[]})},
+    projects:{list:async()=>({projects:[{projectId:"remote-project",projectRootPath:remoteDir}]})},
+    workspaces:{...targetApi.workspaces,create:async(input:{source:{path:string;projectId:string};idempotencyKey:string})=>{
+      assert.equal(input.source.path,remoteDir);
+      assert.equal(input.source.projectId,"remote-project");
+      assert(input.idempotencyKey);
+      createdWorkspaces.push("remote-new");
+      placement.set("remote-new",{directory:remoteDir,projectId:"remote-project"});
+      return {...targetApi.workspaces.ref("remote-new"),id:"remote-new"};
+    }},
+  } as unknown as PaseoApi;
+  origin.attach(root.api);
+  const items:WorkNode["deliverables"]=[
+    {id:"document",name:"文档",des:"在执行机提交文档",check:{type:"file",text:true}},
+    {id:"revision",name:"提交",des:"在执行机校验提交",check:{type:"commit"}},
+  ];
+  const reuse:WorkNode={...work("reuse","create"),remote:{hostId:"mac",mode:"existing"},workspaceId:"remote-existing",deliverables:items};
+  const create:WorkNode={...work("create","review"),remote:{hostId:"mac",mode:"new",projectId:"remote-project"},workspaceId:"",deliverables:[]};
+  const saved=origin.save(graph(reuse,create,human("review",null,null)));
+  const id=await origin.start(saved.id,saved.revision,"start");
+  assert.deepEqual(root.created,[]);
+  const [first]=origin.remoteJobs("windows");
+  assert.equal(first.node,"reuse");
+  const parallel=await Promise.all([worker.execute(first,remoteApi),worker.execute(first,remoteApi)]);
+  assert.equal(parallel[0].phase,"running");
+  assert.deepEqual(parallel[1],parallel[0]);
+  assert.deepEqual(target.createdIn,["remote-existing"]);
+  assert.deepEqual(createdWorkspaces,[]);
+  assert.equal(await origin.receiveRemoteResult(first,"wrong-host",parallel[0]),false);
+  assert.equal(await origin.receiveRemoteResult(first,"mac",parallel[0]),true);
+  await origin.chat(id,"你","user","核实模型范围",null);
+  const [afterChat]=origin.remoteJobs("windows");
+  await worker.execute(afterChat,remoteApi);
+  assert(target.sent.some(message=>message.text.includes("核实模型范围")));
+  if (parallel[0].phase!=="running") throw Error("Expected a running worker");
+  await worker.flow.chat(parallel[0].binding.workerRun,"reuse","agent","收到范围",first.node);
+  const chatResult=await worker.execute(afterChat,remoteApi);
+  await origin.receiveRemoteResult(first,"mac",chatResult);
+  await origin.receiveRemoteResult(first,"mac",chatResult);
+  assert.equal(origin.store.run(id).messages.filter(message=>message.text==="收到范围").length,1);
+  await assert.rejects(worker.flow.report(first.agent,1,"缺文档",false,[],[],[
+    {itemId:"document",value:"missing.md"},{itemId:"revision",value:hash.slice(0,12)},
+  ]),/校验未通过/);
+  assert.equal(origin.remoteJobs("windows")[0].node,"reuse");
+  await worker.flow.report(first.agent,1,"远端交付",false,[],[],[
+    {itemId:"document",value:"result.md"},{itemId:"revision",value:hash.slice(0,12)},
+  ]);
+  worker.flow.dispose();
+  worker=new RemoteFlowWorker(workerFile);
+  const delivery=await worker.execute(first,remoteApi);
+  assert.equal(delivery.phase,"done");
+  if(delivery.phase!=="done")throw Error("Expected delivery");
+  assert.equal(delivery.commits[0].hash,hash);
+  assert.equal(normalize(delivery.commits[0].cwd),normalize(remoteDir));
+  assert.equal(Buffer.from((await worker.artifact(delivery.binding.workerRun,delivery.artifacts[0].sha,0)).chunk,"base64").toString(),"verified on the remote checkout");
+  assert.equal(await origin.receiveRemoteResult(first,"mac",delivery),true);
+  assert.equal(await origin.receiveRemoteResult(first,"mac",delivery),false);
+  const [second]=origin.remoteJobs("windows");
+  assert.equal(second.node,"create");
+  assert(second.context.some(message=>message.text.includes("远端交付")));
+  assert(second.context.some(message=>message.text.includes("result.md")&&message.text.includes(hash)));
+  assert.equal((await worker.execute(second,remoteApi)).phase,"running");
+  assert.deepEqual(createdWorkspaces,["remote-new"]);
+  assert.deepEqual(target.createdIn,["remote-existing","remote-new"]);
+  assert.deepEqual(root.created,[]);
+  await worker.flow.report(second.agent,1,"第二段交付",false);
+  assert.equal(await origin.receiveRemoteResult(second,"mac",await worker.execute(second,remoteApi)),true);
+  assert.equal(new FlowStore(join(originDir,"state.json")).run(id).states.review.phase,"blocked");
+  await origin.markViewed(id,"reuse",1);
+  await origin.archiveNode(id,"reuse",1);
+  const [archive]=origin.remoteArchives("windows");
+  assert.equal(archive.identity.agent,first.agent);
+  await assert.rejects(worker.archive(archive,remoteApi),/仍在运行/);
+  const remoteAgent=(await targetApi.agents.ref(first.agent).refresh())!.agent;
+  remoteAgent.status="idle";
+  assert.equal(await worker.archive(archive,remoteApi),true);
+  assert.equal(await origin.receiveRemoteArchive(archive),true);
+  assert.deepEqual(target.archived,[first.agent]);
+  assert.deepEqual(root.archived,[]);
+});
 
 test("无所属项目的 Flow 按节点跨项目派发，指标读取所选工作区，重启后接力",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-cross-project-"));
