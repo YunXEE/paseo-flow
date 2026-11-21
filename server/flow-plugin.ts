@@ -87,5 +87,8 @@ export function contributeFlow(server: PluginServerContext) {
   server.on("agent.turn_ended",({agent,turnId},{paseo})=>withAgent(agent.id,paseo).onTurn(agent.id,turnId,false));
   server.on("agent.created",({agent},{paseo})=>withAgent(agent.parentAgentId??agent.id,paseo).noteChild(agent.id,agent.parentAgentId));
   server.on("agent.archived",({agent},{paseo})=>withAgent(agent.id,paseo).noteNativeArchive(agent.id));
-  return ()=>{flow.dispose();worker.flow.dispose();};
+  return {
+    taskChanges: (agent: string, workspace: string) => flow.taskChanges(agent, workspace) ?? worker.flow.taskChanges(agent, workspace),
+    dispose: () => { flow.dispose(); worker.flow.dispose(); },
+  };
 }

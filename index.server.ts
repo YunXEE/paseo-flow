@@ -13,13 +13,19 @@ import { sidebarProjectIcon } from "./server/sidebar-project-icon";
 
 export default function contribute(server: PluginServerContext) {
   const ownership = new WorkspaceOwnership();
+  const flow = contributeFlow(server);
   server.handle(projectIconRpc, ({ host, project }) => sidebarProjectIcon(host, project));
   const available=new AsyncCache<boolean>(15000,128);
   server.handle(gitAvailableRpc,({cwd})=>available.get(cwd,()=>inGitWorkTree(cwd)));
   server.handle(projectModeRpc, ({cwd, workspaceId}, {paseo}) => projectMode(paseo, cwd, workspaceId));
   server.handle(changesRpc, async (input, { paseo }) => {
     await requireAggregate(paseo, input.cwd, input.workspaceId);
-    return snapshot(input, await ownership.titles(paseo, input.workspaceId, input.fresh));
+    const task = input.scope === "agent" && input.agentId ? flow.taskChanges(input.agentId, input.workspaceId) : undefined;
+    const [workspaceTitles, taskTitles] = await Promise.all([
+      ownership.titles(paseo, input.workspaceId, input.fresh),
+      task && input.agentId ? ownership.taskTitles(paseo, input.agentId, input.fresh) : [],
+    ]);
+    return snapshot(input, workspaceTitles, task && { ...task, titles: taskTitles });
   });
   server.handle(historyRpc, async (input, { paseo }) => {
     await requireAggregate(paseo, input.cwd, input.workspaceId);
@@ -36,6 +42,5 @@ export default function contribute(server: PluginServerContext) {
     return sidebar({items}, Object.fromEntries(titles));
   });
   const stopPulse = registerPulse(server);
-  const stopFlow = contributeFlow(server);
-  return () => { stopFlow(); stopPulse(); };
+  return () => { flow.dispose(); stopPulse(); };
 }

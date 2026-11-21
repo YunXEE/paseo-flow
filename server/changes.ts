@@ -4,7 +4,8 @@ import { blobInfo, checkedPath, diskInfo, git, lfsAttributes, repository } from 
 import { AsyncCache } from "./cache";
 
 type LogCommit = Commit & { parents: string[] };
-type ScopedRequest = ChangesRequest & { workspaceAgentTitles?: string[] };
+type TaskChangeScope = { name: string; hashes: string[]; titles: string[] };
+type ScopedRequest = ChangesRequest & { workspaceAgentTitles?: string[]; task?: TaskChangeScope };
 type Change = { path: string; oldPath: string | null; status: ChangedFile["status"]; added: number | null; deleted: number | null };
 const histories = new Map<string, Promise<Commit[]>>();
 const logs = new Map<string, Promise<LogCommit[]>>();
@@ -60,13 +61,22 @@ async function log(root: string, head: string): Promise<LogCommit[]> {
   }
   return pending;
 }
-export function selectCommits(all: LogCommit[], input: Pick<ChangesRequest, "scope" | "agentTitle" | "workspaceName" | "workspaceId"> & { workspaceAgentTitles?: string[] }): { commits: LogCommit[]; missing: string[]; tag: string | null } {
+export function selectCommits(all: LogCommit[], input: Pick<ScopedRequest, "scope" | "agentTitle" | "workspaceName" | "workspaceId" | "workspaceAgentTitles" | "task">): { commits: LogCommit[]; missing: string[]; tag: string | null } {
   const tag = extractTag(input.workspaceName);
   if (input.scope === "repository") return { commits: all, missing: [], tag };
   if (input.scope === "workspace") {
     if (!input.workspaceId) throw new Error("请选择 Workspace；提交归属需要 Workspace ID。");
     const titles = new Set(input.workspaceAgentTitles ?? []);
     return { commits: all.filter((c) => titles.has(c.title)), missing: [], tag };
+  }
+  if (input.task) {
+    const hashes = new Set(input.task.hashes);
+    const subjects = new Map(input.task.titles.map(title => [title, 0]));
+    for (const commit of all) {
+      const count = subjects.get(commit.title);
+      if (count !== undefined) subjects.set(commit.title, count + 1);
+    }
+    return { commits: all.filter(commit => hashes.has(commit.hash) || subjects.get(commit.title) === 1), missing: [], tag };
   }
   const titles = agentCommitTitles(input.agentTitle);
   if (!titles.length) throw new Error("请选择 Agent。");
@@ -167,7 +177,7 @@ const repositoryCache = new AsyncCache<Awaited<ReturnType<typeof scanRepository>
 type Dataset = Omit<Snapshot, "totalFiles" | "offset" | "hasMore">;
 const datasetCache = new AsyncCache<Dataset>(8000, 40);
 function getDataset(input: ScopedRequest): Promise<Dataset> {
-  const key = JSON.stringify([input.cwd, input.workspaceId, input.workspaceAgentTitles, input.scope, input.workspaceName, input.agentTitle, input.mode, input.commit, input.includeUnchanged, input.pinned]);
+  const key = JSON.stringify([input.cwd, input.workspaceId, input.workspaceAgentTitles, input.scope, input.workspaceName, input.agentTitle, input.task, input.mode, input.commit, input.includeUnchanged, input.pinned]);
   return datasetCache.get(key, () => collectDataset(input), input.fresh);
 }
 async function collectDataset(input: ScopedRequest): Promise<Dataset> {
@@ -257,8 +267,10 @@ async function collectDataset(input: ScopedRequest): Promise<Dataset> {
   if (input.scope !== "repository" && input.mode === "working") notices.push("工作副本按范围内 Commit 涉及的文件路径筛选；新文件提交后会进入对应范围。");
   if (shallow.trim() === "true") notices.push("浅克隆：版本数只包含本机已获取的历史。");
   if (input.includeUnchanged) notices.push("未更改表示内容与 HEAD 一致；版本数按当前分支文件历史计数，跟随重命名，不含合并提交。");
-  if (input.scope === "agent" && !selected.commits.length) notices.push("当前 Agent 标题尚未匹配到仓库中的提交记录。");
+  if (input.task) notices.push("包含 Flow 节点交付记录和该节点 Agent 及其子代理在当前分支能唯一匹配的提交。工作副本按这些提交涉及的文件统计。");
+  else if (input.scope === "agent" && !selected.commits.length) notices.push("当前 Agent 标题尚未匹配到仓库中的提交记录。");
   return { root, branch: branch.trim(), head, sampledAt: new Date().toISOString(), tag: selected.tag,
+    ...(input.task && { taskName: input.task.name }),
     commits: commits.slice(0, 300), missingTitles: selected.missing, selectedCommit: commit,
     unpushedCount: commits.length, repositoryUnpushedCount: all.filter((c) => pending.hashes.has(c.hash)).length,
     workspaceUnpushedCount: workspaceCommits ? workspaceCommits.filter((c) => pending.hashes.has(c.hash)).length : null, pushBase: pending.base,
@@ -274,8 +286,8 @@ function summarizeFiles(category: Category, all: ChangedFile[]) {
     beforeBytes: measured.length ? measured.reduce((a, f) => a + f.beforeBytes!, 0) : files.length ? null : 0,
     afterBytes: measured.length ? measured.reduce((a, f) => a + f.afterBytes!, 0) : files.length ? null : 0, measuredFiles: measured.length };
 }
-export async function snapshot(input: ChangesRequest, workspaceAgentTitles: string[] = []): Promise<Snapshot> {
-  const data = await getDataset({ ...input, workspaceAgentTitles }), search = input.search.toLowerCase();
+export async function snapshot(input: ChangesRequest, workspaceAgentTitles: string[] = [], task?: TaskChangeScope): Promise<Snapshot> {
+  const data = await getDataset({ ...input, workspaceAgentTitles, task }), search = input.search.toLowerCase();
   const categories: Category[] = ["code", "binary"];
   const filtered = data.files.filter((f) => (!input.category || f.category === input.category) && (!input.lfsOnly || f.lfs) && f.path.toLowerCase().includes(search));
   if (input.summaryOnly) return { ...data, files: [], totalFiles: filtered.length, offset: input.offset, hasMore: input.offset < filtered.length };

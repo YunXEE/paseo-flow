@@ -50,9 +50,10 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
   useEffect(() => { const timer = setTimeout(() => { setSearch(searchDraft); setOffset(0); }, 300); return () => clearTimeout(timer); }, [searchDraft]);
   useEffect(() => { setOffset(0); selectFile(null); selectCommit(null); }, [workspaceId, settings.scope, settings.cwd, chosenAgentId, agentTitle]);
   useEffect(() => { setOffset(0); selectFile(null); }, [settings.mode]);
-  const datasetKey = selectionKey(cwd, settings.scope, "commit", context.name, agentTitle, workspaceId);
-  const input: ChangesRequest = useMemo(() => ({ cwd, workspaceId, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle,
-    commit: settings.mode === "commit" && selectedCommit?.key === datasetKey ? selectedCommit.hash : null, fresh: false, includeUnchanged: settings.mode === "working" && settings.includeUnchanged, category: settings.category, lfsOnly: settings.lfsOnly, search, offset, limit: 60 }), [cwd, workspaceId, settings, context.name, agentTitle, selectedCommit, datasetKey, search, offset]);
+  const agentId = settings.scope === "agent" ? chosenAgentId ?? undefined : undefined;
+  const datasetKey = selectionKey(cwd, settings.scope, "commit", context.name, agentTitle, workspaceId, agentId);
+  const input: ChangesRequest = useMemo(() => ({ cwd, workspaceId, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle, agentId,
+    commit: settings.mode === "commit" && selectedCommit?.key === datasetKey ? selectedCommit.hash : null, fresh: false, includeUnchanged: settings.mode === "working" && settings.includeUnchanged, category: settings.category, lfsOnly: settings.lfsOnly, search, offset, limit: 60 }), [cwd, workspaceId, settings, context.name, agentTitle, agentId, selectedCommit, datasetKey, search, offset]);
   const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => { const fresh = forceReload.current; forceReload.current = false; return rpc({ ...input, fresh }); },
     enabled: aggregate && (settings.scope !== "agent" || !!agentTitle), refetchInterval: 10_000, staleTime: 30_000, refetchOnWindowFocus: false, retry: false,
     placeholderData: (previous, previousQuery) => previousQuery && sameDataset(previousQuery.queryKey[1] as ChangesRequest, input) ? previous : undefined });
@@ -77,7 +78,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
       <View style={{ gap: 5 }}>
         <Text style={{ ...text, fontSize: 15, fontWeight: "700" }}>分类更改</Text>
         <Text style={muted}>Workspace · {context.name || "等待上下文"}</Text>
-        {chosenAgentId ? <Text style={muted}>Agent · {agentTitle || chosenAgentId}</Text> : null}
+        {data?.taskName ? <Text style={muted}>Flow 任务 · {data.taskName}（含子代理）</Text> : chosenAgentId ? <Text style={muted}>Agent · {agentTitle || chosenAgentId}</Text> : null}
         <Pressable accessibilityRole="button" onPress={() => { setPathDraft(cwd); setEditingPath(!editingPath); }}>
           <Text style={{ ...muted, color: c.accent }}>{data?.root ?? (cwd || "选择仓库")}</Text>
         </Pressable>

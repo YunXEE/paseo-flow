@@ -12,14 +12,15 @@ export function useAgentChanges(target: ChangesTarget, enabled = true) {
   const hostId = "workspace" in target ? target.workspace.hostId : target.host.id;
   const agent = useAgent(agentRef, ({ title, cwd }) => ({ title, cwd }));
   const workspace = useWorkspace(workspaceRef, ({ name, directory }) => ({ name, directory }));
-  const query = useAgentChangeSummary(hostId, workspaceId, agent?.cwd || workspace?.directory || "", agent?.title || "", workspace?.name || "", enabled);
+  const agentId = typeof agentRef === "string" ? agentRef : agentRef.id;
+  const query = useAgentChangeSummary(hostId, workspaceId, agentId, agent?.cwd || workspace?.directory || "", agent?.title || "", workspace?.name || "", enabled);
   return { query, agent };
 }
 
-export function useAgentChangeSummary(hostId: string, workspaceId: string, cwd: string, agentTitle: string,
+export function useAgentChangeSummary(hostId: string, workspaceId: string, agentId: string, cwd: string, agentTitle: string,
   workspaceName: string, enabled: boolean, owner?: Pick<PluginClientContext, "rpc">) {
   const rpc = useRpc(changesRpc);
-  const input = useMemo(() => requestSchema.parse({ workspaceId, cwd: cwd || " ", scope: "agent", agentTitle, workspaceName, mode: "pending", summaryOnly: true, limit: 1 }), [workspaceId, cwd, agentTitle, workspaceName]);
+  const input = useMemo(() => requestSchema.parse({ workspaceId, agentId, cwd: cwd || " ", scope: "agent", agentTitle, workspaceName, mode: "pending", summaryOnly: true, limit: 1 }), [workspaceId, agentId, cwd, agentTitle, workspaceName]);
   const active = enabled && !!cwd.trim() && !!agentTitle;
   return useQuery({ queryKey: ["categorized-changes", hostId, input], queryFn: () => owner ? owner.rpc(changesRpc, input) : rpc(input), enabled: active, subscribed: active,
     staleTime: 8_000, refetchInterval: 10_000, refetchOnWindowFocus: false, retry: false });

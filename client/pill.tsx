@@ -28,7 +28,8 @@ function AgentPillIndicatorBody(props: Extract<PluginButtonIconProps, { context:
     if (!visible) return;
     if (query.data) {
       const tokens = agentPillTokens(query.data), label = agentPillLabel(tokens);
-      props.publish(label, `当前 Agent：\n${agentCommitLines(agent?.title || props.agentId)}\n${label}\n未 Push 提交与未提交修改的净变化，点击查看详情${query.error ? "\n更新失败，保留上次结果" : ""}`);
+      const scope = query.data.taskName ? `Flow 任务 · ${query.data.taskName}（含子代理）` : `当前 Agent\n${agentCommitLines(agent?.title || props.agentId)}`;
+      props.publish(label, `${scope}\n${label}\n未 Push 提交与未提交修改的净变化，点击查看详情${query.error ? "\n更新失败，保留上次结果" : ""}`);
       bridge.current?.update(label, tokens);
     } else {
       props.publish(query.error ? "更改读取失败" : "更改读取中…", query.error?.message || "当前 Agent 的更改与未 Push Commit");
@@ -45,8 +46,8 @@ function AgentPillDetailsBody(props: Extract<PluginButtonContentProps, { context
   const text = { color: c.foreground, fontSize: 12 }, muted = { color: c.foregroundMuted, fontSize: 11 };
   const tones = { added: c.statusSuccess, deleted: c.statusDanger, binary: "#C4B5FD", muted: c.foregroundMuted };
   return <View style={{ gap: 10, minWidth: props.layout.compact ? 0 : 290, maxWidth: 480 }}>
-    <Text style={{ ...text, fontWeight: "700" }}>当前 Agent 更改</Text>
-    <Text style={text}>{agentCommitLines(agent?.title || props.agentId)}</Text>
+    <Text style={{ ...text, fontWeight: "700" }}>{data?.taskName ? "Flow 任务更改（含子代理）" : "当前 Agent 更改"}</Text>
+    <Text style={text}>{data?.taskName ?? agentCommitLines(agent?.title || props.agentId)}</Text>
     <Text style={muted}>未 Push 提交＋未提交修改的净变化</Text>
     {query.error ? <Text style={{ ...muted, color: c.statusDanger }}>{query.error.message}{data ? "（保留上次结果）" : ""}</Text> : null}
     {!data && !query.error ? <Text style={muted}>读取中…</Text> : null}
@@ -62,7 +63,7 @@ function AgentPillDetailsBody(props: Extract<PluginButtonContentProps, { context
       {data.lfsSummary ? <Text style={muted}>其中 LFS · {data.lfsSummary.changed} 个文件 · {formatBytes(data.lfsSummary.beforeBytes)} → {formatBytes(data.lfsSummary.afterBytes)}</Text> : null}
       <Text style={{ ...text, fontWeight: "600" }}>未 Push Commit · {data.unpushedCount}</Text>
       {data.commits.slice(0, 20).map((commit) => <View key={commit.hash} style={{ gap: 2 }}><Text style={text}>{commit.title}</Text><Text style={muted}>{commit.hash.slice(0, 8)} · {commit.date}</Text></View>)}
-      {data.unpushedCount === 0 ? <Text style={muted}>当前 Agent 没有未 Push 的提交。</Text> : null}
+      {data.unpushedCount === 0 ? <Text style={muted}>当前{data.taskName ? "任务" : " Agent"}没有未 Push 的提交。</Text> : null}
       {data.unpushedCount > 20 ? <Text style={muted}>显示最近 20 条，完整记录请查看右侧面板。</Text> : null}
       {data.missingTitles.map((title) => <Text key={title} style={muted}>待提交 · {title}</Text>)}
     </> : null}

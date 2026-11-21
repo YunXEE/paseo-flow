@@ -298,7 +298,7 @@ function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>;
     attentionReason: a.attentionReason, requiresAttention: a.requiresAttention, run: a.labels["flow.run"] })), b = p.badge;
   const cache = useQueryClient();
   const [errorText, setErrorText] = useState("");
-  const query = useAgentChangeSummary(p.w.hostId, p.w.id, agent?.cwd || p.ws.cwd, agent?.title || "", p.ws.name, p.aggregate, p.owner);
+  const query = useAgentChangeSummary(p.w.hostId, p.w.id, p.reference.id, agent?.cwd || p.ws.cwd, agent?.title || "", p.ws.name, p.aggregate, p.owner);
   if (!agent) return null;
   const { state, status } = sidebarAgentState(agent, b);
   const data = p.aggregate ? query.data : null;

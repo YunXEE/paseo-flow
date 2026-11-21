@@ -9,7 +9,8 @@ import { requestSchema } from "../shared/changes";
 import { snapshot, sidebar } from "./changes";
 import { WorkspaceOwnership } from "./ownership";
 
-function page(agents: Array<{ id: string; workspaceId: string; cwd: string; title: string; archivedAt?: string; internal?: boolean }>, hasMore = false, nextCursor?: string) {
+function page(agents: Array<{ id: string; workspaceId: string; cwd: string; title: string; archivedAt?: string; internal?: boolean;
+  labels?: Record<string, string>; persistence?: { metadata: { title: string } } }>, hasMore = false, nextCursor?: string) {
   return { entries: agents.map((agent) => ({ agent })), pageInfo: { hasMore, nextCursor } } as unknown as PaseoAgentListResult;
 }
 function api(list: (options: PaseoAgentListOptions) => Promise<PaseoAgentListResult>) {
@@ -38,6 +39,21 @@ test("workspace identity owns all its Agents, including archived, internal and n
   assert.deepEqual(await ownership.titles(paseo, ""), []);
   await assert.rejects(new WorkspaceOwnership().titles(api(async () => page([], true, "repeat")), "player"), /分页异常/);
   await assert.rejects(new WorkspaceOwnership().titles(api(async () => { throw new Error("metadata unavailable"); }), "player"), /metadata unavailable/);
+});
+
+test("Flow task includes declared commits of its archived descendants across workspace placements", async () => {
+  const metadata = (id: string, title: string, parent?: string, host = "local") => ({ id, title, cwd: "D:/Repo", workspaceId: "animation",
+    labels: parent ? { "paseo.parent-agent-id": parent, "paseo.parent-server-id": host } : undefined });
+  const paseo = { ...api(async options => options.page?.cursor ? page([
+    { ...metadata("child", "【动画】feat: Footsteps + Migration tests", "task"), archivedAt: "2026-11-21",
+      persistence: { metadata: { title: "Migration tests" } } },
+    { ...metadata("grandchild", "fix: Landing", "child"), workspaceId: "test" },
+    metadata("wrong-host", "fix: Other host", "task", "remote"),
+    metadata("unrelated", "fix: Same checkout"),
+  ]) : page([
+    { ...metadata("task", "【动画】feat: Montage + Task node"), persistence: { metadata: { title: "Task node" } } },
+  ], true, "next")), hosts: { list: async () => ({ self: { serverId: "local" }, hosts: [] }) } } as unknown as Pick<PaseoApi, "agents" | "hosts">;
+  assert.deepEqual(await new WorkspaceOwnership().taskTitles(paseo, "task"), ["fix: Landing", "【动画】feat: Footsteps", "【动画】feat: Montage"].sort());
 });
 
 test("Workspace contains only its Agents' commits; labels and names never expand the shared left/right scope", async () => {
@@ -72,6 +88,15 @@ test("Workspace contains only its Agents' commits; labels and names never expand
     const agent = await snapshot({ ...request, scope: "agent", agentTitle: player }, retained);
     assert.equal(agent.unpushedCount, 1); assert.equal(agent.workspaceUnpushedCount, 2);
     assert.deepEqual(agent.files.map((f) => f.path), ["Player.cs"]);
+    const taskRequest = { ...request, scope: "agent" as const, agentId: "task", agentTitle: `${player} + Task node` };
+    const receipt = agent.commits[0].hash;
+    const task = { name: "Task node", hashes: [receipt, receipt], titles: [player, camera, tool] };
+    const rolledUp = await snapshot(taskRequest, retained, task);
+    assert.equal(rolledUp.taskName, "Task node");
+    assert.equal(rolledUp.unpushedCount, 3, "receipt and descendant matches are combined once by hash");
+    assert.deepEqual(rolledUp.files.map(f => f.path).sort(), ["Camera.cs", "Player.cs", "Tool.cs"]);
+    const reportedOnly = await snapshot(taskRequest, retained, { ...task, titles: [] });
+    assert.deepEqual(reportedOnly.commits.map(c => c.hash), [receipt], "task metadata is part of the dataset identity");
     const updated = await snapshot(request, [...retained, tool, bare]);
     assert.equal(updated.unpushedCount, 4, "metadata changes invalidate the dataset even when HEAD is unchanged");
     assert(updated.commits.some((commit) => commit.title === bare), "unlabelled Commit subjects can belong to an Agent");
@@ -80,6 +105,10 @@ test("Workspace contains only its Agents' commits; labels and names never expand
     await assert.rejects(snapshot({ ...request, workspaceId: "" }, retained), /Workspace ID/);
     const repository = await snapshot({ ...request, scope: "repository" }, retained);
     assert.equal(repository.unpushedCount, 6);
+    git(["update-ref", "refs/remotes/origin/main", receipt]);
+    const afterPush = await snapshot({ ...taskRequest, fresh: true }, retained, task);
+    assert.equal(afterPush.unpushedCount, 2, "already-pushed task commits stay out of the pending count");
+    assert.deepEqual(afterPush.files.map(f => f.path).sort(), ["Camera.cs", "Tool.cs"]);
     assert.equal(git(["status", "--porcelain"]), "", "inspection leaves the repository unchanged");
   } finally {
     if (!root.startsWith(join(tmpdir(), "paseo-cross-workspace-"))) throw new Error("Unexpected test directory");

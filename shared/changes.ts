@@ -12,6 +12,7 @@ export const categoryLabels: Record<Category, string> = {
 export const requestSchema = z.object({
   cwd: z.string().min(1), scope: z.enum(["agent", "workspace", "repository"]),
   workspaceId: z.string().default(""), workspaceName: z.string().default(""), agentTitle: z.string().default(""),
+  agentId: z.string().min(1).max(160).optional(),
   mode: z.enum(["working", "commit", "pending"]).default("working"), commit: z.string().nullable().default(null), fresh: z.boolean().default(false),
   pinned: z.boolean().optional(), includeUnchanged: z.boolean().default(false), search: z.string().max(500).default(""),
   lfsOnly: z.boolean().default(false),
@@ -41,7 +42,7 @@ export const snapshotSchema = z.object({
   selectedCommit: commitSchema.nullable(), baseline: z.string(), baseRef: z.string(), summaries: z.array(summarySchema),
   lfsSummary: summarySchema.nullable(),
   files: z.array(fileSchema), totalFiles: z.number(), offset: z.number(), hasMore: z.boolean(),
-  shallow: z.boolean(), notices: z.array(z.string()),
+  shallow: z.boolean(), notices: z.array(z.string()), taskName: z.string().optional(),
 });
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export const changesRpc = defineRpc({ name: "changes.snapshot", input: requestSchema, output: snapshotSchema });

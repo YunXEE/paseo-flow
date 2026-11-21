@@ -135,6 +135,14 @@ export class FlowRuntime {
     return null;
   }
   required(agent: string) {const a=this.find(agent);if (!a) throw Error("当前会话没有绑定 Flow 节点");return a;}
+  taskChanges(agent: string, workspace: string) {
+    for (const run of this.store.current.runs) {
+      const node = run.graph.nodes.find(n => n.kind === "agent" && !n.remote &&
+        n.workspaceId === workspace && run.states[n.id].agentId === agent);
+      if (node) return { name: node.name, hashes: [...new Set(run.states[node.id].commits.map(commit => commit.hash))].sort() };
+    }
+    return undefined;
+  }
   remoteJobs(origin: string): RemoteJob[] {
     return this.store.current.runs.filter(run=>run.status==="active").flatMap(run=>run.graph.nodes.flatMap(node=>{
       const state=run.states[node.id];
