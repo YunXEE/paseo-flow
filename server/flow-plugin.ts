@@ -30,7 +30,7 @@ export function contributeFlow(server: PluginServerContext) {
   });
   server.handle(listFlows,({project},{paseo})=>flowIndex(attach(paseo).store.current,project));
   server.handle(saveFlow,(graph,{paseo})=>attach(paseo).save(graph));
-  server.handle(startFlow,async({flow:id,revision,workspaceId,request},{paseo})=>({id:await attach(paseo).start(id,revision,workspaceId,request)}));
+  server.handle(startFlow,async({flow:id,revision,request},{paseo})=>({id:await attach(paseo).start(id,revision,request)}));
   server.handle(getRun,({run},{paseo})=>attach(paseo).store.run(run));
   server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
   server.handle(applyRunGraph,async({run,...edit},{paseo})=>({run:await attach(paseo).applyGraph(run,edit)}));

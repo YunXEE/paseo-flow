@@ -17,7 +17,7 @@ function human(id: string, yes: string|null=null, no: string|null=null): Extract
   return {id,name:id,kind:"human",yes,no,x:0,y:0};
 }
 function start(...nodes: FlowNode[]) {
-  return makeRun({id:"diagram", name:"test", project:"project", entry:nodes[0].id, nodes, revision:1}, "launch-ws", "test", "key");
+  return makeRun({id:"diagram", name:"test", project:"project", entry:nodes[0].id, nodes, revision:1}, "key");
 }
 
 async function fixtures(t: TestContext, run: Run) {

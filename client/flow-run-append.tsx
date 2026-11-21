@@ -15,10 +15,9 @@ interface Props {
 }
 export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props) {
   const append=useRpc(appendRunNode), getProfiles=useRpc(profilesRpc);
-  const workspace=source.kind==="agent"?source.workspaceId:run.workspaceId;
-  const draft=(kind:FlowNode["kind"])=>createDraftNode(kind,{x:0,y:0},workspace);
+  const draft=(kind:FlowNode["kind"])=>createDraftNode(kind,{x:0,y:0});
   const [node,setNode]=useState<FlowNode>(()=>draft("agent"));
-  const ws=useFlowWorkspaces(host,node.kind==="agent");
+  const ws=useFlowWorkspaces(host,node.kind==="agent"||node.kind==="metric");
   const profiles=useQuery({queryKey:["flow-native-profiles",host],queryFn:()=>getProfiles({}),enabled:node.kind==="agent",staleTime:15000,retry:false});
   const attached=run.extensions?.some(e=>e.source===source.id&&e.port===port&&e.node===node.id);
   const available=freeOutputs(source).includes(port)||attached;
@@ -37,12 +36,10 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
     <Row>{nodeKinds.map(kind=><Button key={kind} c={c} title={kind==="agent"?"任务":kindName[kind]}
       active={kind===node.kind} disabled={busy} onPress={()=>{if (kind!==node.kind) setNode(draft(kind));}}/>)}</Row>
     <Field c={c} title="节点名" value={node.name} heading maxLength={100} onChange={name=>edit({name})}/>
-    {node.kind==="agent"&&<>
-      <WorkFields c={c} node={node} hostId={host} edit={edit} workspaces={(ws.data??[]).filter(w=>w.project===run.graph.project)}
-        profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}}/>
-      {ws.error&&<Text style={{color:c.statusDanger}}>{ws.error.message}</Text>}
-    </>}
-    {node.kind==="metric"&&<MetricFields c={c} rule={node.rule} update={rule=>edit({rule})}/>}
+    {node.kind==="agent"&&<WorkFields c={c} node={node} hostId={host} edit={edit} workspaces={ws.data??[]}
+      profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}}/>}
+    {node.kind==="metric"&&<MetricFields c={c} node={node} workspaces={ws.data??[]} edit={edit}/>}
+    {(node.kind==="agent"||node.kind==="metric")&&ws.error&&<Text style={{color:c.statusDanger}}>{ws.error.message}</Text>}
     {node.kind==="webhook"&&<WebhookFields c={c} node={node} edit={edit}/>}
     {!available&&<Label c={c} muted>这个出口已在另一处接上节点。</Label>}
     {available&&completedOutput(run,source)===port&&<Label c={c} muted>本轮已走到这个出口，追加后会立即进入新节点。</Label>}

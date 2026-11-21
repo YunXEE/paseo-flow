@@ -23,7 +23,7 @@ function link(source: string, port: OutputPort, target: string) {
 
 test("未启动节点可编辑，连线与模板保留，拒绝过期、已开始或已归档的修改", () => {
   const task = work("draft","gate"), template = drawing(human("gate","draft"),task);
-  const run = makeRun(template,"ws","repo","pending");
+  const run = makeRun(template, "pending");
   const before = runNodeSettings(task);
   const update = edit("edit", {updates:[{node:task.id,before,after:{...before,name:"new name"}}]});
   applyRunIncrement(run,update);
@@ -43,7 +43,7 @@ test("未启动节点可编辑，连线与模板保留，拒绝过期、已开�
 
 test("尚未开始的汇合从等待改为分别启动会交接已到达的输入",()=>{
   const target=work("target");
-  const run=makeRun(drawing(work("start","left","right"),work("left","target"),work("right","target"),target),"ws","repo","waiting");
+  const run=makeRun(drawing(work("start","left","right"),work("left","target"),work("right","target"),target), "waiting");
   finish(run,"start",1,"开始");
   finish(run,"left",1,"已交付");
   assert.equal(run.states.target.visit,0);
@@ -56,7 +56,7 @@ test("尚未开始的汇合从等待改为分别启动会交接已到达的输�
 });
 
 test("增量和快捷追加保存约束与鼓励，等价的重试幂等，旧版申请签名仍可重试", () => {
-  const run = makeRun(drawing(work("start")), "ws", "repo", "guidance");
+  const run = makeRun(drawing(work("start")), "guidance");
   const original = structuredClone(run.graph);
   const extra: WorkNode = {...work("extra"), skill:"/trace",
     constraints:[{kind:"skill",value:" /trace "},{kind:"text",value:"保留采样点"}],
@@ -86,7 +86,7 @@ test("增量和快捷追加保存约束与鼓励，等价的重试幂等，旧�
 
 test("待结束的运行一次新增独立并行任务，三路交付汇合到同一个节点", () => {
   const template = drawing(work("original", "delivered"), work("delivered"));
-  const run = makeRun(template, "ws", "repo", "run");
+  const run = makeRun(template, "run");
   finish(run, "original", 1, "发现问题");
   finish(run, "delivered", 1, "确定方案");
   run.states.delivered.receipts.push({itemId:"spec", visit:1, value:"docs/spec.md"});
@@ -127,7 +127,7 @@ test("待结束的运行一次新增独立并行任务，三路交付汇合到�
 
 test("已走过的判断出口只向新增连线补交一次，保留同一出口原有的所有连线", () => {
   for (const oldRun of [false, true]) {
-    const run = makeRun(drawing(human("choice", "previous", "retry"), work("previous"), work("retry")), "ws", "repo", "branch");
+    const run = makeRun(drawing(human("choice", "previous", "retry"), work("previous"), work("retry")), "branch");
     finish(run, "choice", 1, "批准", true);
     finish(run, "previous", 1, "已完成");
     if (oldRun) {
@@ -159,7 +159,7 @@ test("已走过的判断出口只向新增连线补交一次，保留同一出�
 });
 
 test("运行中可从已占用的判断出口另接现有节点，未来的决定同时派发给全部目标", () => {
-  const run = makeRun(drawing(human("review", "current"), work("current")), "ws", "repo", "future");
+  const run = makeRun(drawing(human("review", "current"), work("current")), "future");
   const change = edit("while-waiting", {
     nodes:[work("new"), human("extra")],
     links:[link("review", "yes", "new"), link("review", "yes", "extra"), link("extra", "no", "review")],
@@ -180,7 +180,7 @@ test("运行中可从已占用的判断出口另接现有节点，未来的决�
 });
 
 test("历史交付接到已执行节点时保留其中的当前会话与已完成交付", () => {
-  const run = makeRun(drawing(work("a", "b"), work("b", "c"), work("c")), "ws", "repo", "preserve");
+  const run = makeRun(drawing(work("a", "b"), work("b", "c"), work("c")), "preserve");
   finish(run, "a", 1, "A");
   finish(run, "b", 1, "B");
   const original = structuredClone(run.states);
@@ -193,7 +193,7 @@ test("历史交付接到已执行节点时保留其中的当前会话与已完�
 
 test("旧存档中因缺少前驱而阻塞的汇合收到剩余交付后能启动", () => {
   const template = drawing(work("start", "left", "gate"), work("left", "merge"), human("gate", "merge"), work("merge"));
-  const run = makeRun(template, "ws", "repo", "waiting");
+  const run = makeRun(template, "waiting");
   finish(run, "start", 1, "分工");
   finish(run, "left", 1, "已交");
   finish(run, "gate", 1, "暂不执行", false);
@@ -215,7 +215,7 @@ test("旧存档中因缺少前驱而阻塞的汇合收到剩余交付后能启�
 });
 
 test("方案交付后增量加验收与返工判断，否直接驱动第二轮，旧存档可恢复一次", () => {
-  const run = makeRun(drawing(work("plan")), "ws", "repo", "rework");
+  const run = makeRun(drawing(work("plan")), "rework");
   finish(run, "plan", 1, "方案");
   applyRunIncrement(run, edit("add-work", {nodes:[work("verify")], links:[link("plan", "next", "verify")]}));
   applyRunIncrement(run, edit("add-gate", {
@@ -260,7 +260,7 @@ test("方案交付后增量加验收与返工判断，否直接驱动第二轮�
 
 test("并行汇合首次等两路，单路返工继续沿用另一份交付", () => {
   const graph = drawing(work("start", "b", "a"), work("b", "gate"), work("a", "gate"), {...human("gate", null, "a"), join:"all"});
-  const run = makeRun(graph, "ws", "repo", "parallel-review");
+  const run = makeRun(graph, "parallel-review");
   assert.deepEqual(forwardPredecessors(run).get("gate"), new Set(["a", "b"]));
   assert.deepEqual(forwardPredecessors(run).get("a"), new Set(["start"]));
   finish(run, "start", 1, "分工");
@@ -279,7 +279,7 @@ test("并行汇合首次等两路，单路返工继续沿用另一份交付", ()
 });
 
 test("返工前新接入的独立任务仍要交付，等待期间保留已完工的上一轮", () => {
-  const run = makeRun(drawing(work("plan","verify"), work("verify","gate"), human("gate", null,"verify")), "ws", "repo", "new-prerequisite");
+  const run = makeRun(drawing(work("plan","verify"), work("verify","gate"), human("gate", null,"verify")), "new-prerequisite");
   finish(run, "plan", 1, "方案");
   finish(run, "verify", 1, "结果");
   applyRunIncrement(run, edit("extra-input", {nodes:[work("input")], links:[link("input","next","verify")]}));
@@ -304,7 +304,7 @@ test("汇合也可落在判断上，齐备后才显示为待判断或产生指�
     {...human("judge"), kind:"webhook", join:"all", event:"check"},
   ];
   for (const judge of decisions) {
-    const run = makeRun(drawing(work("start", "left", "right"), work("left", "judge"), human("right", "judge"), judge), "ws", "repo", "decision-join");
+    const run = makeRun(drawing(work("start", "left", "right"), work("left", "judge"), human("right", "judge"), judge), "decision-join");
     finish(run, "start", 1, "分工");
     finish(run, "left", 1, "左侧");
     finish(run, "right", 1, "等下次", false);
@@ -326,7 +326,7 @@ test("汇合也可落在判断上，齐备后才显示为待判断或产生指�
 });
 
 test("位置修改有冲突时整个修改作废，同一位置的重投与其他位置的修改可合并", () => {
-  const run = makeRun(drawing(work("a", "b"), work("b")), "ws", "repo", "layout");
+  const run = makeRun(drawing(work("a", "b"), work("b")), "layout");
   const moveA = {node:"a", fromX:0, fromY:0, x:10, y:20};
   applyRunIncrement(run, edit("first", {moves:[moveA]}));
   const before = structuredClone(run);
@@ -342,7 +342,7 @@ test("位置修改有冲突时整个修改作废，同一位置的重投与其�
 });
 
 test("独立画出的人工回路保留为待启动，之后再接入已交付出口即可运行", () => {
-  const run = makeRun(drawing(work("original")), "ws", "repo", "disconnected-cycle");
+  const run = makeRun(drawing(work("original")), "disconnected-cycle");
   finish(run, "original", 1, "确定方案");
   applyRunIncrement(run, edit("draw-cycle", {
     nodes:[work("revise"), human("approve")],
@@ -367,8 +367,9 @@ test("独立画出的人工回路保留为待启动，之后再接入已交付�
 
 test("拒绝替换旧节点、悬空、自动判断回路以及归档后的修改", () => {
   const legacy = {...work("old"), profileId:undefined, provider:"codex"};
-  const run = makeRun(drawing(legacy), "ws", "repo", "validation");
-  const loop = {...human("m"), kind:"metric" as const, rule:{mode:"atMost" as const, unit:"ms" as const, threshold:10, file:"metrics.json"}};
+  const run = makeRun(drawing(legacy), "validation");
+  const loop = {...human("m"), kind:"metric" as const, workspaceId:"ws",
+    rule:{mode:"atMost" as const, unit:"ms" as const, threshold:10, file:"metrics.json"}};
   const bad: [Partial<Omit<RunGraphEdit, "request">>, RegExp][] = [
     [{nodes:[work("old")]}, /同 ID/],
     [{nodes:[work("new", "old")]}, /本批连线/],

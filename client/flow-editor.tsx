@@ -11,15 +11,15 @@ import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
 import { InspectorDivider } from "./flow-divider";
 
-export function blank(project:string):Drawing {
-  return {id:key(),project,name:"新 Flow",revision:0,entry:null,nodes:[]};
+export function blank():Drawing {
+  return {id:key(),name:"新 Flow",revision:0,entry:null,nodes:[]};
 }
 interface Props {
-  c:Colors; host:string; drawing:Drawing; update:(g:Drawing)=>void; workspaces:WorkspaceChoice[]; workspaceId:string; profiles:ProfileList;
+  c:Colors; host:string; drawing:Drawing; update:(g:Drawing)=>void; workspaces:WorkspaceChoice[]; profiles:ProfileList;
   dirty:boolean; saving:boolean; onSave:()=>void; preferredWidth?:number; rememberWidth?:(w:number)=>void; actions?:ReactNode; children?:ReactNode;
   runEdit?:{base:Drawing; run:Run; initialNode?:string; readOnly:boolean; summary:string; historyVersion:string};
 }
-export function FlowEditor({c,host,drawing:g,update,workspaces,workspaceId,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children,runEdit}:Props) {
+export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children,runEdit}:Props) {
   const [selection,select]=useState<Selection>(()=>runEdit?.initialNode?{node:runEdit.initialNode}:null);
   const [width,setWidth]=useState(0),[details,showDetails]=useState(false),[advanced,setAdvanced]=useState(false);
   const [dragged,setDragged]=useState<number|null>(null),[editingTitle,setEditingTitle]=useState(false);
@@ -52,7 +52,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,workspaceId,profi
   function pick(s:Selection){select(s);setAdvanced(false);}
   function add(kind:FlowNode["kind"],position:Point) {
     if(readOnly||busy)return;
-    const fresh=createDraftNode(kind,position,workspaceId);
+    const fresh=createDraftNode(kind,position);
     const node=runEdit?{...fresh,join:"all" as const}:fresh;
     change({...g,entry:runEdit?g.entry:g.entry??node.id,nodes:[...g.nodes,node]});pick({node:node.id});
     if(runEdit&&!wide)showDetails(true);
@@ -86,7 +86,8 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,workspaceId,profi
       </View>
       <Field c={c} title="节点名" heading value={n.name} maxLength={100} onChange={name=>edit({name})}/>
       {n.kind==="agent"&&<WorkFields c={c} node={n} hostId={host} edit={edit} profiles={profiles} workspaces={workspaces}/>}
-      {n.kind==="metric"&&<MetricFields key={n.id} c={c} rule={n.rule} update={rule=>edit({rule})}/>}
+      {n.kind==="metric"&&<MetricFields key={n.id} c={c} node={n} workspaces={workspaces} edit={edit}
+        legacyWorkspaceId={savedNode?runEdit?.run.workspaceId:undefined}/>}
       {n.kind==="webhook"&&<WebhookFields c={c} node={n} edit={edit}/>}
       {runEdit&&mergeSetting}
       <Row><Button c={c} title={advanced?"收起节点设置":"更多节点设置"} active={advanced} onPress={()=>setAdvanced(!advanced)}/></Row>

@@ -56,12 +56,12 @@ test("without a profile the catalog reads the most recent conversation in this w
 const work=(id:string,...next:string[]):WorkNode=>({id,name:id,x:0,y:0,kind:"agent",join:"any",workspaceId:"ws",
   profileId:"standard",deliverables:[{id:"result",name:"实现提交",des:"提交本轮修改",check:{type:"commit"}}],prompt:id,skill:"",next});
 const human=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"human",yes,no});
-const metric=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"metric",rule,yes,no});
+const metric=(id:string,yes:string|null,no:string|null)=>({id,name:id,x:0,y:0,kind:"metric" as const,workspaceId:"ws",rule,yes,no});
 const graph=(...nodes:FlowNode[]):Drawing=>({id:"flow",project:"project",name:"示例",revision:0,entry:nodes[0]?.id??null,nodes});
 
 test("从判断的空出口追加，不改回路、原节点位置、既有交付或模板",()=>{
   const template=graph(work("trace","review"),{...human("review",null,"trace"),x:280});
-  const run=makeRun(template,"ws","repo","append-yes");
+  const run=makeRun(template,"append-yes");
   finish(run,"trace",1,"复现");
   const visited=structuredClone(run.states.trace);
   const before=structuredClone(run);
@@ -90,7 +90,7 @@ test("从判断的空出口追加，不改回路、原节点位置、既有交�
 
 test("已走过的末端可以继续，旧判断记录只交接最后一次实际采用的分支",()=>{
   for (const legacy of [false,true]) {
-    const run=makeRun(graph(work("start","gate"),metric("gate",null,null)),"ws","repo","legacy");
+    const run=makeRun(graph(work("start","gate"),metric("gate",null,null)),"legacy");
     finish(run,"start",1,"测量");finish(run,"gate",1,"不达标",false);
     if(legacy){delete run.states.gate.lastExit;for(const m of run.messages)delete m.visit;}
     assert.equal(run.status,"ready");
@@ -114,7 +114,7 @@ test("追加与交付串行，重试和重开只派发一次，另一客户端�
   const file=join(dir,"state.json"),store=new FlowStore(file),runtime=new FlowRuntime(store),host=native(dir);
   runtime.attach(host.api);t.after(()=>runtime.dispose());
   const template=runtime.save(graph({...work("trace"),deliverables:[]}));
-  const id=await runtime.start(template.id,template.revision,"ws","once");
+  const id=await runtime.start(template.id,template.revision,"once");
   const parent=store.run(id).states.trace.agentId!;
   const at={source:"trace",port:"next"} as const;
   const child={...work("follow"),profileId:"other",deliverables:[]};
@@ -144,7 +144,7 @@ test("全图一次接入独立任务和共同后继，主机重开后保留 Prof
   const file=join(dir,"state.json"),host=native(dir);
   const runtime=new FlowRuntime(new FlowStore(file));runtime.attach(host.api);t.after(()=>runtime.dispose());
   const template=runtime.save(graph({...work("spec"),deliverables:[]}));
-  const id=await runtime.start(template.id,template.revision,"ws","original");
+  const id=await runtime.start(template.id,template.revision,"original");
   const originalAgent=runtime.store.run(id).states.spec.agentId!;
   await runtime.report(originalAgent,1,"设计已交付",false);
   const before=structuredClone(runtime.store.run(id));
@@ -185,7 +185,7 @@ test("未开始的任务从运行图修改，重开后第一次派发采用新�
   runtime.attach(host.api);
   t.after(()=>runtime.dispose());
   const template=runtime.save(graph({...work("start","later"),deliverables:[]},{...work("later"),deliverables:[]}));
-  const id=await runtime.start(template.id,template.revision,"ws","edit-before-start");
+  const id=await runtime.start(template.id,template.revision,"edit-before-start");
   const before=runNodeSettings(template.nodes[1]);
   if(before.kind!=="agent") throw Error("Expected pending Agent node");
   const after={...before,profileId:"next",prompt:"检验交付内容",constraints:[{kind:"text" as const,value:"记录样本版本"}]};
@@ -216,7 +216,7 @@ test("未开始的任务从运行图修改，重开后第一次派发采用新�
 test("工作台首页跨项目收录流程与运行，保留按项目查询和启动时的图版本",()=>{
   const a=graph(work("a","gate"),human("gate",null,"a"));
   const b={...graph(work("b")),id:"g2",project:"p2"};
-  const first=makeRun(a,"ws","repo","one"),second=makeRun(b,"ws2","repo2","two");
+  const first=makeRun(a,"one"),second=makeRun(b,"two");
   finish(first,"a",1,"已交付");second.status="closed";
   const db={version:1 as const,drawings:[{...a,name:"改名后的模板"},b],runs:[first,second]};
   const index=flowIndex(db);
@@ -240,7 +240,7 @@ test("度量使用同维单位和包含边界的阈值",()=>{
 test("并行分发、汇合、不选中的分支、用户关闭边界",()=>{
   const g=graph(work("entry","art","code"),work("art","accept"),human("accept","merge","art"),work("code","merge"),{...work("merge"),join:"all"});
   validateDrawing(g,true);
-  const r=makeRun(g,"ws","repo","once");
+  const r=makeRun(g,"once");
   finish(r,"entry",1,"准备");finish(r,"code",1,"代码");
   assert.equal(r.states.merge.phase,"pending");
   const artist=r.states.art.agentId;finish(r,"art",1,"视觉一");finish(r,"accept",1,"再调",false);
@@ -257,10 +257,10 @@ test("画布允许保存草图；运行前检查悬空引用和纯指标回路",
   assert.throws(()=>validateDrawing(graph(work("a"),work("unreachable")),true));
 });
 
-function native(cwd:string){
+function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"project"}]]), modelForDirectory=(_cwd:string)=>"native-default"){
   const members=new Map<string,{id:string;status:string;archivedAt:string|null;labels:Record<string,string>}>();
   const created:string[]=[], archived:string[]=[], sent:{id:string;text:string;key:string}[]=[];
-  const configs:unknown[]=[];
+  const configs:unknown[]=[], createdIn:string[]=[];
   const profiles=[{id:"standard",name:"程序开发",provider:"omp",model:"vendor/test",modeId:"code",thinkingOptionId:"max",
     featureValues:{format:"old",keep:true},options:{format:"native"},notes:"private-notes"}];
   function member(id:string, labels:Record<string,string>={}){members.set(id,{id,status:"running",archivedAt:null,labels});}
@@ -268,11 +268,87 @@ function native(cwd:string){
     send:async(text:string,o:{messageId:string})=>{if(!sent.some(m=>m.key===o.messageId))sent.push({id,text,key:o.messageId});},
     archive:async()=>{archived.push(id);const a=members.get(id)!;a.archivedAt="now";return {archivedAt:a.archivedAt};}});
   const api={config:{get:async()=>({config:{agentProfiles:profiles}})},
-    providers:{listModels:async()=>({models:[{id:"other"},{id:"native-default",isDefault:true}]})},
+    providers:{listModels:async(_provider:string,options:{cwd:string})=>({models:[{id:"other"},{id:modelForDirectory(options.cwd),isDefault:true}]})},
     agents:{ref:agentRef,list:async()=>({entries:[...members.values()].map(agent=>({agent})),pageInfo:{hasMore:false}})},
-    workspaces:{ref:()=>({directory:cwd,projectId:"project",refresh:async()=>{},agents:{create:async(o:{agentId:string;labels:Record<string,string>;config:unknown})=>{member(o.agentId,o.labels);created.push(o.agentId);configs.push(o.config);return agentRef(o.agentId);}}})}} as unknown as PaseoApi;
-  return {api,member,created,archived,sent,configs,profiles};
+    workspaces:{ref:(id:string)=>{
+      const workspace=workspaces.get(id);
+      return {...workspace,refresh:async()=>workspace??null,agents:{create:async(o:{agentId:string;labels:Record<string,string>;config:unknown})=>{
+        member(o.agentId,o.labels);created.push(o.agentId);createdIn.push(id);configs.push(o.config);return agentRef(o.agentId);
+      }}};
+    }}} as unknown as PaseoApi;
+  return {api,member,created,createdIn,archived,sent,configs,profiles};
 }
+
+test("无所属项目的 Flow 按节点跨项目派发，指标读取所选工作区，重启后接力",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-cross-project-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,"state.json");
+  const packageDir=join(dir,"package"), hostDir=join(dir,"host");
+  await Promise.all([mkdir(packageDir),mkdir(hostDir)]);
+  const results=(value:number)=>JSON.stringify({baseline:{unit:"ms",value:100},current:{unit:"ms",value}});
+  await Promise.all([
+    writeFile(join(packageDir,"metrics.json"),results(90)),
+    writeFile(join(hostDir,"metrics.json"),results(60)),
+  ]);
+  const workspaces=new Map([
+    ["ws",{directory:packageDir,projectId:"package-project"}],
+    ["host-ws",{directory:hostDir,projectId:"host-project"}],
+  ]);
+  const host=native(packageDir,workspaces,cwd=>cwd===packageDir?"package-default":"host-default");
+  host.profiles[0].model="";
+  const runtime=new FlowRuntime(new FlowStore(file));
+  runtime.attach(host.api);t.after(()=>runtime.dispose());
+  const empty=runtime.save({id:"flow",name:"跨项目验证",revision:0,entry:null,nodes:[]});
+  assert.equal("project" in empty,false);
+  const plan={...work("package","host"),deliverables:[]};
+  const integration={...work("host","measure"),workspaceId:"host-ws",deliverables:[]};
+  const measure={...metric("measure","review",null),workspaceId:"host-ws"};
+  const review=human("review",null,null);
+  const incomplete=runtime.save({...empty,entry:plan.id,nodes:[plan,integration,{...measure,workspaceId:undefined},review]});
+  await assert.rejects(runtime.start(incomplete.id,incomplete.revision,"missing-scope"),/measure.*指标文件/);
+  const unavailable=runtime.save({...incomplete,nodes:[plan,{...integration,workspaceId:"unavailable"},measure,review]});
+  await assert.rejects(runtime.start(unavailable.id,unavailable.revision,"unavailable"),/host.*已失效/);
+  assert.deepEqual(runtime.store.current.runs,[]);
+  assert.deepEqual(host.createdIn,[]);
+
+  const template=runtime.save({...unavailable,nodes:[plan,integration,measure,review]});
+  const id=await runtime.start(template.id,template.revision,"cross-project");
+  const started=runtime.store.run(id);
+  assert.equal(started.graph.project,undefined);
+  assert.equal(started.workspaceId,undefined);
+  assert.deepEqual(started.profiles?.map(p=>[p.workspaceId,p.model]),[["ws","package-default"],["host-ws","host-default"]]);
+  assert.deepEqual(host.createdIn,["ws"]);
+
+  runtime.dispose();
+  const reopened=new FlowRuntime(new FlowStore(file));
+  reopened.attach(host.api);t.after(()=>reopened.dispose());
+  await reopened.report(started.states.package.agentId!,1,"package committed",false);
+  await reopened.report(reopened.store.run(id).states.host.agentId!,1,"host verified",false);
+  assert.deepEqual(host.createdIn,["ws","host-ws"]);
+  assert.deepEqual(host.configs.map(config=>(config as {provider:string}).provider),["omp/package-default","omp/host-default"]);
+  assert.equal(reopened.store.run(id).states.measure.lastExit,"yes");
+  assert.equal(reopened.store.run(id).states.review.phase,"blocked");
+  await reopened.appendNode(id,{source:"review",port:"yes"},{...work("follow-up"),deliverables:[]});
+  await reopened.action(id,"review",1,"yes");
+  assert.deepEqual(host.createdIn,["ws","host-ws","ws"]);
+});
+
+test("已有运行的旧指标继续读取当时保存的启动目录",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-legacy-metric-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,"state.json");
+  await writeFile(join(dir,"metrics.json"),JSON.stringify({baseline:{unit:"ms",value:100},current:{unit:"ms",value:50}}));
+  const {workspaceId: _legacy, ...measure}=metric("legacy-metric","review",null);
+  const drawing=graph(work("previous","legacy-metric"),measure,human("review",null,null));
+  const run={...makeRun(drawing,"legacy"),cwd:dir,workspaceId:"old-workspace"};
+  finish(run,"previous",1,"旧版已交付");
+  await writeFile(file,JSON.stringify({version:1,portGridAligned:true,drawings:[drawing],runs:[run]}));
+  const runtime=new FlowRuntime(new FlowStore(file));
+  runtime.attach(native(dir,new Map()).api);t.after(()=>runtime.dispose());
+  await runtime.tick();
+  assert.equal(runtime.store.run(run.id).states["legacy-metric"].lastExit,"yes");
+  assert.equal(runtime.store.run(run.id).states.review.phase,"blocked");
+});
 
 test("旧模板及在途运行把 Skill 读作一条约束，维持拓扑、历史和独立的运行快照",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-guidance-store-"));
@@ -280,7 +356,7 @@ test("旧模板及在途运行把 Skill 读作一条约束，维持拓扑、历�
   const file=join(dir,"state.json");
   const node:WorkNode={...work("design","check"),skill:" /audit "};
   const legacy=graph(node,human("check",null,"design"));
-  const run=makeRun(legacy,"ws",dir,"old");
+  const run=makeRun(legacy,"old");
   run.graph=structuredClone(legacy);
   const raw=JSON.stringify({version:1,portGridAligned:true,drawings:[legacy],runs:[run]});
   await writeFile(file,raw);
@@ -321,7 +397,7 @@ test("首次和返工派发必须遵守的约束与可选鼓励，未填的节�
     constraints:[{kind:"text",value:"保护原图"}],
     encouragements:[{kind:"skill",value:"trace"},{kind:"text",value:"附对照图"}]};
   const draft=graph(build,human("review","plain","build"),{...work("plain"),constraints:[],encouragements:[],deliverables:[]});
-  const saved=runtime.save(draft), id=await runtime.start(saved.id,saved.revision,"ws","first");
+  const saved=runtime.save(draft), id=await runtime.start(saved.id,saved.revision,"first");
   const agent=runtime.store.run(id).states.build.agentId!;
   await runtime.report(agent,1,"首轮交付",false);
   await runtime.action(id,"review",1,"no","补测低帧率");
@@ -346,10 +422,11 @@ test("主机 Profile 列表只返回展示字段，运行固定启动参数并�
   const {api,profiles}=native("repo"),node=work("art");
   assert.deepEqual(await profileChoices(api),[{id:"standard",name:"程序开发",provider:"omp",model:"vendor/test",modeId:"code",thinkingOptionId:"max"}]);
   profiles[0].model="";
-  const snapshot=await snapshotProfiles(api,[node],"repo");
+  const directories=new Map([[node.workspaceId,"repo"]]);
+  const snapshot=await snapshotProfiles(api,[node],directories);
   profiles.length=0;
   assert.deepEqual(await launchConfig(api,snapshot,node,"repo"),{provider:"omp/native-default",modeId:"code",thinkingOptionId:"max",options:{format:"native",keep:true}});
-  await assert.rejects(snapshotProfiles(api,[node],"repo"),/art.*已移除/);
+  await assert.rejects(snapshotProfiles(api,[node],directories),/art.*已移除/);
   assert.deepEqual(await launchConfig(api,undefined,{...node,profileId:undefined,provider:"codex"},"repo"),{provider:"codex/native-default"});
   assert.deepEqual(await launchConfig(api,snapshot,{...node,profileId:undefined,provider:"codex"},"repo"),{provider:"codex/native-default"});
 });
@@ -366,7 +443,7 @@ test("重开旧草图和运行记录，编辑后的坐标和两条判断出口�
   t.after(()=>rm(cwd,{recursive:true,force:true}));
   const file=join(cwd,"state.json");
   const old={...graph(work("start","look"),human("look","end","start"),work("end")),revision:7,systemId:"old"};
-  const previous=makeRun(old,"ws",cwd,"previous");
+  const previous=makeRun(old,"previous");
   await writeFile(file,JSON.stringify({version:1,drawings:[old],runs:[previous]}));
   const runtime=new FlowRuntime(new FlowStore(file));t.after(()=>runtime.dispose());
   const g=runtime.store.current.drawings[0];
@@ -380,7 +457,7 @@ test("旧模板和运行快照只校正一次网格偏移，浏览不写盘，�
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const file=join(dir,"state.json");
   const template=graph({...work("a","decision"),y:-276},{...human("decision",null,"a"),x:444,y:-288});
-  const run=makeRun(template,"ws",dir,"old-grid");
+  const run=makeRun(template,"old-grid");
   const old=JSON.stringify({version:1,drawings:[template],runs:[run]});
   await writeFile(file,old);
   const store=new FlowStore(file);
@@ -406,8 +483,8 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   let runtime=new FlowRuntime(new FlowStore(file));t.after(()=>runtime.dispose());runtime.attach(mock.api);
   const g=runtime.save(graph(work("split","A","B"),work("A","user"),work("B"),human("user","metric","A"),metric("metric",null,"A")));
   assert.throws(()=>runtime.save({...g,revision:0}));
-  const id=await runtime.start(g.id,g.revision,"ws","launch-once");
-  assert.equal(await runtime.start(g.id,g.revision,"ws","launch-once"),id);
+  const id=await runtime.start(g.id,g.revision,"launch-once");
+  assert.equal(await runtime.start(g.id,g.revision,"launch-once"),id);
   const state=()=>runtime.store.run(id).states;
   const receipt=[{itemId:"result",value:hash}];
   const main=state().split.agentId!;await runtime.report(main,1,"分发",false,[],[],receipt);
@@ -448,7 +525,7 @@ test("逐项核对文档、视频、Commit，缺项和错类不会推进；交�
     {id:"spec",name:"设计文档",des:"请给我 Markdown 文档链接",check:{type:"file",extensions:[".md"],text:true}},
     {id:"demo",name:"跑动演示",des:"交付游戏内演示",check:{type:"file",extensions:[".mp4"]}},
     {id:"code",name:"实现版本",des:"交付可审阅的提交",check:{type:"commit"}}]};
-  const drawing=runtime.save(graph(node)),id=await runtime.start(drawing.id,drawing.revision,"ws","report");
+  const drawing=runtime.save(graph(node)),id=await runtime.start(drawing.id,drawing.revision,"report");
   const state=()=>runtime.store.run(id).states.art,agent=state().agentId!;
   assert.deepEqual(mock.configs[0],{provider:"omp/vendor/test",modeId:"code",thinkingOptionId:"max",options:{format:"native",keep:true}});
   assert(mock.sent[0].text.includes("请给我 Markdown 文档链接"));assert(mock.sent[0].text.includes('"id":"demo"'));

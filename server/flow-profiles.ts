@@ -17,22 +17,30 @@ export async function defaultModel(api:PaseoApi,provider:string,cwd:string) {
   if(!model)throw Error(response.error || "Paseo 未提供 "+provider+" 的默认模型，请在 Agent Profile 中选择模型");
   return model.id;
 }
-export async function snapshotProfiles(api:PaseoApi,nodes:WorkNode[],cwd:string):Promise<LaunchProfile[]> {
+export function findLaunchProfile(profiles:LaunchProfile[]|undefined,node:WorkNode,allowLegacy=true) {
+  return profiles?.find(p=>p.id===node.profileId && p.workspaceId===node.workspaceId)
+    ?? (allowLegacy ? profiles?.find(p=>p.id===node.profileId && p.workspaceId===undefined) : undefined);
+}
+
+export async function snapshotProfiles(api:PaseoApi,nodes:WorkNode[],directories:ReadonlyMap<string,string>):Promise<LaunchProfile[]> {
   const {config}=await api.config.get();
   const profiles=new Map((config.agentProfiles??[]).map(p=>[p.id,p]));
   const result=new Map<string,LaunchProfile>();
   for(const node of nodes) {
     const p=node.profileId && profiles.get(node.profileId);
     if(!p)throw Error("「"+node.name+"」引用的 Agent Profile 已移除，请重新选择后运行");
-    if(result.has(p.id))continue;
+    const key=JSON.stringify([p.id,node.workspaceId]);
+    if(result.has(key))continue;
+    const cwd=directories.get(node.workspaceId);
+    if(!cwd)throw Error("找不到「"+node.name+"」的 Workspace 目录");
     const model=p.model || await defaultModel(api,p.provider,cwd);
     const options=p.featureValues || p.options ? {...p.featureValues,...p.options}:undefined;
-    result.set(p.id,{...summary(p),model,options});
+    result.set(key,{...summary(p),workspaceId:node.workspaceId,model,options});
   }
   return [...result.values()];
 }
 export async function launchConfig(api:PaseoApi,profiles:LaunchProfile[]|undefined,node:WorkNode,cwd:string):Promise<PaseoAgentConfig> {
-  const p=profiles?.find(v=>v.id===node.profileId);
+  const p=findLaunchProfile(profiles,node);
   if(p)return {provider:p.provider+"/"+p.model,modeId:p.modeId,thinkingOptionId:p.thinkingOptionId,options:p.options};
   // Runs saved by the old editor must still be able to hand off to their next node.
   if(!node.profileId && node.provider){

@@ -42,7 +42,7 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
   const hasStartedEdits = changes.updates?.some(update => !canEditPendingNode(run.states[update.node]));
   const needsProfiles = !readOnly && (changes.nodes.some(node => node.kind === "agent") ||
     run.graph.nodes.some(node => node.kind === "agent" && canEditPendingNode(run.states[node.id])));
-  const workspaces = useFlowWorkspaces(host, needsProfiles);
+  const workspaces = useFlowWorkspaces(host, graph.nodes.some(node => node.kind === "agent" || node.kind === "metric"));
   const profiles = useQuery({
     queryKey:["flow-native-profiles", host], queryFn:() => readProfiles({}), enabled:needsProfiles, staleTime:15000, retry:false,
   });
@@ -96,8 +96,7 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
       for (const update of changes.updates ?? []) {
         const node = graph.nodes.find(candidate => candidate.id === update.node);
         if (!node?.name.trim()) throw Error("请填写节点名");
-        const original = update.before;
-        validateNodeSettings(nodeSchema.parse(node), true, original.kind === "agent" && !original.profileId ? original.provider : undefined);
+        validateNodeSettings(nodeSchema.parse(node), true, {node:update.before,cwd:run.cwd});
       }
       await apply({run:run.id, request:draft.request, ...changes, nodes});
       committed = true;
@@ -132,7 +131,7 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
   return <View testID="flow-run-editor" style={{flex:1, minHeight:0, minWidth:0, padding:8}}>
     <FlowEditor c={c} host={host} drawing={graph} update={update} profiles={{
       choices:profiles.data ?? [], loading:profiles.isFetching, error:profiles.error?.message, refresh:() => void profiles.refetch(),
-    }} workspaces={(workspaces.data ?? []).filter(workspace => workspace.project === graph.project)} workspaceId={run.workspaceId}
+    }} workspaces={workspaces.data ?? []}
       dirty={dirty} saving={saving} onSave={() => void save()}
       runEdit={{base, run, initialNode, readOnly, summary, historyVersion:(draft?.version ?? version)+"-"+epoch}}>
       {draft && (draft.version !== version || hasStartedEdits) && !acknowledged && !readOnly && <Row>

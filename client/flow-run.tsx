@@ -161,7 +161,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
           s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
         <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} readingVisit={reading?.node===n.id?reading.visit:undefined}
           onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={v=><CommitReview key={v.cwd+v.hash} c={c} host={host} visible={visible}
-          record={{hash:v.hash,cwd:v.cwd,workspaceId:n.kind==="agent"?n.workspaceId:r.workspaceId}}/>}/>
+          record={{hash:v.hash,cwd:v.cwd,workspaceId:n.kind==="agent"?n.workspaceId:r.workspaceId??""}}/>}/>
       </>:<Label c={c} muted>此运行没有节点记录。</Label>}
     </ScrollView>}
     {fullGraph&&<FullRunGraph c={c} host={host} run={r} nodeId={n?.id} refresh={refresh} onClose={()=>setFullGraph(false)}/>}

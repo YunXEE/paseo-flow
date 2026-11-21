@@ -20,16 +20,14 @@ function LibraryRow({ c, title, owner, detail, onOpen }: { c:Colors; title:strin
   </Pressable>;
 }
 
-export function FlowLibrary({ host, theme, params, client }: PluginScreenProps & { client: PluginClientContext }) {
+export function FlowLibrary({ host, theme, client }: PluginScreenProps & { client: PluginClientContext }) {
   const c = theme.colors;
   const {ref, visible} = useFlowVisibility<ScrollView>();
   const sources = useFlowLibraryHosts(host, client, visible);
   const appearances = useHostAppearances();
   const dark = statusPalette(c).dim;
   const selected = sources.find(s => s.id === host.id)!;
-  const [creating, choose] = useState(false), [history, expandHistory] = useState(false);
-  const activeHost = params.workspaceHost ?? host.id;
-  const active = activeHost === host.id ? selected.workspaces.find(w => w.id === params.workspace) : undefined;
+  const [history, expandHistory] = useState(false);
   const multiple = sources.length > 1;
   const runs = sources.flatMap(source => (source.index?.runs ?? []).map(run => ({ source, run })))
     .sort((a, b) => b.run.started.localeCompare(a.run.started));
@@ -46,25 +44,16 @@ export function FlowLibrary({ host, theme, params, client }: PluginScreenProps &
     return multiple ? { name: source.label, color: hostForeground(appearances.get(source.id), dark, c.foregroundMuted) } : undefined;
   }
   function runRow({ source, run }: { source: LibraryHost; run: RunSummary }) {
-    const detail = [source.projects.get(run.project) ?? run.project, runStatusLabel(run.status,run.pendingArchive),
+    const detail = [runStatusLabel(run.status,run.pendingArchive),
       run.completed + "/" + run.total + " 节点已完成", run.status === "active" && run.decisions > 0 && run.decisions + " 处等你判断",
       new Date(run.started).toLocaleString()].filter(Boolean).join(" · ");
     return <LibraryRow key={JSON.stringify([source.id, run.id])} c={c} title={run.name} owner={ownerLabel(source)} detail={detail}
-      onOpen={() => open(source, { run: run.id, project: run.project, workspace: run.workspaceId })}/>;
+      onOpen={() => open(source, { run: run.id })}/>;
   }
   return <ScrollView ref={ref} testID="flow-library" style={{flex:1,backgroundColor:c.surface0}} contentContainerStyle={{padding:16,gap:16}}>
-    <Row><Button c={c} title="新建 Flow" disabled={!sources.some(s => s.workspaces.length)} onPress={() => {
-      if (active) open(selected, { create: "1", project: active.project, workspace: active.id });
-      else choose(!creating);
-    }}/><Button c={c} title={multiple ? "主机性能 · " + selected.label : "主机性能"} disabled={!selected.owner}
+    <Row><Button c={c} title="新建 Flow" disabled={!selected.owner} onPress={() => open(selected, { create: "1" })}/>
+      <Button c={c} title={multiple ? "主机性能 · " + selected.label : "主机性能"} disabled={!selected.owner}
       onPress={() => open(selected, { section: "pulse" })}/></Row>
-    {creating && <View style={{gap:5}}><Label c={c}>新建到工作区</Label>
-      {sources.filter(s => s.workspaces.length).map(source => <View key={source.id} style={{gap:4}}>
-        {multiple && <Label c={c} muted>{source.label}</Label>}
-        <Row>{source.workspaces.map(w => <Button key={w.id} c={c} title={w.projectName + " / " + w.name}
-          onPress={() => { choose(false); open(source, { create: "1", project: w.project, workspace: w.id }); }}/>)}</Row>
-      </View>)}
-    </View>}
     {sources.map(s => {
       if (s.error) return <Row key={s.id}><Text selectable style={{color:c.statusDanger}}>{s.label} · {s.error.message}</Text>
         <Button c={c} title={"重新读取 " + s.label} onPress={s.retry}/></Row>;
@@ -79,13 +68,8 @@ export function FlowLibrary({ host, theme, params, client }: PluginScreenProps &
     {waiting.length>0&&<View style={{gap:7}}><Label c={c}>待结束与待归档</Label>{waiting.map(runRow)}</View>}
     <View style={{gap:7}}><Label c={c}>Flow 库</Label>
       {drawings.map(({source, drawing: d}) => <LibraryRow c={c} key={JSON.stringify([source.id, d.id])} title={d.name}
-        owner={ownerLabel(source)} detail={[source.projects.get(d.project) ?? d.project, "v" + d.revision, d.nodes.length + " 个节点"].filter(Boolean).join(" · ")}
-        onOpen={() => {
-          const start = d.nodes.find(n => n.id === d.entry);
-          const preferred = source.id === host.id && active?.project === d.project ? active.id : start?.kind === "agent" ? start.workspaceId : undefined;
-          const workspace = source.workspaces.find(w => w.id === preferred && w.project === d.project) ?? source.workspaces.find(w => w.project === d.project);
-          open(source, { drawing: d.id, project: d.project, ...(workspace ? { workspace: workspace.id } : {}) });
-        }}/>)}
+        owner={ownerLabel(source)} detail={"v" + d.revision + " · " + d.nodes.length + " 个节点"}
+        onOpen={() => open(source, { drawing: d.id })}/>)}
       {complete && !drawings.length && <Label c={c} muted>还没有保存的 Flow。</Label>}
     </View>
     {previous.length>0&&<View style={{gap:7}}><Row><Button c={c} title={(history?"收起":"查看")+"运行历史 · "+previous.length} onPress={()=>expandHistory(!history)}/></Row>

@@ -18,12 +18,11 @@ const human = (id:string):FlowNode => ({id,name:id,kind:"human",yes:null,no:null
 async function fixture(t:TestContext, nodes:FlowNode[], port?:number, check?:ReadCheck) {
   const dir=await mkdtemp(join(tmpdir(),"coco-local-hook-"));
   const file=join(dir,"state.json"), runtime=new FlowRuntime(new FlowStore(file),port,check);
-  const workspace={refresh:async()=>{},directory:dir,projectId:"trial"};
-  runtime.attach({workspaces:{ref:()=>workspace}} as unknown as PaseoApi);
+  runtime.attach({} as PaseoApi);
   t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
-  const drawing:Drawing={id:"demo",project:"trial",entry:"hook",name:"Webhook 试跑",revision:0,nodes};
+  const drawing:Drawing={id:"demo",entry:"hook",name:"Webhook 试跑",revision:0,nodes};
   const saved=runtime.save(drawing);
-  const start=(request:string)=>runtime.start(saved.id,saved.revision,"ws",request);
+  const start=(request:string)=>runtime.start(saved.id,saved.revision,request);
   const run=await start("first");
   const first=nodes[0];
   const {url}=first.kind==="webhook" && first.source ? await runtime.externalWebhook(run,"hook",1) : await runtime.localWebhook(run,"hook",1);

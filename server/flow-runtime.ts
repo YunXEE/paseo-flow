@@ -14,7 +14,7 @@ import { FlowStore } from "./flow-store";
 import { repository } from "./git";
 import { canPreview, captureArtifact } from "./flow-artifacts";
 import type { Artifact, Receipt, SubmittedItem } from "../shared/flow";
-import { launchConfig, snapshotProfiles } from "./flow-profiles";
+import { findLaunchProfile, launchConfig, snapshotProfiles } from "./flow-profiles";
 import { collectDeliveries, resolveCommit } from "./flow-deliveries";
 import { evaluateWebhook, LocalWebhookServer, WebhookError, type WebhookTarget } from "./flow-webhook";
 import type { LocalWebhookEvent, WebhookIntegrationReply, WebhookReply } from "../shared/flow";
@@ -87,33 +87,27 @@ export class FlowRuntime {
     } finally {this.busy=false;}
   }
   save(input: Drawing) {
-    const d = drawingSchema.parse(input);
+    const {project: _legacyProject, ...d} = drawingSchema.parse(input);
     validateDrawing(d);
     return this.store.change(db=>{
       const old=db.drawings.find(x=>x.id===d.id);
-      if ((old?.revision??0)!==d.revision || (old && old.project!==d.project)) throw Error("另一处已更新此图，请重新载入");
+      if ((old?.revision??0)!==d.revision) throw Error("另一处已更新此图，请重新载入");
       const saved={...d,revision:d.revision+1};
       if (old) db.drawings[db.drawings.indexOf(old)]=saved; else db.drawings.push(saved);
       return saved;
     });
   }
-  async start(flow: string, rev: number, ws: string, key: string) {
+  async start(flow: string, rev: number, key: string) {
     return this.locked("start:"+key,async()=>{
       const existing=this.store.current.runs.find(r=>r.launchKey===key);
       if(existing)return existing.id;
       const d=this.store.current.drawings.find(x=>x.id===flow);
       if (!d || d.revision!==rev) throw Error("请先保存当前画布");
       validateDrawing(d,true);
-      const workspace=this.api!.workspaces.ref(ws);
-      await workspace.refresh();
-      if (!workspace.directory || workspace.projectId!==d.project) throw Error("启动入口与 Flow 项目不一致");
-      for (const other of new Set(d.nodes.filter(n=>n.kind==="agent").map(n=>n.workspaceId))) {
-        const w=this.api!.workspaces.ref(other);await w.refresh();
-        if (!w.directory || w.projectId!==d.project) throw Error("节点所选 Workspace 已失效或属于其他项目");
-      }
-      const r=makeRun(d,ws,workspace.directory,key);
-      const tasks=d.nodes.filter(n=>n.kind==="agent");
-      r.profiles=tasks.length ? await snapshotProfiles(this.api!,tasks,workspace.directory) : [];
+      const profiles=await this.prepareNodes(d.nodes);
+      const {project: _legacyProject,...graph}=d;
+      const r=makeRun(graph,key);
+      if(profiles.length)r.profiles=profiles;
       this.store.change(db=>db.runs.push(r));
       await this.locked(r.id,()=>this.pump(r.id));
       return r.id;
@@ -303,15 +297,28 @@ export class FlowRuntime {
       return decision;
     });
   }
-  private async profilesForNodes(run: Run, nodes: FlowNode[]): Promise<LaunchProfile[]> {
-    const tasks = nodes.filter((n): n is WorkNode => n.kind === "agent");
-    for (const workspaceId of new Set(tasks.map(n => n.workspaceId))) {
-      const ws = this.api!.workspaces.ref(workspaceId);
-      await ws.refresh();
-      if (!ws.directory || ws.projectId !== run.graph.project) throw Error("节点所选 Workspace 已失效或属于其他项目");
+  private async nodeWorkspace(node: {name:string; workspaceId?:string}) {
+    if (!node.workspaceId) throw Error("请为「"+node.name+"」选择 Workspace");
+    const handle=this.api!.workspaces.ref(node.workspaceId);
+    const workspace=await handle.refresh();
+    const directory=handle.directory;
+    if (!workspace || workspace.internal || workspace.archivingAt || !directory)
+      throw Error("「"+node.name+"」所选 Workspace 已失效");
+    return {handle,directory};
+  }
+  private async prepareNodes(nodes: FlowNode[], run?: Run): Promise<LaunchProfile[]> {
+    const directories=new Map<string,string>();
+    for (const node of nodes) {
+      if ((node.kind==="agent" || node.kind==="metric") && node.workspaceId && !directories.has(node.workspaceId)) {
+        directories.set(node.workspaceId,(await this.nodeWorkspace(node)).directory);
+      }
     }
-    const missing = tasks.filter(n => n.profileId && !run.profiles?.some(p => p.id === n.profileId));
-    return missing.length ? snapshotProfiles(this.api!, missing, run.cwd) : [];
+    const tasks = nodes.filter((n): n is WorkNode => n.kind === "agent");
+    const missing = tasks.filter(n => {
+      const existingBinding=run?.graph.nodes.some(old=>old.kind==="agent" && old.workspaceId===n.workspaceId && old.profileId===n.profileId);
+      return n.profileId && !findLaunchProfile(run?.profiles,n,!!existingBinding);
+    });
+    return missing.length ? snapshotProfiles(this.api!, missing, directories) : [];
   }
   async applyGraph(id: string, edit: RunGraphEdit) {
     return this.locked(id, async () => {
@@ -323,7 +330,7 @@ export class FlowRuntime {
         if (!node || !canEditPendingNode(run.states[node.id])) throw Error("节点已经开始或不存在，请刷新运行图");
         return replaceRunNodeSettings(node,update.after);
       });
-      const profiles = await this.profilesForNodes(run, [...edit.nodes, ...updatedNodes]);
+      const profiles = await this.prepareNodes([...edit.nodes, ...updatedNodes],run);
       this.store.update(id, current => {
         applyRunIncrement(current, edit);
         if (profiles.length) current.profiles = [...(current.profiles ?? []), ...profiles];
@@ -337,7 +344,7 @@ export class FlowRuntime {
       const run=this.store.run(id);
       if (run.extensions?.some(e=>e.node===node.id && e.source===at.source && e.port===at.port)) return node.id;
       checkSuccessor(run,at,node);
-      const profiles=await this.profilesForNodes(run,[node]);
+      const profiles=await this.prepareNodes([node],run);
       this.store.update(id,current=>{
         attachSuccessor(current,at,node);
         if (profiles.length) current.profiles=[...(current.profiles??[]),...profiles];
@@ -355,7 +362,9 @@ export class FlowRuntime {
       try {
         if(n.kind==="agent")await this.launch(r,n);
         else if(n.kind==="metric"){
-          const result=await readMetric(r.cwd,n.rule);
+          // Runs saved before metric nodes had a workspace already captured their working directory.
+          const directory=n.workspaceId===undefined && r.cwd ? r.cwd : (await this.nodeWorkspace(n)).directory;
+          const result=await readMetric(directory,n.rule);
           this.store.update(id,v=>finish(v,n.id,r.states[n.id].visit,result.detail+" · "+n.rule.file,result.yes));
         }
       } catch(e) {
@@ -392,8 +401,9 @@ export class FlowRuntime {
     const seen=await handle.refresh();
     if (seen?.agent.archivedAt) throw Error("绑定会话已经归档");
     if (!seen) {
-      const config=await launchConfig(this.api!,r.profiles,n,r.cwd);
-      const h=await this.api!.workspaces.ref(n.workspaceId).agents.create({agentId,idempotencyKey:agentId,config,
+      const {handle,directory}=await this.nodeWorkspace(n);
+      const config=await launchConfig(this.api!,r.profiles,n,directory);
+      const h=await handle.agents.create({agentId,idempotencyKey:agentId,config,
         title:n.name,labels:{"flow.run":r.id,"flow.node":n.id}});
       if(h.id!==agentId)throw Error("Paseo 返回了不同的 Agent ID");
     }

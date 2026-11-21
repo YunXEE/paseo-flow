@@ -27,10 +27,10 @@ function fresh(): Execution {
   return { phase:"pending", visit:0, agentId:null, turns:[], nullTurnOpen:false, launch:"none", delivery:0,
     reason:"", result:"", arrivals:{}, queued:0, from:null, archived:false, commits:[], artifacts:[], receipts:[] };
 }
-export function makeRun(graph: Drawing, workspaceId: string, cwd: string, key: string): Run {
+export function makeRun(graph: Drawing, key: string): Run {
   const snapshot = structuredClone(graph);
   snapshot.nodes = snapshot.nodes.map(normalizeNodeGuidance);
-  const r: Run = { id:randomUUID(), graph:snapshot, workspaceId, cwd, started:new Date().toISOString(), status:"active",
+  const r: Run = { id:randomUUID(), graph:snapshot, started:new Date().toISOString(), status:"active",
     ended:null, states:Object.fromEntries(graph.nodes.map(n=>[n.id,fresh()])), messages:[], descendants:[], archivePending:[], archiveScanned:false, error:"", launchKey:key };
   append(r,"system","Flow","开始运行「"+graph.name+"」"); enter(r,graph.entry!,null);
   return r;
@@ -215,7 +215,7 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
     if (updated.has(node.id) || !sameNodeSettings(runNodeSettings(node), update.before))
       throw Error("「" + node.name + "」的设置已在别处更新，请刷新运行图");
     const replacement = normalizeNodeGuidance(nodeSchema.parse(replaceRunNodeSettings(node,update.after)));
-      validateNodeSettings(replacement, true, node.kind === "agent" && !node.profileId ? node.provider : undefined);
+      validateNodeSettings(replacement, true, {node,cwd:run.cwd});
     if (node.join === "all" && replacement.join !== "all" && Object.values(run.states[node.id].arrivals).some(Boolean))
       releaseArrivals.push(node.id);
     nodes.set(node.id, replacement);
