@@ -25,6 +25,7 @@ import { ProjectImage, SidebarDirectory, type MoveActions } from "./sidebar-dire
 import { readPlacementArtwork, selectProjectArtwork } from "./sidebar-project-icons";
 import { hostRpcSources } from "./host-rpc";
 import { listWorkspaceAgents, showAgentInSidebar, sidebarAgentState, sidebarFlowState } from "./agents";
+import { sidebarAgentInput } from "./sidebar-agent-input";
 
 type Props = PluginSidebarViewProps & { client: PluginClientContext };
 type HostCommands = NonNullable<ReturnType<typeof hostRpcSources.getCommands>>;
@@ -296,6 +297,7 @@ function AgentsList(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace
 function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; owner?: HostCommands; reference: AgentRef; badge?: Badge; badgesLoaded: boolean; aggregate: boolean; last: boolean }) {
   const agent = useAgent(p.reference, a => ({ id: a.id, title: a.title, cwd: a.cwd, status: a.status,
     attentionReason: a.attentionReason, requiresAttention: a.requiresAttention, backgroundWork: a.backgroundWork, run: a.labels["flow.run"] })), b = p.badge;
+  const waitingForInput = useSyncExternalStore(sidebarAgentInput.subscribe, () => sidebarAgentInput.has(p.reference.hostId, p.reference.id));
   const cache = useQueryClient();
   const [errorText, setErrorText] = useState("");
   const query = useAgentChangeSummary(p.w.hostId, p.w.id, p.reference.id, agent?.cwd || p.ws.cwd, agent?.title || "", p.ws.name, p.aggregate, p.owner);
@@ -314,7 +316,7 @@ function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>;
       .catch(e => setErrorText(e instanceof Error ? e.message : String(e)));
   }
   return <><SidebarAgent name={b?.node || agent.title || agent.id} tag={b?.tag} round={b?.round} last={p.last}
-    activity={sidebarAgentState(agent)} flowState={b && sidebarFlowState(b)}
+    activity={sidebarAgentState(agent, waitingForInput)} flowState={b && sidebarFlowState(b)}
     selected={p.child === p.reference.id} opening={p.opening === p.reference.id}
     counts={data && sidebarChangeCounts(data)}
     onOpen={() => show("records")} onRun={b ? () => show("chat") : undefined}/>

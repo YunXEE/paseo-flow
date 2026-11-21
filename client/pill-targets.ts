@@ -1,6 +1,6 @@
 import type { PaseoAgent, PaseoAgentListOptions, PaseoAgentListResult } from "@getpaseo/client";
 
-type Target = Pick<PaseoAgent, "id" | "cwd" | "workspaceId" | "archivedAt">;
+type Target = Pick<PaseoAgent, "id" | "cwd" | "workspaceId" | "archivedAt" | "pendingPermissions">;
 // Observe every directory page, but leave Git queries to mounted pill icons.
 type ObserveList = (options: PaseoAgentListOptions & { subscribe: {} }) => Promise<PaseoAgentListResult & { subscription: NonNullable<PaseoAgentListResult["subscription"]> }>;
 export function observePillTargets(list: ObserveList, upsert: (target: Target) => void, remove: (id: string) => void) {

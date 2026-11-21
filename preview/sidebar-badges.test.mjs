@@ -38,6 +38,21 @@ test("a completed Flow node still shows its Agent's running marker", () => {
   assert.match(row.textContent, /Montage Blend已完成/);
 });
 
+test("a pending question marks a running Agent as needing input while its Flow node stays completed", () => {
+  const activity = sidebarAgentState({ status: "running", attentionReason: null, requiresAttention: false, backgroundWork: { count: 0 } }, true);
+  const html = renderToStaticMarkup(h(SidebarFrame, {
+    colors: { surface0: "#181b1a", surface2: "#888888", foregroundMuted: "#999999" },
+    Icon: () => null, style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [],
+  }, h(SidebarAgent, { name: "规范确立与垃圾清理", tag: "Umbra结构化调整", round: 3, activity,
+    flowState: sidebarFlowState({ phase: "done" }), selected: true, last: true })));
+  const { document } = parseHTML(html);
+  const row = document.querySelector('[data-testid="coco-agent-row"]');
+  const mark = row.querySelector('[data-testid="coco-workspace-status-needs_input"] [data-testid="coco-status-dot"]');
+  assert.equal(mark.getAttribute("aria-label"), "需要输入");
+  assert.match(mark.getAttribute("style"), /background-color:(?:#db932e|rgba?\(219,\s*147,\s*46)/);
+  assert.match(row.textContent, /规范确立与垃圾清理已完成/);
+});
+
 for (const surface0 of ["#181b1a", "#ffffff"]) {
   test("workspace avatar badges and group headings use independent glyphs on " + surface0, () => {
     const Icon = ({ name }) => h("svg", { "data-icon": name });

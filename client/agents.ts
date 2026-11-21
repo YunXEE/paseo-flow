@@ -26,8 +26,8 @@ const agentRowStates = {
   closed: { status: "done", state: "已关闭" },
 } as const satisfies Record<AgentState["status"], RowState>;
 
-export function sidebarAgentState(agent: AgentState): RowState {
-  if (agent.attentionReason === "permission") return { status: "needs_input", state: "需要输入" };
+export function sidebarAgentState(agent: AgentState, waitingForInput = false): RowState {
+  if (waitingForInput || agent.attentionReason === "permission") return { status: "needs_input", state: "需要输入" };
   if (agent.status === "error" || agent.attentionReason === "error") return agentRowStates.error;
   if (agent.status === "running" || agent.backgroundWork.count > 0) return agentRowStates.running;
   if (agent.requiresAttention && agent.attentionReason === "finished") return { status: "attention", state: "待查看" };

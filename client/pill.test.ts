@@ -5,6 +5,7 @@ import { adaptAgentComposerPill, installAgentComposerDiffStyle, readyAgentDiffMa
 import { agentPillLabel, agentPillTokens, sidebarChangeCounts } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
 import { gitPillTargets } from "./pill-eligibility";
+import { sidebarAgentInput } from "./sidebar-agent-input";
 import type { Snapshot } from "../shared/changes";
 
 const stats = (added: number, deleted: number, binary: number, commits: number): Pick<Snapshot, "summaries" | "unpushedCount"> => {
@@ -135,4 +136,20 @@ test("cleanup during pending directory bootstrap releases the late observation w
   const stop = observePillTargets(() => new Promise<Page>((done) => { resolve = done; }), () => assert.fail("disposed bootstrap must not register pills"), () => {});
   stop(); resolve({ subscription: { async release() { released = true; } } } as unknown as Page);
   await new Promise(setImmediate); assert(released);
+});
+
+test("pending input can change independently of an Agent's running status and is scoped to its host", () => {
+  const source = sidebarAgentInput.source(), other = sidebarAgentInput.source();
+  const changes: boolean[] = [];
+  const stop = sidebarAgentInput.subscribe(() => changes.push(sidebarAgentInput.has("host", "agent")));
+  source.set("agent", true);
+  source.attach("host");
+  assert.equal(sidebarAgentInput.has("host", "agent"), true);
+  assert.equal(sidebarAgentInput.has("other", "agent"), false);
+  other.attach("other");
+  source.set("agent", false);
+  assert.equal(sidebarAgentInput.has("host", "agent"), false);
+  assert.deepEqual(changes, [true, true, false]);
+  stop();
+  source.dispose(); other.dispose();
 });
