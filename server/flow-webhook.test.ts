@@ -10,7 +10,7 @@ import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { evaluateWebhook } from "./flow-webhook";
 import type { ReadCheck } from "./flow-external-decision";
-import type { PullRequestSnapshot } from "./flow-pr";
+import { selectMergeMethod, type PullRequestSnapshot } from "./flow-pr";
 import { git } from "./git";
 
 const human = (id:string):FlowNode => ({id,name:id,kind:"human",yes:null,no:null,x:300,y:0});
@@ -28,6 +28,14 @@ async function fixture(t:TestContext, nodes:FlowNode[], port?:number, check?:Rea
 }
 const success:LocalWebhookEvent={type:"check",result:"success"};
 const failure:LocalWebhookEvent={type:"check",result:"failure"};
+
+test("GitHub 合并方式同时匹配仓库开关和每条分支规则",()=>{
+  const repository={allow_merge_commit:true,allow_squash_merge:true,allow_rebase_merge:true};
+  assert.equal(selectMergeMethod(repository,[["merge"]]),"merge");
+  assert.equal(selectMergeMethod(repository,[["squash","rebase"],["squash"]]),"squash");
+  assert.equal(selectMergeMethod({...repository,allow_squash_merge:false},[["squash","rebase"]]),"rebase");
+  assert.equal(selectMergeMethod({...repository,allow_merge_commit:false},[["merge"]]),undefined);
+});
 
 test("签名事件以检查结果与完整评论指令选择分支",()=>{
   assert.equal(evaluateWebhook("check",success).result,"yes");

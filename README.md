@@ -103,7 +103,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 
 ## 安装到其他主机
 
-CoCoWorkbench `1.0.2` 支持 Paseo `0.16.1` 至 `0.16.x` 及 `0.17.1`，对应 Git 标签 `v1.0.2`。确保运行 Paseo 的账号能用 Git 读取这个私有仓库，且能运行 npm。用 GitHub CLI 登录的主机可通过 `gh auth setup-git` 让 Git 使用该账号。
+CoCoWorkbench `1.0.3` 支持 Paseo `0.16.1` 至 `0.16.x` 及 `0.17.1`，对应 Git 标签 `v1.0.3`。确保运行 Paseo 的账号能用 Git 读取这个私有仓库，且能运行 npm。用 GitHub CLI 登录的主机可通过 `gh auth setup-git` 让 Git 使用该账号。
 
 首次安装时，在目标主机的终端执行以下命令。Paseo 会从 GitHub 拉取源码，按照锁文件安装运行依赖并加载插件。
 
@@ -133,14 +133,14 @@ paseo plugin reload paseo-flow
 
 ### 离线安装
 
-维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `coco-workbench-1.0.2.tgz`。
+维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `coco-workbench-1.0.3.tgz`。
 
 把安装包放入 Mac 的「下载」目录，在终端执行以下命令。
 
 ```sh
 plugin_dir="$HOME/GitProjects/paseo-plugins/CoCoWorkbench"
 mkdir -p "$plugin_dir"
-tar -xzf "$HOME/Downloads/coco-workbench-1.0.2.tgz" -C "$plugin_dir" --strip-components=1
+tar -xzf "$HOME/Downloads/coco-workbench-1.0.3.tgz" -C "$plugin_dir" --strip-components=1
 paseo plugin install "$plugin_dir"
 paseo plugin ls paseo-flow --json
 ```

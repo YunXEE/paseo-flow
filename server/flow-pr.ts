@@ -22,6 +22,17 @@ async function gh(args: string[]) {
 
 type PullRequestEvidence = PullRequestSnapshot & {threads?:string[]};
 export type PullRequestService = {read(url:string):Promise<PullRequestEvidence>;merge(url:string,head:string,base:string):Promise<void>};
+
+export function selectMergeMethod(repository:Record<string,unknown>, allowedMethods:string[][]) {
+  const methods = [
+    ["merge", "allow_merge_commit"],
+    ["squash", "allow_squash_merge"],
+    ["rebase", "allow_rebase_merge"],
+  ] as const;
+  return methods.find(([method, setting]) => repository[setting]===true &&
+    allowedMethods.every(allowed=>allowed.includes(method)))?.[0];
+}
+
 export const githubPullRequests: PullRequestService = {
   async read(url) {
     const {repo,number}=parseGitHubPullRequest(url);
@@ -46,9 +57,11 @@ export const githubPullRequests: PullRequestService = {
         type:z.string(),parameters:z.object({allowed_merge_methods:z.array(z.string()).optional()}).nullish(),
       })).parse(JSON.parse(value))),
     ]);
-    const allowed=rules.filter(rule=>rule.type==="pull_request").map(rule=>rule.parameters?.allowed_merge_methods).filter(list=>list?.length);
-    const method=["merge","squash","rebase"].find(candidate=>methods["allow_"+candidate+"_merge"]===true &&
-      allowed.every(options=>options!.includes(candidate)));
+    const allowed=rules.flatMap(rule=>{
+      const methods=rule.parameters?.allowed_merge_methods;
+      return rule.type==="pull_request" && methods?.length ? [methods] : [];
+    });
+    const method=selectMergeMethod(methods,allowed);
     if (!method) throw Error("找不到目标分支允许的合并方式");
     await gh(["pr","merge",url,"--"+method,"--match-head-commit",sha.parse(head)]);
   },
