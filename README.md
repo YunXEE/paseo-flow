@@ -14,7 +14,15 @@ Agent 节点选择自己的执行工作区，指标节点选择 JSON 文件所�
 
 ## Webhook 判断
 
-画布和运行图的空出口都可以添加「Webhook」。在节点属性里选择「本地模拟」「GitHub」或「自定义」。成功走「是」，失败走「否」，进行中的检查继续等。分支结果写入节点记录。同一投递重复送达只接力一次。
+画布和运行图的空出口都可以添加「Webhook」。节点属性支持「GitHub PR」「GitHub 事件」和「自定义」。分支结果写入节点记录，同一签名投递重复送达只接力一次。
+
+### 并行任务和 GitHub PR
+
+在画布将各实施 Agent 设为起点，运行 Flow 会启动所有起点。Agent 属性中的「新建 Worktree」使用所选工作区作为仓库入口，再从填写的 Git 基准分支创建独立工作区。填写远端分支（例如 `origin/dev/0.4.10`）会先同步其最新提交。配置了缺失时的基准引用才会创建缺失的远端分支。开启「PR 合并后清理本地 Worktree」后，工作台会在该工作区空闲且干净、当前提交与已合并的 PR 一致时清理本地工作树和任务分支。
+
+在每个实施 Agent 添加一个「GitHub PR 链接」校验的交付项，再把它连到「GitHub PR」判断符。只有一个候选时自动绑定，有多个候选时在判断符选择具体交付项。判断符读取 Agent 实际交付的 PR，并可让 Paseo 的 Agent 订阅原生 PR 通知。Flow 主机需要已登录的 GitHub CLI。
+
+GitHub 报告合并受阻时走「否」，可连到独立修复 Agent，再接回原判断符。启用「自动合并」后，判断符在 GitHub 允许时发起普通合并。关闭时可在节点记录中点「合并 PR」。确认 GitHub 已合并才走「是」。下一个 Agent 可设为等所有前驱，通过两条「是」线汇合。
 
 ### GitHub 检查和评论
 
@@ -34,12 +42,6 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 ### 自定义来源
 
 填写一个来源名，例如 `build-results`。发送方以 `application/json` 向节点记录里的地址 POST，正文包含事件发生时刻 `at`（带时区的 ISO 8601 时间）及事件，例如 `{"type":"check","result":"success","at":"2026-11-20T09:15:00Z"}`。每次实际投递使用事件自己的时间。也支持 `failure`、`pending` 或评论 `{"type":"comment","body":"/flow no","at":"…"}`。用来源密钥对原始正文字节计算 HMAC-SHA256，将 `sha256=<十六进制摘要>` 放入 `X-CoCo-Signature-256`，在 `X-CoCo-Delivery` 中放入本次投递的 UUID。重发同一事件沿用原 UUID。
-
-### 本地模拟
-
-节点进入等待后，在「节点记录」打开本轮测试页，或直接在工作台投递模拟事件。评论整条为 `/flow yes` 或 `/flow no` 时选择对应分支，其他评论继续等待。
-
-测试页是运行主机自身的 `127.0.0.1` 地址。查看远程主机的 Flow 时，工作台的模拟投递按钮会在那台主机上发送 HTTP 请求。命令行也可在运行主机向复制的网址发送 JSON，例如 `{"type":"check","result":"success"}` 或 `{"type":"comment","body":"/flow no"}`。同一轮仅接力一次，回到该判断符时会取得新网址。这个模拟器独立于 GitHub。
 
 ## 项目识别
 

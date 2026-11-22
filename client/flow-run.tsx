@@ -103,7 +103,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
 }) {
   const act=useRpc(humanAction),post=useRpc(sendChat),close=useRpc(closeRun);
   const hosts=useHosts();
-  const bound=initialAgent?r.graph.nodes.find(n=>n.kind==="agent"&&n.workspaceId===taskWorkspace&&r.states[n.id]?.agentId===initialAgent):undefined;
+  const bound=initialAgent?r.graph.nodes.find(n=>n.kind==="agent"&&(r.states[n.id]?.workspaceId??n.workspaceId)===taskWorkspace&&r.states[n.id]?.agentId===initialAgent):undefined;
   const manual=r.graph.nodes.filter(n=>deliveryReview(r,n.id)?.archive==="manual");
   const [nodeId,select]=useState(()=>bound?.id??manual[0]?.id??r.graph.nodes.find(n=>r.states[n.id]?.phase==="blocked")?.id??r.graph.entry);
   const [reading,read]=useState<{node:string;visit:number}|null>(null);
@@ -168,16 +168,16 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
           {s.phase==="running"&&!s.remoteVisits?.some(record=>record.visit===s.visit)?" · 等待执行主机接单":""}</Label>}
         {n.kind==="agent"&&s.agentId&&(!n.remote||s.remoteVisits?.some(record=>record.visit===s.visit))&&<Row>
           <Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!,n.remote?.hostId)}/>
-          {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={n.workspaceId} visible={visible} open={()=>openChanges(n.workspaceId,s.agentId!)}/>}</Row>}
+          {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={s.workspaceId??n.workspaceId} visible={visible} open={()=>openChanges(s.workspaceId??n.workspaceId,s.agentId!)}/>}</Row>}
         {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
-          run={r.id} node={n} visit={s.visit} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
+          run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
         {waitingForAction&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}
           c={c} run={r.id} node={n.id} visit={s.visit} refresh={refresh}/>:
           s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
         <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} readingVisit={reading?.node===n.id?reading.visit:undefined}
           onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={v=>{
             const remote=n.kind==="agent"?n.remote:undefined;
-            const workspaceId=remote?s.remoteVisits?.find(record=>record.visit===v.visit)?.workspaceId??"":n.kind==="agent"?n.workspaceId:r.workspaceId??"";
+            const workspaceId=remote?s.remoteVisits?.find(record=>record.visit===v.visit)?.workspaceId??"":n.kind==="agent"?s.workspaceId??n.workspaceId:r.workspaceId??"";
             return <CommitReview key={v.cwd+v.hash} c={c} host={remote?.hostId??host} remote={!!remote} visible={visible} record={{hash:v.hash,cwd:v.cwd,workspaceId}}/>;
           }}/>
       </>:<Label c={c} muted>此运行没有节点记录。</Label>}

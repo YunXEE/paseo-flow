@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { applyRunGraph,badgesRpc,catalogRpc,getRun,listFlows,profilesRpc } from "../shared/flow";
+import { applyRunGraph,badgesRpc,catalogRpc,getRun,listFlows,mergeFlowPullRequest,profilesRpc } from "../shared/flow";
 import { changesRpc,gitAvailableRpc,historyRpc,sidebarRpc } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
 import { projectIconRpc } from "../shared/project-icon";
@@ -25,6 +25,8 @@ try{
   assert(bundle.includes("flow-workspace-status") && !bundle.includes("sidebar-workspace-row-") && !bundle.includes('"flow-workspaces"'));
   assert(bundle.includes("flow-library") && bundle.includes("agent-flow-task") && bundle.includes("workspace-deck-entry-"));
   assert(bundle.includes("flow-run-expand") && bundle.includes("flow-run-fullscreen"));
+  assert(bundle.includes(mergeFlowPullRequest.name) && !bundle.includes("flow.local-webhook"));
+  await assert.rejects(rpc(mergeFlowPullRequest.name,{run:randomUUID(),node:"pr",visit:1}),/找不到这次运行/);
   await assert.rejects(rpc(applyRunGraph.name,{run:randomUUID(),request:randomUUID(),nodes:[],links:[],moves:[]}),/找不到这次运行/);
   const directory=await client.listHosts();
   const projects=(await client.listProjects()).projects;

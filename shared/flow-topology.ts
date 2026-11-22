@@ -1,4 +1,4 @@
-import { outputs, type OutputPort, type Run } from "./flow";
+import { drawingEntries, outputs, type OutputPort, type Run } from "./flow";
 
 type GraphSource = Pick<Run, "graph" | "graphEdits">;
 
@@ -7,7 +7,7 @@ export function forwardPredecessors({graph, graphEdits}: GraphSource): Map<strin
   const outgoing = new Map(graph.nodes.map(node => [node.id, outputs(node)]));
   const targets = new Set([...outgoing.values()].flat());
   const roots = new Set(graph.nodes.filter(node => !targets.has(node.id)).map(node => node.id));
-  if (graph.entry) roots.add(graph.entry);
+  for (const entry of drawingEntries(graph)) roots.add(entry);
   // A task added as an independent starting point stays an entry after a later edit draws a return to it.
   for (const edit of graphEdits ?? []) {
     const incoming = new Set(edit.links.map(link => link.target));

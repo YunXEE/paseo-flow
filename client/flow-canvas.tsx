@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
-import type { Drawing, FlowNode, OutputPort, Run } from "../shared/flow";
+import { drawingEntries, type Drawing, type FlowNode, type OutputPort, type Run } from "../shared/flow";
 import { Button, Row, type Colors } from "./flow-ui";
 import { contains, distance, fitCamera, lineHit, middle, nodeHeight, nodeWidth, outletAt, place, portAt,
   reverseLinkAt, route, routedLinks, sameLink, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
@@ -193,7 +193,7 @@ export function FlowCanvas(props:Props) {
     <View ref={stage} testID="flow-drawing-surface" accessibilityLabel="Flow 绘图画布" {...native}
       onLayout={e=>resize(e.nativeEvent.layout)} style={{flex:1,minHeight:140,overflow:"hidden",backgroundColor:c.surface0}}>
       <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={selection}
-        entry={g.entry} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}/>
+        entry={drawingEntries(g)} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}/>
       {reverse&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,bottom:8,alignItems:"center"}}>
         <Text style={{fontSize:12,color:c.foreground,backgroundColor:c.surface1,padding:6,borderRadius:5}}>拖回来源出口以断开连线</Text>
       </View>}

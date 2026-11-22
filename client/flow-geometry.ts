@@ -120,7 +120,8 @@ export function removeNode(graph: Drawing, id: string): Drawing {
     }
     return node;
   });
-  return {...graph,nodes,entry:graph.entry===id?null:graph.entry};
+  const entries=graph.entries?.filter(entry=>entry!==id);
+  return {...graph,nodes,entries,entry:entries ? entries[0]??null : graph.entry===id?null:graph.entry};
 }
 // Orthogonal leads start outside the source and always enter the left side of the target.
 export function route(source: FlowNode, port: Output, target: Point, targetNode?: FlowNode, offset = 0): Point[] {

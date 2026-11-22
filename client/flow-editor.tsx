@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { canEditPendingNode, type Drawing, type FlowNode, type Run } from "../shared/flow";
+import { drawingEntries, canEditPendingNode, type Drawing, type FlowNode, type Run } from "../shared/flow";
 import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
 import { links, removeNode, sameLink, setLink, type Link, type Point, type Selection } from "./flow-geometry";
@@ -88,20 +88,24 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
       {outlets}
     </>:n?<><View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:6}}>
         <Text style={{color:c.foreground,fontSize:17,fontWeight:"600"}}>{kindName[n.kind]} 节点</Text>
-        {!runEdit&&<Button c={c} title={g.entry===n.id?"当前起点":"设为起点"} active={g.entry===n.id} onPress={()=>{if(g.entry!==n.id)change({...g,entry:n.id});}}/>}
+        {!runEdit&&<Button c={c} title={drawingEntries(g).includes(n.id)?"取消起点":"设为起点"} active={drawingEntries(g).includes(n.id)} onPress={()=>{
+          const current=drawingEntries(g);
+          const entries=current.includes(n.id)?current.filter(id=>id!==n.id):[...current,n.id];
+          change({...g,entry:entries[0]??null,entries});
+        }}/> }
       </View>
       <Field c={c} title="节点名" heading value={n.name} maxLength={100} onChange={name=>edit({name})}/>
       {n.kind==="agent"&&<WorkFields c={c} node={n} hostId={host} edit={edit} profiles={profiles} workspaces={workspaces}/>}
       {n.kind==="metric"&&<MetricFields key={n.id} c={c} node={n} workspaces={workspaces} edit={edit}
         legacyWorkspaceId={savedNode?runEdit?.run.workspaceId:undefined}/>}
-      {n.kind==="webhook"&&<WebhookFields c={c} node={n} edit={edit}/>}
+      {n.kind==="webhook"&&<WebhookFields c={c} node={n} nodes={g.nodes} edit={edit}/>}
       {runEdit&&mergeSetting}
       <Row><Button c={c} title={advanced?"收起节点设置":"更多节点设置"} active={advanced} onPress={()=>setAdvanced(!advanced)}/></Row>
       {advanced&&<>{n.kind==="agent"&&!runEdit&&mergeSetting}{outlets}</>}
     </>:edge?<><Label c={c}>连线属性</Label><Label c={c}>{nameOf(edge.source)} → {nameOf(edge.target)}</Label>
       <Label c={c} muted>{"出口 · "+outletName[edge.port]}</Label>{!savedEdge&&!readOnly&&<Button c={c} title="删除连线" onPress={remove}/>}</>:
       <><Label c={c}>Flow 属性</Label>
-        <Label c={c} muted>{"起点 · "+(g.entry?nameOf(g.entry):"待添加")}</Label>
+        <Label c={c} muted>{"起点 · "+(drawingEntries(g).map(nameOf).join("、")||"待添加")}</Label>
         <Label c={c} muted>{g.nodes.length+" 个节点 · "+allLinks.length+" 条连线"}</Label>
         <Label c={c} muted>{runEdit?(readOnly?"选择节点查看运行状态和出线。":"从工具栏选择节点，在画布空白处点击放置。"):"选择节点，编辑任务、交付内容和 Agent Profile。"}</Label></>}
   </ScrollView>;

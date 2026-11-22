@@ -71,7 +71,7 @@ export class RemoteFlowWorker {
     const state=run.states[job.node];
     const node=run.graph.nodes.find(node=>node.id===job.node);
     if (node?.kind!=="agent" || state?.agentId!==job.agent) throw Error("执行记录与本轮远端会话不符");
-    const binding={workerRun:run.id,workspaceId:node.workspaceId};
+    const binding={workerRun:run.id,workspaceId:state.workspaceId??node.workspaceId};
     const chat=run.messages.filter(message=>message.actor==="agent"&&message.node===job.node&&message.seq>job.after)
       .map(({seq,by,text})=>({seq,by,text}));
     if (chat.length>64) return {phase:"running",binding,turns:state.turns,chat:chat.slice(0,64)};

@@ -20,11 +20,12 @@ const suffixes=z.array(z.string().min(1).max(64)).max(64).optional();
 export const deliveryCheckSchema=z.discriminatedUnion("type",[
   z.object({type:z.literal("file"),extensions:suffixes,text:z.boolean().optional()}).strict(),
   z.object({type:z.literal("url"),extensions:suffixes}).strict(),
+  z.object({type:z.literal("github-pr")}).strict(),
   z.object({type:z.literal("commit")}).strict(),
   z.object({type:z.literal("command"),program:z.string().max(512),args:z.array(z.string().max(2048)).max(64).default([])}).strict(),
 ]);
 export type DeliveryCheck=z.infer<typeof deliveryCheckSchema>;
-export const checkLabels={file:"本地文件",url:"网页链接",commit:"Git Commit",command:"命令行"} as const;
+export const checkLabels={file:"本地文件",url:"网页链接","github-pr":"GitHub PR 链接",commit:"Git Commit",command:"命令行"} as const;
 export const newItemId=()=>"item-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,11);
 export const deliveryItemSchema = z.object({ id:id.default(newItemId), name:z.string().max(160), des:z.string().max(4000).default(""),
   check:deliveryCheckSchema.optional() }).strict();
@@ -75,6 +76,8 @@ export const remotePlacementSchema = z.object({
 }).strict();
 const workFields = { name:common.name, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180).optional(),
   remote: remotePlacementSchema.optional(),
+  worktree:z.object({base:z.string().trim().max(240), createFrom:z.string().trim().max(240).optional(),
+    archiveOnMerge:z.boolean().optional()}).strict().optional(),
   profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(),
   prompt: z.string().max(14000), skill: z.string().max(guidanceValueLimits.skill).default(""), join: joinSchema,
 };
@@ -98,7 +101,9 @@ export type WebhookReply = z.infer<typeof webhookReplySchema>;
 const decisionSettings = {name:common.name, join:decision.join};
 const humanSettings = {...decisionSettings, kind:z.literal("human")};
 const metricSettings = {...decisionSettings, kind:z.literal("metric"), workspaceId:z.string().max(160).optional(), rule:ruleSchema};
-const webhookSettings = {...decisionSettings, kind:z.literal("webhook"), event:webhookMode, source:webhookSourceSchema.optional()};
+const pullRequestSettings = z.object({node:id.optional(), item:id.optional(), autoMerge:z.boolean()}).strict();
+const webhookSettings = {...decisionSettings, kind:z.literal("webhook"), event:webhookMode,
+  source:webhookSourceSchema.optional(), pullRequest:pullRequestSettings.optional()};
 const nodeSettingsSchema = z.discriminatedUnion("kind", [
   z.object({...workFields,...guidanceFields}).strict(), z.object(humanSettings).strict(), z.object(metricSettings).strict(), z.object(webhookSettings).strict(),
 ]);
@@ -159,7 +164,7 @@ export const runGraphEditSchema = z.object({
 }).strict();
 export type RunGraphEdit = z.infer<typeof runGraphEditSchema>;
 export const drawingSchema = z.object({ id, project: id.optional(), name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),
-  entry: id.nullable(), nodes: z.array(nodeSchema.transform(normalizeNodeGuidance)).max(maxFlowNodes) });
+  entry: id.nullable(), entries:id.array().max(maxFlowNodes).optional(), nodes: z.array(nodeSchema.transform(normalizeNodeGuidance)).max(maxFlowNodes) });
 export type Drawing = z.infer<typeof drawingSchema>;
 const messageSchema = z.object({ seq: z.number().int(), at: z.string(), by: z.string(), actor: z.enum(["user", "agent", "system"]), text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional(), suggestion:z.string().optional(),
   pendingTimelineAgent:z.string().optional() });
@@ -183,6 +188,9 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
   from: z.string().nullable(), joinWaiting:z.boolean().optional(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
   review:deliveryReviewSchema.optional(), sessionStartVisit:z.number().int().positive().optional(), handoff:handoffSchema.optional(),
+  workspaceId:z.string().min(1).optional(),
+  pullRequest:z.object({url:z.string().url(), head:z.string().optional(), mergeable:z.boolean().optional(),
+    dispatched:z.array(z.string()).optional(), watcher:z.string().optional(), cleanup:z.string().optional()}).optional(),
   arriving:z.record(z.string(),z.array(handoffSchema.nullable())).optional(), queuedHandoffs:z.array(handoffSchema.nullable()).optional(),
   remoteVisits:z.array(z.object({ visit:z.number().int().positive(), workerRun:id, workspaceId:z.string().min(1), chatSeq:z.number().int().nonnegative().optional() })).optional(),
   archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
@@ -257,9 +265,7 @@ const reviewRequest = z.object({run:id,node:id,visit:z.number().int().positive()
 export const markDeliveryViewed = defineRpc({name:"flow.delivery-viewed", input:reviewRequest, output:z.boolean()});
 export const archiveDelivery = defineRpc({name:"flow.delivery-archive", input:reviewRequest, output:z.boolean()});
 export const archiveFlowWorkspace = defineRpc({name:"flow.workspace-archive", input:z.object({workspace:z.string().min(1).max(160)}).strict(), output:z.boolean()});
-export const localWebhook = defineRpc({ name:"flow.local-webhook",
-  input:z.object({ run:id, node:id, visit:z.number().int().positive(), event:localWebhookEventSchema.optional() }).strict(),
-  output:webhookReplySchema.partial().extend({ url:z.string().url() }) });
+export const mergeFlowPullRequest = defineRpc({name:"flow.merge-pr",input:reviewRequest,output:z.boolean()});
 export const webhookIntegration = defineRpc({ name:"flow.webhook-integration",
   input:z.object({run:id,node:id,visit:z.number().int().positive(),action:z.enum(["details","secret","check"]).optional()}).strict(),
   output:z.object({url:z.string().url(),secret:z.string().optional(),detail:z.string().optional(),result:z.enum(["yes","no","ignored"]).optional()}) });
@@ -275,6 +281,23 @@ export function outputTargets(node: FlowNode, port: OutputPort): string[] {
   if (port === "next") return [];
   const first = node[port], rest = node.parallel?.[port] ?? [];
   return first ? [first, ...rest] : [...rest];
+}
+
+export function drawingEntries(drawing: Pick<Drawing,"entry"|"entries">): string[] {
+  return drawing.entries ?? (drawing.entry ? [drawing.entry] : []);
+}
+
+export function pullRequestInputs(nodes: FlowNode[], target: string) {
+  return nodes.flatMap(node => node.kind === "agent" && node.next.includes(target)
+    ? (node.deliverables ?? []).filter(item => item.check?.type === "github-pr")
+      .map(item => ({node:node.id,item:item.id,label:node.name+" · "+item.name})) : []);
+}
+
+export function pullRequestInput(nodes: FlowNode[], node: Extract<FlowNode,{kind:"webhook"}>) {
+  const options = pullRequestInputs(nodes,node.id), binding = node.pullRequest;
+  return binding?.node || binding?.item
+    ? options.find(option => option.node === binding.node && option.item === binding.item)
+    : options.length === 1 ? options[0] : undefined;
 }
 
 export function withOutputTargets(node: FlowNode, port: OutputPort, targets: readonly string[]): FlowNode {
@@ -318,6 +341,7 @@ export function completedOutput(run: Run, source: FlowNode): OutputPort | undefi
 }
 
 export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: {node:NodeSettings; cwd?:string}) {
+  if (n.kind === "webhook" && runnable && n.source && n.pullRequest) throw Error("请为「"+n.name+"」选择一种判断来源");
   if (n.kind === "webhook" && n.source && runnable) validateWebhookSource(n.source, n.event);
   if (n.kind === "metric" && runnable) {
     const legacyMetric = !!existing?.cwd && existing.node.kind === "metric" &&
@@ -329,6 +353,8 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   const items=n.deliverables ?? [];
   if (new Set(items.map(item=>item.id)).size !== items.length) throw Error("「"+n.name+"」有重复的交付项 ID");
   if (!runnable) return;
+  if (n.worktree && (!n.worktree.base || [n.worktree.base,n.worktree.createFrom??""].some(ref=>ref.startsWith("-") || /[\s\0]/.test(ref)) || n.remote?.mode==="new"))
+    throw Error("请为「"+n.name+"」选择基准工作区并填写 Git 基准引用");
   if (!n.prompt.trim()) throw Error("请填写「"+n.name+"」的任务说明");
   if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
@@ -348,7 +374,8 @@ export function validateDrawingTopology(g: Drawing, checkAutomaticLoops = true):
   const ids = new Set(g.nodes.map(n => n.id));
   if (g.nodes.length > maxFlowNodes) throw Error("每张图最多支持 "+maxFlowNodes+" 个节点");
   if (ids.size !== g.nodes.length || [...ids].some(k => Object.prototype.hasOwnProperty.call(Object.prototype,k))) throw Error("节点 ID 重复或无效");
-  if (g.entry !== null && !ids.has(g.entry)) throw Error("起点已不存在");
+  const entries=drawingEntries(g);
+  if (new Set(entries).size!==entries.length || entries.some(entry=>!ids.has(entry))) throw Error("起点重复或已不存在");
   for (const n of g.nodes) {
     const ports: OutputPort[] = n.kind === "agent" ? ["next"] : ["yes","no"];
     for (const port of ports) {
@@ -374,10 +401,15 @@ export function validateDrawing(g: Drawing, runnable = false): void {
   validateDrawingTopology(g, runnable);
   for (const node of g.nodes) validateNodeSettings(node, runnable);
   if (!runnable) return;
-  if (!g.entry || !g.nodes.some(n => n.kind === "agent" || n.kind === "webhook")) throw Error("请添加任务或 Webhook 节点并指定起点");
+  const entries=drawingEntries(g);
+  if (!entries.length || !g.nodes.some(n => n.kind === "agent" || n.kind === "webhook")) throw Error("请添加任务或 Webhook 节点并指定起点");
+  for(const node of g.nodes) if(node.kind==="webhook"){
+    if (node.pullRequest && !pullRequestInput(g.nodes,node)) throw Error("请为「"+node.name+"」绑定一个上游 GitHub PR 链接交付项");
+    if (!node.pullRequest && !node.source) throw Error("请为「"+node.name+"」选择 Webhook 来源");
+  }
   const seen = new Set<string>();
   function visit(k: string) { if (!seen.has(k)) { seen.add(k); outputs(g.nodes.find(n => n.id === k)!).forEach(visit); } }
-  visit(g.entry);
+  entries.forEach(visit);
   if (seen.size !== g.nodes.length) throw Error("画布有从起点无法到达的节点");
 }
 

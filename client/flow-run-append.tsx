@@ -2,7 +2,7 @@ import {useState} from "react";
 import {Text, View} from "react-native";
 import {useQuery} from "@tanstack/react-query";
 import {useRpc} from "@getpaseo/plugin/client";
-import {appendRunNode, completedOutput, freeOutputs, nodeSchema, profilesRpc, validateNodeSettings, type FlowNode, type OutputPort, type Run} from "../shared/flow";
+import {appendRunNode, completedOutput, freeOutputs, nodeSchema, outputTargets, profilesRpc, validateNodeSettings, withOutputTargets, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { useFlowWorkspaces } from "./flow-workspaces";
 import {createDraftNode, MetricFields, WorkFields} from "./flow-node-form";
 import {WebhookFields} from "./flow-webhook-fields";
@@ -40,7 +40,8 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
       profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}}/>}
     {node.kind==="metric"&&<MetricFields c={c} node={node} workspaces={ws.data??[]} edit={edit}/>}
     {(node.kind==="agent"||node.kind==="metric")&&ws.error&&<Text style={{color:c.statusDanger}}>{ws.error.message}</Text>}
-    {node.kind==="webhook"&&<WebhookFields c={c} node={node} edit={edit}/>}
+    {node.kind==="webhook"&&<WebhookFields c={c} node={node} edit={edit}
+      nodes={run.graph.nodes.map(n=>n.id===source.id?withOutputTargets(n,port,[...outputTargets(n,port),node.id]):n)}/>}
     {!available&&<Label c={c} muted>这个出口已在另一处接上节点。</Label>}
     {available&&completedOutput(run,source)===port&&<Label c={c} muted>本轮已走到这个出口，追加后会立即进入新节点。</Label>}
     <Row><Button c={c} title="追加到本次运行" active disabled={busy||!available} onPress={save}/>

@@ -1,4 +1,4 @@
-import { deliveryReview, isWaitingForJoin, joinWaitReason, outputTargets, type DeliveryReview, type Execution, type FlowNode, type Handoff, type OutputPort, type Run, type RunGraphEdit } from "../shared/flow";
+import { drawingEntries, deliveryReview, isWaitingForJoin, joinWaitReason, outputTargets, type DeliveryReview, type Execution, type FlowNode, type Handoff, type OutputPort, type Run, type RunGraphEdit } from "../shared/flow";
 import { forwardPredecessors } from "../shared/flow-topology";
 
 export function mergeHandoffs(handoffs: Handoff[]): Handoff {
@@ -112,7 +112,7 @@ export function restoreDeliveryReviews(run: Run) {
   const latest = new Map<string, {seq:number; visit?:number}>();
   const approved = new Map<string, number>();
   const added = historicalLinkAdditions(run);
-  const entered = new Set<string>(run.graph.entry ? [run.graph.entry] : []);
+  const entered = new Set(drawingEntries(run.graph));
   for (const edit of run.graphEdits ?? []) {
     const targets = new Set(edit.links.map(edge => edge.target));
     for (const id of edit.nodes) if (!targets.has(id)) entered.add(id);

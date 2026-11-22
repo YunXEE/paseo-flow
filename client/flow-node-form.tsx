@@ -14,7 +14,7 @@ export function createDraftNode(kind:FlowNode["kind"],position:Point):FlowNode {
   if(kind==="agent")return {...base,kind,name:"新节点",workspaceId:"",profileId:"",deliverables:[],prompt:"",skill:"",join:"any",next:[]};
   const decision={...base,yes:null,no:null};
   if(kind==="human")return {...decision,kind,name:"我认为 OK？"};
-  if(kind==="webhook")return {...decision,kind,name:"Webhook 通过？",event:"either"};
+  if(kind==="webhook")return {...decision,kind,name:"PR 合并？",event:"either",pullRequest:{autoMerge:false}};
   return {...decision,kind,name:"指标达标？",rule:{mode:"atMost",threshold:0,unit:"ms",file:""}};
 }
 
@@ -89,7 +89,7 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
     setShowHosts(false);
     if (value===remote?.hostId) return;
     setShowProfiles(false);
-    edit({remote:value?{hostId:value,mode:"existing"}:undefined,workspaceId:"",profileId:"",provider:undefined});
+    edit({remote:value?{hostId:value,mode:"existing"}:undefined,workspaceId:"",profileId:"",provider:undefined,worktree:undefined});
   }
   const chosen=profiles.choices.find(p=>p.id===node.profileId);
   const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
@@ -110,8 +110,8 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
     </View>
     <View style={{gap:6}}>
       {remote&&<Label c={c}>执行工作区</Label>}
-      {remote&&<Row>{(["existing","new"] as const).map(mode=><Button key={mode} c={c} title={mode==="existing"?"沿用工作区":"运行时新建工作区"}
-        active={remote.mode===mode} onPress={()=>{if(remote.mode!==mode)edit({remote:{hostId:remote.hostId,mode},workspaceId:""});}}/>)}</Row>}
+      {remote&&<Row>{(["existing","new"] as const).map(mode=><Button key={mode} c={c} title={mode==="existing"?"选择基准工作区":"运行时新建工作区"}
+        active={remote.mode===mode} onPress={()=>{if(remote.mode!==mode)edit({remote:{hostId:remote.hostId,mode},workspaceId:"",worktree:undefined});}}/>)}</Row>}
       {newWorkspace?<>
         <Label c={c} muted>选择 {hostName} 上的项目。Flow 到达此节点时会在该项目中新建工作区。</Label>
         {target?.status!=="online"?<Label c={c} muted>连接 {hostName} 后可读取项目。</Label>:<>
@@ -126,8 +126,20 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
           {!projects.isFetching&&(projects.isError||!projectChoices.length)&&
             <Row><Button c={c} title="刷新项目列表" onPress={()=>void projects.refetch()}/></Row>}
         </>}
-      </>:<WorkspaceField c={c} label={remote?"已有工作区":"执行工作区"} workspaces={workspaces} workspaceId={node.workspaceId}
-        select={workspaceId=>edit({workspaceId})}/>}
+      </>:<>
+        <Row><Button c={c} title="新建 Worktree" active={!!node.worktree}
+          onPress={()=>edit({worktree:node.worktree?undefined:{base:""}})}/></Row>
+        <WorkspaceField c={c} label={node.worktree?"基准仓库工作区":"执行工作区"} workspaces={workspaces} workspaceId={node.workspaceId}
+          select={workspaceId=>edit({workspaceId})}/>
+        {node.worktree&&<>
+          <Field c={c} title="基准分支" value={node.worktree.base} hint="例如 origin/dev/0.4.10"
+            onChange={base=>edit({worktree:{...node.worktree!,base}})}/>
+          <Field c={c} title="远端基准缺失时从此引用创建（可选）" value={node.worktree.createFrom??""} hint="例如 origin/master"
+            onChange={createFrom=>edit({worktree:{...node.worktree!,createFrom}})}/>
+          {!remote&&<Row><Button c={c} title="PR 合并后清理本地 Worktree" active={!!node.worktree.archiveOnMerge}
+            onPress={()=>edit({worktree:{...node.worktree!,archiveOnMerge:!node.worktree?.archiveOnMerge}})}/></Row>}
+        </>}
+      </>}
     </View>
     <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
       <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}>

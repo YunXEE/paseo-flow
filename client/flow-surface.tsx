@@ -46,7 +46,7 @@ function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend,delivered}
   const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
   const color=hover||selected?c.accent:c.border;
   const tone=phase ? phaseColors[phase] : c.foregroundMuted;
-  const kind = n.kind === "webhook" ? webhookSourceNames[n.source?.kind ?? "local"] : kindName[n.kind];
+  const kind = n.kind === "webhook" ? n.pullRequest ? "GitHub PR" : n.source ? webhookSourceNames[n.source.kind] : "Webhook" : kindName[n.kind];
   const caption=[n.kind==="agent" ? null : kind, phase ? phaseLabels[phase] : null].filter(Boolean).join(" · ");
   const line=selected||hover?2:1, diamond=h/Math.SQRT2;
   return <>
@@ -75,7 +75,7 @@ function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend,delivered}
   </>;
 }
 export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,delivered,canAppend=false}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
-  routes:RoutedLink[];selection:Selection;entry:string|null;preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean}) {
+  routes:RoutedLink[];selection:Selection;entry:readonly string[];preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean}) {
   const phaseColors={pending:c.foregroundMuted,running:statusPalette(c).running,blocked:c.statusWarning,done:c.statusSuccess};
   return <View pointerEvents="none" style={{position:absolute,left:0,right:0,top:0,bottom:0,overflow:"hidden"}}>
     <Grid c={c} size={size} camera={camera}/>
@@ -86,6 +86,6 @@ export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,
     {nodes.map(n=>{const p=toScreen(n,camera);
       if(p.x+nodeWidth*camera.zoom < -20||p.y+nodeHeight(n)*camera.zoom < -20||p.x>size.width+20||p.y>size.height+20)return null;
       return <Tile key={n.id} n={n} c={c} v={camera} selected={!!selection&&"node" in selection&&selection.node===n.id}
-        entry={entry===n.id} hover={target===n.id} phase={states?.[n.id]?.phase} phaseColors={phaseColors} canAppend={canAppend} delivered={delivered}/>;})}
+        entry={entry.includes(n.id)} hover={target===n.id} phase={states?.[n.id]?.phase} phaseColors={phaseColors} canAppend={canAppend} delivered={delivered}/>;})}
   </View>;
 }

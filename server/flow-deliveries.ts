@@ -4,6 +4,7 @@ import { open } from "node:fs/promises";
 import { relative } from "node:path";
 import type { DeliveryCheck, DeliveryItem, Receipt, SubmittedItem } from "../shared/flow";
 import { checkedPath, git, repository } from "./git";
+import { parseGitHubPullRequest } from "../shared/external-webhook";
 
 export async function resolveCommit(cwd:string,ref:string) {
   if(!/^[a-f\d]{7,64}$/i.test(ref))throw Error("请填写实际的 Git Commit 哈希");
@@ -75,6 +76,10 @@ export async function collectDeliveries(base:string,items:DeliveryItem[],submitt
       switch(check?.type) {
         case "file":
           receipt={...receipt,...await inspectFile(base,value,check)};break;
+        case "github-pr":{
+          receipt={...receipt,value:parseGitHubPullRequest(linkTarget(value)).url};
+          break;
+        }
         case "url":{
           const url=new URL(linkTarget(value));
           if(!["http:","https:"].includes(url.protocol))throw Error("需要 HTTP(S) 文档链接");

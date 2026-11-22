@@ -1,7 +1,7 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
-import { archiveDelivery, archiveFlowWorkspace, artifactRpc, localWebhook, markDeliveryViewed, webhookIntegration, profilesRpc, submittedItemSchema } from "../shared/flow";
+import { archiveDelivery, archiveFlowWorkspace, artifactRpc, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, submittedItemSchema } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
 import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
@@ -57,7 +57,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(markDeliveryViewed,async({run,node,visit},{paseo})=>{await attach(paseo).markViewed(run,node,visit);return true;});
   server.handle(archiveDelivery,async({run,node,visit},{paseo})=>{await attach(paseo).archiveNode(run,node,visit);return true;});
   server.handle(archiveFlowWorkspace,async({workspace},{paseo})=>{await attach(paseo).archiveWorkspace(workspace);return true;});
-  server.handle(localWebhook,({run,node,visit,event},{paseo})=>attach(paseo).localWebhook(run,node,visit,event));
+  server.handle(mergeFlowPullRequest,async({run,node,visit},{paseo})=>{await attach(paseo).mergePullRequest(run,node,visit);return true;});
   server.handle(webhookIntegration,({run,node,visit,action},{paseo})=>attach(paseo).externalWebhook(run,node,visit,action));
   server.handle(sendChat,async({run,text},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null);return true;});
   server.handle(closeRun,async({run},{paseo})=>{await attach(paseo).close(run);return true;});

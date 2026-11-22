@@ -301,7 +301,7 @@ test("汇合也可落在判断上，齐备后才显示为待判断或产生指�
   const decisions: FlowNode[] = [
     {...human("judge"), join:"all"},
     {...human("judge"), kind:"metric", join:"all", rule:{mode:"atMost", threshold:10, unit:"ms", file:"metrics.json"}},
-    {...human("judge"), kind:"webhook", join:"all", event:"check"},
+    {...human("judge"), kind:"webhook", join:"all", event:"check",source:{kind:"custom",topic:"fixture"}},
   ];
   for (const judge of decisions) {
     const run = makeRun(drawing(work("start", "left", "right"), work("left", "judge"), human("right", "judge"), judge), "decision-join");

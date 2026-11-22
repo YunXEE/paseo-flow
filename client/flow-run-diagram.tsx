@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import {freeOutputs, maxFlowNodes, type Attachment, type Run} from "../shared/flow";
+import {drawingEntries, freeOutputs, maxFlowNodes, type Attachment, type Run} from "../shared/flow";
 import {deliveredOutputs} from "../shared/flow-topology";
 import { fitCamera, nodeHeight, nodeWidth, portAt, routedLinks, toScreen } from "./flow-geometry";
 import { FlowSurface, runOutletColor, outletName } from "./flow-surface";
@@ -33,7 +33,7 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand}:{c:Colors;run
       resize(old=>old.width===width&&old.height===height?old:{width,height});
     }}>
       {size.width>0&&size.height>0&&<><FlowSurface c={c} size={size} nodes={graph.nodes} routes={routes} camera={camera}
-        selection={{node:nodeId}} entry={graph.entry} preview={null} target={null} states={run.states} delivered={delivered} canAppend={canAppend}/>
+        selection={{node:nodeId}} entry={drawingEntries(graph)} preview={null} target={null} states={run.states} delivered={delivered} canAppend={canAppend}/>
         {graph.nodes.map(n=>{
           const p=toScreen(n,camera),w=nodeWidth*camera.zoom,h=nodeHeight(n)*camera.zoom;
           if(p.x+w<0||p.y+h<0||p.x>size.width||p.y>size.height)return null;

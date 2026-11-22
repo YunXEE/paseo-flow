@@ -3,7 +3,7 @@ import { successorPosition } from "../shared/flow-layout";
 import { deliveredOutputs, forwardPredecessors } from "../shared/flow-topology";
 import { mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordCompletion } from "./flow-delivery-review";
 import {
-  addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
+  drawingEntries, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
   canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, webhookModeNames,
   type Attachment, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type Run, type RunGraphEdit, type RunSummary,
 } from "../shared/flow";
@@ -36,7 +36,8 @@ export function makeRun(graph: Drawing, key: string): Run {
   snapshot.nodes = snapshot.nodes.map(normalizeNodeGuidance);
   const r: Run = { id:randomUUID(), graph:snapshot, started:new Date().toISOString(), status:"active",
     ended:null, states:Object.fromEntries(graph.nodes.map(n=>[n.id,fresh()])), messages:[], descendants:[], archivePending:[], archiveScanned:false, error:"", launchKey:key };
-  append(r,"system","Flow","开始运行「"+graph.name+"」"); enter(r,graph.entry!,null);
+  append(r,"system","Flow","开始运行「"+graph.name+"」");
+  for (const entry of drawingEntries(graph)) enter(r,entry,null);
   return r;
 }
 
@@ -139,9 +140,10 @@ function activate(s: Execution, n: FlowNode, from: string | null, handoff?: Hand
   s.phase=n.kind === "human" ? "blocked" : "running";
   if (n.kind === "human") { s.launch="none"; s.reason="等你判断"; }
   if (n.kind === "webhook") {
-    const source = n.source?.kind === "github" ? "GitHub" : n.source?.kind === "custom" ? n.source.topic : "本地 Webhook";
-    s.phase="blocked"; s.launch="none"; s.reason="等待"+source+" · "+webhookModeNames[n.event];
-    s.webhook={key:randomUUID(), ...(n.source ? {since:new Date().toISOString()} : {})};
+    s.phase="blocked"; s.launch="none";
+    if (n.pullRequest) s.reason="等待 GitHub PR 合并";
+    else if (n.source) { s.reason="等待 Webhook · "+webhookModeNames[n.event]; s.webhook={key:randomUUID(),since:new Date().toISOString()}; }
+    else s.reason="请为此旧节点选择 Webhook 来源";
   }
   if (n.kind === "agent" && !s.agentId) s.agentId=randomUUID();
 }

@@ -14,6 +14,13 @@ export type WebhookIntegration = { kind: "github"; repo: string } | { kind: "cus
 export const repoPattern = /^[a-z0-9][a-z0-9-]{0,38}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/i;
 export const topicPattern = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 
+export function parseGitHubPullRequest(value: string) {
+  const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/([1-9]\d*)(?:\/(?:files|checks|commits))?\/?(?:[?#].*)?$/i.exec(value.trim());
+  if (!match || !repoPattern.test(match[1]) || !Number.isSafeInteger(Number(match[2])))
+    throw Error("请提交 GitHub PR 链接，例如 https://github.com/owner/repo/pull/123");
+  return {repo:match[1],number:Number(match[2]),url:"https://github.com/"+match[1]+"/pull/"+match[2]};
+}
+
 export function validateWebhookSource(source: WebhookSource, mode: WebhookMode) {
   if (source.kind === "custom") {
     if (!topicPattern.test(source.topic)) throw Error("自定义来源名可用字母、数字、下划线和短横线，以字母或数字开头");

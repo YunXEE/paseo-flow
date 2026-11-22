@@ -35,7 +35,7 @@ function DescriptionInput(props:TextInputProps) {
     style={[props.style,{lineHeight:20,flexShrink:0},nativeHeight!==undefined&&{height:nativeHeight}]}/>;
 }
 export const phaseLabels={pending:"未开始",running:"进行中",blocked:"阻断",done:"已完成"} as const;
-export const webhookSourceNames = { local: "本地模拟", github: "GitHub", custom: "自定义" } as const;
+export const webhookSourceNames = { github: "GitHub 事件", custom: "自定义" } as const;
 export const runLabels={active:"进行中",ready:"待你结束",closing:"正在结束",closed:"已结束"} as const;
 export function runStatusLabel(status:keyof typeof runLabels,pendingArchive=0) {
   return pendingArchive > 0 ? runLabels[status] + " · " + pendingArchive + " 个会话待归档" : runLabels[status];

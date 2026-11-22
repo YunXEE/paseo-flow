@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { repoPattern, type GitHubSource } from "../shared/external-webhook";
-import { webhookModeNames, type FlowNode, type WebhookMode } from "../shared/flow";
+import { pullRequestInput, pullRequestInputs, webhookModeNames, type FlowNode, type WebhookMode } from "../shared/flow";
 import { Button, Field, Label, Row, webhookSourceNames, type Colors } from "./flow-ui";
 
 type WebhookNode = Extract<FlowNode, { kind: "webhook" }>;
-type Update = (fields: Partial<Pick<WebhookNode, "event" | "source">>) => void;
-type SourceKind = keyof typeof webhookSourceNames;
+type Update = (fields: Partial<Pick<WebhookNode, "event" | "source" | "pullRequest">>) => void;
+type SourceKind = keyof typeof webhookSourceNames | "pr";
 
 function githubTargetFromLink(text: string) {
   let url: URL;
@@ -63,24 +63,35 @@ function EventFields({ c, event, edit }: { c: Colors; event: WebhookMode; edit: 
   </>;
 }
 
-export function WebhookFields({ c, node, edit }: { c: Colors; node: WebhookNode; edit: Update }) {
-  const { source, event } = node;
-  const kind = source?.kind ?? "local";
+export function WebhookFields({ c, node, nodes, edit }: { c: Colors; node: WebhookNode; nodes:FlowNode[]; edit: Update }) {
+  const { source, event, pullRequest } = node;
+  const kind = pullRequest ? "pr" : source?.kind;
   const actions = source?.kind === "github" && source.runId !== undefined;
+  const input=pullRequestInput(nodes,node);
+  const options=pullRequestInputs(nodes,node.id);
   function select(next: SourceKind) {
     if (next === kind) return;
-    if (next === "github") edit({ source: { kind: next, repo: "", pr: 0, check: "", actor: "" } });
-    else if (next === "custom") edit({ source: { kind: next, topic: "" } });
-    else edit({ source: undefined });
+    if (next === "github") edit({ pullRequest:undefined,source: { kind: next, repo: "", pr: 0, check: "", actor: "" } });
+    else if (next === "custom") edit({ pullRequest:undefined,source: { kind: next, topic: "" } });
+    else edit({ source: undefined,pullRequest:{autoMerge:false} });
   }
   return <View style={{ gap: 8 }}>
     <Label c={c}>事件来源</Label>
-    <Row>{(["local", "github", "custom"] as const).map(k => <Button key={k} c={c}
-      title={webhookSourceNames[k]} active={k === kind} onPress={() => select(k)}/>)}</Row>
+    <Row>{(["pr", "github", "custom"] as const).map(k => <Button key={k} c={c}
+      title={k==="pr"?"GitHub PR":webhookSourceNames[k]} active={k === kind} onPress={() => select(k)}/>)}</Row>
+    {pullRequest&&<>
+      <Label c={c}>上游 GitHub PR 链接</Label>
+      {options.length?<Row>{options.map(option=><Button key={option.node+"/"+option.item} c={c} title={option.label}
+        active={input?.node===option.node&&input.item===option.item}
+        onPress={()=>edit({pullRequest:{autoMerge:pullRequest.autoMerge,node:option.node,item:option.item}})}/>)}</Row>
+        :<Label c={c} muted>在相连的 Agent 节点添加「GitHub PR 链接」交付项。</Label>}
+      <Row><Button c={c} title="自动合并" active={pullRequest.autoMerge}
+        onPress={()=>edit({pullRequest:{...pullRequest,autoMerge:!pullRequest.autoMerge}})}/></Row>
+    </>}
     {source?.kind === "github" && <GitHubTargetFields c={c} source={source} edit={edit}/>}
     {source?.kind === "custom" && <Field c={c} title="来源名（topic）" value={source.topic} hint="build-results" maxLength={80}
       onChange={topic => edit({ source: { ...source, topic } })}/>}
-    {!actions && <EventFields c={c} event={event} edit={edit}/>}
+    {source && !actions && <EventFields c={c} event={event} edit={edit}/>}
     {source?.kind === "github" && !actions && <>
       {event !== "comment" && <Field c={c} title="检查名称（精确匹配）" value={source.check}
         hint="GitHub Checks 中的完整名称" maxLength={250} onChange={check => edit({ source: { ...source, check } })}/>}
@@ -88,6 +99,5 @@ export function WebhookFields({ c, node, edit }: { c: Colors; node: WebhookNode;
         hint={"默认使用仓库所有者" + (source.repo.includes("/") ? " " + source.repo.split("/")[0] : "")} maxLength={48}
         onChange={actor => edit({ source: { ...source, actor } })}/>}
     </>}
-    {kind === "local" && <Label c={c} muted>运行到这里时，可在节点记录中发送模拟事件。</Label>}
   </View>;
 }
