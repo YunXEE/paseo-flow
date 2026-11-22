@@ -480,7 +480,7 @@ export class FlowRuntime {
           await handle.refresh();
           const directory=handle.directory;
           if (!directory) { note("工作区已移除"); return; }
-          const expected="flow/"+run.id+"/"+node.id;
+          const expected=run.states[node.id].worktreeBranch ?? "flow/"+run.id+"/"+node.id;
           const current=(await git(directory,["branch","--show-current"])).trim();
           const head=(await git(directory,["rev-parse","HEAD"])).trim();
           if (current!==expected || head!==tracking.head || (await git(directory,["status","--porcelain","--untracked-files=all"])).trim()) {
@@ -622,17 +622,10 @@ export class FlowRuntime {
       const repairOwner=repairInput && r.states[repairInput.node];
       let workspaceId=s.workspaceId ?? ((!n.worktree && repairOwner?.workspaceId) || undefined);
       if (!workspaceId && n.worktree) {
-        const {directory}=await this.nodeWorkspace(n);
-        const root=await repository(directory);
-        await this.prepareWorktreeBase(root,n.worktree);
-        const created=await this.api!.workspaces.create({
-          source:{kind:"worktree",cwd:root,action:"branch-off",refName:n.worktree.base,branchName:"flow/"+r.id+"/"+n.id},
-          title:r.graph.name+" · "+n.name,idempotencyKey:messageId(r.id+"/"+n.id+"/workspace"),
-        });
-        workspaceId=created.id;
-      }
-      if (workspaceId && workspaceId!==s.workspaceId)
+        workspaceId=await this.createWorktree(r,n,n.worktree);
+      } else if (workspaceId && workspaceId!==s.workspaceId) {
         this.store.update(r.id,run=>{run.states[n.id].workspaceId=workspaceId;});
+      }
       const {handle,directory}=await this.nodeWorkspace({...n,workspaceId:workspaceId??n.workspaceId});
       const config=await launchConfig(this.api!,r.profiles,n,directory);
       const h=await handle.agents.create({agentId,idempotencyKey:agentId,config,
@@ -661,6 +654,66 @@ export class FlowRuntime {
     this.store.update(r.id,v=>{v.states[n.id].launch="none";v.states[n.id].delivery=r.messages.length;});
   }
 
+  private async createWorktree(r:Run,n:WorkNode,worktree:NonNullable<WorkNode["worktree"]>) {
+    const {directory}=await this.nodeWorkspace(n);
+    const root=await repository(directory);
+    const gitDir=(await git(root,["rev-parse","--path-format=absolute","--git-common-dir"])).trim();
+    return this.locked("git-worktree:"+gitDir,async()=>{
+      const slug=(name:string)=>[...name.normalize("NFC").replace(/\.{2,}|[^\p{L}\p{N}.]+/gu,"-")]
+        .slice(0,28).join("").replace(/^[.-]+|[.-]+$/g,"");
+      const name=[slug(r.graph.name),slug(n.name)].filter(Boolean).join("-").replace(/\.lock$/,"-lock") || "task";
+      let branchName=r.states[n.id].worktreeBranch;
+      const preferred=branchName ?? (worktree.branchName || "flow/"+name);
+      const checked=await git(root,["check-ref-format","--branch",preferred]).catch(()=>"");
+      if (checked.trim()!==preferred) throw Error("任务分支名无效 · "+preferred);
+      const remote=await this.prepareWorktreeBase(root,worktree);
+      if (!branchName) {
+        branchName=await this.availableWorktreeBranch(root,preferred,remote);
+        // Keep the same request if the daemon creates the workspace before Flow records its ID.
+        this.store.update(r.id,run=>{run.states[n.id].worktreeBranch=branchName;});
+      }
+      const created=await this.api!.workspaces.create({
+        source:{kind:"worktree",cwd:root,action:"branch-off",refName:worktree.base,branchName},
+        title:r.graph.name+" · "+n.name,idempotencyKey:messageId(r.id+"/"+n.id+"/workspace"),
+      });
+      if (!created.directory) throw Error("Paseo 未返回新工作树目录");
+      const actual=(await git(created.directory,["branch","--show-current"])).trim();
+      if (!actual) throw Error("新工作树未检出任务分支");
+      this.store.update(r.id,run=>{
+        const state=run.states[n.id];
+        state.workspaceId=created.id;
+        state.worktreeBranch=actual;
+      });
+      return created.id;
+    });
+  }
+
+  private async availableWorktreeBranch(root:string,preferred:string,remote?:string) {
+    const occupied=new Set<string>();
+    const refs=await git(root,["for-each-ref","--format=%(refname)","refs/heads","refs/remotes"]);
+    for (const ref of refs.split(/\r?\n/)) {
+      if (remote && ref.startsWith("refs/remotes/"+remote+"/")) continue;
+      const branch=/^refs\/(?:heads|remotes\/[^/]+)\/(.+)$/.exec(ref)?.[1];
+      if (branch) occupied.add(branch.toLowerCase());
+    }
+    if (remote) {
+      const refs=await git(root,["ls-remote","--refs","--heads","--",remote]);
+      for (const line of refs.split(/\r?\n/)) {
+        const branch=line.split("\trefs/heads/")[1];
+        if (branch) occupied.add(branch.toLowerCase());
+      }
+    }
+    const parts=preferred.toLowerCase().split("/");
+    for (let i=1;i<parts.length;i++) {
+      if (occupied.has(parts.slice(0,i).join("/"))) throw Error("任务分支前缀已被同名分支占用 · "+preferred);
+    }
+    const names=[...occupied];
+    const conflicts=(name:string)=>occupied.has(name) || names.some(branch=>branch.startsWith(name+"/"));
+    let candidate=preferred;
+    for (let i=2;conflicts(candidate.toLowerCase());i++) candidate=preferred+"-"+i;
+    return candidate;
+  }
+
   private async prepareWorktreeBase(root:string,{base,createFrom}:NonNullable<WorkNode["worktree"]>) {
     const remotes=(await git(root,["remote"])).trim().split(/\r?\n/);
     const destination=/^([^/]+)\/(.+)$/.exec(base);
@@ -682,6 +735,7 @@ export class FlowRuntime {
       }
     }
     await git(root,["fetch","--",remote,"+"+ref+":refs/remotes/"+remote+"/"+branch]);
+    return remote;
   }
   private async deliver(id: string) {
     const r=this.store.run(id);

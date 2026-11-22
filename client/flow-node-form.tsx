@@ -134,6 +134,9 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
         {node.worktree&&<>
           <Field c={c} title="基准分支" value={node.worktree.base} hint="例如 origin/dev/0.4.10"
             onChange={base=>edit({worktree:{...node.worktree!,base}})}/>
+          <Field c={c} title="任务分支名（留空按节点生成）" value={node.worktree.branchName??""} maxLength={240}
+            hint="例如 refactor/0.4.10-P001-stateflow-api-boundaries"
+            onChange={branchName=>edit({worktree:{...node.worktree!,branchName}})}/>
           <Field c={c} title="远端基准缺失时从此引用创建（可选）" value={node.worktree.createFrom??""} hint="例如 origin/master"
             onChange={createFrom=>edit({worktree:{...node.worktree!,createFrom}})}/>
           {!remote&&<Row><Button c={c} title="PR 合并后清理本地 Worktree" active={!!node.worktree.archiveOnMerge}

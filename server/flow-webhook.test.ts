@@ -45,12 +45,11 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   const directory=await mkdtemp(join(tmpdir(),"coco-pr-flow-"));
   const file=join(directory,"state.json");
   const first="https://github.com/example/repo/pull/1", second="https://github.com/example/repo/pull/2";
-  const sha="a".repeat(40);
+  let sha:string;
   const statuses=new Map<string,PullRequestSnapshot>();
   const info=(mergeStateStatus:string,state:PullRequestSnapshot["state"]="OPEN"):PullRequestSnapshot=>({
     state,mergeStateStatus,isDraft:false,headRefOid:sha,baseRefName:"dev/1",
   });
-  statuses.set(first,info("DIRTY")); statuses.set(second,info("CLEAN"));
   const merged:string[]=[];
   const github={
     async read(url:string){return statuses.get(url)!;},
@@ -64,13 +63,21 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   await mkdir(root);await mkdir(remote);
   await git(root,["init","-b","master"]);
   await git(root,["-c","user.name=Flow","-c","user.email=flow@example.invalid","commit","--allow-empty","-m","base"]);
+  sha=(await git(root,["rev-parse","HEAD"])).trim();
+  statuses.set(first,info("DIRTY")); statuses.set(second,info("CLEAN"));
   await git(remote,["init","--bare"]);
   await git(root,["remote","add","origin",remote]);
   await git(root,["push","origin","master"]);
+  const firstBranch="refactor/0.4.10-P001-stateflow-api-boundaries";
+  await git(remote,["update-ref","refs/heads/flow/parallel-second",sha]);
   const worktrees=new Map([["work",root]]);
   const agents=new Set<string>();
   const agentWorkspaces=new Map<string,string>();
-  const workspace=(id:string)=>({id,directory:worktrees.get(id),refresh:async()=>({}),agents:{create:async({agentId}:{agentId:string})=>{
+  const workspace=(id:string)=>({id,directory:worktrees.get(id),refresh:async()=>({}),archive:async()=>{
+    await git(root,["worktree","remove",worktrees.get(id)!]);
+    worktrees.delete(id);
+    return {error:null};
+  },agents:{create:async({agentId}:{agentId:string})=>{
     agents.add(agentId);return {id:agentId};
   }}});
   runtime.attach({
@@ -89,11 +96,13 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
       },
     },
     config:{get:async()=>({config:{agentProfiles:[{id:"profile",name:"Test",provider:"codex",model:"test"}]}})},
-    agents:{ref:(agentId:string)=>({refresh:async()=>agents.has(agentId)?{agent:{}}:undefined,send:async()=>{}})},
+    agents:{list:async()=>({entries:[],pageInfo:{hasMore:false}}),
+      ref:(agentId:string)=>({refresh:async()=>agents.has(agentId)?{agent:{}}:undefined,send:async()=>{}})},
   } as unknown as PaseoApi);
   const task=(id:string,next:string[],withPR=false):FlowNode=>({
     id,name:id,kind:"agent",next,x:0,y:0,workspaceId:"work",prompt:id,skill:"",profileId:"profile",join:"any",
-    ...(withPR?{worktree:{base:"origin/dev/1",createFrom:"origin/master"},
+    ...(withPR?{worktree:{base:"origin/dev/1",createFrom:"origin/master",
+      ...(id==="first"?{branchName:firstBranch,archiveOnMerge:true}:{})},
       deliverables:[{id:"pr",name:"PR",des:"",check:{type:"github-pr" as const}}]}:{}),
   });
   const gate=(id:string,autoMerge:boolean,no:string|null):FlowNode=>({
@@ -107,6 +116,10 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   assert.equal(state().first.phase,"running");assert.equal(state().second.phase,"running");
   assert.equal(worktrees.size,3);
   assert.notEqual(state().first.workspaceId,state().second.workspaceId);
+  assert.equal(state().first.worktreeBranch,firstBranch);
+  assert.equal(state().second.worktreeBranch,"flow/parallel-second-2");
+  assert.equal((await git(worktrees.get(state().first.workspaceId!)!,["branch","--show-current"])).trim(),firstBranch);
+  assert.equal((await git(worktrees.get(state().second.workspaceId!)!,["branch","--show-current"])).trim(),"flow/parallel-second-2");
   assert.match(await git(root,["ls-remote","--heads","origin","refs/heads/dev/1"]),/refs\/heads\/dev\/1/);
   const deliver=(node:string,url:string)=>runtime.report(state()[node].agentId!,1,"交付",false,[],[],[{itemId:"pr",value:url}]);
   await assert.rejects(()=>deliver("first","https://github.com/example/repo/issues/1"),/PR 链接/);
@@ -127,6 +140,10 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   assert.deepEqual(merged,[first,second]);
   assert.equal(state().next.visit,1);
   assert.equal(state().next.phase,"running");
+  await runtime.tick();
+  assert.equal(state().firstGate.pullRequest?.cleanup,"已清理本地 Worktree 和任务分支");
+  assert.equal(worktrees.has(state().first.workspaceId!),false);
+  assert.equal((await git(root,["branch","--list",firstBranch])).trim(),"");
 });
 
 test("签名外部投递按运行和轮次交接，回路和主机重启后旧事件仍然只生效一次", async t => {

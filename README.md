@@ -20,6 +20,8 @@ Agent 节点选择自己的执行工作区，指标节点选择 JSON 文件所�
 
 在画布将各实施 Agent 设为起点，运行 Flow 会启动所有起点。Agent 属性中的「新建 Worktree」使用所选工作区作为仓库入口，再从填写的 Git 基准分支创建独立工作区。填写远端分支（例如 `origin/dev/0.4.10`）会先同步其最新提交。配置了缺失时的基准引用才会创建缺失的远端分支。开启「PR 合并后清理本地 Worktree」后，工作台会在该工作区空闲且干净、当前提交与已合并的 PR 一致时清理本地工作树和任务分支。
 
+「任务分支名」可填写 `refactor/0.4.10-P001-stateflow-api-boundaries`。留空时按 Flow 名与节点名生成，例如 `flow/CoCoFlow-0.4.10-P001`。分支名已占用时依次加 `-2`、`-3`。侧栏显示实际 Git 分支名。
+
 在每个实施 Agent 添加一个「GitHub PR 链接」校验的交付项，再把它连到「GitHub PR」判断符。只有一个候选时自动绑定，有多个候选时在判断符选择具体交付项。判断符读取 Agent 实际交付的 PR，并可让 Paseo 的 Agent 订阅原生 PR 通知。Flow 主机需要已登录的 GitHub CLI。
 
 GitHub 报告合并受阻时走「否」，可连到独立修复 Agent，再接回原判断符。启用「自动合并」后，判断符在 GitHub 允许时发起普通合并。关闭时可在节点记录中点「合并 PR」。确认 GitHub 已合并才走「是」。下一个 Agent 可设为等所有前驱，通过两条「是」线汇合。
@@ -45,7 +47,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 
 ## 项目识别
 
-在需要启用扩展的 Git 工作树根目录创建 `COCO.json`。例如，Umbra 可以只给两个已有的 Workspace 启用会话展开和 Commit 聚合。
+在 Git 工作树根目录创建 `COCO.json`。当前工作树没有这个文件时，工作台会从同一仓库的 `main` 或 `master` 读取配置，包含这两个分支工作树里的本地文件和已同步的 `origin` 分支。新 Worktree 可以直接使用这份配置。例如，Umbra 可以通过工作区名单只给两个已有的 Workspace 启用会话展开和 Commit 聚合。
 
 ```json
 {
@@ -101,7 +103,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 
 ## 安装到其他主机
 
-CoCoWorkbench `1.0.1` 支持 Paseo `0.16.1` 至 `0.16.x` 及 `0.17.1`，对应 Git 标签 `v1.0.1`。确保运行 Paseo 的账号能用 Git 读取这个私有仓库，且能运行 npm。用 GitHub CLI 登录的主机可通过 `gh auth setup-git` 让 Git 使用该账号。
+CoCoWorkbench `1.0.2` 支持 Paseo `0.16.1` 至 `0.16.x` 及 `0.17.1`，对应 Git 标签 `v1.0.2`。确保运行 Paseo 的账号能用 Git 读取这个私有仓库，且能运行 npm。用 GitHub CLI 登录的主机可通过 `gh auth setup-git` 让 Git 使用该账号。
 
 首次安装时，在目标主机的终端执行以下命令。Paseo 会从 GitHub 拉取源码，按照锁文件安装运行依赖并加载插件。
 
@@ -131,14 +133,14 @@ paseo plugin reload paseo-flow
 
 ### 离线安装
 
-维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `coco-workbench-1.0.1.tgz`。
+维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `coco-workbench-1.0.2.tgz`。
 
 把安装包放入 Mac 的「下载」目录，在终端执行以下命令。
 
 ```sh
 plugin_dir="$HOME/GitProjects/paseo-plugins/CoCoWorkbench"
 mkdir -p "$plugin_dir"
-tar -xzf "$HOME/Downloads/coco-workbench-1.0.1.tgz" -C "$plugin_dir" --strip-components=1
+tar -xzf "$HOME/Downloads/coco-workbench-1.0.2.tgz" -C "$plugin_dir" --strip-components=1
 paseo plugin install "$plugin_dir"
 paseo plugin ls paseo-flow --json
 ```

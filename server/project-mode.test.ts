@@ -21,7 +21,7 @@ test("only the checkout root opts a workspace into CoCo and commit aggregation",
   await writeFile(join(base, "COCO.json"), '{"aggregateCommits":true}');
   assert.deepEqual(await mode(base), nativeMode);
   const git = (...args: string[]) => execFileSync("git", ["-C",root,...args], {windowsHide:true,stdio:"pipe"});
-  git("init","-q");
+  git("init","-q","-b","task");
   await writeFile(join(child, "COCO.json"), '{"aggregateCommits":true}');
   assert.deepEqual(await mode(), nativeMode);
   await write({workspaces:["【玩法开发】"],aggregateCommits:true});
@@ -52,4 +52,48 @@ test("only the checkout root opts a workspace into CoCo and commit aggregation",
   await rm(file);
   await writeFile(join(root, "coco.json"), '{"aggregateCommits":true}');
   assert.deepEqual(await mode(),nativeMode);
+});
+
+test("a task worktree inherits the local main configuration and applies the workspace filter", async t => {
+  const base = await mkdtemp(join(tmpdir(), "coco-main-mode-"));
+  t.after(async () => {
+    assert.equal(dirname(resolve(base)), resolve(tmpdir()));
+    await rm(base, { recursive:true, force:true });
+  });
+  const root = join(base, "repo"), checkout = join(base, "task worktree");
+  await mkdir(root);
+  const git = (...args: string[]) => execFileSync("git", ["-C",root,...args], {windowsHide:true,stdio:"pipe"});
+  git("init","-q","-b","main");
+  git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-qm","base");
+  git("worktree","add","-qb","task",checkout);
+  await writeFile(join(root,"COCO.json"), '{"workspaces":["Task P001"],"aggregateCommits":true}');
+  const lookup = async (id:string) => ({name:id,title:id === "p001" ? "Task P001" : "Task P002"});
+  const mode = (id = "p001") => resolveProjectMode(checkout,id,lookup);
+  assert.deepEqual(await mode(), {workspaceEnabled:true,aggregateCommits:true,configError:null});
+  assert.deepEqual(await mode("p002"), nativeMode);
+  assert.equal(git("-C",checkout,"status","--porcelain").toString(), "");
+  await writeFile(join(checkout,"COCO.json"), '{"aggregateCommits":false}');
+  assert.deepEqual(await mode(), {workspaceEnabled:true,aggregateCommits:false,configError:null});
+  await writeFile(join(checkout,"COCO.json"), '{');
+  assert.match((await mode()).configError!,/COCO\.json/);
+});
+
+test("the configuration can come from origin/master with no main or master worktree", async t => {
+  const root = await mkdtemp(join(tmpdir(), "coco-origin-mode-"));
+  t.after(async () => {
+    assert.equal(dirname(resolve(root)), resolve(tmpdir()));
+    await rm(root, { recursive:true, force:true });
+  });
+  const git = (...args: string[]) => execFileSync("git", ["-C",root,...args], {windowsHide:true,stdio:"pipe"});
+  git("init","-q","-b","task");
+  git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-qm","base");
+  git("switch","-qc","seed");
+  await writeFile(join(root,"COCO.json"), '{"aggregateCommits":true}');
+  git("add","COCO.json");
+  git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-qm","configuration");
+  git("update-ref","refs/remotes/origin/master","HEAD");
+  git("switch","-q","task");
+  git("branch","-D","seed");
+  assert.deepEqual(await resolveProjectMode(root,"task",async () => null), {workspaceEnabled:true,aggregateCommits:true,configError:null});
+  assert.equal(git("status","--porcelain").toString(), "");
 });
