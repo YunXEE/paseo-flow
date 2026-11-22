@@ -29,6 +29,11 @@ export class RemoteFlowWorker {
     if (!promise) {
       const existing=this.flow.store.current.runs.find(run=>run.launchKey===key);
       if (existing) {
+        if (!existing.remoteSource) {
+          const node=existing.graph.nodes.find(node=>node.id===job.node);
+          const createdWorkspace=job.target.mode==="new" && node?.kind==="agent" ? node.workspaceId : undefined;
+          this.flow.store.update(existing.id,run=>{run.remoteSource={host:job.origin,run:job.run,createdWorkspace};});
+        }
         await this.flow.syncWorkerContext(existing.id,job.context);
         return this.result(this.flow.store.run(existing.id),job);
       }
@@ -64,7 +69,8 @@ export class RemoteFlowWorker {
       id:key,name:job.name,revision:old?.revision??0,entry:job.node,
       nodes:[{...job.task,remote:undefined,workspaceId,next:[]}],
     });
-    return this.flow.start(graph.id,graph.revision,key,{agent:job.agent,context:job.context});
+    return this.flow.start(graph.id,graph.revision,key,{agent:job.agent,context:job.context,
+      source:{host:job.origin,run:job.run,createdWorkspace:projectId ? workspaceId : undefined}});
   }
 
   private result(run: Run, job: RemoteJob): RemoteResult {

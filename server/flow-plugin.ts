@@ -61,7 +61,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(webhookIntegration,({run,node,visit,action},{paseo})=>attach(paseo).externalWebhook(run,node,visit,action));
   server.handle(sendChat,async({run,text},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null);return true;});
   server.handle(closeRun,async({run},{paseo})=>{await attach(paseo).close(run);return true;});
-  server.handle(badgesRpc,(_,{paseo})=>attach(paseo).badges());
+  server.handle(badgesRpc,(_,{paseo})=>[...attach(paseo).badges(),...worker.flow.badges().filter(badge=>badge.originHost)]);
   const messages=defineAgentTool({name:"flow_read_chat",title:"读取 Flow 群聊",description:"Read the shared messages and the current node visit for your Flow. Use after=0 for the start, or the last returned sequence.",
     input:z.object({after:z.number().int().nonnegative().default(0)}),async execute({after},{agent,paseo}){
       const owner=withAgent(agent.id,paseo),a=owner.required(agent.id),r=owner.store.run(a.run);
@@ -88,6 +88,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.on("agent.created",({agent},{paseo})=>withAgent(agent.parentAgentId??agent.id,paseo).noteChild(agent.id,agent.parentAgentId));
   server.on("agent.archived",({agent},{paseo})=>withAgent(agent.id,paseo).noteNativeArchive(agent.id));
   return {
+    ownsWorkspace: (workspace: string) => flow.ownsWorkspace(workspace) || worker.flow.ownsWorkspace(workspace),
     taskChanges: (agent: string, workspace: string) => flow.taskChanges(agent, workspace) ?? worker.flow.taskChanges(agent, workspace),
     dispose: () => { flow.dispose(); worker.flow.dispose(); },
   };

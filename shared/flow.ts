@@ -209,6 +209,7 @@ export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(l
   graphEdits:z.array(z.object({request:id, signature:z.string(), nodes:z.array(id), links:z.array(linkSchema)})).optional(),
   webhookReceipts:z.array(z.object({ path:z.string(), delivery:z.string(), fingerprint:z.string() })).optional(),
   remoteContextSeq:z.number().int().nonnegative().optional(),
+  remoteSource:z.object({ host:id, run:id, createdWorkspace:z.string().min(1).optional() }).optional(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string() });
@@ -274,7 +275,7 @@ export type WebhookIntegrationReply = z.infer<typeof webhookIntegration.output>;
 export const sendChat = defineRpc({ name:"flow.chat", input:z.object({ run:id, text:z.string().trim().min(1).max(8000) }), output:z.boolean() });
 export const closeRun = defineRpc({ name:"flow.close", input:z.object({ run:id }), output:z.boolean() });
 export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), output:z.array(z.object({ agent:z.string(), node:z.string(),
-  nodeId:id.optional(), visit:z.number().int().nonnegative().optional(), tag:z.string(), run:z.string(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string(), pendingArchive:z.boolean().optional(), unviewed:z.boolean().optional() })) });
+  nodeId:id.optional(), visit:z.number().int().nonnegative().optional(), tag:z.string(), run:z.string(), originHost:id.optional(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string(), pendingArchive:z.boolean().optional(), unviewed:z.boolean().optional() })) });
 export type Badge = z.infer<typeof badgesRpc.output>[number];
 
 export function outputTargets(node: FlowNode, port: OutputPort): string[] {

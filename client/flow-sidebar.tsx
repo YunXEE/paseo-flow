@@ -10,7 +10,7 @@ import { sidebarRpc } from "../shared/changes";
 import { archiveFlowWorkspace, badgesRpc, getRun, type Badge } from "../shared/flow";
 import { flowRoomQuery } from "./flow-room-query";
 import { useProjectMode } from "./project-mode";
-import { hasPendingSidebarTarget, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, sidebarAgent, subscribeTaskSelection } from "./flow-task-navigation";
+import { hasPendingSidebarTarget, openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, sidebarAgent, subscribeTaskSelection } from "./flow-task-navigation";
 import { SidebarAgent, SidebarAgentNotice, SidebarFrame, SidebarWorkspace } from "./sidebar-rows";
 import { sidebarChangeCounts, type DiffCounts } from "./pill-model";
 import { useDisplayPreferences, useSidebarStyle } from "./sidebar-settings";
@@ -212,9 +212,9 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
     void openSidebarWorkspace(p.navigation, p.w, p.compact).catch(error =>
       setNavigationError(error instanceof Error ? error.message : String(error)));
   }, [p.navigation, p.w, p.compact]);
-  const mode = useProjectMode(p.w.hostId, cwd, p.w.id, !!owner && ws.projectKind === "git", owner ?? null);
+  const mode = useProjectMode(p.w.hostId, cwd, p.w.id, !!owner && (ws.projectKind === "git" || p.agents.length > 0), owner ?? null);
   const enhanced = p.online && mode.data?.workspaceEnabled === true;
-  const checkingMode = p.online && (p.identifyingHost || !!owner) && ws.projectKind === "git" && !!cwd && mode.isPending;
+  const checkingMode = p.online && (p.identifyingHost || !!owner) && !!cwd && mode.isPending;
   const expandable = p.agents.length > 0 && enhanced;
   const checkingChildren = p.agents.length > 0 && checkingMode;
   const treeOpen = expandable && p.expanded;
@@ -256,7 +256,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
     }} onOpen={() => {
       p.tileIntent.current = null;
       openWorkspace();
-      if (!p.expanded && ws.projectKind === "git") p.expand(p.w.key, true);
+      if (!p.expanded && (enhanced || checkingChildren)) p.expand(p.w.key, true);
     }} actions={{
       moves: p.moves, pinned: !!ws.pinnedAt, pin: async () => { await handle().setPinned(!ws.pinnedAt); },
       copy: () => copyText(cwd), rename: async title => { await handle().setTitle(title || null); },
@@ -306,8 +306,13 @@ function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>;
   function show(view: "records" | "chat") {
     p.tileIntent.current = null;
     setErrorText("");
+    if (view === "chat" && b?.originHost) {
+      if (hostRpcSources.getCommands(b.originHost)) openLibraryEntry(p.w.hostId, p.owner ?? p.client, b.originHost, {run:b.run, view});
+      else setErrorText("Flow 所在主机连接后可打开群聊。");
+      return;
+    }
     const delivery=b?.nodeId&&b.visit!==undefined?{node:b.nodeId,visit:b.visit}:undefined;
-    const run = b?.run ?? (!p.badgesLoaded ? agent?.run : undefined);
+    const run = b?.originHost ? undefined : b?.run ?? (!p.badgesLoaded ? agent?.run : undefined);
     const owner = p.owner;
     // The native agent is already known. Only the extra Flow panel needs commands from its owning host.
     void openSidebarConversation(p.navigation, owner ?? p.client, p.w, p.reference, owner ? run : undefined, view, p.active.current, delivery, p.compact,

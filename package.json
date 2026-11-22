@@ -1,6 +1,6 @@
 {
   "name": "coco-workbench",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "type": "module",
   "description": "Flow workbench with a state chart editor, agent group chat, Git review and host performance",

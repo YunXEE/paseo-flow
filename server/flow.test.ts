@@ -345,6 +345,7 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.deepEqual(parallel[1],parallel[0]);
   assert.deepEqual(target.createdIn,["remote-existing"]);
   assert.deepEqual(createdWorkspaces,[]);
+  assert.equal(worker.flow.ownsWorkspace("remote-existing"),false);
   assert.equal(await origin.receiveRemoteResult(first,"wrong-host",parallel[0]),false);
   assert.equal(await origin.receiveRemoteResult(first,"mac",parallel[0]),true);
   await origin.chat(id,"你","user","核实模型范围",null);
@@ -366,6 +367,7 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   ]);
   worker.flow.dispose();
   worker=new RemoteFlowWorker(workerFile);
+  worker.flow.store.update(parallel[0].binding.workerRun, run=>{delete run.remoteSource;});
   const delivery=await worker.execute(first,remoteApi);
   assert.equal(delivery.phase,"done");
   if(delivery.phase!=="done")throw Error("Expected delivery");
@@ -380,6 +382,11 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert(second.context.some(message=>message.text.includes("result.md")&&message.text.includes(hash)));
   assert.equal((await worker.execute(second,remoteApi)).phase,"running");
   assert.deepEqual(createdWorkspaces,["remote-new"]);
+  assert.equal(worker.flow.ownsWorkspace("remote-new"),true);
+  assert(new FlowStore(workerFile).current.runs.some(run=>run.remoteSource?.createdWorkspace==="remote-new"));
+  assert.deepEqual(worker.flow.badges().map(badge=>[badge.workspace,badge.originHost,badge.run]), [
+    ["remote-existing","windows",id], ["remote-new","windows",id],
+  ]);
   assert.deepEqual(target.createdIn,["remote-existing","remote-new"]);
   assert.deepEqual(root.created,[]);
   await worker.flow.report(second.agent,1,"第二段交付",false);

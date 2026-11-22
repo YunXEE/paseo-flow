@@ -18,7 +18,7 @@ export function TaskPanel(p: (PluginWorkspacePanelProps | PluginAgentPanelProps)
   const persisted = !agent || agent === saved?.agent ? saved : undefined;
   const badges = useRpc(badgesRpc);
   const lookup = useQuery({queryKey:["flow-sidebar-badges",host.id], queryFn:() => badges({}), enabled:!!agent && !live && !persisted});
-  const binding = agent && lookup.data?.find(b => b.workspace === workspaceId && b.agent === agent);
+  const binding = agent && lookup.data?.find(b => !b.originHost && b.workspace === workspaceId && b.agent === agent);
   const target = live ?? persisted ?? (binding ? { agent:binding.agent, run:binding.run, view:"records" as const } : undefined);
   useLayoutEffect(() => {
     if (p.layout.platform === "web" && !p.layout.compact) return installTaskSplit(host.id,workspaceId,agent);

@@ -47,18 +47,17 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 
 ## 项目识别
 
-在 Git 工作树根目录创建 `COCO.json`。当前工作树没有这个文件时，工作台会从同一仓库的 `main` 或 `master` 读取配置，包含这两个分支工作树里的本地文件和已同步的 `origin` 分支。新 Worktree 可以直接使用这份配置。例如，Umbra 可以通过工作区名单只给两个已有的 Workspace 启用会话展开和 Commit 聚合。
+在 Git 工作树根目录创建 `COCO.json`，同一仓库的工作区都可展开 Agent。工作台先读当前检出，再查同仓库 `main`、`master` 的本地或已同步配置，以及其它工作树。旧配置中的 `workspaces` 字段可以保留，启用范围按仓库计算。
 
 ```json
 {
-  "workspaces": ["【玩法开发】", "【动画系统】"],
   "aggregateCommits": true
 }
 ```
 
-- `workspaces` 按 Paseo 已有 Workspace 的名称、显示名称或 ID 精确匹配。省略时匹配这个仓库的所有 Workspace，空数组表示零个。名单用于选择功能生效范围，Workspace 的创建和命名仍在 Paseo 中操作。
-- 匹配的 Workspace 在 CoCo 视图里可以展开 Agent。显式设置 `aggregateCommits: true` 才启用按 Workspace / Agent 聚合的代码、二进制资产和未推送提交，具体明细在「分类更改」中查看。关闭或省略该项时使用 Paseo 的原生 diff。
-- 普通仓库使用原生 diff。子目录沿用当前 Git 工作树的根配置，独立 worktree 和嵌套仓库分别读取自己的根配置。删除文件或填写无效 JSON 后，工作台在下次刷新时回到原生 diff。无效配置的提示在工作台里查看。
+- Flow 创建的工作区自动启用侧栏展开。点击 Agent 行下的 Flow 名称打开群聊。跨主机执行时，群聊打开在发起 Flow 的主机上。
+- 显式设置 `aggregateCommits: true` 可启用按 Workspace / Agent 聚合的代码、二进制资产和未推送提交，具体明细在「分类更改」中查看。关闭或省略该项时使用 Paseo 原生 diff。
+- 子目录沿用 Git 工作树的根配置，独立的嵌套仓库读取自己的配置。无效配置的提示在工作台里查看。
 - 侧栏和更改面板每 15 秒检查配置，Agent 徽标每 45 秒检查一次。桌面连接多台主机时，已安装 CoCo 的主机各自读取本机仓库的配置和更改，Flow 任务也在所属主机打开。其他主机的 Workspace 显示 Paseo 提供的原生 diff。
 - 分组和 Workspace 行共用项目图标。同一项目在多台主机上有副本时，可以使用其他副本已有的图标。项目按 Paseo 的项目标识匹配，同名的独立仓库各自取图。
 
@@ -103,7 +102,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 
 ## 安装到其他主机
 
-CoCoWorkbench `1.0.3` 支持 Paseo `0.16.1` 至 `0.16.x` 及 `0.17.1`，对应 Git 标签 `v1.0.3`。确保运行 Paseo 的账号能用 Git 读取这个私有仓库，且能运行 npm。用 GitHub CLI 登录的主机可通过 `gh auth setup-git` 让 Git 使用该账号。
+CoCoWorkbench `1.0.4` 支持 Paseo `0.16.1` 至 `0.16.x` 及 `0.17.1`，对应 Git 标签 `v1.0.4`。确保运行 Paseo 的账号能用 Git 读取这个私有仓库，且能运行 npm。用 GitHub CLI 登录的主机可通过 `gh auth setup-git` 让 Git 使用该账号。
 
 首次安装时，在目标主机的终端执行以下命令。Paseo 会从 GitHub 拉取源码，按照锁文件安装运行依赖并加载插件。
 
@@ -133,14 +132,14 @@ paseo plugin reload paseo-flow
 
 ### 离线安装
 
-维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `coco-workbench-1.0.3.tgz`。
+维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `coco-workbench-1.0.4.tgz`。
 
 把安装包放入 Mac 的「下载」目录，在终端执行以下命令。
 
 ```sh
 plugin_dir="$HOME/GitProjects/paseo-plugins/CoCoWorkbench"
 mkdir -p "$plugin_dir"
-tar -xzf "$HOME/Downloads/coco-workbench-1.0.3.tgz" -C "$plugin_dir" --strip-components=1
+tar -xzf "$HOME/Downloads/coco-workbench-1.0.4.tgz" -C "$plugin_dir" --strip-components=1
 paseo plugin install "$plugin_dir"
 paseo plugin ls paseo-flow --json
 ```

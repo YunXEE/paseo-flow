@@ -11,6 +11,7 @@ import { FlowStore } from "./flow-store";
 import { evaluateWebhook } from "./flow-webhook";
 import type { ReadCheck } from "./flow-external-decision";
 import { selectMergeMethod, type PullRequestSnapshot } from "./flow-pr";
+import { resolveProjectMode } from "./project-mode";
 import { git } from "./git";
 
 const human = (id:string):FlowNode => ({id,name:id,kind:"human",yes:null,no:null,x:300,y:0});
@@ -128,6 +129,16 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   assert.equal(state().second.worktreeBranch,"flow/parallel-second-2");
   assert.equal((await git(worktrees.get(state().first.workspaceId!)!,["branch","--show-current"])).trim(),firstBranch);
   assert.equal((await git(worktrees.get(state().second.workspaceId!)!,["branch","--show-current"])).trim(),"flow/parallel-second-2");
+  assert.equal(runtime.ownsWorkspace("work"),false);
+  const restored=new FlowRuntime(new FlowStore(file));
+  t.after(()=>restored.dispose());
+  for (const id of ["first","second"]) {
+    const workspaceId=state()[id].workspaceId!;
+    const directory=worktrees.get(workspaceId)!;
+    assert.equal((await resolveProjectMode(directory)).workspaceEnabled,false);
+    assert.equal((await resolveProjectMode(directory,restored.ownsWorkspace(workspaceId))).workspaceEnabled,true);
+    assert(restored.badges().some(badge=>badge.workspace===workspaceId&&badge.run===run&&badge.agent===state()[id].agentId));
+  }
   assert.match(await git(root,["ls-remote","--heads","origin","refs/heads/dev/1"]),/refs\/heads\/dev\/1/);
   const deliver=(node:string,url:string)=>runtime.report(state()[node].agentId!,1,"交付",false,[],[],[{itemId:"pr",value:url}]);
   await assert.rejects(()=>deliver("first","https://github.com/example/repo/issues/1"),/PR 链接/);

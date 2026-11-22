@@ -558,12 +558,14 @@ test("从 Mac 的首页打开同 ID 的运行和模板时，按记录归属导�
   try {
     openLibraryEntry("mac", mac, "laptop", run);
     openLibraryEntry("mac", mac, "mac", run);
+    openLibraryEntry("mac", mac, "laptop", {run:run.run,view:"chat"});
     openLibraryEntry("mac", mac, "laptop", drawing);
   } finally { remove(); }
   openLibraryEntry("mac", mac, "laptop", drawing);
   assert.deepEqual(calls, [
     ["laptop", { screenId: "flow", params: { ...run, source: "library", ownerHost: "laptop" } }],
     ["mac", { screenId: "flow", params: { ...run, source: "library", ownerHost: "mac" } }],
+    ["laptop", { screenId: "flow", params: { run:run.run,view:"chat",source:"library",ownerHost:"laptop" } }],
     ["laptop", { screenId: "flow", params: { ...drawing, source: "library", ownerHost: "laptop" } }],
   ]);
 });

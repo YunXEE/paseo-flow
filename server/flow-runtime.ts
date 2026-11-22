@@ -26,7 +26,7 @@ import { recordView, requireReview, scheduleClosedDeliveries } from "./flow-deli
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
 import { evaluatePullRequest, githubPullRequests, type PullRequestService } from "./flow-pr";
 
-type WorkerStart = { agent: string; context: RemoteJob["context"] };
+type WorkerStart = { agent: string; context: RemoteJob["context"]; source:NonNullable<Run["remoteSource"]> };
 
 function messageId(key: string) {
   const h=createHash("sha256").update(key).digest("hex");
@@ -113,6 +113,7 @@ export class FlowRuntime {
       const r=makeRun(graph,key);
       if (worker) {
         r.states[drawingEntries(graph)[0]].agentId = worker.agent;
+        r.remoteSource=worker.source;
         for (const {by, text} of worker.context) append(r, "agent", by, text);
         r.remoteContextSeq=worker.context.at(-1)?.seq??0;
       }
@@ -131,6 +132,10 @@ export class FlowRuntime {
     return null;
   }
   required(agent: string) {const a=this.find(agent);if (!a) throw Error("当前会话没有绑定 Flow 节点");return a;}
+  ownsWorkspace(workspace: string) {
+    return !!workspace && this.store.current.runs.some(run=>run.remoteSource?.createdWorkspace===workspace ||
+      run.graph.nodes.some(node=>node.kind==="agent" && !!node.worktree && !node.remote && run.states[node.id]?.workspaceId===workspace));
+  }
   taskChanges(agent: string, workspace: string) {
     for (const run of this.store.current.runs) {
       const node = run.graph.nodes.find(n => n.kind === "agent" && !n.remote &&
@@ -804,11 +809,12 @@ export class FlowRuntime {
     for(const r of this.store.current.runs)for(const n of r.graph.nodes) {
       const s=r.states[n.id];
       if(n.kind!=="agent"||n.remote||!s.agentId||s.archived)continue;
-      const review=deliveryReview(r,n.id);
+      const review=r.remoteSource ? undefined : deliveryReview(r,n.id);
       const pending=review?.archive==="manual";
       if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
       const gate=r.graph.nodes.find(g=>g.kind==="human" && r.states[g.id].phase==="blocked" && !isWaitingForJoin(r.states[g.id]) && r.states[g.id].from===n.id);
-      rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.id,round:s.turns.length,phase:s.phase,workspace:s.workspaceId??n.workspaceId,
+      rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
+        ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.turns.length,phase:s.phase,workspace:s.workspaceId??n.workspaceId,
         ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
         action:gate?gate.name:s.phase==="blocked"?"查看阻断":""});
     }
