@@ -109,7 +109,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
   const orderBy = useMemo(() => workspaceOrder({ sort: display.sort, grouping: display.grouping }), [display.sort, display.grouping]);
   // Each SDK group preserves the global order of native workspace snapshots, across hosts.
   const ordered = useWorkspaces({ orderBy, groupBy: w => [w.indicator, w.pinnedAt ? "pinned" : "regular"] });
-  const conversations = useAgents({ where: showAgentInSidebar, groupBy: agent => agent.workspace.key, orderBy: ["updatedAt", "desc"] });
+  const conversations = useAgents({ where: showAgentInSidebar, groupBy: agent => agent.workspace.key, orderBy: ["createdAt", "asc"] });
   const agentsByWorkspace = useMemo(() => new Map(conversations.map(group => [group.key, group.items])), [conversations]);
   const workspaces = useMemo(() => new Map(byProject.flatMap(g => g.items.map(w => [w.key, w] as const))), [byProject]);
   const rows = useMemo(() => {
