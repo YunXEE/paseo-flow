@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Archive, Captions, Check, ChevronDown, ChevronRight, ChevronLeft, CircleAlert, CircleCheck, CircleDashed, CircleDot,
-  CircleX, Clock, Diff, EllipsisVertical, EyeOff, Circle, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Plus, Server, Settings2, Type } from "lucide-react";
+  CircleX, Clock, Diff, EllipsisVertical, EyeOff, Circle, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Plus, Server, Settings, Settings2, Type } from "lucide-react";
 import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import { SidebarAgent, SidebarFrame, SidebarWorkspace } from "../client/sidebar-rows";
 import { ProjectImage, SidebarDirectory } from "../client/sidebar-directory";
@@ -44,7 +44,7 @@ const placements = [...new Map(samples.map(w => {
 const projects = projectCatalog(placements);
 const renderProjectIcon = (p: SidebarProject, size?: number) => <ProjectImage name={p.name} identity={p.placements[0].identity!} image={p.name === "Umbra" ? umbraIcon : null} size={size}/>;
 const icons = { Archive, Captions, Check, ChevronDown, ChevronRight, ChevronLeft, CircleAlert, CircleCheck, CircleDashed, CircleDot,
-  CircleX, Clock, Diff, EllipsisVertical, EyeOff, Circle, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Plus, Server, Settings2, Type };
+  CircleX, Clock, Diff, EllipsisVertical, EyeOff, Circle, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Plus, Server, Settings, Settings2, Type };
 const PreviewIcon: SidebarIcon = ({name, size, color}) => {
   const Glyph = icons[name || "Circle"];
   return <Glyph size={size} color={color} aria-hidden="true"/>;

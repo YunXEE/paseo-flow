@@ -47,7 +47,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 
 ## 项目设置
 
-在 Paseo 的「设置 → 插件 → CoCo工作台 → 项目设置」选择 Project 的模式。同一主机上同一个 Paseo Project 的工作区和 worktree 共用设置。连接多台主机时，按插件设置页标明的主机分别保存。
+点 CoCo 工作台侧栏标题右侧的齿轮，可以直达插件的「项目设置」。同一主机上同一个 Paseo Project 的工作区和 worktree 共用设置。连接多台主机时，按插件设置页标明的主机分别保存。
 
 | 模式 | 行为 |
 | --- | --- |

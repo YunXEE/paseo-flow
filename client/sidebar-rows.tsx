@@ -18,9 +18,11 @@ const appearance = createContext<{
 } | null>(null);
 export function useSidebarLook() { return useContext(appearance)!; }
 
-export function SidebarFrame({ colors, style, Icon, onWorkbench, onSettings, children, compact = false, ...control }: DisplayControl & {
+const headerButtonStyle = { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 6 } as const;
+
+export function SidebarFrame({ colors, style, Icon, onWorkbench, onSettings, onPluginSettings, children, compact = false, ...control }: DisplayControl & {
   colors: Colors; style: SidebarStyle; compact?: boolean; Icon: SidebarIcon;
-  onWorkbench: () => void; onSettings: () => void; children: ReactNode;
+  onWorkbench: () => void; onSettings: () => void; onPluginSettings?: () => void; children: ReactNode;
 }) {
   const c = useMemo(() => style.accent ? { ...colors, accent: style.accent } : colors, [colors, style.accent]);
   const [menu, setMenu] = useState(false);
@@ -45,11 +47,16 @@ export function SidebarFrame({ colors, style, Icon, onWorkbench, onSettings, chi
           <Pressable accessibilityRole="button" accessibilityLabel="打开 CoCo工作台" onPress={onWorkbench}>
             <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 20, fontWeight: "700" }}>CoCo工作台</Text>
           </Pressable>
-          <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="显示偏好" aria-haspopup="menu"
-            accessibilityState={{ expanded: menu }} onPress={() => setMenu(value => !value)} testID="coco-display-trigger"
-            style={{ width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 6 }}>
-            <Icon name="Settings2" size={14} color={c.foregroundMuted}/>
-          </Pressable>
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            {onPluginSettings && <Pressable accessibilityRole="button" accessibilityLabel="CoCo 工作台插件设置"
+              onPress={onPluginSettings} testID="coco-plugin-settings" style={headerButtonStyle}>
+              <Icon name="Settings" size={14} color={c.foregroundMuted}/>
+            </Pressable>}
+            <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="显示偏好" aria-haspopup="menu"
+              accessibilityState={{ expanded: menu }} onPress={() => setMenu(value => !value)} testID="coco-display-trigger" style={headerButtonStyle}>
+              <Icon name="Settings2" size={14} color={c.foregroundMuted}/>
+            </Pressable>
+          </View>
         </View>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingLeft: 8, paddingRight: 13.33, paddingTop: 4, paddingBottom: 18 }}>{children}</ScrollView>

@@ -25,6 +25,18 @@ previewImports.deregister();
 
 const groupIcons = { attention: "CircleCheck", running: "CircleDot", needs_input: "CircleAlert", done: "CircleCheck", failed: "CircleX" };
 
+test("the sidebar header offers separate plugin settings and display preference buttons", () => {
+  const { document } = parseHTML(renderToStaticMarkup(h(SidebarFrame, {
+    colors: { surface0: "#181b1a", foregroundMuted: "#999999" },
+    Icon: ({ name }) => h("svg", { "data-icon": name }),
+    style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [], onPluginSettings() {},
+  })));
+  const gear = document.querySelector('[data-testid="coco-plugin-settings"]');
+  assert.equal(gear.getAttribute("aria-label"), "CoCo 工作台插件设置");
+  assert.equal(gear.querySelector("svg").getAttribute("data-icon"), "Settings");
+  assert.equal(gear.nextElementSibling.getAttribute("data-testid"), "coco-display-trigger");
+});
+
 test("a completed Flow node still shows its Agent's running marker", () => {
   const activity = sidebarAgentState({ status: "running", attentionReason: null, requiresAttention: false, backgroundWork: { count: 0 } });
   const html = renderToStaticMarkup(h(SidebarFrame, {

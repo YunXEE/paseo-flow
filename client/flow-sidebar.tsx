@@ -176,6 +176,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
       openSidebarWorkbench(p.client, current, owner);
       p.dismiss();
     }}
+    onPluginSettings={() => { tileIntent.current = null; p.client.openSettings("project-settings"); p.dismiss(); }}
     onSettings={() => { tileIntent.current = null; p.client.openScreen({ screenId: "sidebar-style" }); p.dismiss(); }}>
     {p.layout.platform === "web" && !p.layout.compact && typeof document !== "undefined" &&
       <ActiveRepositoryExplorer active={active} host={host} client={p.client}/>}
