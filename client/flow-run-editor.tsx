@@ -57,11 +57,15 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
     setEpoch(previous => previous + 1);
   }, [acknowledged, saving]);
 
+  const draftVersion=draft?.version;
+  useEffect(()=>{
+    if(!dirty && !saving && draftVersion!==undefined && draftVersion!==version) setDraft(null);
+  },[dirty,saving,draftVersion,version]);
+
   function update(graph: Drawing) {
     if (readOnly || inFlight.current) return;
-    const delta = runGraphChanges(base, graph);
-    setDraft(hasRunGraphChanges(delta)
-      ? {base, graph, version:draft?.version ?? version, request:key()} : null);
+    // Keep draft rows visible while their content is still empty and produces no saved change.
+    setDraft({base, graph, version:draftVersion ?? version, request:key()});
     setError("");
     setNotice("");
   }
