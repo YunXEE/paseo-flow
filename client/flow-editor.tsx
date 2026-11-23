@@ -30,7 +30,7 @@ interface Props {
 }
 export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children,runEdit}:Props) {
   const [selection,select]=useState<Selection>(()=>runEdit?.initialNode?{node:runEdit.initialNode}:null);
-  const [width,setWidth]=useState(0),[details,showDetails]=useState(false),[advanced,setAdvanced]=useState(false);
+  const [width,setWidth]=useState(0),[details,showDetails]=useState(false),[advanced,setAdvanced]=useState(true);
   const [dragged,setDragged]=useState<number|null>(null),[editingTitle,setEditingTitle]=useState(false);
   const [notice,setNotice]=useState("");
   const copied=useSyncExternalStore(subscribeClipboard,clipboardSnapshot,clipboardSnapshot);
@@ -64,7 +64,11 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   function redo(){if(readOnly||busy)return;const next=history.future.pop();if(next){history.past.push(g);publish(next);}}
   function modify(id:string,fn:(v:FlowNode)=>FlowNode){change({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)});}
   function edit(v:Partial<FlowNode>){if(n&&!settingsLocked)modify(n.id,old=>({...old,...v} as FlowNode));}
-  function pick(s:Selection){select(s);setAdvanced(false);setNotice("");}
+  function pick(s:Selection){
+    if(!s||!("node" in s)||s.node!==n?.id)setAdvanced(true);
+    select(s);
+    setNotice("");
+  }
   function copy() {
     if(!selectedNodes.length)return;
     clipboard={host,nodes:selectedNodes};
