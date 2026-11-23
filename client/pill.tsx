@@ -5,6 +5,7 @@ import { type PluginButtonContentProps, type PluginButtonIconProps, type PluginC
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { formatBytes } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
+import { observeProjectSettings } from "./project-mode";
 import { gitPillTargets } from "./pill-eligibility";
 import { agentCommitLines, agentPillLabel, agentPillTokens, type PillToken } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
@@ -97,7 +98,12 @@ export function contributeAgentPills(client: PluginClientContext) {
     pills.set(agentId, { workspaceId, registration });
   }, remove);
   const input = sidebarAgentInput.source();
-  void client.paseo.hosts.list().then(({self}) => input.attach(self.serverId), () => {});
+  let disposed = false, stopSettings: (() => void) | undefined;
+  void client.paseo.hosts.list().then(({self}) => {
+    if (disposed) return;
+    input.attach(self.serverId);
+    stopSettings = observeProjectSettings(client, self.serverId, eligible.refresh);
+  }, () => {});
   const stop = observePillTargets(options => client.paseo.agents.list(options), agent => {
     input.set(agent.id, !!agent.pendingPermissions?.length);
     eligible.check(agent);
@@ -106,5 +112,6 @@ export function contributeAgentPills(client: PluginClientContext) {
     eligible.remove(id);
   });
   const timer=setInterval(eligible.refresh,45000);
-  return () => { clearInterval(timer); stop(); input.dispose(); eligible.dispose(); for (const id of [...pills.keys()]) remove(id); stopDiffStyle(); };
+  return () => { disposed = true; clearInterval(timer); stop(); input.dispose(); eligible.dispose(); stopSettings?.();
+    for (const id of [...pills.keys()]) remove(id); stopDiffStyle(); };
 }

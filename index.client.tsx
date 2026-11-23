@@ -6,6 +6,7 @@ import { TaskPanel } from "./client/flow-task-panel";
 import { taskPanelId, workspaceChangesPanelId } from "./client/flow-task-layout";
 import { FlowSidebar } from "./client/flow-sidebar";
 import { SidebarSettings } from "./client/sidebar-settings";
+import { ProjectSettings } from "./client/project-settings";
 import { contributeHostRpc } from "./client/host-rpc";
 import { contributeDeliveryTimeline } from "./client/flow-delivery-timeline";
 
@@ -15,6 +16,7 @@ export default function contribute(client: PluginClientContext) {
   client.addSidebarView({id:"flow-workspace-status",title:name,Component:p=><FlowSidebar {...p} client={client}/>});
   client.addScreen({id:"sidebar-style",title:"侧栏实时调样",Component:SidebarSettings});
   client.addSettingsScreen({id:"sidebar-style",title:"侧栏样式",icon:"SlidersHorizontal",Component:SidebarSettings});
+  client.addSettingsScreen({id:"project-settings",title:"项目设置",icon:"FolderCog",Component:ProjectSettings});
   client.addWorkspacePanel({id:"workbench",title:name,icon:"Workflow",locations:["workspace","explorer"],Component:p=><Workbench {...p} client={client} params={{}}/>});
   client.addWorkspacePanel({id:taskPanelId,title:"Flow 任务",icon:"Workflow",locations:["explorer"],Component:p=><TaskPanel {...p} client={client}/>});
   client.addCommandCenterItem({id:"flow",title:"打开 "+name,icon:"Workflow",context:"global",onSelect:({openScreen})=>openScreen({screenId:"flow"})});

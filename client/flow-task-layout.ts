@@ -176,7 +176,7 @@ export function closeLegacyTaskTabs(host: string, workspace: string) {
   }
 }
 
-export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: boolean, openCategorized: () => void) {
+export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: boolean | null, openCategorized: () => void) {
   const win = document.defaultView;
   const scope = attr(deckId(workspace)) + " " + explorer;
   const stylesheet = document.createElement("style");
@@ -185,7 +185,7 @@ export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: 
     return scope + " " + button + "," + scope + " :has(> * > " + button + "){display:none !important}";
   }
   const fallback = categorized ? categorizedTab : nativeChangesTab;
-  stylesheet.textContent = hide(filesTab, scope + ":has(" + attr(fallback) + ")") +
+  if (categorized !== null) stylesheet.textContent = hide(filesTab, scope + ":has(" + attr(fallback) + ")") +
     (categorized ? hide(nativeChangesTab, scope + ":has(" + attr(categorizedTab) + ")") : hide(categorizedTab, scope + ":has(" + attr(nativeChangesTab) + ")"));
   document.head.appendChild(stylesheet);
 
@@ -201,6 +201,14 @@ export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: 
     if (!dock || !deck || !visible(deck)) return;
     const current = dock.querySelector<HTMLElement>(tabSelector + '[aria-selected="true"]');
     const replacement = dock.querySelector<HTMLElement>(attr(fallback));
+    if (categorized === null) {
+      const retired = dock.querySelector(attr(categorizedTab));
+      const MouseEvent = win?.MouseEvent;
+      if (replacement && retired && MouseEvent) {
+        retired.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
+      }
+      return;
+    }
     if (categorized && !replacement && dock !== attemptedDock) {
       attemptedDock = dock;
       if (current && ![filesTab, nativeChangesTab].includes(testId(current))) previous = current;

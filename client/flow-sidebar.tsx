@@ -70,10 +70,10 @@ function RepositoryExplorer({workspace,host,client}: {workspace:WorkspaceRef; ho
   const owner = installed ?? (workspace.hostId === host ? client : null);
   const mode = useProjectMode(workspace.hostId, cwd, workspace.id, !!owner, owner).data;
   useEffect(() => {
-    if (!owner || !mode?.repositoryEnabled) return;
-    return installRepositoryExplorer(workspace, mode.aggregateCommits, () =>
+    if (!owner || !mode || (!mode.repositoryEnabled && mode.preference !== "native")) return;
+    return installRepositoryExplorer(workspace, mode.repositoryEnabled ? mode.aggregateCommits : null, () =>
       owner.openPanel(workspaceChangesPanelId, { workspaceId:workspace.id, location:"explorer" }));
-  }, [workspace,owner,mode?.repositoryEnabled,mode?.aggregateCommits]);
+  }, [workspace,owner,mode?.repositoryEnabled,mode?.aggregateCommits,mode?.preference]);
   return null;
 }
 

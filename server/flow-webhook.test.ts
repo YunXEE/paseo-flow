@@ -11,7 +11,8 @@ import { FlowStore } from "./flow-store";
 import { evaluateWebhook } from "./flow-webhook";
 import type { ReadCheck } from "./flow-external-decision";
 import { selectMergeMethod, type PullRequestSnapshot } from "./flow-pr";
-import { resolveProjectMode } from "./project-mode";
+import { readLegacyProjectMode } from "./project-mode";
+import { projectModeFromPreference } from "../shared/project-mode";
 import { git } from "./git";
 
 const human = (id:string):FlowNode => ({id,name:id,kind:"human",yes:null,no:null,x:300,y:0});
@@ -135,8 +136,8 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   for (const id of ["first","second"]) {
     const workspaceId=state()[id].workspaceId!;
     const directory=worktrees.get(workspaceId)!;
-    assert.equal((await resolveProjectMode(directory)).workspaceEnabled,false);
-    assert.equal((await resolveProjectMode(directory,restored.ownsWorkspace(workspaceId))).workspaceEnabled,true);
+    assert.equal((await readLegacyProjectMode(directory)).workspaceEnabled,false);
+    assert.equal(projectModeFromPreference("native", restored.ownsWorkspace(workspaceId)).workspaceEnabled,true);
     assert(restored.badges().some(badge=>badge.workspace===workspaceId&&badge.run===run&&badge.agent===state()[id].agentId));
   }
   assert.match(await git(root,["ls-remote","--heads","origin","refs/heads/dev/1"]),/refs\/heads\/dev\/1/);
