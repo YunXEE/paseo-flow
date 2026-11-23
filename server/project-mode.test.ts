@@ -24,12 +24,12 @@ test("only the checkout root opts a workspace into CoCo and commit aggregation",
   await writeFile(join(child, "COCO.json"), '{"aggregateCommits":true}');
   assert.deepEqual(await mode(), nativeMode);
   await write({workspaces:["【玩法开发】"],aggregateCommits:true});
-  assert.deepEqual(await mode(), {workspaceEnabled:true,aggregateCommits:true,configError:null});
-  assert.deepEqual(await mode(root), {workspaceEnabled:true,aggregateCommits:true,configError:null});
+  assert.deepEqual(await mode(), {workspaceEnabled:true,repositoryEnabled:true,aggregateCommits:true,configError:null});
+  assert.deepEqual(await mode(root), {workspaceEnabled:true,repositoryEnabled:true,aggregateCommits:true,configError:null});
   await write({workspaces:["play"]});
-  assert.deepEqual(await mode(), {workspaceEnabled:true,aggregateCommits:false,configError:null});
+  assert.deepEqual(await mode(), {workspaceEnabled:true,repositoryEnabled:true,aggregateCommits:false,configError:null});
   await write({workspaces:[],aggregateCommits:true});
-  assert.deepEqual(await mode(), {workspaceEnabled:true,aggregateCommits:true,configError:null});
+  assert.deepEqual(await mode(), {workspaceEnabled:true,repositoryEnabled:true,aggregateCommits:true,configError:null});
   await write({aggregateCommits:false});
   assert.equal((await mode(root)).aggregateCommits,false);
   await write({aggregateCommits:true});
@@ -60,10 +60,10 @@ test("all worktrees inherit a local main configuration even if an old workspace 
   git("worktree","add","-qb","task",checkout);
   await writeFile(join(root,"COCO.json"), '{"workspaces":["Task P001"],"aggregateCommits":true}');
   const mode = () => resolveProjectMode(checkout);
-  assert.deepEqual(await mode(), {workspaceEnabled:true,aggregateCommits:true,configError:null});
+  assert.deepEqual(await mode(), {workspaceEnabled:true,repositoryEnabled:true,aggregateCommits:true,configError:null});
   assert.equal(git("-C",checkout,"status","--porcelain").toString(), "");
   await writeFile(join(checkout,"COCO.json"), '{"aggregateCommits":false}');
-  assert.deepEqual(await mode(), {workspaceEnabled:true,aggregateCommits:false,configError:null});
+  assert.deepEqual(await mode(), {workspaceEnabled:true,repositoryEnabled:true,aggregateCommits:false,configError:null});
   await writeFile(join(checkout,"COCO.json"), '{');
   assert.match((await mode()).configError!,/COCO\.json/);
 });
@@ -84,7 +84,7 @@ test("the configuration can come from origin/master with no main or master workt
   git("update-ref","refs/remotes/origin/master","HEAD");
   git("switch","-q","task");
   git("branch","-D","seed");
-  assert.deepEqual(await resolveProjectMode(root), {workspaceEnabled:true,aggregateCommits:true,configError:null});
+  assert.deepEqual(await resolveProjectMode(root), {workspaceEnabled:true,repositoryEnabled:true,aggregateCommits:true,configError:null});
   assert.equal(git("status","--porcelain").toString(), "");
 });
 
@@ -101,7 +101,7 @@ test("repository opt-in propagates from a worktree on a version branch", async t
   git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-qm","base");
   git("worktree","add","-qb","task",task);
   await writeFile(join(root,"COCO.json"), '{"workspaces":[],"aggregateCommits":true}');
-  assert.deepEqual(await resolveProjectMode(task), {workspaceEnabled:true,aggregateCommits:true,configError:null});
+  assert.deepEqual(await resolveProjectMode(task), {workspaceEnabled:true,repositoryEnabled:true,aggregateCommits:true,configError:null});
   assert.equal(git("-C",task,"status","--porcelain").toString(), "");
   assert.deepEqual(await resolveProjectMode(base,true), {workspaceEnabled:true,aggregateCommits:false,configError:null});
 });

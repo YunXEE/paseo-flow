@@ -8,6 +8,7 @@ export const projectConfigSchema = z.strictObject({
 
 const modeSchema = z.object({
   workspaceEnabled: z.boolean(),
+  repositoryEnabled: z.boolean().optional(),
   aggregateCommits: z.boolean(),
   configError: z.string().nullable(),
 });

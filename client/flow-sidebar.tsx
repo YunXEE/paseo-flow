@@ -10,6 +10,7 @@ import { sidebarRpc } from "../shared/changes";
 import { archiveFlowWorkspace, badgesRpc, getRun, type Badge } from "../shared/flow";
 import { flowRoomQuery } from "./flow-room-query";
 import { useProjectMode } from "./project-mode";
+import { installRepositoryExplorer, workspaceChangesPanelId } from "./flow-task-layout";
 import { hasPendingSidebarTarget, openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, sidebarAgent, subscribeTaskSelection } from "./flow-task-navigation";
 import { SidebarAgent, SidebarAgentNotice, SidebarFrame, SidebarWorkspace } from "./sidebar-rows";
 import { sidebarChangeCounts, type DiffCounts } from "./pill-model";
@@ -56,6 +57,24 @@ export function FlowSidebar({active, ...props}: Props) {
   const [selection] = useState(() => createActiveSelection(active));
   useLayoutEffect(() => { selection.set(active); }, [selection, active]);
   return <WorkspaceDirectory {...props} active={selection}/>;
+}
+
+function ActiveRepositoryExplorer({active,host,client}: {active:ActiveSelection; host:string | null; client:PluginClientContext}) {
+  const workspace = useSyncExternalStore(active.subscribe, () => active.current.workspace);
+  return workspace ? <RepositoryExplorer workspace={workspace} host={host} client={client}/> : null;
+}
+
+function RepositoryExplorer({workspace,host,client}: {workspace:WorkspaceRef; host:string | null; client:PluginClientContext}) {
+  const cwd = useWorkspace(workspace, w => w.directory) ?? "";
+  const installed = useSyncExternalStore(subscribeHosts, () => hostRpcSources.getCommands(workspace.hostId));
+  const owner = installed ?? (workspace.hostId === host ? client : null);
+  const mode = useProjectMode(workspace.hostId, cwd, workspace.id, !!owner, owner).data;
+  useEffect(() => {
+    if (!owner || !mode?.repositoryEnabled) return;
+    return installRepositoryExplorer(workspace, mode.aggregateCommits, () =>
+      owner.openPanel(workspaceChangesPanelId, { workspaceId:workspace.id, location:"explorer" }));
+  }, [workspace,owner,mode?.repositoryEnabled,mode?.aggregateCommits]);
+  return null;
 }
 
 const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "active"> & {active: ActiveSelection}) {
@@ -158,6 +177,8 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
       p.dismiss();
     }}
     onSettings={() => { tileIntent.current = null; p.client.openScreen({ screenId: "sidebar-style" }); p.dismiss(); }}>
+    {p.layout.platform === "web" && !p.layout.compact && typeof document !== "undefined" &&
+      <ActiveRepositoryExplorer active={active} host={host} client={p.client}/>}
     {(preferences.busy && !preferences.error) || styleSettings.status === "loading" ? <Text style={{ padding: 12, color: c.foregroundMuted }}>正在读取侧栏偏好…</Text> :
     <SidebarDirectory sections={sections} onDisplay={onDisplay}
       renderIcon={renderIcon}

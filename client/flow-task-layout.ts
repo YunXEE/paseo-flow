@@ -3,11 +3,16 @@ import type { WorkspaceRef } from "@getpaseo/plugin/client";
 
 // Paseo 0.16 exposes tab navigation in the SDK. Its desktop tab rail and dock expose
 // these identifiers on web, including Electron. Only operate inside the requested deck.
-export const agentTaskPanelId = "agent-flow-task";
+export const taskPanelId = "flow-task";
+export const workspaceChangesPanelId = "workspace-changes";
 const pluginId = "paseo-flow";
 const identity = (id: string) => pluginId.length + "_" + pluginId + "_" + id.length + "_" + id;
-const legacyTab = "workspace-tab-plugin_workspace_" + identity("flow-task");
-const agentTabPrefix = "workspace-tab-plugin_agent_" + identity(agentTaskPanelId) + "_";
+const workspacePanelTab = (id: string) => "workspace-tab-plugin_workspace_" + identity(id);
+export const taskTabId = workspacePanelTab(taskPanelId);
+const categorizedTab = workspacePanelTab(workspaceChangesPanelId);
+const filesTab = "workspace-tab-files";
+const nativeChangesTab = "workspace-tab-changes_tree";
+const legacyAgentTabPrefix = "workspace-tab-plugin_agent_" + identity("agent-flow-task") + "_";
 const explorer = '[data-testid="workspace-explorer-sidebar"]';
 const toggle = '[data-testid="workspace-explorer-toggle"]';
 const tabSelector = '[data-testid^="workspace-tab-"][aria-selected]';
@@ -19,17 +24,14 @@ const dockHandle = '[data-testid="workspace-explorer-sidebar-resize-handle"]';
 const dockFrame = '[id^="file-explorer-gesture-host-"]';
 
 function testId(element?: Element | null) { return element?.getAttribute("data-testid") ?? ""; }
-function ownedTab(id: string) { return id === legacyTab || id.startsWith(agentTabPrefix); }
-export function taskTabId(agent?: string) {
-  return agent ? agentTabPrefix + agent.length + "_" + agent : legacyTab;
-}
+function ownedTab(id: string) { return id === taskTabId || id.startsWith(legacyAgentTabPrefix); }
 function deckId(w: Pick<WorkspaceRef, "hostId" | "id">) { return "workspace-deck-entry-" + w.hostId + ":" + w.id; }
 function attr(id: string) {
   const quoted = id.replace(/["\\\u0000-\u001f\u007f]/g, char => "\\" + char.charCodeAt(0).toString(16) + " ");
   return '[data-testid="' + quoted + '"]';
 }
 
-export function workspaceDeck(w: WorkspaceRef) {
+export function workspaceDeck(w: Pick<WorkspaceRef, "hostId" | "id">) {
   if (typeof document === "undefined") return null;
   const decks = document.querySelectorAll<HTMLElement>(attr(deckId(w)));
   if (decks.length < 2) return decks[0] ?? null;
@@ -158,6 +160,77 @@ export function explorerShowsTask(deck: HTMLElement) {
   const active = deck.querySelector(explorer + ' [data-testid^="workspace-tab-"][aria-selected="true"]');
   return ownedTab(testId(active));
 }
+
+export function closeLegacyTaskTabs(host: string, workspace: string) {
+  const deck = workspaceDeck({ hostId: host, id: workspace });
+  if (!deck || !visible(deck)) return;
+  const dock = deck.querySelector(explorer);
+  if (!dock?.querySelector(attr(taskTabId) + '[aria-selected="true"]')) return;
+  const MouseEvent = deck.ownerDocument.defaultView?.MouseEvent;
+  if (!MouseEvent) return;
+  // Paseo's desktop tab rail already handles middle-click through its own close action.
+  for (const tab of Array.from(dock.querySelectorAll(tabSelector))) {
+    if (testId(tab).startsWith(legacyAgentTabPrefix)) {
+      tab.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    }
+  }
+}
+
+export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: boolean, openCategorized: () => void) {
+  const win = document.defaultView;
+  const scope = attr(deckId(workspace)) + " " + explorer;
+  const stylesheet = document.createElement("style");
+  function hide(tab: string, scope: string) {
+    const button = attr(tab);
+    return scope + " " + button + "," + scope + " :has(> * > " + button + "){display:none !important}";
+  }
+  const fallback = categorized ? categorizedTab : nativeChangesTab;
+  stylesheet.textContent = hide(filesTab, scope + ":has(" + attr(fallback) + ")") +
+    (categorized ? hide(nativeChangesTab, scope + ":has(" + attr(categorizedTab) + ")") : hide(categorizedTab, scope + ":has(" + attr(nativeChangesTab) + ")"));
+  document.head.appendChild(stylesheet);
+
+  let frame: number | undefined;
+  let watchedDock: Element | null = null;
+  let attemptedDock: Element | null = null;
+  let previous: HTMLElement | undefined;
+  function update() {
+    frame = undefined;
+    const deck = workspaceDeck(workspace);
+    const dock = deck?.querySelector(explorer);
+    watchedDock = dock ?? null;
+    if (!dock || !deck || !visible(deck)) return;
+    const current = dock.querySelector<HTMLElement>(tabSelector + '[aria-selected="true"]');
+    const replacement = dock.querySelector<HTMLElement>(attr(fallback));
+    if (categorized && !replacement && dock !== attemptedDock) {
+      attemptedDock = dock;
+      if (current && ![filesTab, nativeChangesTab].includes(testId(current))) previous = current;
+      try { openCategorized(); }
+      catch { previous = undefined; }
+      return;
+    }
+    if (!replacement) return;
+    attemptedDock = null;
+    const prior = previous;
+    previous = undefined;
+    if (prior?.isConnected && current === replacement && dock.contains(prior)) prior.click();
+    else if ([filesTab, categorized ? nativeChangesTab : categorizedTab].includes(testId(current))) replacement.click();
+  }
+  const observer = new MutationObserver(records => {
+    const dock = watchedDock;
+    if (dock?.isConnected && !records.some(record =>
+      dock.contains(record.target) || (record.type === "attributes" && record.target.contains(dock)))) return;
+    if (frame !== undefined) return;
+    if (win?.requestAnimationFrame) frame = win.requestAnimationFrame(update);
+    else update();
+  });
+  observer.observe(document.body, { childList:true, subtree:true, attributes:true, attributeFilter:["aria-selected","hidden","aria-hidden","inert"] });
+  update();
+  return () => {
+    observer.disconnect();
+    if (frame !== undefined) win?.cancelAnimationFrame(frame);
+    stylesheet.remove();
+  };
+}
 function explorerToggle(deck: HTMLElement) {
   return Array.from(deck.querySelectorAll<HTMLElement>(toggle)).find(b => b.getClientRects().length);
 }
@@ -180,7 +253,7 @@ export function restoreWorkspace(deck: HTMLElement, bookmark: WorkspaceBookmark 
   // The native Explorer stays under the user's control if they already left the Flow tab themselves.
   if (ownedTab(testId(active))) {
     const normal = side.find(t => testId(t) === bookmark?.side) ??
-      side.find(t => testId(t) === "workspace-tab-files") ?? side.find(t => !ownedTab(testId(t)));
+      side.find(t => testId(t) === filesTab) ?? side.find(t => !ownedTab(testId(t)));
     if (normal) normal.click();
     const button = explorerToggle(deck);
     if (button && (button.getAttribute("aria-expanded") === "true") !== (bookmark?.open ?? false)) button.click();
@@ -195,10 +268,10 @@ export function restoreWorkspace(deck: HTMLElement, bookmark: WorkspaceBookmark 
 
 // CSS follows the actual workspace content row as either the window or sidebar
 // resizes. Switching tabs automatically restores Paseo's own stored dock width.
-export function installTaskSplit(host: string, workspace: string, agent?: string) {
+export function installTaskSplit(host: string, workspace: string) {
   if (typeof document === "undefined" || !globalThis.CSS?.supports("selector(:has(*))")) return;
   const scope = attr(deckId({ hostId:host, id:workspace })) + " " + dockFrame +
-    ":has(" + dockHandle + "):has(" + attr(taskTabId(agent)) + '[aria-selected="true"])';
+    ":has(" + dockHandle + "):has(" + attr(taskTabId) + '[aria-selected="true"])';
   const sheet = document.createElement("style");
   sheet.textContent = scope + "{width:50% !important}" + scope + " " + dockHandle + "{pointer-events:none !important}";
   document.head.appendChild(sheet);

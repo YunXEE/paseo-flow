@@ -74,7 +74,7 @@ export async function resolveProjectMode(cwd: string, flowWorkspace = false): Pr
     const content = await readCheckoutConfig(repo.root) ?? await branchConfigs.get(repo.gitDir, () => readRepositoryConfig(repo.root));
     if (content === null) return fallback;
     const config = projectConfigSchema.parse(JSON.parse(content.replace(/^\uFEFF/, "")));
-    return { workspaceEnabled: true, aggregateCommits: config.aggregateCommits, configError: null };
+    return { workspaceEnabled: true, repositoryEnabled: true, aggregateCommits: config.aggregateCommits, configError: null };
   } catch (error) {
     const configError = error instanceof Error && error.message === "COCO.json 必须是文件"
       ? error.message : "无法读取 COCO.json，请检查文件内容和工作区配置。";

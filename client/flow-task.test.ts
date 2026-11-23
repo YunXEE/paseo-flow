@@ -7,7 +7,7 @@ import { ChatScrollPosition } from "./flow-chat-scroll";
 import { currentTaskRequest, openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, requestsCurrentVisit, sidebarAgent, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
 import { deliveryIsVisible, observeRunVisibility } from "./flow-delivery-visibility";
 import { hostRpcSources } from "./host-rpc";
-import { agentTaskPanelId, captureWorkspace, restoreWorkspace, taskTabId } from "./flow-task-layout";
+import { captureWorkspace, closeLegacyTaskTabs, installRepositoryExplorer, restoreWorkspace, taskPanelId, taskTabId } from "./flow-task-layout";
 import { parseHTML } from "linkedom";
 
 test("群聊初次打开和重新进入时，内容与视口无论谁先完成布局都能定位最后一条", () => {
@@ -119,27 +119,26 @@ test("群聊按节点识别同名 Agent，新增成员和折叠历史不会改�
   }
 });
 
-test("父行和两个子任务独立选择，每个任务都打开对应 Agent 的 Explorer 页签",async()=>{
+test("同一工作区切换子任务时复用 Explorer 页签，并更新对应 Agent",async()=>{
   const ws:WorkspaceRef={kind:"workspace",id:"w",key:"Laptop:w",hostId:"Laptop"};
   const agent:AgentRef={kind:"agent",id:"a",key:"Laptop:a",hostId:"Laptop"};
   const calls:unknown[]=[];
   const nav={openAgent:(ref:AgentRef)=>{calls.push(ref.id);},openWorkspace:(ref:WorkspaceRef)=>{calls.push(ref.id);}};
   const client={openPanel:(id:string,opts:unknown)=>{calls.push([id,opts]);}};
   await openSidebarConversation(nav,client,ws,agent);
-  assert.deepEqual(calls,["a"]);assert.equal(taskSelection("Laptop","w","a"),undefined);
+  assert.deepEqual(calls,["a"]);assert.equal(taskSelection("Laptop","w"),undefined);
   await openSidebarConversation(nav,client,ws,agent,"r");
+  assert.deepEqual(taskSelection("Laptop","w"),{run:"r",agent:"a",view:"records"});
   await openSidebarConversation(nav,client,ws,{...agent,id:"b",key:"Laptop:b"},"s","chat");
-  assert.deepEqual(calls.slice(1),["a",[agentTaskPanelId,{workspaceId:"w",agentId:"a",location:"explorer"}],
-    "b",[agentTaskPanelId,{workspaceId:"w",agentId:"b",location:"explorer"}]]);
+  const panel = [taskPanelId,{workspaceId:"w",location:"explorer"}];
+  assert.deepEqual(calls.slice(1),["a",panel,"b",panel]);
   assert.equal(sidebarAgent("Laptop","w"),"b");
-  assert.deepEqual(taskSelection("Laptop","w","a"),{run:"r",agent:"a",view:"records"});
-  assert.equal(currentTaskRequest("Laptop","w","a"),undefined);
-  assert.deepEqual(currentTaskRequest("Laptop","w","b"),{run:"s",agent:"b",view:"chat"});
-  assert.deepEqual(taskSelection("Laptop","w","b"),{run:"s",agent:"b",view:"chat"});
+  assert.deepEqual(currentTaskRequest("Laptop","w"),{run:"s",agent:"b",view:"chat"});
+  assert.deepEqual(taskSelection("Laptop","w"),{run:"s",agent:"b",view:"chat"});
   await openSidebarWorkspace(nav,ws);
   assert.equal(calls.at(-1),"w");assert.equal(sidebarAgent("Laptop","w"),null);
-  assert.equal(currentTaskRequest("Laptop","w","b"),undefined);
-  assert.equal(taskSelection("Mac","w","a"),undefined);assert(!taskTargetSchema.safeParse({run:"s"}).success);
+  assert.equal(currentTaskRequest("Laptop","w"),undefined);
+  assert.equal(taskSelection("Mac","w"),undefined);assert(!taskTargetSchema.safeParse({run:"s"}).success);
 });
 
 test("实际交付摘要必须在前台可见区内，上方遮挡、后台页签和离屏内容不会记为已读",()=>{
@@ -225,6 +224,76 @@ function navigationFixture() {
   const client=(host:string)=>({openPanel:()=>{calls.push("panel "+host);}});
   return {workspace,agent,calls,nav,client};
 }
+
+test("新面板选中后只关闭当前工作区 Explorer 的旧 Flow 标签", t => {
+  const legacy = "workspace-tab-plugin_agent_10_paseo-flow_15_agent-flow-task_5_child";
+  const changes = "workspace-tab-plugin_agent_10_paseo-flow_13_agent-changes_5_child";
+  const { document } = navigationDocument(t, `
+    <main data-testid="workspace-deck-entry-Laptop:migrate">
+      <button id="main" data-testid="${legacy}" aria-selected="false"></button>
+      <aside data-testid="workspace-explorer-sidebar">
+        <button id="task" data-testid="${taskTabId}" aria-selected="false"></button>
+        <button id="legacy" data-testid="${legacy}" aria-selected="true"></button>
+        <button id="changes" data-testid="${changes}" aria-selected="false"></button>
+      </aside>
+    </main><main data-testid="workspace-deck-entry-Mac:migrate"><aside data-testid="workspace-explorer-sidebar">
+      <button id="remote" data-testid="${legacy}" aria-selected="true"></button>
+    </aside></main>`);
+  class TestMouseEvent extends document.defaultView!.Event {
+    readonly button: number;
+    constructor(type: string, options: MouseEventInit) { super(type, options); this.button = options.button ?? 0; }
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "MouseEvent");
+  Object.defineProperty(globalThis, "MouseEvent", { configurable:true, value:TestMouseEvent });
+  t.after(() => descriptor ? Object.defineProperty(globalThis, "MouseEvent", descriptor) : Reflect.deleteProperty(globalThis, "MouseEvent"));
+  const close: string[] = [];
+  for (const tab of Array.from(document.querySelectorAll("button"))) tab.addEventListener("auxclick", e => {
+    if ((e as MouseEvent).button === 1) close.push(tab.id);
+  });
+  closeLegacyTaskTabs("Laptop","migrate");
+  assert.deepEqual(close, []);
+  document.querySelector("#task")!.setAttribute("aria-selected","true");
+  document.querySelector("#legacy")!.setAttribute("aria-selected","false");
+  closeLegacyTaskTabs("Laptop","migrate");
+  assert.deepEqual(close, ["legacy"]);
+});
+
+test("接入仓库的 Explorer 选择对应 diff，保留已选中的 Flow 标签", async t => {
+  const {workspace}=navigationFixture();
+  const host="repo-tabs";
+  const {document}=navigationDocument(t,`<main data-testid="workspace-deck-entry-${host}:same">
+    <aside data-testid="workspace-explorer-sidebar">
+      <button id="files" data-testid="workspace-tab-files" aria-selected="true"></button>
+      <button id="native" data-testid="workspace-tab-changes_tree" aria-selected="false"></button>
+      <button id="flow" data-testid="${taskTabId}" aria-selected="false"></button>
+    </aside></main>`);
+  const dock=document.querySelector("aside")!;
+  function select(tab:Element) {
+    for (const item of Array.from(dock.children)) item.setAttribute("aria-selected",String(item===tab));
+  }
+  const native=document.querySelector<HTMLElement>("#native")!, flow=document.querySelector<HTMLElement>("#flow")!;
+  native.onclick=()=>select(native);flow.onclick=()=>select(flow);
+  const stopNative=installRepositoryExplorer(workspace(host),false,()=>assert.fail("unexpected categorized tab"));
+  assert.equal(native.getAttribute("aria-selected"),"true");
+  assert.match(document.head.textContent!,/workspace-deck-entry-repo-tabs:same/);
+  stopNative();
+
+  flow.click();
+  const category=document.createElement("button");
+  category.setAttribute("data-testid","workspace-tab-plugin_workspace_10_paseo-flow_17_workspace-changes");
+  category.onclick=()=>select(category);
+  let opens=0;
+  const stopCategorized=installRepositoryExplorer(workspace(host),true,()=>{
+    opens++;dock.append(category);category.click();
+  });
+  t.after(stopCategorized);
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(opens,1);
+  assert.equal(flow.getAttribute("aria-selected"),"true");
+  native.click();
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(category.getAttribute("aria-selected"),"true");
+});
 
 function maximizedWorkspace(host: string, background = false) {
   return `<main data-testid="workspace-deck-entry-${host}:same" ${background ? "hidden" : ""}>
@@ -392,14 +461,14 @@ test("快速跨主机点击同名子任务，两个会话立即导航，只有�
   const {workspace,agent,calls,nav,client}=navigationFixture();
   const first=openSidebarConversation(nav,client("Laptop"),workspace("Laptop"),agent("Laptop"),"run-laptop");
   assert.deepEqual(calls,["agent Laptop"]);
-  assert.equal(currentTaskRequest("Laptop","same","child"),undefined);
+  assert.equal(currentTaskRequest("Laptop","same"),undefined);
   await openSidebarConversation(nav,client("Mac"),workspace("Mac"),agent("Mac"),"run-mac");
   await first;
   assert.deepEqual(calls,["agent Laptop","agent Mac","panel Mac"]);
-  assert.equal(currentTaskRequest("Laptop","same","child"),undefined);
-  assert.deepEqual(currentTaskRequest("Mac","same","child"),{run:"run-mac",agent:"child",view:"records"});
+  assert.equal(currentTaskRequest("Laptop","same"),undefined);
+  assert.deepEqual(currentTaskRequest("Mac","same"),{run:"run-mac",agent:"child",view:"records"});
   openSidebarWorkbench({openScreen(){}},null);
-  assert.equal(currentTaskRequest("Mac","same","child"),undefined);
+  assert.equal(currentTaskRequest("Mac","same"),undefined);
 });
 
 test("冷 Flow 会话立即导航，在目标会话选中后打开面板，旧标签和其他主机不能代领",async t=>{
@@ -418,12 +487,12 @@ test("冷 Flow 会话立即导航，在目标会话选中后打开面板，旧�
   document.body.append(deck);layout();
   await new Promise<void>(resolve=>setImmediate(resolve));
   assert.deepEqual(calls,["agent "+host,"agent "+host]);
-  assert.equal(currentTaskRequest(host,"same","child"),undefined);
+  assert.equal(currentTaskRequest(host,"same"),undefined);
   deck.querySelector('[data-testid="workspace-tab-agent_child"]')!.setAttribute("aria-selected","true");
   await opening;
   assert.deepEqual(calls,["agent "+host,"agent "+host,"panel "+host]);
   assert.equal(pendingSidebarTarget(host,"same"),undefined);
-  assert.deepEqual(currentTaskRequest(host,"same","child"),{agent:"child",run:"r",view:"records",node:"n",visit:2});
+  assert.deepEqual(currentTaskRequest(host,"same"),{agent:"child",run:"r",view:"records",node:"n",visit:2});
 });
 
 test("普通冷会话和空工作区立即走各自的原生入口，无需等待工作区节点",async t=>{
@@ -432,7 +501,7 @@ test("普通冷会话和空工作区立即走各自的原生入口，无需等�
   const old=openSidebarConversation(nav,client("old-flow"),workspace("old-flow"),agent("old-flow"),"old");
   const plain=openSidebarConversation(nav,client("plain-cold"),workspace("plain-cold"),agent("plain-cold"));
   await old;
-  assert.equal(currentTaskRequest("old-flow","same","child"),undefined);
+  assert.equal(currentTaskRequest("old-flow","same"),undefined);
   assert.equal(pendingSidebarTarget("plain-cold","same"),"child");
   assert.deepEqual(calls,["agent old-flow","agent plain-cold"]);
   const parent=openSidebarWorkspace(nav,workspace("empty"));
@@ -475,7 +544,7 @@ test("紧凑模式返回父级或打开普通行由宿主呈现主面板，未�
     <button data-testid="workspace-explorer-toggle" aria-expanded="true"></button>
     <button data-testid="workspace-tab-switcher-trigger"></button>
     <aside data-testid="workspace-explorer-sidebar"><button data-testid="workspace-tab-files" aria-selected="false"></button>
-    <button data-testid="${taskTabId("child")}" aria-selected="true"></button></aside></main>`);
+    <button data-testid="${taskTabId}" aria-selected="true"></button></aside></main>`);
   let sideClicks=0;
   for(const button of Array.from(document.querySelectorAll<HTMLElement>("button")))button.onclick=()=>{sideClicks++;};
   await openSidebarConversation(nav,client(host),workspace(host),agent(host),undefined,"records",undefined,undefined,true);
@@ -497,7 +566,7 @@ test("从后台保留的工作区打开子会话，点回父级能恢复原来�
   const {document}=navigationDocument(t,`<main hidden data-testid="workspace-deck-entry-retained:same">
     <button data-testid="workspace-explorer-toggle" aria-expanded="true"></button>
     <nav><button data-testid="workspace-tab-terminal_shell" aria-selected="true"></button><button data-testid="workspace-tab-agent_child" aria-selected="false"></button></nav>
-    <aside data-testid="workspace-explorer-sidebar"><button data-testid="workspace-tab-changes_tree" aria-selected="true"></button><button data-testid="${taskTabId("child")}" aria-selected="false"></button></aside>
+    <aside data-testid="workspace-explorer-sidebar"><button data-testid="workspace-tab-changes_tree" aria-selected="true"></button><button data-testid="${taskTabId}" aria-selected="false"></button></aside>
   </main>`);
   const deck=document.querySelector("main")!;
   const tab=(id:string)=>deck.querySelector<HTMLElement>('[data-testid="'+id+'"]')!;
@@ -506,9 +575,9 @@ test("从后台保留的工作区打开子会话，点回父级能恢复原来�
   }
   const {workspace,agent}=navigationFixture();
   const nav={openWorkspace(){},openAgent(){deck.removeAttribute("hidden");tab("workspace-tab-agent_child").click();}};
-  const owner={openPanel(){tab(taskTabId("child")).click();}};
+  const owner={openPanel(){tab(taskTabId).click();}};
   await openSidebarConversation(nav,owner,workspace("retained"),agent("retained"),"r");
-  assert.equal(tab(taskTabId("child")).getAttribute("aria-selected"),"true");
+  assert.equal(tab(taskTabId).getAttribute("aria-selected"),"true");
   await openSidebarWorkspace(nav,workspace("retained"));
   assert.equal(tab("workspace-tab-terminal_shell").getAttribute("aria-selected"),"true");
   assert.equal(tab("workspace-tab-changes_tree").getAttribute("aria-selected"),"true");
@@ -520,7 +589,7 @@ test("打开 Flow 面板失败时不会把该次点击作为查看交付的请�
   const {workspace,agent,nav}=navigationFixture();
   const stale={openPanel(){throw Error("Plugin panel context is unavailable");}};
   await assert.rejects(openSidebarConversation(nav,stale,workspace("stale"),agent("stale"),"r","records",undefined,{node:"n",visit:1}),/unavailable/);
-  assert.equal(currentTaskRequest("stale","same","child"),undefined);
+  assert.equal(currentTaskRequest("stale","same"),undefined);
 });
 
 test("多主机的工作台和子任务在所属主机打开，两份插件共享选中记录", async () => {
@@ -536,14 +605,14 @@ test("多主机的工作台和子任务在所属主机打开，两份插件共�
   openSidebarWorkbench(local, workspace, remote);
   openSidebarWorkbench(local, workspace);
   const observed: unknown[] = [];
-  const stop = peer.subscribeTaskSelection(() => observed.push(peer.taskSelection("peer", "same-w", "same-a")));
+  const stop = peer.subscribeTaskSelection(() => observed.push(peer.taskSelection("peer", "same-w")));
   try { await openSidebarConversation(nav, remote, workspace, agent, "peer-run", "chat"); } finally { stop(); }
   assert.deepEqual(calls, [
     ["remote-screen", {screenId:"flow",params:{workspace:"same-w",workspaceHost:"peer"}}], ["local-screen", {screenId:"flow",params:{}}],
-    agent, ["remote-panel", agentTaskPanelId, {workspaceId:"same-w",agentId:"same-a",location:"explorer"}],
+    agent, ["remote-panel", taskPanelId, {workspaceId:"same-w",location:"explorer"}],
   ]);
   assert.deepEqual(observed, [undefined,{run:"peer-run",agent:"same-a",view:"chat"}]);
-  assert.equal(peer.taskSelection("local", "same-w", "same-a"), undefined);
+  assert.equal(peer.taskSelection("local", "same-w"), undefined);
 });
 
 test("从 Mac 的首页打开同 ID 的运行和模板时，按记录归属导航，掉线后也不会打开另一份", () => {
@@ -584,7 +653,7 @@ test("从任务回到父级时恢复原来的主标签、Explorer 页签及开�
   }
   const main=deck.querySelector("nav")!,side=deck.querySelector("aside")!;
   const ordinary=tab(main,"workspace-tab-terminal_shell"),child=tab(main,"workspace-tab-agent_child");
-  const files=tab(side,"workspace-tab-files"),changes=tab(side,"workspace-tab-changes_tree"),task=tab(side,taskTabId("child"));
+  const files=tab(side,"workspace-tab-files"),changes=tab(side,"workspace-tab-changes_tree"),task=tab(side,taskTabId);
   ordinary.click();changes.click();
   const before=captureWorkspace(deck);child.click();task.click();
   restoreWorkspace(deck,before,true);
@@ -593,7 +662,7 @@ test("从任务回到父级时恢复原来的主标签、Explorer 页签及开�
   const closed=captureWorkspace(deck);
   toggle.click();task.click();child.click();restoreWorkspace(deck,closed,true);
   assert.deepEqual(captureWorkspace(deck),closed);
-  toggle.click();tab(side,taskTabId()).click();restoreWorkspace(deck,null,true);
+  toggle.click();tab(side,"workspace-tab-plugin_agent_10_paseo-flow_15_agent-flow-task_5_child").click();restoreWorkspace(deck,null,true);
   assert.equal(files.getAttribute("aria-selected"),"true");assert.equal(toggle.getAttribute("aria-expanded"),"false");
 });
 

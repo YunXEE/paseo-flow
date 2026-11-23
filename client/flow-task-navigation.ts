@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AgentRef, PluginClientContext, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
-import { agentTaskPanelId, captureWorkspace, explorerShowsTask, readyWorkspace, restoreWorkspace, selectWorkspaceAgentTab, whenAgentVisible, whenWorkspaceReady, workspaceDeck, type WorkspaceBookmark } from "./flow-task-layout";
+import { taskPanelId, captureWorkspace, explorerShowsTask, readyWorkspace, restoreWorkspace, selectWorkspaceAgentTab, whenAgentVisible, whenWorkspaceReady, workspaceDeck, type WorkspaceBookmark } from "./flow-task-layout";
 import { hostRpcSources } from "./host-rpc";
 
 export const taskTargetSchema = z.object({
@@ -13,7 +13,7 @@ export function requestsCurrentVisit(target:TaskTarget,node:string,visit:number)
 }
 type Navigation = Pick<PluginSidebarViewProps["navigation"], "openAgent" | "openWorkspace">;
 // The sidebar and a remote task panel may be rendered by different installations.
-const stateKey = Symbol.for("paseo-flow.task-selection.v1");
+const stateKey = Symbol.for("paseo-flow.task-selection.v2");
 interface SelectionState {
   targets: Map<string, TaskTarget>;
   sidebar: Map<string, string | null>;
@@ -60,11 +60,11 @@ function afterNextPaint() {
     const deadline = window.setTimeout(() => { window.cancelAnimationFrame(frame); resolve(); }, 50);
   });
 }
-export function taskSelection(host: string, workspace: string, agent: string) {
-  return targets.get(JSON.stringify([host, workspace, agent]));
+export function taskSelection(host: string, workspace: string) {
+  return targets.get(workspaceKey(host, workspace));
 }
-export function currentTaskRequest(host: string, workspace: string, agent: string) {
-  const target=taskSelection(host,workspace,agent);
+export function currentTaskRequest(host: string, workspace: string) {
+  const target=taskSelection(host,workspace);
   return target===state.requested?target:undefined;
 }
 export function sidebarAgent(host: string, workspace: string) {
@@ -176,10 +176,10 @@ export async function openSidebarConversation(navigation: Navigation,
         if (signal.aborted || !readyWorkspace(workspace, agent.id)) return;
       }
     }
-    client.openPanel(agentTaskPanelId, { workspaceId:workspace.id, agentId:agent.id, location:"explorer" });
+    client.openPanel(taskPanelId, { workspaceId:workspace.id, location:"explorer" });
     if (signal.aborted) return;
     state.requested = { run, agent:agent.id, view, ...delivery };
-    targets.set(JSON.stringify([workspace.hostId, workspace.id, agent.id]), state.requested);
+    targets.set(key, state.requested);
   } finally {
     finishOpening(signal);
   }
