@@ -78,8 +78,9 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   await git(remote,["init","--bare"]);
   await git(root,["remote","add","origin",remote]);
   await git(root,["push","origin","master"]);
+  await git(root,["push","origin","HEAD:refs/heads/dev/1"]);
   const firstBranch="refactor/0.4.10-P001-stateflow-api-boundaries";
-  await git(remote,["update-ref","refs/heads/flow/parallel-second",sha]);
+  const secondBranch="fix/parallel-second";
   const worktrees=new Map([["work",root]]);
   const agents=new Set<string>();
   const agentWorkspaces=new Map<string,string>();
@@ -111,8 +112,7 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   } as unknown as PaseoApi);
   const task=(id:string,next:string[],withPR=false):FlowNode=>({
     id,name:id,kind:"agent",next,x:0,y:0,workspaceId:"work",prompt:id,skill:"",profileId:"profile",join:"any",
-    ...(withPR?{worktree:{base:"origin/dev/1",createFrom:"origin/master",
-      ...(id==="first"?{branchName:firstBranch,archiveOnMerge:true}:{})},
+    ...(withPR?{worktree:{base:"origin/dev/1",branchName:id==="first"?firstBranch:secondBranch,archiveOnMerge:id==="first"},
       deliverables:[{id:"pr",name:"PR",des:"",check:{type:"github-pr" as const}}]}:{}),
   });
   const gate=(id:string,autoMerge:boolean,no:string|null):FlowNode=>({
@@ -127,9 +127,9 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   assert.equal(worktrees.size,3);
   assert.notEqual(state().first.workspaceId,state().second.workspaceId);
   assert.equal(state().first.worktreeBranch,firstBranch);
-  assert.equal(state().second.worktreeBranch,"flow/parallel-second-2");
+  assert.equal(state().second.worktreeBranch,secondBranch);
   assert.equal((await git(worktrees.get(state().first.workspaceId!)!,["branch","--show-current"])).trim(),firstBranch);
-  assert.equal((await git(worktrees.get(state().second.workspaceId!)!,["branch","--show-current"])).trim(),"flow/parallel-second-2");
+  assert.equal((await git(worktrees.get(state().second.workspaceId!)!,["branch","--show-current"])).trim(),secondBranch);
   assert.equal(runtime.ownsWorkspace("work"),false);
   const restored=new FlowRuntime(new FlowStore(file));
   t.after(()=>restored.dispose());

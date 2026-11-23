@@ -513,15 +513,6 @@ export class FlowRuntime {
       throw Error("「"+node.name+"」所选 Workspace 已失效");
     return {handle,directory};
   }
-  async worktreeBranches(workspaceId:string) {
-    const {directory}=await this.nodeWorkspace({name:"新建工作树",workspaceId});
-    const root=await repository(directory);
-    const refs=await git(root,["for-each-ref","--format=%(refname)%09%(symref)","refs/heads","refs/remotes"]);
-    return refs.trimEnd().split(/\r?\n/).flatMap(line=>{
-      const [ref,symbolic]=line.split("\t");
-      return ref&&!symbolic?[ref]:[];
-    });
-  }
   private async prepareNodes(nodes: FlowNode[], run?: Run): Promise<LaunchProfile[]> {
     const directories=new Map<string,string>();
     for (const node of nodes) {
@@ -669,23 +660,24 @@ export class FlowRuntime {
   }
 
   private async createWorktree(r:Run,n:WorkNode,worktree:NonNullable<WorkNode["worktree"]>) {
+    const base=worktree.base.trim();
+    const reserved=r.states[n.id].worktreeBranch;
+    const branchName=reserved ?? worktree.branchName?.trim();
+    if (!base || base.startsWith("-")) throw Error("请填写有效的来源分支 A");
+    if (!branchName || branchName.startsWith("-")) throw Error("请填写有效的新分支 B");
     const {directory}=await this.nodeWorkspace(n);
     const root=await repository(directory);
     const gitDir=(await git(root,["rev-parse","--path-format=absolute","--git-common-dir"])).trim();
     return this.locked("git-worktree:"+gitDir,async()=>{
-      const slug=(name:string)=>[...name.normalize("NFC").replace(/\.{2,}|[^\p{L}\p{N}.]+/gu,"-")]
-        .slice(0,28).join("").replace(/^[.-]+|[.-]+$/g,"");
-      const name=[slug(r.graph.name),slug(n.name)].filter(Boolean).join("-").replace(/\.lock$/,"-lock") || "task";
-      const exact=worktree.branchMode==="exact";
-      let branchName=r.states[n.id].worktreeBranch;
-      const preferred=branchName ?? (worktree.branchName || (exact?"":"flow/"+name));
-      if(!preferred)throw Error("请填写新分支名");
-      const checked=await git(root,["check-ref-format","--branch",preferred]).catch(()=>"");
-      if (checked.trim()!==preferred) throw Error("任务分支名无效 · "+preferred);
-      const {refName,remote}=await this.prepareWorktreeBase(root,worktree);
-      if (!branchName) {
-        branchName=await this.availableWorktreeBranch(root,preferred,remote,exact);
-        // Keep the same request if the daemon creates the workspace before Flow records its ID.
+      const refName=await this.fetchWorktreeSource(root,base);
+      if (!reserved) {
+        // Paseo can use an occupied target as its source and choose a different branch name.
+        const target=branchName.toLowerCase();
+        const branches=await git(root,["for-each-ref","--format=%(refname:strip=2)","refs/heads"]);
+        if (branches.toLowerCase().split(/\r?\n/).some(name=>name &&
+          (name===target || name.startsWith(target+"/") || target.startsWith(name+"/"))))
+          throw Error("新分支 B 已被占用 · "+branchName);
+        // Keep the same request if Paseo creates the workspace before Flow records its ID.
         this.store.update(r.id,run=>{run.states[n.id].worktreeBranch=branchName;});
       }
       const created=await this.api!.workspaces.create({
@@ -694,8 +686,7 @@ export class FlowRuntime {
       });
       if (!created.directory) throw Error("Paseo 未返回新工作树目录");
       const actual=(await git(created.directory,["branch","--show-current"])).trim();
-      if (!actual) throw Error("新工作树未检出任务分支");
-      if (exact && actual!==branchName) throw Error("新工作树分支与填写的名称不一致 · "+actual);
+      if (actual!==branchName) throw Error("新工作树未检出指定分支 · "+branchName);
       this.store.update(r.id,run=>{
         const state=run.states[n.id];
         state.workspaceId=created.id;
@@ -705,63 +696,23 @@ export class FlowRuntime {
     });
   }
 
-  private async availableWorktreeBranch(root:string,preferred:string,remote:string|undefined,exact:boolean) {
-    const occupied=new Set<string>();
-    const refs=await git(root,["for-each-ref","--format=%(refname)","refs/heads",...(exact?[]:["refs/remotes"])]);
-    for (const ref of refs.split(/\r?\n/)) {
-      if (remote && ref.startsWith("refs/remotes/"+remote+"/")) continue;
-      const branch=/^refs\/(?:heads|remotes\/[^/]+)\/(.+)$/.exec(ref)?.[1];
-      if (branch) occupied.add(branch.toLowerCase());
+  private async fetchWorktreeSource(root:string,base:string) {
+    if (base.startsWith("refs/heads/")) return base;
+    const localRef="refs/heads/"+base;
+    if (!base.includes("/")) return localRef;
+    const remotePrefix="refs/remotes/";
+    const source=base.startsWith(remotePrefix)?base.slice(remotePrefix.length):base;
+    const remotes=(await git(root,["remote"])).trim().split(/\r?\n/).sort((a,b)=>b.length-a.length);
+    const remote=remotes.find(name=>name && source.startsWith(name+"/"));
+    if (!remote) {
+      if (base.startsWith(remotePrefix)) throw Error("找不到来源分支所属的远端 · "+base);
+      return localRef;
     }
-    if (remote && !exact) {
-      const refs=await git(root,["ls-remote","--refs","--heads","--",remote]);
-      for (const line of refs.split(/\r?\n/)) {
-        const branch=line.split("\trefs/heads/")[1];
-        if (branch) occupied.add(branch.toLowerCase());
-      }
-    }
-    const parts=preferred.toLowerCase().split("/");
-    for (let i=1;i<parts.length;i++) {
-      if (occupied.has(parts.slice(0,i).join("/"))) throw Error("任务分支前缀已被同名分支占用 · "+preferred);
-    }
-    const names=[...occupied];
-    const conflicts=(name:string)=>occupied.has(name) || names.some(branch=>branch.startsWith(name+"/"));
-    if(exact && conflicts(preferred.toLowerCase())) throw Error("新分支名已被占用 · "+preferred);
-    let candidate=preferred;
-    for (let i=2;conflicts(candidate.toLowerCase());i++) candidate=preferred+"-"+i;
-    return candidate;
-  }
-
-  private async prepareWorktreeBase(root:string,{base,branchMode,createFrom}:NonNullable<WorkNode["worktree"]>) {
-    const exact=branchMode==="exact";
-    const remotes=(await git(root,["remote"])).trim().split(/\r?\n/);
-    const local=base.startsWith("refs/heads/");
-    const destination=/^([^/]+)\/(.+)$/.exec(exact?base.replace(/^refs\/remotes\//,""):base);
-    if (local || !destination || !remotes.includes(destination[1])) {
-      if (!exact) {
-        if (createFrom) throw Error("自动准备基准分支须填写 remote/branch");
-        return {refName:base};
-      }
-      const refName=local?base:"refs/heads/"+base;
-      if (!(await git(root,["show-ref","--verify","--",refName]).catch(()=>"")).trim())
-        throw Error("找不到来源分支 · "+base);
-      return {refName};
-    }
-    const [,remote,branch]=destination, ref="refs/heads/"+branch;
+    const ref="refs/heads/"+source.slice(remote.length+1);
+    const tracking=remotePrefix+source;
     await git(root,["check-ref-format",ref]);
-    if (!exact && createFrom && !(await git(root,["ls-remote","--refs","--heads","--",remote,ref])).trim()) {
-      const source=/^([^/]+)\/(.+)$/.exec(createFrom);
-      if (source && remotes.includes(source[1]))
-        await git(root,["fetch","--",source[1],"+refs/heads/"+source[2]+":refs/remotes/"+source[1]+"/"+source[2]]);
-      const hash=(await git(root,["rev-parse","--verify","--end-of-options",createFrom+"^{commit}"])).trim();
-      try {
-        await git(root,["push","--force-with-lease="+ref+":","--",remote,hash+":"+ref]);
-      } catch (cause) {
-        if (!(await git(root,["ls-remote","--refs","--heads","--",remote,ref])).trim()) throw cause;
-      }
-    }
-    await git(root,["fetch","--",remote,"+"+ref+":refs/remotes/"+remote+"/"+branch]);
-    return {refName:exact?"refs/remotes/"+remote+"/"+branch:base,remote};
+    await git(root,["fetch","--no-tags","--",remote,"+"+ref+":"+tracking]);
+    return tracking;
   }
   private async deliver(id: string) {
     const r=this.store.run(id);

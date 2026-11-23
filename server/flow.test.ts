@@ -298,7 +298,7 @@ function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"
   return {api,member,created,createdIn,archived,sent,configs,profiles};
 }
 
-test("新工作树按指定名称和来源创建，同名或缺失来源时阻断",async t=>{
+test("工作树直接使用 A 和 B，远端来源先 fetch，建树失败记在节点上",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-named-worktree-"));
   const root=join(dir,"repo"), remote=join(dir,"remote.git");
   await Promise.all([mkdir(root),mkdir(remote)]);
@@ -312,31 +312,36 @@ test("新工作树按指定名称和来源创建，同名或缺失来源时阻�
   await commit("remote");
   await git(root,["remote","add","origin",remote]);
   await git(root,["push","origin","HEAD:refs/heads/dev/remote"]);
-  await git(root,["symbolic-ref","refs/remotes/origin/HEAD","refs/remotes/origin/dev/remote"]);
+  await git(root,["update-ref","refs/remotes/origin/dev/remote","refs/heads/dev/local"]);
   const workspaces=new Map([["ws",{directory:root,projectId:"project"}]]);
   const {api}=native(root,workspaces);
+  const attempts:[string,string][]=[];
   const created:{branchName:string;refName:string;directory:string}[]=[];
   api.workspaces.create=(async({source})=>{
     assert(source.kind==="worktree"&&source.action==="branch-off");
     const {branchName,refName}=source, id="worktree-"+created.length, directory=join(dir,id);
     assert(branchName&&refName);
+    attempts.push([branchName,refName]);
     await git(root,["worktree","add","-b",branchName,directory,refName]);
     created.push({branchName,refName,directory});
     workspaces.set(id,{directory,projectId:"project"});
     return {id,directory};
   }) as typeof api.workspaces.create;
   runtime.attach(api);
-  assert.deepEqual(await runtime.worktreeBranches("ws"),["refs/heads/dev/local","refs/heads/main","refs/remotes/origin/dev/remote"]);
-  await git(root,["update-ref","-d","refs/remotes/origin/dev/remote"]);
-  const node=(id:string,base:string,branchName:string):WorkNode=>({...work(id),worktree:{base,branchName,branchMode:"exact"}});
-  const local=node("local","refs/heads/dev/local","fix/from-local");
-  const upstream=node("upstream","refs/remotes/origin/dev/remote","fix/from-remote");
+  const node=(id:string,base:string,branchName:string):WorkNode=>({...work(id),worktree:{base,branchName}});
+  const local=node("local","dev/local","fix/from-local");
+  const upstream=node("upstream","origin/dev/remote","fix/from-remote");
   const collision=node("collision","main","main");
   const missing=node("missing","origin/dev/missing","fix/missing");
   missing.worktree={...missing.worktree!,createFrom:"main"};
-  assert.throws(()=>validateDrawing(graph(node("blank","main","")),true),/新分支名/);
-  const saved=runtime.save({...graph(local,upstream,collision,missing),entries:["local","upstream","collision","missing"]});
+  const missingLocal=node("missing-local","dev/remote","fix/missing-local");
+  const blank=node("blank","main","");
+  const nodes=[local,upstream,collision,missing,missingLocal,blank];
+  const saved=runtime.save({...graph(...nodes),entries:nodes.map(node=>node.id)});
   const run=runtime.store.run(await runtime.start(saved.id,saved.revision,"named"));
+  assert.deepEqual(attempts,[
+    ["fix/from-local","refs/heads/dev/local"],["fix/from-remote","refs/remotes/origin/dev/remote"],["fix/missing-local","refs/heads/dev/remote"],
+  ]);
   assert.deepEqual(created.map(({branchName,refName})=>[branchName,refName]),[
     ["fix/from-local","refs/heads/dev/local"],["fix/from-remote","refs/remotes/origin/dev/remote"],
   ]);
@@ -344,8 +349,12 @@ test("新工作树按指定名称和来源创建，同名或缺失来源时阻�
     assert.equal((await git(directory,["branch","--show-current"])).trim(),branchName);
     assert.equal(await git(directory,["rev-parse","HEAD"]),await git(root,["rev-parse",refName]));
   }
-  assert.match(run.states.collision.reason,/分支名已被占用/);
-  assert.equal(run.states.missing.phase,"blocked");
+  assert.notEqual(await git(root,["rev-parse","dev/local"]),await git(root,["rev-parse","refs/remotes/origin/dev/remote"]));
+  assert.match(run.states.collision.reason,/新分支 B 已被占用/);
+  assert.match(run.states.missing.reason,/couldn't find remote ref refs\/heads\/dev\/missing/);
+  assert.match(run.states["missing-local"].reason,/refs\/heads\/dev\/remote/);
+  assert.match(run.states.blank.reason,/新分支 B/);
+  for(const id of ["collision","missing","missing-local","blank"]) assert.equal(run.states[id].phase,"blocked");
   assert.equal((await git(remote,["for-each-ref","--format=%(refname)","refs/heads"])).trim(),"refs/heads/dev/remote");
 });
 

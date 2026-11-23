@@ -60,7 +60,7 @@ export function duplicateNodes(nodes:readonly FlowNode[],at:Point,existing:reado
     }
     if(node.kind==="agent" && node.worktree) {
       const {base,archiveOnMerge}=node.worktree;
-      node={...node,worktree:{base,archiveOnMerge,branchMode:"exact" as const}};
+      node={...node,worktree:{base,archiveOnMerge}};
     }
     if(node.kind==="webhook" && node.pullRequest?.node) {
       const source=ids.get(node.pullRequest.node);
