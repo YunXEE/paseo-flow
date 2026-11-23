@@ -8,14 +8,67 @@ export type Output = OutputPort;
 export interface Outlet { source: string; port: Output }
 export interface Link extends Outlet { target: string }
 export type RoutedLink = Link & {points:Point[]};
-export type Selection = { node: string } | Link | null;
-export type Tool = "select" | "pan" | FlowNode["kind"];
+export type Selection = { node: string } | { nodes: readonly string[] } | Link | null;
+export type Tool = "select" | "pan" | "box" | FlowNode["kind"];
 
 export {nodeWidth, nodeHeight};
 export const toScreen = (p: Point, v: Camera): Point => ({x: p.x * v.zoom + v.x, y: p.y * v.zoom + v.y});
 export const toWorld = (p: Point, v: Camera): Point => ({x: (p.x - v.x) / v.zoom, y: (p.y - v.y) / v.zoom});
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 export const middle = (a: Point, b: Point): Point => ({x:(a.x + b.x)/2, y:(a.y + b.y)/2});
+export function selectedIds(selection: Selection): readonly string[] {
+  if (!selection) return [];
+  if ("node" in selection) return [selection.node];
+  return "nodes" in selection ? selection.nodes : [];
+}
+export function nodeSelection(ids: readonly string[]): Selection {
+  return ids.length > 1 ? {nodes:ids} : ids.length ? {node:ids[0]} : null;
+}
+export function selectionBox(a:Point,b:Point) {
+  return {left:Math.min(a.x,b.x),top:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};
+}
+export function nodesInBox(nodes:readonly FlowNode[],a:Point,b:Point) {
+  const {left,top,width,height}=selectionBox(a,b);
+  return nodes.filter(n=>n.x<=left+width && n.x+nodeWidth>=left && n.y<=top+height && n.y+nodeHeight(n)>=top).map(n=>n.id);
+}
+
+export function movePositions(nodes:readonly FlowNode[],delta:Point):Map<string,Point> {
+  const minX=Math.min(...nodes.map(n=>n.x)), maxX=Math.max(...nodes.map(n=>n.x));
+  const minY=Math.min(...nodes.map(n=>n.y)), maxY=Math.max(...nodes.map(n=>n.y));
+  const x=Math.max(-1_000_000-minX,Math.min(1_000_000-maxX,Math.round(delta.x)));
+  const y=Math.max(-1_000_000-minY,Math.min(1_000_000-maxY,Math.round(delta.y)));
+  return new Map(nodes.map(n=>[n.id,{x:n.x+x,y:n.y+y}]));
+}
+
+export function duplicateNodes(nodes:readonly FlowNode[],at:Point,existing:readonly FlowNode[],newId:()=>string):FlowNode[] {
+  if (!nodes.length) return [];
+  const ids=new Map(nodes.map(n=>[n.id,newId()]));
+  const center={x:(Math.min(...nodes.map(n=>n.x))+Math.max(...nodes.map(n=>n.x+nodeWidth)))/2,
+    y:(Math.min(...nodes.map(n=>n.y))+Math.max(...nodes.map(n=>n.y+nodeHeight(n))))/2};
+  const occupied=new Set(existing.map(n=>n.x+":"+n.y));
+  let delta={x:at.x-center.x,y:at.y-center.y};
+  let positions=movePositions(nodes,delta);
+  for(let i=0;i<existing.length && [...positions.values()].some(p=>occupied.has(p.x+":"+p.y));i++) {
+    delta={x:delta.x+gridStep*2,y:delta.y+gridStep*2};
+    positions=movePositions(nodes,delta);
+  }
+  return nodes.map(original=>{
+    let node:FlowNode={...original,id:ids.get(original.id)!,...positions.get(original.id)!};
+    for(const port of outputPorts(original)) {
+      const targets=outputTargets(original,port).flatMap(target=>ids.has(target)?[ids.get(target)!]:[]);
+      node=withOutputTargets(node,port,targets);
+    }
+    if(node.kind==="agent" && node.worktree) {
+      const {base,archiveOnMerge}=node.worktree;
+      node={...node,worktree:{base,archiveOnMerge,branchMode:"exact" as const}};
+    }
+    if(node.kind==="webhook" && node.pullRequest?.node) {
+      const source=ids.get(node.pullRequest.node);
+      node={...node,pullRequest:source?{...node.pullRequest,node:source}:{autoMerge:node.pullRequest.autoMerge}};
+    }
+    return node;
+  });
+}
 export function arrowAtMidpoint(points:Point[]) {
   let length=0;
   for(let i=1;i<points.length;i++) length+=distance(points[i-1],points[i]);

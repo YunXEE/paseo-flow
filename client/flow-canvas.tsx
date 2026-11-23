@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
 import { drawingEntries, type Drawing, type FlowNode, type OutputPort, type Run } from "../shared/flow";
 import { Button, Row, type Colors } from "./flow-ui";
-import { contains, distance, fitCamera, lineHit, middle, nodeHeight, nodeWidth, outletAt, place, portAt,
-  reverseLinkAt, route, routedLinks, sameLink, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
+import { contains, distance, fitCamera, lineHit, middle, movePositions, nodeHeight, nodeSelection, nodesInBox, nodeWidth, outletAt, place, portAt,
+  reverseLinkAt, route, routedLinks, sameLink, selectedIds, selectionBox, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
 import { FlowSurface, kindName, nodeKinds, outletColor } from "./flow-surface";
 import { canvasDesktopInput, canvasPaletteDrag, type CanvasInput } from "./web";
 
@@ -13,14 +13,16 @@ type Wire = Outlet | {target:string};
 type Gesture =
   | {kind:"pan";id:number;start:Point;camera:Camera}
   | {kind:"pinch";start:Point;span:number;camera:Camera}
-  | {kind:"move";id:number;node:FlowNode;start:Point}
+  | {kind:"move";id:number;node:FlowNode;nodes:FlowNode[];start:Point}
+  | {kind:"box";id:number;start:Point}
   | {kind:"wire";id:number;start:Point;wire:Wire}
   | {kind:"place";id:number;shape:Kind;start:Point};
 interface Props {
   drawing:Drawing; c:Colors; selection:Selection; select:(s:Selection)=>void;
-  add:(kind:Kind,position:Point)=>void; move:(id:string,position:Point)=>void; connect:(e:Link)=>void;
+  add:(kind:Kind,position:Point)=>void; move:(positions:ReadonlyMap<string,Point>)=>void; connect:(e:Link)=>void;
   removableLinks:readonly Link[]; disconnect:(e:Link)=>void;
   remove:()=>void; undo:()=>void; redo:()=>void; canUndo:boolean; canRedo:boolean;
+  copy:()=>void; paste:(position:Point)=>void; canPaste:boolean;
   readOnly?:boolean; states?:Run["states"]; delivered?:ReadonlyMap<string,OutputPort>;
 }
 function ShapeTool({kind,active,c,onPress}:{kind:Kind;active:boolean;c:Colors;onPress:()=>void}) {
@@ -43,15 +45,16 @@ export function FlowCanvas(props:Props) {
   function view(v:Camera){cameraRef.current=v;drawCamera(v);}
   const [tool,setTool]=useState<Tool>("select"),[snap,snapping]=useState(true);
   const points=useRef(new Map<number,Point>()),gesture=useRef<Gesture|null>(null);
-  const [ghost,setGhost]=useState<({id:string}&Point)|null>(null);
+  const [ghost,setGhost]=useState<ReadonlyMap<string,Point>|null>(null);
+  const [marquee,setMarquee]=useState<{start:Point;end:Point}|null>(null);
   const [wire,setWire]=useState<Wire|null>(null),wireRef=useRef<Wire|null>(null);
   const [cursor,setCursor]=useState<Point|null>(null);
   const graphId=useRef<string|null>(null);
-  const nodes=useMemo(()=>ghost?g.nodes.map(n=>n.id===ghost.id?{...n,x:ghost.x,y:ghost.y}:n):g.nodes,[g.nodes,ghost]);
+  const nodes=useMemo(()=>ghost?g.nodes.map(n=>ghost.has(n.id)?{...n,...ghost.get(n.id)!}:n):g.nodes,[g.nodes,ghost]);
   const lookup=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
   const edges=useMemo(()=>routedLinks(nodes),[nodes]);
   function wiring(w:Wire|null){wireRef.current=w;setWire(w);if(!w)setCursor(null);}
-  function reset(){gesture.current=null;points.current.clear();setGhost(null);wiring(null);}
+  function reset(){gesture.current=null;points.current.clear();setGhost(null);setMarquee(null);wiring(null);}
   function choose(t:Tool){reset();setTool(t);}
   function frame(){view(fitCamera(g.nodes,sizeRef.current));}
   function resize(s:Size){
@@ -67,16 +70,16 @@ export function FlowCanvas(props:Props) {
     const world=toWorld(p,cameraRef.current);
     reset();setTool("select");props.add(kind,place({x:world.x-nodeWidth/2,y:world.y-nodeHeight({kind})/2},snap,kind,g.nodes));
   }
-  function begin(id:number,p:Point,pan:boolean){
+  function begin(id:number,p:Point,pan:boolean,box=false){
     points.current.set(id,p);
     if(points.current.size>1){
       const [a,b]=points.current.values();
       gesture.current={kind:"pinch",start:middle(a,b),span:Math.max(1,distance(a,b)),camera:cameraRef.current};
-      setGhost(null);wiring(null);return;
+      setGhost(null);setMarquee(null);wiring(null);return;
     }
     const world=toWorld(p,cameraRef.current);
     if(pan||tool==="pan"){gesture.current={kind:"pan",id,start:p,camera:cameraRef.current};return;}
-    if(!props.readOnly&&tool!=="select"){gesture.current={kind:"place",id,shape:tool,start:p};return;}
+    if(!props.readOnly&&tool!=="select"&&tool!=="box"){gesture.current={kind:"place",id,shape:tool,start:p};return;}
     const sticky=!props.readOnly&&wireRef.current;
     if(sticky&&"source" in sticky){
       const hit=nodeAt(world);
@@ -84,12 +87,13 @@ export function FlowCanvas(props:Props) {
       wiring(null);return;
     }
     const radius=portHitRadius/cameraRef.current.zoom;
-    const output=!props.readOnly&&outletAt(nodes,world,radius);
+    const selectingBox=!props.readOnly&&(box||tool==="box");
+    const output=!props.readOnly&&!selectingBox&&outletAt(nodes,world,radius);
     if(output){
       select({node:output.source});gesture.current={kind:"wire",id,start:p,wire:output};
       wiring(output);setCursor(world);return;
     }
-    if(!props.readOnly){
+    if(!props.readOnly&&!selectingBox){
       const target=nodes.slice().reverse().find(n=>distance(portAt(n,"in"),world)<=radius
         && props.removableLinks.some(edge=>edge.target===n.id));
       if(target){
@@ -99,14 +103,26 @@ export function FlowCanvas(props:Props) {
       }
     }
     const n=nodeAt(world);
-    if(n){select({node:n.id});if(!props.readOnly)gesture.current={kind:"move",id,node:n,start:p};return;}
+    if(n){
+      const ids=selectedIds(selection);
+      const group=ids.includes(n.id)?g.nodes.filter(node=>ids.includes(node.id)):[n];
+      if(group.length===1)select({node:n.id});
+      if(!props.readOnly)gesture.current={kind:"move",id,node:n,nodes:group,start:p};
+      return;
+    }
+    if(selectingBox){gesture.current={kind:"box",id,start:p};return;}
     const edge=edges.slice().reverse().find(e=>lineHit(e.points,world,6/cameraRef.current.zoom));
     select(edge?{source:edge.source,port:edge.port,target:edge.target}:null);
     if(!edge)gesture.current={kind:"pan",id,start:p,camera:cameraRef.current};
   }
-  function nodePosition(action:Extract<Gesture,{kind:"move"}>,p:Point) {
-    return place({x:action.node.x+(p.x-action.start.x)/cameraRef.current.zoom,
-      y:action.node.y+(p.y-action.start.y)/cameraRef.current.zoom},snap,action.node.kind,g.nodes,action.node.id);
+  function nodePositions(action:Extract<Gesture,{kind:"move"}>,p:Point) {
+    const moving=new Set(action.nodes.map(n=>n.id));
+    const position=place({x:action.node.x+(p.x-action.start.x)/cameraRef.current.zoom,
+      y:action.node.y+(p.y-action.start.y)/cameraRef.current.zoom},snap,action.node.kind,g.nodes.filter(n=>!moving.has(n.id)));
+    return movePositions(action.nodes,{x:position.x-action.node.x,y:position.y-action.node.y});
+  }
+  function boxSelection(a:Point,b:Point){
+    return nodeSelection(nodesInBox(g.nodes,toWorld(a,cameraRef.current),toWorld(b,cameraRef.current)));
   }
   function motion(id:number,p:Point){
     if(points.current.has(id))points.current.set(id,p);
@@ -120,7 +136,8 @@ export function FlowCanvas(props:Props) {
     if(active.id!==id)return;
     if(active.kind==="pan")view({...active.camera,x:active.camera.x+p.x-active.start.x,y:active.camera.y+p.y-active.start.y});
     if(active.kind==="wire")setCursor(toWorld(p,cameraRef.current));
-    if(active.kind==="move"&&distance(p,active.start)>=3)setGhost({id:active.node.id,...nodePosition(active,p)});
+    if(active.kind==="move")setGhost(distance(p,active.start)>=3?nodePositions(active,p):null);
+    if(active.kind==="box")setMarquee(distance(p,active.start)>=3?{start:active.start,end:p}:null);
   }
   function end(id:number,p:Point){
     points.current.delete(id);
@@ -130,8 +147,11 @@ export function FlowCanvas(props:Props) {
     if(active.id!==id)return;
     gesture.current=null;
     if(active.kind==="move"){
-      if(distance(p,active.start)>=3)props.move(active.node.id,nodePosition(active,p));
+      if(distance(p,active.start)>=3)props.move(nodePositions(active,p));
       setGhost(null);
+    }else if(active.kind==="box"){
+      select(distance(p,active.start)>=3?boxSelection(active.start,p):null);
+      setMarquee(null);
     }else if(active.kind==="wire"){
       const drag=distance(p,active.start)>4;
       const world=toWorld(p,cameraRef.current);
@@ -148,10 +168,18 @@ export function FlowCanvas(props:Props) {
     else if(active.kind==="pan")view({...active.camera,x:active.camera.x+p.x-active.start.x,y:active.camera.y+p.y-active.start.y});
   }
   function zoom(factor:number,p={x:size.width/2,y:size.height/2}) { const v=cameraRef.current;view(zoomAt(v,p,v.zoom*factor)); }
+  const canCopy=selectedIds(selection).length>0;
+  function paste(){
+    if(!props.canPaste||props.readOnly)return;
+    reset();
+    props.paste(toWorld({x:size.width/2,y:size.height/2},cameraRef.current));
+  }
   const input=useRef<CanvasInput>(null!);
   input.current={down:begin,move:motion,up:end,cancel:reset,drop,wheel:(p,delta)=>zoom(Math.exp(-Math.max(-800,Math.min(800,delta))*.0017),p),
     key(k,cmd,shift){
       if(!props.readOnly && cmd && (k==="z"||k==="y")){reset();if(k==="y"||shift)props.redo();else props.undo();return true;}
+      if(!props.readOnly && cmd && k==="c" && canCopy){props.copy();return true;}
+      if(!props.readOnly && cmd && k==="v" && props.canPaste){paste();return true;}
       if(cmd)return false;
       switch(k){
         case "escape":choose("select");select(null);break;
@@ -185,15 +213,20 @@ export function FlowCanvas(props:Props) {
   return <View style={{flex:1,minWidth:0,minHeight:215,borderColor:c.border,borderWidth:1,borderRadius:8,overflow:"hidden"}}>
     <View style={{backgroundColor:c.surface1,padding:6,borderBottomWidth:1,borderColor:c.border}}>
       <Row><Button c={c} title="选择" active={tool==="select"} onPress={()=>choose("select")}/>
+        {!props.readOnly&&<Button c={c} title="框选" active={tool==="box"} onPress={()=>choose(tool==="box"?"select":"box")}/>}
         <Button c={c} title="平移" active={tool==="pan"} onPress={()=>choose("pan")}/>
         {!props.readOnly&&<>{nodeKinds.map(k=><ShapeTool key={k} kind={k} c={c} active={tool===k} onPress={()=>choose(tool===k?"select":k)}/>)}
+        <Button c={c} title="复制" disabled={!canCopy} onPress={props.copy}/>
+        <Button c={c} title="粘贴" disabled={!props.canPaste} onPress={paste}/>
         <Button c={c} title="撤销" disabled={!props.canUndo} onPress={()=>{reset();props.undo();}}/>
         <Button c={c} title="重做" disabled={!props.canRedo} onPress={()=>{reset();props.redo();}}/></>}</Row>
     </View>
     <View ref={stage} testID="flow-drawing-surface" accessibilityLabel="Flow 绘图画布" {...native}
       onLayout={e=>resize(e.nativeEvent.layout)} style={{flex:1,minHeight:140,overflow:"hidden",backgroundColor:c.surface0}}>
-      <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={selection}
+      <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={marquee?boxSelection(marquee.start,marquee.end):selection}
         entry={drawingEntries(g)} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}/>
+      {marquee&&<View pointerEvents="none" testID="flow-selection-box"
+        style={{position:"absolute",borderWidth:1,borderColor:c.accent,...selectionBox(marquee.start,marquee.end)}}/>}
       {reverse&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,bottom:8,alignItems:"center"}}>
         <Text style={{fontSize:12,color:c.foreground,backgroundColor:c.surface1,padding:6,borderRadius:5}}>拖回来源出口以断开连线</Text>
       </View>}
@@ -204,7 +237,7 @@ export function FlowCanvas(props:Props) {
       <Row><Button c={c} title="−" onPress={()=>zoom(.8)}/><Text style={{color:c.foreground,minWidth:38,textAlign:"center",fontSize:12}}>{camera.zoom<.01?"<1":Math.round(camera.zoom*100)}%</Text>
         <Button c={c} title="＋" onPress={()=>zoom(1.25)}/><Button c={c} title="适合画面" onPress={frame}/>
         {!props.readOnly&&<Button c={c} title="网格吸附" active={snap} onPress={()=>snapping(!snap)}/>}
-        {(forward||tool!=="select")&&<Text style={{fontSize:12,color:c.foregroundMuted}}>{forward?"松开或点目标节点":tool==="pan"?"拖动画布":tool!=="select"?"点画布放置"+kindName[tool]:""}</Text>}</Row>
+        {(forward||tool!=="select")&&<Text style={{fontSize:12,color:c.foregroundMuted}}>{forward?"松开或点目标节点":tool==="pan"?"拖动画布":tool==="box"?"在空白处拖动框选":tool!=="select"?"点画布放置"+kindName[tool]:""}</Text>}</Row>
     </View>
   </View>;
 }

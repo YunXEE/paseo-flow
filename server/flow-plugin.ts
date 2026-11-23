@@ -4,7 +4,7 @@ import { z } from "zod";
 import { archiveDelivery, archiveFlowWorkspace, artifactRpc, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, submittedItemSchema } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
-import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
+import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow, worktreeBranchesRpc } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { flowIndex } from "./flow-engine";
@@ -33,6 +33,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(remoteArchiveRpc,(remote,{paseo})=>worker.archive(remote,paseo));
   server.handle(remoteArchiveResultRpc,(remote,{paseo})=>attach(paseo).receiveRemoteArchive(remote));
   server.handle(profilesRpc,(_,{paseo})=>profileChoices(paseo));
+  server.handle(worktreeBranchesRpc,({workspace},{paseo})=>attach(paseo).worktreeBranches(workspace));
   server.handle(workspaceSkillsRpc,(scope,{paseo})=>workspaceSkills(paseo,scope));
   server.handle(catalogRpc,async(_,{paseo})=>{
     attach(paseo);

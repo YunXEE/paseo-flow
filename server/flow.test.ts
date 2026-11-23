@@ -298,6 +298,57 @@ function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"
   return {api,member,created,createdIn,archived,sent,configs,profiles};
 }
 
+test("新工作树按指定名称和来源创建，同名或缺失来源时阻断",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-named-worktree-"));
+  const root=join(dir,"repo"), remote=join(dir,"remote.git");
+  await Promise.all([mkdir(root),mkdir(remote)]);
+  const runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  await git(root,["init","-b","main"]);
+  await git(remote,["init","--bare"]);
+  const commit=(message:string)=>git(root,["-c","user.name=Flow","-c","user.email=flow@example.invalid","commit","--allow-empty","-m",message]);
+  await commit("local");
+  await git(root,["branch","dev/local"]);
+  await commit("remote");
+  await git(root,["remote","add","origin",remote]);
+  await git(root,["push","origin","HEAD:refs/heads/dev/remote"]);
+  await git(root,["symbolic-ref","refs/remotes/origin/HEAD","refs/remotes/origin/dev/remote"]);
+  const workspaces=new Map([["ws",{directory:root,projectId:"project"}]]);
+  const {api}=native(root,workspaces);
+  const created:{branchName:string;refName:string;directory:string}[]=[];
+  api.workspaces.create=(async({source})=>{
+    assert(source.kind==="worktree"&&source.action==="branch-off");
+    const {branchName,refName}=source, id="worktree-"+created.length, directory=join(dir,id);
+    assert(branchName&&refName);
+    await git(root,["worktree","add","-b",branchName,directory,refName]);
+    created.push({branchName,refName,directory});
+    workspaces.set(id,{directory,projectId:"project"});
+    return {id,directory};
+  }) as typeof api.workspaces.create;
+  runtime.attach(api);
+  assert.deepEqual(await runtime.worktreeBranches("ws"),["refs/heads/dev/local","refs/heads/main","refs/remotes/origin/dev/remote"]);
+  await git(root,["update-ref","-d","refs/remotes/origin/dev/remote"]);
+  const node=(id:string,base:string,branchName:string):WorkNode=>({...work(id),worktree:{base,branchName,branchMode:"exact"}});
+  const local=node("local","refs/heads/dev/local","fix/from-local");
+  const upstream=node("upstream","refs/remotes/origin/dev/remote","fix/from-remote");
+  const collision=node("collision","main","main");
+  const missing=node("missing","origin/dev/missing","fix/missing");
+  missing.worktree={...missing.worktree!,createFrom:"main"};
+  assert.throws(()=>validateDrawing(graph(node("blank","main","")),true),/新分支名/);
+  const saved=runtime.save({...graph(local,upstream,collision,missing),entries:["local","upstream","collision","missing"]});
+  const run=runtime.store.run(await runtime.start(saved.id,saved.revision,"named"));
+  assert.deepEqual(created.map(({branchName,refName})=>[branchName,refName]),[
+    ["fix/from-local","refs/heads/dev/local"],["fix/from-remote","refs/remotes/origin/dev/remote"],
+  ]);
+  for(const {branchName,refName,directory} of created){
+    assert.equal((await git(directory,["branch","--show-current"])).trim(),branchName);
+    assert.equal(await git(directory,["rev-parse","HEAD"]),await git(root,["rev-parse",refName]));
+  }
+  assert.match(run.states.collision.reason,/分支名已被占用/);
+  assert.equal(run.states.missing.phase,"blocked");
+  assert.equal((await git(remote,["for-each-ref","--format=%(refname)","refs/heads"])).trim(),"refs/heads/dev/remote");
+});
+
 test("跨机节点沿用或新建工作区，执行端校验文件和提交，原运行接力并归档",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-cross-host-"));
   const originDir=join(dir,"origin"),remoteDir=join(dir,"remote");

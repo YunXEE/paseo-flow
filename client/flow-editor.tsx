@@ -1,15 +1,24 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { drawingEntries, canEditPendingNode, type Drawing, type FlowNode, type Run } from "../shared/flow";
+import { drawingEntries, canEditPendingNode, maxFlowNodes, type Drawing, type FlowNode, type Run } from "../shared/flow";
 import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
-import { links, removeNode, sameLink, setLink, type Link, type Point, type Selection } from "./flow-geometry";
+import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
 import { Button, Field, Label, Row, key, phaseLabels, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { createDraftNode, MetricFields, WorkFields, type ProfileList } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
 import { InspectorDivider } from "./flow-divider";
+
+// Keep workspace and profile bindings on the host they belong to.
+let clipboard: {host:string;nodes:FlowNode[]} | null = null;
+const clipboardListeners=new Set<()=>void>();
+const clipboardSnapshot=()=>clipboard;
+function subscribeClipboard(listener:()=>void) {
+  clipboardListeners.add(listener);
+  return ()=>{clipboardListeners.delete(listener);};
+}
 
 export function blank():Drawing {
   return {id:key(),name:"新 Flow",revision:0,entry:null,nodes:[]};
@@ -23,6 +32,8 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const [selection,select]=useState<Selection>(()=>runEdit?.initialNode?{node:runEdit.initialNode}:null);
   const [width,setWidth]=useState(0),[details,showDetails]=useState(false),[advanced,setAdvanced]=useState(false);
   const [dragged,setDragged]=useState<number|null>(null),[editingTitle,setEditingTitle]=useState(false);
+  const [notice,setNotice]=useState("");
+  const copied=useSyncExternalStore(subscribeClipboard,clipboardSnapshot,clipboardSnapshot);
   const lastSize=useRef<number|null>(null),titleInput=useRef<TextInput>(null);
   const wide=width>=800;
   const compactFooter=width>0 && width<400;
@@ -34,9 +45,10 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const originalLinks=useMemo(()=>runEdit?links(runEdit.base.nodes):[],[runEdit?.base.nodes]);
   const removableLinks=useMemo(()=>originalLinks.length?allLinks.filter(e=>!originalLinks.some(other=>sameLink(e,other))):allLinks,
     [allLinks,originalLinks]);
-  const n=selection&&"node" in selection?g.nodes.find(x=>x.id===selection.node):undefined;
+  const selectedNodes=selectedIds(selection).map(id=>g.nodes.find(x=>x.id===id)).filter(node=>node!==undefined);
+  const n=selectedNodes.length===1?selectedNodes[0]:undefined;
   const edge=selection&&"source" in selection?allLinks.find(e=>sameLink(e,selection)):undefined;
-  const selected:Selection=n?{node:n.id}:edge??null;
+  const selected=nodeSelection(selectedNodes.map(node=>node.id))??edge??null;
   const savedNode=!!n&&!!runEdit?.base.nodes.some(node=>node.id===n.id);
   const savedEdge=!!edge&&!removableLinks.includes(edge);
   const readOnly=runEdit?.readOnly??false;
@@ -45,15 +57,47 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const publish=(d:Drawing)=>update({...d,revision:g.revision});
   function change(d:Drawing){
     if(d===g||readOnly||busy)return;
+    setNotice("");
     history.past=[...history.past.slice(-79),g];history.future=[];publish(d);
   }
   function undo(){if(readOnly||busy)return;const previous=history.past.pop();if(previous){history.future.push(g);publish(previous);}}
   function redo(){if(readOnly||busy)return;const next=history.future.pop();if(next){history.past.push(g);publish(next);}}
   function modify(id:string,fn:(v:FlowNode)=>FlowNode){change({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)});}
   function edit(v:Partial<FlowNode>){if(n&&!settingsLocked)modify(n.id,old=>({...old,...v} as FlowNode));}
-  function pick(s:Selection){select(s);setAdvanced(false);}
+  function pick(s:Selection){select(s);setAdvanced(false);setNotice("");}
+  function copy() {
+    if(!selectedNodes.length)return;
+    clipboard={host,nodes:selectedNodes};
+    clipboardListeners.forEach(listener=>listener());
+    setNotice("已复制 "+selectedNodes.length+" 个节点");
+  }
+  function paste(at:Point) {
+    if(readOnly||busy||copied?.host!==host)return;
+    if(g.nodes.length+copied.nodes.length>maxFlowNodes){
+      setNotice("每张图最多支持 "+maxFlowNodes+" 个节点，无法粘贴这组节点");
+      return;
+    }
+    const nodes=duplicateNodes(copied.nodes,at,g.nodes,key);
+    const inputs=new Set(links(nodes).map(link=>link.target));
+    const first=(nodes.find(node=>!inputs.has(node.id))??nodes[0]).id;
+    const start=!runEdit&&!g.nodes.length?{entry:first,entries:[first]}:{};
+    change({...g,...start,nodes:[...g.nodes,...nodes]});
+    pick(nodeSelection(nodes.map(node=>node.id)));
+    if(nodes.some(node=>node.kind==="agent"&&node.worktree))setNotice("请为复制的工作树节点填写新分支名");
+  }
+  function move(positions:ReadonlyMap<string,Point>) {
+    let moved=false;
+    const nodes=g.nodes.map(node=>{
+      const p=positions.get(node.id);
+      if(!p||(p.x===node.x&&p.y===node.y))return node;
+      moved=true;
+      return {...node,...p};
+    });
+    if(moved)change({...g,nodes});
+  }
   function add(kind:FlowNode["kind"],position:Point) {
     if(readOnly||busy)return;
+    if(g.nodes.length>=maxFlowNodes){setNotice("每张图最多支持 "+maxFlowNodes+" 个节点");return;}
     const fresh=createDraftNode(kind,position);
     const node=runEdit?{...fresh,join:"all" as const}:fresh;
     change({...g,entry:runEdit?g.entry:g.entry??node.id,nodes:[...g.nodes,node]});pick({node:node.id});
@@ -104,7 +148,8 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
       {advanced&&<>{n.kind==="agent"&&!runEdit&&mergeSetting}{outlets}</>}
     </>:edge?<><Label c={c}>连线属性</Label><Label c={c}>{nameOf(edge.source)} → {nameOf(edge.target)}</Label>
       <Label c={c} muted>{"出口 · "+outletName[edge.port]}</Label>{!savedEdge&&!readOnly&&<Button c={c} title="删除连线" onPress={remove}/>}</>:
-      <><Label c={c}>Flow 属性</Label>
+      selectedNodes.length>1?<><Label c={c}>已选中 {selectedNodes.length} 个节点</Label>
+        <Label c={c} muted>拖动其中任一节点移动整组。</Label></>:<><Label c={c}>Flow 属性</Label>
         <Label c={c} muted>{"起点 · "+(drawingEntries(g).map(nameOf).join("、")||"待添加")}</Label>
         <Label c={c} muted>{g.nodes.length+" 个节点 · "+allLinks.length+" 条连线"}</Label>
         <Label c={c} muted>{runEdit?(readOnly?"选择节点查看运行状态和出线。":"从工具栏选择节点，在画布空白处点击放置。"):"选择节点，编辑任务、交付内容和 Agent Profile。"}</Label></>}
@@ -125,7 +170,8 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     <View pointerEvents={busy?"none":"auto"} style={{flex:1,minWidth:0,minHeight:0,flexDirection:wide?"row":"column",gap:wide?0:5}}>
       {(!runEdit||width>0)&&<FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit?.run.states} delivered={delivered} readOnly={readOnly}
         removableLinks={removableLinks} disconnect={disconnect}
-        move={(id,p)=>modify(id,v=>({...v,...p}))} undo={undo} redo={redo} canUndo={!!history.past.length} canRedo={!!history.future.length}/>}
+        move={move} copy={copy} paste={paste} canPaste={copied?.host===host}
+        undo={undo} redo={redo} canUndo={!!history.past.length} canRedo={!!history.future.length}/>}
       {wide&&<InspectorDivider c={c} width={panelWidth} change={resize} finish={()=>{if(lastSize.current!==null)rememberWidth?.(lastSize.current);}}/>}
       {(wide||details)&&<View testID="flow-inspector" style={{width:wide?panelWidth:"100%",height:wide?undefined:"52%",minHeight:wide?0:72,
         borderWidth:1,borderColor:c.border,borderRadius:8,backgroundColor:c.surface1}}>{inspector}</View>}
@@ -133,7 +179,10 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     {children}
     <View testID="flow-editor-footer" style={{flexDirection:compactFooter?"column":"row",alignItems:compactFooter?"flex-end":"center",gap:8,
       borderTopWidth:1,borderColor:c.border,paddingTop:7,paddingBottom:2}}>
-      <View style={{flex:compactFooter?undefined:1,minWidth:0,alignItems:"flex-end"}}><Label c={c} muted>{runEdit?.summary??(dirty?"有未保存的修改":g.revision?"已保存 · v"+g.revision:"草图")}</Label></View>
+      <View style={{flex:compactFooter?undefined:1,minWidth:0,alignItems:"flex-end"}}>
+        {notice&&<Label c={c} muted>{notice}</Label>}
+        <Label c={c} muted>{runEdit?.summary??(dirty?"有未保存的修改":g.revision?"已保存 · v"+g.revision:"草图")}</Label>
+      </View>
       {!readOnly&&<View style={{flexDirection:"row",alignItems:"center",gap:8}}>
         {n&&!savedNode&&<Pressable testID="flow-delete-node" accessibilityRole="button" accessibilityLabel="删除节点" disabled={busy} onPress={remove}
           style={({pressed})=>({paddingVertical:9,paddingHorizontal:10,borderRadius:7,borderWidth:1,borderColor:c.border,opacity:busy?.45:pressed?.7:1})}>

@@ -2,12 +2,33 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { alignLegacyPortRows } from "../shared/flow-layout";
-import { arrowAtMidpoint, contains, fitCamera, lineHit, links, nodeHeight, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
+import { arrowAtMidpoint, contains, duplicateNodes, fitCamera, lineHit, links, movePositions, nodeHeight, nodesInBox, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
 import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
 
 const actor=(id:string,x=0,y=0):WorkNode=>({id,x,y,name:id,kind:"agent",workspaceId:"ws",provider:"codex",skill:"",prompt:"",next:[],join:"any"});
 const gate:FlowNode={id:"gate",x:-450,y:100,name:"Gate",kind:"human",yes:null,no:null};
 const graph:Drawing={id:"g",project:"p",revision:3,name:"G",entry:"a",nodes:[actor("a"),gate]};
+test("框选后整组移动保持间距，复制只重接组内连线和 PR 来源",()=>{
+  const task:WorkNode={...actor("task",0,0),next:["hook","outside"],worktree:{base:"refs/heads/main",branchName:"fix/source",branchMode:"exact"},
+    deliverables:[{id:"pr",name:"PR",des:"",check:{type:"github-pr"}}]};
+  const hook:FlowNode={id:"hook",name:"PR",kind:"webhook",event:"either",x:300,y:60,yes:"outside",no:"task",
+    pullRequest:{autoMerge:false,node:"task",item:"pr"}};
+  const nodes=[task,hook,actor("outside",750,0)];
+  assert.deepEqual(nodesInBox(nodes,{x:360,y:100},{x:-10,y:-10}),["task","hook"]);
+  assert.deepEqual([...movePositions([task,hook],{x:1_000_000,y:-30}).values()],[
+    {x:999700,y:-30},{x:1000000,y:30},
+  ]);
+  let i=0;
+  const copy=duplicateNodes([task,hook],{x:200,y:220},nodes,()=>"copy"+ ++i);
+  assert.deepEqual(links(copy),[{source:"copy1",port:"next",target:"copy2"},{source:"copy2",port:"no",target:"copy1"}]);
+  assert.equal(copy[1].x-copy[0].x,300);
+  assert.equal(copy[1].y-copy[0].y,60);
+  assert.deepEqual(copy[0].kind==="agent"&&copy[0].worktree?.base,"refs/heads/main");
+  assert.equal(copy[0].kind==="agent"&&copy[0].worktree?.branchName,undefined);
+  assert.deepEqual(copy[1].kind==="webhook"&&copy[1].pullRequest,{autoMerge:false,node:"copy1",item:"pr"});
+  assert.deepEqual(task.next,["hook","outside"]);
+  assert.deepEqual(links(duplicateNodes([task],{x:0,y:0},nodes,()=>"single")),[]);
+});
 test("画布从判断的同一出口可反复接线，删除单条连线或节点保留其余分支",()=>{
   const existing=setLink(graph,{source:"gate",port:"yes",target:"a"});
   const staged={...existing,nodes:[...existing.nodes,actor("b"),actor("c")]};

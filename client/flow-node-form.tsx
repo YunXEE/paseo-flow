@@ -1,8 +1,8 @@
 import { useEffect, useReducer, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
+import { getPaseoClient, useHosts, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { catalogRpc, profilesRpc, units, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
+import { catalogRpc, profilesRpc, units, worktreeBranchesRpc, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
 import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { Deliverables } from "./flow-deliverables";
 import { GuidanceFields } from "./flow-guidance-fields";
@@ -62,6 +62,50 @@ function WorkspaceField({c,label,workspaces,workspaceId,select}:{
       onPress={()=>{select(w.id);setExpanded(false);}}/>)}
       {!workspaces.length&&<Label c={c} muted>暂无可选工作区。</Label>}
     </Row>}
+  </View>;
+}
+function WorktreeFields({c,node,hostId,edit,remoteRpc}:{
+  c:Colors; node:WorkNode;hostId:string; edit:(n:Partial<WorkNode>)=>void; remoteRpc?:ReturnType<typeof hostRpcSources.get>;
+}) {
+  const plan=node.worktree!;
+  const [expanded,setExpanded]=useState(false);
+  const [search,setSearch]=useState("");
+  const readBranches=useRpc(worktreeBranchesRpc);
+  const branches=useQuery({
+    queryKey:["flow-worktree-branches",hostId,node.workspaceId],
+    enabled:expanded&&!!node.workspaceId&&(!node.remote||!!remoteRpc),
+    queryFn:()=>node.remote?remoteRpc!(worktreeBranchesRpc,{workspace:node.workspaceId}):readBranches({workspace:node.workspaceId}),
+    staleTime:15000,retry:false,
+  });
+  const label=(ref:string)=>ref.replace(/^refs\/(heads|remotes)\//,"");
+  const matching=(branches.data??[]).filter(ref=>label(ref).toLowerCase().includes(search.trim().toLowerCase()));
+  function change(patch:{base?:string;branchName?:string}){
+    const {base,branchName,archiveOnMerge}=plan;
+    edit({worktree:{base,branchName,archiveOnMerge,branchMode:"exact",...patch}});
+  }
+  return <View style={{gap:7}}>
+    <Field c={c} title="新分支名" value={plan.branchName??""} maxLength={240} hint="例如 fix/input-conflict"
+      onChange={branchName=>change({branchName})}/>
+    {!plan.branchName&&<Label c={c} muted>{plan.branchMode==="exact"?"运行前请填写新分支名。":"旧配置会自动命名。填写新分支名即可改用手动命名。"}</Label>}
+    <Label c={c}>来源分支</Label>
+    <Selector c={c} label="选择来源分支" value={label(plan.base)||"选择来源分支"}
+      expanded={expanded} toggle={()=>{setSearch("");setExpanded(!expanded);}}/>
+    {expanded&&<>
+      <Field c={c} title="搜索或输入分支" value={search} maxLength={240} hint="例如 main、origin/dev/0.4.10" onChange={setSearch}/>
+      <Row><Button c={c} title="使用输入的分支" disabled={!search.trim()} onPress={()=>{change({base:search.trim()});setExpanded(false);}}/>
+        {!!node.workspaceId&&(!node.remote||!!remoteRpc)&&<Button c={c} title="刷新分支" disabled={branches.isFetching} onPress={()=>void branches.refetch()}/>}</Row>
+      {!node.workspaceId?<Label c={c} muted>选定仓库工作区后可读取分支。</Label>:
+       node.remote&&!remoteRpc?<Label c={c} muted>连接执行主机后可读取分支。</Label>:
+       branches.isFetching?<Label c={c} muted>正在读取分支…</Label>:
+       branches.error?<Label c={c} muted>读取分支失败。{branches.error.message}</Label>:null}
+      {matching.slice(0,20).map(ref=><Button key={ref} c={c}
+        title={label(ref)+(matching.some(other=>other!==ref&&label(other)===label(ref))&&ref.startsWith("refs/heads/")?"（本地）":"")}
+        active={ref===plan.base} onPress={()=>{change({base:ref});setExpanded(false);}}/>)}
+      {matching.length>20&&<Label c={c} muted>还有 {matching.length-20} 条结果，可继续搜索。</Label>}
+    </>}
+    {plan.branchMode!=="exact"&&!!plan.createFrom&&<Label c={c} muted>旧配置会在来源分支缺失时从 {plan.createFrom} 创建。重新选择来源分支后使用新配置。</Label>}
+    {!node.remote&&<Row><Button c={c} title="PR 合并后清理本地工作树" active={!!plan.archiveOnMerge}
+      onPress={()=>edit({worktree:{...plan,archiveOnMerge:!plan.archiveOnMerge}})}/></Row>}
   </View>;
 }
 export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;node:WorkNode;hostId:string;edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
@@ -127,21 +171,18 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
             <Row><Button c={c} title="刷新项目列表" onPress={()=>void projects.refetch()}/></Row>}
         </>}
       </>:<>
-        <Row><Button c={c} title="新建 Worktree" active={!!node.worktree}
-          onPress={()=>edit({worktree:node.worktree?undefined:{base:""}})}/></Row>
-        <WorkspaceField c={c} label={node.worktree?"基准仓库工作区":"执行工作区"} workspaces={workspaces} workspaceId={node.workspaceId}
-          select={workspaceId=>edit({workspaceId})}/>
-        {node.worktree&&<>
-          <Field c={c} title="基准分支" value={node.worktree.base} hint="例如 origin/dev/0.4.10"
-            onChange={base=>edit({worktree:{...node.worktree!,base}})}/>
-          <Field c={c} title="任务分支名（留空按节点生成）" value={node.worktree.branchName??""} maxLength={240}
-            hint="例如 refactor/0.4.10-P001-stateflow-api-boundaries"
-            onChange={branchName=>edit({worktree:{...node.worktree!,branchName}})}/>
-          <Field c={c} title="远端基准缺失时从此引用创建（可选）" value={node.worktree.createFrom??""} hint="例如 origin/master"
-            onChange={createFrom=>edit({worktree:{...node.worktree!,createFrom}})}/>
-          {!remote&&<Row><Button c={c} title="PR 合并后清理本地 Worktree" active={!!node.worktree.archiveOnMerge}
-            onPress={()=>edit({worktree:{...node.worktree!,archiveOnMerge:!node.worktree?.archiveOnMerge}})}/></Row>}
-        </>}
+        <Row><Button c={c} title="使用已有工作区" active={!node.worktree}
+          onPress={()=>{if(node.worktree)edit({worktree:undefined});}}/>
+          <Button c={c} title="新建工作树" active={!!node.worktree}
+            onPress={()=>{if(!node.worktree)edit({worktree:{base:"",branchMode:"exact"}});}}/></Row>
+        <WorkspaceField c={c} label={node.worktree?"仓库工作区":"执行工作区"} workspaces={workspaces} workspaceId={node.workspaceId}
+          select={workspaceId=>{
+            if(workspaceId===node.workspaceId)return;
+            edit({workspaceId,...(node.worktree&&{worktree:{base:"",branchName:node.worktree.branchName,
+              branchMode:"exact",archiveOnMerge:node.worktree.archiveOnMerge}})});
+          }}/>
+        {node.worktree&&<WorktreeFields key={node.id+":"+node.workspaceId} c={c} node={node}
+          hostId={remote?.hostId??hostId} edit={edit} remoteRpc={remoteRpc}/>}
       </>}
     </View>
     <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>

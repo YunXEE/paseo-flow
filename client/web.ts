@@ -38,7 +38,7 @@ type CanvasElement = { style:Style; tabIndex:number; draggable:boolean; focus(op
   addEventListener(name:string,fn:(e:CanvasInputEvent)=>void,options?:{passive:boolean}):void;
   removeEventListener(name:string,fn:(e:CanvasInputEvent)=>void):void };
 export interface CanvasInput {
-  down(id:number,p:Point,pan:boolean):void; move(id:number,p:Point):void; up(id:number,p:Point):void;
+  down(id:number,p:Point,pan:boolean,box?:boolean):void; move(id:number,p:Point):void; up(id:number,p:Point):void;
   cancel():void; wheel(p:Point,delta:number):void; key(key:string,command:boolean,shift:boolean):boolean;
   drop(kind:FlowNode["kind"],p:Point):void;
 }
@@ -77,7 +77,7 @@ export function canvasDesktopInput(platform:string, view:unknown, current:()=>Ca
     pointerdown(e) {
       if (e.button!==0 && e.button!==1) return;
       consume(e);el.focus({preventScroll:true});active.add(e.pointerId);el.setPointerCapture(e.pointerId);
-      current().down(e.pointerId,local(e),space || e.button===1);
+      current().down(e.pointerId,local(e),space || e.button===1,e.shiftKey);
     },
     pointermove(e) {current().move(e.pointerId,local(e));},
     pointerup(e) {if (active.delete(e.pointerId)) current().up(e.pointerId,local(e));},

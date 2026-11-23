@@ -77,7 +77,8 @@ export const remotePlacementSchema = z.object({
 const workFields = { name:common.name, kind: z.literal("agent"), workspaceId: z.string().max(160), provider: z.string().max(180).optional(),
   remote: remotePlacementSchema.optional(),
   worktree:z.object({base:z.string().trim().max(240), createFrom:z.string().trim().max(240).optional(),
-    branchName:z.string().trim().max(240).optional(), archiveOnMerge:z.boolean().optional()}).strict().optional(),
+    branchName:z.string().trim().max(240).optional(), branchMode:z.literal("exact").optional(),
+    archiveOnMerge:z.boolean().optional()}).strict().optional(),
   profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(),
   prompt: z.string().max(14000), skill: z.string().max(guidanceValueLimits.skill).default(""), join: joinSchema,
 };
@@ -250,6 +251,8 @@ export const dbSchema = z.object({ version: z.literal(1), portGridAligned: z.lit
 export type Database = z.infer<typeof dbSchema>;
 export const profilesRpc = defineRpc({ name:"flow.profiles", input:z.object({}), output:z.array(profileChoiceSchema) });
 export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string(), cwd:z.string()})) });
+export const worktreeBranchesRpc = defineRpc({name:"flow.worktree-branches",
+  input:z.object({workspace:z.string().min(1).max(160)}),output:z.array(z.string())});
 const runSummarySchema = z.object({ id, flow:id, project:z.string().optional(), workspaceId:z.string().optional(), name:z.string(), status:runSchema.shape.status,
   started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int(), pendingArchive:z.number().int().optional() });
 export type RunSummary = z.infer<typeof runSummarySchema>;
@@ -355,8 +358,12 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   const items=n.deliverables ?? [];
   if (new Set(items.map(item=>item.id)).size !== items.length) throw Error("「"+n.name+"」有重复的交付项 ID");
   if (!runnable) return;
-  if (n.worktree && (!n.worktree.base || [n.worktree.base,n.worktree.createFrom??""].some(ref=>ref.startsWith("-") || /[\s\0]/.test(ref)) || n.remote?.mode==="new"))
-    throw Error("请为「"+n.name+"」选择基准工作区并填写 Git 基准引用");
+  if (n.worktree) {
+    const {base,branchName,branchMode,createFrom}=n.worktree;
+    if (!base || [base,createFrom??""].some(ref=>ref.startsWith("-") || /[\s\0]/.test(ref)) || n.remote?.mode==="new")
+      throw Error("请为「"+n.name+"」选择仓库工作区和来源分支");
+    if (branchMode==="exact" && !branchName?.trim()) throw Error("请为「"+n.name+"」填写新分支名");
+  }
   if (!n.prompt.trim()) throw Error("请填写「"+n.name+"」的任务说明");
   if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
