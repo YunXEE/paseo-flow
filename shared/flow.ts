@@ -258,6 +258,10 @@ export type RunSummary = z.infer<typeof runSummarySchema>;
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional(), version:z.literal(2).optional() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(runSummarySchema) }) });
 export const saveFlow = defineRpc({ name:"flow.save", input:drawingSchema, output:drawingSchema });
+export const deleteFlow = defineRpc({name:"flow.delete-template",input:z.object({flow:id,revision:z.number().int().positive()}),output:z.boolean()});
+export const clearFlowCache = defineRpc({name:"flow.clear-cache",input:z.object({}),output:z.object({
+  templates:z.number().int().nonnegative(),runs:z.number().int().nonnegative(),previewsCleared:z.boolean(),
+})});
 export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id, revision:z.number().int(), request:id }), output:z.object({ id }) });
 export const getRun = defineRpc({ name:"flow.run", input:z.object({ run:id }), output:runSchema });
 export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSchema.extend({run:id,node:nodeSchema}).strict(), output:z.object({node:id}) });

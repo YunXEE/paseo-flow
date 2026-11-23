@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import { useQueryClient } from "@tanstack/react-query";
+import type { RpcOutput } from "@getpaseo/plugin";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
-import type { RunSummary } from "../shared/flow";
+import { deleteFlow, type Drawing, type listFlows, type RunSummary } from "../shared/flow";
 import { useFlowLibraryHosts } from "./flow-library-hosts";
 import { hostForeground, useHostAppearances } from "./host-appearance";
 import { statusPalette } from "./status-colors";
@@ -10,14 +12,20 @@ import { openLibraryEntry } from "./flow-task-navigation";
 import { Button, Label, Row, runStatusLabel, type Colors } from "./flow-ui";
 
 type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
+type TemplateTarget = Pick<Drawing, "id" | "name" | "revision"> & { hostId: string };
 
-function LibraryRow({ c, title, owner, detail, onOpen }: { c:Colors; title:string; owner?:{name:string;color:string}; detail:string; onOpen:()=>void }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={[title,owner?.name,detail].filter(Boolean).join(" · ")} onPress={onOpen}
-    style={({pressed})=>({gap:4,paddingHorizontal:12,paddingVertical:9,borderWidth:1,borderColor:c.border,
-      borderRadius:6,backgroundColor:pressed?c.surface2:c.surface1})}>
-    <Text style={{color:c.foreground,fontSize:14,fontWeight:"600"}}>{title}</Text>
-    <Text style={{color:c.foregroundMuted,fontSize:12}}>{owner && <Text style={{color:owner.color}}>{owner.name}</Text>}{owner && " · "}{detail}</Text>
-  </Pressable>;
+function LibraryRow({ c, title, owner, detail, onOpen, action }: {
+  c:Colors; title:string; owner?:{name:string;color:string}; detail:string; onOpen:()=>void; action?:ReactNode;
+}) {
+  return <View style={{flexDirection:"row",alignItems:"center",borderWidth:1,borderColor:c.border,
+    borderRadius:6,backgroundColor:c.surface1,overflow:"hidden"}}>
+    <Pressable accessibilityRole="button" accessibilityLabel={[title,owner?.name,detail].filter(Boolean).join(" · ")} onPress={onOpen}
+      style={({pressed})=>({flex:1,minWidth:0,gap:4,paddingHorizontal:12,paddingVertical:9,backgroundColor:pressed?c.surface2:c.surface1})}>
+      <Text style={{color:c.foreground,fontSize:14,fontWeight:"600"}}>{title}</Text>
+      <Text style={{color:c.foregroundMuted,fontSize:12}}>{owner && <Text style={{color:owner.color}}>{owner.name}</Text>}{owner && " · "}{detail}</Text>
+    </Pressable>
+    {action}
+  </View>;
 }
 
 export function FlowLibrary({ host, theme, client }: PluginScreenProps & { client: PluginClientContext }) {
@@ -27,7 +35,10 @@ export function FlowLibrary({ host, theme, client }: PluginScreenProps & { clien
   const appearances = useHostAppearances();
   const dark = statusPalette(c).dim;
   const selected = sources.find(s => s.id === host.id)!;
+  const cache = useQueryClient();
   const [history, expandHistory] = useState(false);
+  const [target,setTarget]=useState<TemplateTarget|null>(null);
+  const [deleting,setDeleting]=useState(false),[deleteError,setDeleteError]=useState("");
   const multiple = sources.length > 1;
   const runs = sources.flatMap(source => (source.index?.runs ?? []).map(run => ({ source, run })))
     .sort((a, b) => b.run.started.localeCompare(a.run.started));
@@ -42,6 +53,25 @@ export function FlowLibrary({ host, theme, client }: PluginScreenProps & { clien
   }
   function ownerLabel(source: LibraryHost) {
     return multiple ? { name: source.label, color: hostForeground(appearances.get(source.id), dark, c.foregroundMuted) } : undefined;
+  }
+  async function remove(source:LibraryHost,template:TemplateTarget) {
+    if(deleting||!source.owner||source.id!==template.hostId)return;
+    setDeleting(true);
+    setDeleteError("");
+    const queryKey=["flow-index",source.id];
+    try{
+      await source.owner.rpc(deleteFlow,{flow:template.id,revision:template.revision});
+      await cache.cancelQueries({queryKey});
+      cache.setQueriesData<RpcOutput<typeof listFlows>>({queryKey},index=>index&&{
+        ...index,drawings:index.drawings.filter(drawing=>drawing.id!==template.id),
+      });
+    }catch(cause){
+      setDeleteError(cause instanceof Error?cause.message:String(cause));
+    }finally{
+      setTarget(null);
+      setDeleting(false);
+      void cache.invalidateQueries({queryKey});
+    }
   }
   function runRow({ source, run }: { source: LibraryHost; run: RunSummary }) {
     const detail = [runStatusLabel(run.status,run.pendingArchive),
@@ -67,9 +97,20 @@ export function FlowLibrary({ host, theme, client }: PluginScreenProps & { clien
     </View>
     {waiting.length>0&&<View style={{gap:7}}><Label c={c}>待结束与待归档</Label>{waiting.map(runRow)}</View>}
     <View style={{gap:7}}><Label c={c}>Flow 库</Label>
-      {drawings.map(({source, drawing: d}) => <LibraryRow c={c} key={JSON.stringify([source.id, d.id])} title={d.name}
-        owner={ownerLabel(source)} detail={"v" + d.revision + " · " + d.nodes.length + " 个节点"}
-        onOpen={() => open(source, { drawing: d.id })}/>)}
+      {!!deleteError&&<Text accessibilityRole="alert" style={{color:c.statusDanger}}>{deleteError}</Text>}
+      {drawings.map(({source,drawing})=><View key={JSON.stringify([source.id,drawing.id])} style={{gap:5}}>
+        <LibraryRow c={c} title={drawing.name} owner={ownerLabel(source)}
+          detail={"v"+drawing.revision+" · "+drawing.nodes.length+" 个节点"} onOpen={()=>open(source,{drawing:drawing.id})}
+          action={<Pressable accessibilityRole="button" accessibilityLabel={"删除模板 "+drawing.name} disabled={deleting}
+            style={{padding:10}} onPress={()=>{setDeleteError("");setTarget({hostId:source.id,id:drawing.id,name:drawing.name,revision:drawing.revision});}}>
+            <Text style={{color:c.foregroundMuted,fontSize:12}}>删除模板</Text>
+          </Pressable>}/>
+        {target?.hostId===source.id&&target.id===drawing.id&&<View style={{gap:6,padding:8}}>
+          <Label c={c}>删除 {source.label} 上的模板「{target.name}」？运行历史和群聊会保留。</Label>
+          <Row><Button c={c} title={deleting?"正在删除…":"确认删除模板"} disabled={deleting} onPress={()=>void remove(source,target)}/>
+            <Button c={c} title="取消" disabled={deleting} onPress={()=>setTarget(null)}/></Row>
+        </View>}
+      </View>)}
       {complete && !drawings.length && <Label c={c} muted>还没有保存的 Flow。</Label>}
     </View>
     {previous.length>0&&<View style={{gap:7}}><Row><Button c={c} title={(history?"收起":"查看")+"运行历史 · "+previous.length} onPress={()=>expandHistory(!history)}/></Row>

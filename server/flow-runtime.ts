@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import {
@@ -101,6 +101,25 @@ export class FlowRuntime {
       return saved;
     });
   }
+  deleteTemplate(flow:string,rev:number) {
+    const drawing=this.store.current.drawings.find(d=>d.id===flow);
+    if(!drawing)return true;
+    if(drawing.revision!==rev)throw Error("此模板已更新，请核对新版后再删除");
+    this.store.change(db=>{db.drawings=db.drawings.filter(d=>d.id!==flow);});
+    return true;
+  }
+  clearCache() {
+    const {drawings,runs}=this.store.current;
+    if(runs.some(run=>run.status!=="closed"))throw Error("请先结束此主机上尚未结束的 Flow");
+    if(this.locks.size||this.busy)throw Error("此主机正在处理 Flow 操作，请稍后重试");
+    if(drawings.length||runs.length)this.store.clearRecords();
+    this.checkedNativeArchives.clear();
+    this.nextPullRequestRead.clear();
+    let previewsCleared=true;
+    try{rmSync(this.store.evidenceDirectory,{recursive:true,force:true});}
+    catch{previewsCleared=false;}
+    return {templates:drawings.length,runs:runs.length,previewsCleared};
+  }
   async start(flow: string, rev: number, key: string, worker?: WorkerStart) {
     return this.locked("start:"+key,async()=>{
       const existing=this.store.current.runs.find(r=>r.launchKey===key);
@@ -118,7 +137,11 @@ export class FlowRuntime {
         r.remoteContextSeq=worker.context.at(-1)?.seq??0;
       }
       if(profiles.length)r.profiles=profiles;
-      this.store.change(db=>db.runs.push(r));
+      this.store.change(db=>{
+        if(!db.drawings.some(drawing=>drawing.id===flow&&drawing.revision===rev))
+          throw Error("模板已更新或删除，请重新打开");
+        db.runs.push(r);
+      });
       await this.locked(r.id,()=>this.pump(r.id));
       return r.id;
     });

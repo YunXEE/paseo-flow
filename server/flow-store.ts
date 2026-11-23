@@ -31,11 +31,17 @@ export class FlowStore {
   change<T>(fn: (db: Database)=>T): T {
     const next=structuredClone(this.db);
     const result=fn(next);
+    this.write(next);
+    return result;
+  }
+  clearRecords() {
+    this.write({...this.db,drawings:[],runs:[]});
+  }
+  private write(next: Database) {
     mkdirSync(dirname(this.file),{recursive:true});
     writeFileSync(this.file+".tmp",JSON.stringify(next),"utf8");
     renameSync(this.file+".tmp",this.file);
     this.db=next;
-    return result;
   }
   update<T>(id: string, fn:(r: Run)=>T): T {
     return this.change(db=>{const r=db.runs.find(x=>x.id===id);if (!r) throw Error("找不到这次运行");return fn(r);});

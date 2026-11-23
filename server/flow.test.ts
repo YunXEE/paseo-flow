@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import { addOutputTarget, deliveryItemSchema, drawingSchema, evaluate, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
-import { attachSuccessor, finish, flowIndex, makeRun } from "./flow-engine";
+import { append, attachSuccessor, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowRuntime } from "./flow-runtime";
 import { RemoteFlowWorker } from "./flow-remote-worker";
@@ -297,6 +297,71 @@ function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"
     }}} as unknown as PaseoApi;
   return {api,member,created,createdIn,archived,sent,configs,profiles};
 }
+
+test("删除模板保留运行快照和群聊，清除缓存移除本机 Flow 记录及预览",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-clear-cache-"));
+  const file=join(dir,"state.json"), runtime=new FlowRuntime(new FlowStore(file),0);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  const template=runtime.save(graph(work("task")));
+  runtime.save({...template,name:"更新的模板"});
+  runtime.save({...graph(work("other")),id:"other-flow"});
+  const run=makeRun(template,"original");
+  append(run,"user","用户","已核对测试输出");
+  const fixture=join(dir,"evidence.txt");
+  await writeFile(fixture,"original workspace file");
+  const preview=await captureArtifact(runtime.store.evidenceDirectory,dir,"evidence.txt",1);
+  run.states.task.artifacts.push(preview);
+  runtime.store.change(db=>db.runs.push(run));
+  const workerState=join(dir,"remote","state.json");
+  await mkdir(join(dir,"remote"));
+  await writeFile(workerState,"worker data");
+
+  assert.throws(()=>runtime.deleteTemplate(template.id,template.revision),/模板已更新/);
+  assert(runtime.deleteTemplate(template.id,template.revision+1));
+  assert(runtime.deleteTemplate(template.id,template.revision+1));
+  const durable=new FlowStore(file);
+  assert.deepEqual(durable.current.drawings.map(d=>d.id),["other-flow"]);
+  assert.equal(durable.run(run.id).graph.name,template.name);
+  assert.equal(durable.run(run.id).messages.at(-1)?.text,"已核对测试输出");
+  assert.equal(durable.run(run.id).status,"active");
+  assert.equal((await readArtifact(durable.evidenceDirectory,preview,0)).total,preview.bytes);
+  assert.throws(()=>runtime.clearCache(),/尚未结束的 Flow/);
+  assert.deepEqual(new FlowStore(file).current,durable.current);
+
+  await runtime.close(run.id);
+  assert.deepEqual(runtime.clearCache(),{templates:1,runs:1,previewsCleared:true});
+  assert.deepEqual(flowIndex(new FlowStore(file).current),{drawings:[],runs:[]});
+  await assert.rejects(readFile(join(runtime.store.evidenceDirectory,preview.sha)),{code:"ENOENT"});
+  assert.equal(await readFile(fixture,"utf8"),"original workspace file");
+  assert.equal(await readFile(workerState,"utf8"),"worker data");
+  assert.deepEqual(runtime.clearCache(),{templates:0,runs:0,previewsCleared:true});
+});
+
+test("删除模板与运行启动并发时，未登记的运行不会在删除后启动",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-delete-during-start-"));
+  const runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  const {api,created}=native(dir);
+  const workspaceRef=api.workspaces.ref.bind(api.workspaces);
+  let preparing!:()=>void, resume!:()=>void;
+  const entered=new Promise<void>(resolve=>{preparing=resolve;});
+  const paused=new Promise<void>(resolve=>{resume=resolve;});
+  api.workspaces.ref=id=>{
+    const workspace=workspaceRef(id);
+    return {...workspace,refresh:async()=>{preparing();await paused;return workspace.refresh();}};
+  };
+  runtime.attach(api);
+  const template=runtime.save(graph(work("task")));
+  const starting=assert.rejects(runtime.start(template.id,template.revision,"deleted"),/模板已更新或删除/);
+  await entered;
+  try{
+    assert.throws(()=>runtime.clearCache(),/正在处理 Flow 操作/);
+    assert(runtime.deleteTemplate(template.id,template.revision));
+  }finally{resume();}
+  await starting;
+  assert.deepEqual(runtime.store.current.runs,[]);
+  assert.deepEqual(created,[]);
+});
 
 test("工作树直接使用 A 和 B，远端来源先 fetch，建树失败记在节点上",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-named-worktree-"));

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { archiveDelivery, archiveFlowWorkspace, artifactRpc, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, submittedItemSchema } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
-import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, closeRun, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
+import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, clearFlowCache, closeRun, deleteFlow, getRun, humanAction, listFlows, saveFlow, sendChat, startFlow } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { flowIndex } from "./flow-engine";
@@ -48,6 +48,8 @@ export function contributeFlow(server: PluginServerContext) {
   });
   server.handle(listFlows,({project,version},{paseo})=>flowIndex(attach(paseo).store.current,project,version??1));
   server.handle(saveFlow,(graph,{paseo})=>attach(paseo).save(graph));
+  server.handle(deleteFlow,({flow:id,revision},{paseo})=>attach(paseo).deleteTemplate(id,revision));
+  server.handle(clearFlowCache,(_,{paseo})=>attach(paseo).clearCache());
   server.handle(startFlow,async({flow:id,revision,request},{paseo})=>({id:await attach(paseo).start(id,revision,request)}));
   server.handle(getRun,({run},{paseo})=>attach(paseo).store.run(run));
   server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
