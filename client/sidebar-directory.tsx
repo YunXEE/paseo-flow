@@ -109,7 +109,7 @@ export function SidebarDirectory(props: DirectoryProps) {
       window.removeEventListener("blur", release);
     };
   }, [release]);
-  return <View onPointerDown={e => { if (e.nativeEvent.button === 0 && e.nativeEvent.isPrimary !== false) hold(); }}
+  return <View testID="coco-sidebar-directory" onPointerDown={e => { if (e.nativeEvent.button === 0 && e.nativeEvent.isPrimary !== false) hold(); }}
     onTouchStart={Platform.OS !== "web" ? hold : undefined} onTouchEnd={release} onTouchCancel={release}>
     <DirectoryContents {...(pinned.current ?? props)}/>
   </View>;

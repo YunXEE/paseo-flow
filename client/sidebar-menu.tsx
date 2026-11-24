@@ -37,7 +37,7 @@ export function WorkspaceMenu({ name, colors: c, actions, onClose }: {
   const item = (label: string, press: () => void, danger = false) => <Pressable key={label} accessibilityRole="button"
     accessibilityLabel={label} disabled={working} onPress={press} style={{ paddingHorizontal: 10, paddingVertical: 5 }}>
     <Text style={{ color: danger ? c.statusDanger : c.foreground, fontSize: 12 }}>{label}</Text></Pressable>;
-  return <View ref={ref} accessibilityLabel={name + "的菜单"} style={{ position: "absolute", right: 8, top: 25, minWidth: 136,
+  return <View ref={ref} testID="coco-workspace-menu" accessibilityLabel={name + "的菜单"} style={{ position: "absolute", right: 8, top: 25, minWidth: 136,
     padding: 4, borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.surface1, zIndex: 5 }}>
     {edit === "rename" ? <>
       <TextInput autoFocus accessibilityLabel="工作区新名称" value={title} onChangeText={setTitle}

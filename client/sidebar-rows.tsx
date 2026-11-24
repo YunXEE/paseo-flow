@@ -19,6 +19,11 @@ const appearance = createContext<{
 export function useSidebarLook() { return useContext(appearance)!; }
 
 const headerButtonStyle = { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 6 } as const;
+const sidebarWebStyles = `
+  [data-testid="coco-sidebar-frame"] :is([role="button"],button):active { opacity: .65 !important; }
+  /* React Native Web gives list and group wrappers their own stacking contexts. */
+  [data-testid="coco-sidebar-directory"] :has([data-testid="coco-workspace-menu"]) { z-index: 4; }
+`;
 
 export function SidebarFrame({ colors, style, Icon, onWorkbench, onSettings, onPluginSettings, children, compact = false, ...control }: DisplayControl & {
   colors: Colors; style: SidebarStyle; compact?: boolean; Icon: SidebarIcon;
@@ -41,7 +46,7 @@ export function SidebarFrame({ colors, style, Icon, onWorkbench, onSettings, onP
     [c, style, Icon, touch, colors, control.display]);
   return <appearance.Provider value={look}>
     <View testID="coco-sidebar-frame" style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: c.surface0 }}>
-      {Platform.OS === "web" && <style>{'[data-testid="coco-sidebar-frame"] :is([role="button"],button):active { opacity: .65 !important; }'}</style>}
+      {Platform.OS === "web" && <style>{sidebarWebStyles}</style>}
       <View style={{ paddingHorizontal: 12, paddingVertical: 4 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <Pressable accessibilityRole="button" accessibilityLabel="打开 CoCo工作台" onPress={onWorkbench}>
