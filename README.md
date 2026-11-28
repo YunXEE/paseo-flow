@@ -89,7 +89,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 - 运行图上的 Agent 卡片用左侧色条标记执行状态。蓝色表示进行中，琥珀色表示阻断，绿色表示已完成。已交付的出口、该出口的每条连线和中点箭头一起变绿。判断节点用绿色标出实际走过的最近一次分支。
 - 「我判断」把是／否交给用户。量化判断读取节点所选工作区内的 JSON 结果文件，支持同维单位换算、上下限和增减百分比。配置错误或证据缺失保留阻断原因，其他分支继续。百分比示例：基线 16 ms，当前 10 ms，降低 37.5%。当前 10 s 时走否分支。
 - 在运行页打开「维护者判据」可新增、修改或删除单条判据。Agent 只能在 `flow_finish` 引用群里的用户消息、逐条追加理解。工作台记录声明节点及轮次。工作台每次派发、点名、恢复和提醒时都附当前全部判据；节点启动时另给出相邻节点、任务说明和交付要求。
-- 普通群聊供成员主动查阅。在聊天框选择或输入 `@节点名` 会唤起未归档的对应会话；维护者可以 `@全员`，Agent 须先获得该次运行的广播权限。已交付节点可以回答点名，答问保留原有交付与后继进度。输入 `#123` 可定位原话。
+- 普通群聊供成员主动查阅，群里的流程记录默认折叠，点开可看全文。在聊天框选择或输入 `@节点名` 会唤起未归档的对应会话。维护者和 Agent 默认都可以 `@全员`，维护者也可以在节点设置里单独关闭群发。已交付节点可以回答点名，答问保留原有交付与后继进度。输入 `#123` 可定位原话。
 - Agent 遇到需要维护者决定的问题可调用 `flow_wait`。在原运行里定向答复，就会恢复同一个节点。客观阻断使用 `flow_block`。工作中的节点与工作台连续 30 分钟没有互动时，会收到一次标为「流程触发」的复核提醒。
 - `flow_finish` 收齐配置的交付项后执行相应校验。未配置可独立核验的交付，或仍有未配置校验的交付项时，维护者可检查候选成果，选择「确认交付」或回复修改意见。已有直接人工判断环节时，沿原图交给该环节。
 - 节点交付可附 commits 和 artifacts。提交按工作目录解析为完整 Git 哈希。PNG、GIF、JPEG、WebP 或自包含 HTML 以交付时的内容保存，可以对照多轮候选并在群聊给出反馈。HTML 在桌面与网页版的隔离预览区打开。
@@ -113,7 +113,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 
 ## 安装到其他主机
 
-Flow工作台当前本地开发版本为 `1.3.0`。跨主机协作时，在发起主机和执行主机使用同一版本。通过 Git 安装时，`<ref>` 填仓库中已发布的引用；本地目录可以直接热重载。运行 Paseo 的账号需要能用 Git 读取私有仓库并运行 npm。
+Flow工作台当前本地开发版本为 `1.3.1`。跨主机协作时，在发起主机和执行主机使用同一版本。通过 Git 安装时，`<ref>` 填仓库中已发布的引用；本地目录可以直接热重载。运行 Paseo 的账号需要能用 Git 读取私有仓库并运行 npm。
 
 首次安装时，在目标主机的终端执行以下命令。Paseo 会从 GitHub 拉取源码，按照锁文件安装运行依赖并加载插件。
 
@@ -143,14 +143,14 @@ paseo plugin reload paseo-flow
 
 ### 离线安装
 
-维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `flow-workbench-1.3.0.tgz`。
+维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `flow-workbench-1.3.1.tgz`。
 
 把安装包放入 Mac 的「下载」目录，在终端执行以下命令。
 
 ```sh
 plugin_dir="$HOME/GitProjects/paseo-plugins/CoCoWorkbench"
 mkdir -p "$plugin_dir"
-tar -xzf "$HOME/Downloads/flow-workbench-1.3.0.tgz" -C "$plugin_dir" --strip-components=1
+tar -xzf "$HOME/Downloads/flow-workbench-1.3.1.tgz" -C "$plugin_dir" --strip-components=1
 paseo plugin install "$plugin_dir"
 paseo plugin ls paseo-flow --json
 ```

@@ -42,9 +42,9 @@ test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存
   const a=agentNode("A",["B"]), b=agentNode("B"), c=agentNode("C");
   a.deliverables=[{id:"proof",name:"交接说明",des:"说明下一步",check:{type:"url"}}];
   const f=await fixture(t,[a,b,c],["A","C"]);
-  const rt=f.runtime;
-  rt.editDecision(f.seed,"add",undefined,"SG 是唯一播放入口");
-  await rt.tick();
+  f.runtime.editDecision(f.seed,"add",undefined,"SG 是唯一播放入口");
+  await f.runtime.tick();
+  const rt=f.reopen();
   const aId=f.id("A"), cId=f.id("C");
   const brief=f.sent.find(m=>m.agent===aId)!.text;
   assert.match(brief,/起点 → 【A】 → B/);
@@ -53,10 +53,13 @@ test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存
   const count=f.sent.length;
   await rt.chat(f.seed,"维护者","user","普通发言",null);
   assert.equal(f.sent.length,count);
-  await assert.rejects(rt.chat(f.seed,"A","agent","@全员 我的技术意见","A"),/权限/);
-  rt.setBroadcastPermission(f.seed,"A",true);
   await rt.chat(f.seed,"A","agent","@全员 请核对","A");
   assert.match(f.sent.at(-1)!.text,/Agent 触发/);
+  assert.deepEqual(f.sent.slice(count).map(message=>message.agent),[cId]);
+  rt.setBroadcastPermission(f.seed,"A",false);
+  await assert.rejects(rt.chat(f.seed,"A","agent","@全员 我的技术意见","A"),/权限/);
+  await rt.chat(f.seed,"A","agent","@C 请单独核对","A");
+  assert.equal(f.run().messages.at(-1)!.target,"C");
   assert.equal(f.sent.at(-1)!.agent,cId);
   await rt.chat(f.seed,"维护者","user","@A 先试 A",null);
   const source=f.run().messages.at(-1)!.seq;

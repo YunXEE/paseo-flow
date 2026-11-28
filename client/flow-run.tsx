@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
-import { getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, setBroadcastPermission, type Attachment, type Run } from "../shared/flow";
+import { canMentionAll, getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, setBroadcastPermission, type Attachment, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
 import { FullRunGraph } from "./flow-run-fullscreen";
@@ -186,8 +186,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
         view==="records"&&n&&s?<><Label c={c}>{n.name} · {phaseLabels[s.phase]}</Label>
         {initialAgent&&!bound&&<Label c={c} muted>本次运行中找不到这个 Agent 的节点。</Label>}
         {n.kind==="agent"&&r.profiles?.some(p=>p.id===n.profileId)&&<Label c={c} muted>Agent Profile · {r.profiles.find(p=>p.id===n.profileId)?.name}</Label>}
-        {n.kind==="agent"&&!closed&&<Row><Button c={c} title={n.allowMentionAll?"撤销 @全员 权限":"授权此节点 @全员"} active={!!n.allowMentionAll} disabled={busy}
-          onPress={()=>void command(()=>grant({run:r.id,node:n.id,allowed:!n.allowMentionAll}))}/></Row>}
+        {n.kind==="agent"&&!closed&&<Row><Button c={c} title={canMentionAll(n)?"@全员 已开启":"@全员 已关闭"} active={canMentionAll(n)} disabled={busy}
+          onPress={()=>void command(()=>grant({run:r.id,node:n.id,allowed:!canMentionAll(n)}))}/></Row>}
         {n.kind==="agent"&&s.phase==="waiting"&&!closed&&<View style={{padding:9,gap:7,backgroundColor:c.surface1,borderRadius:6}}>
           <Label c={c}>{s.pendingSubmission?"交付待确认":"等待你的答复"}</Label>
           <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:20}}>{s.pendingSubmission?.summary??s.reason}</Text>

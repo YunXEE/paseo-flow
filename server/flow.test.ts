@@ -603,6 +603,54 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.deepEqual(root.archived,[]);
 });
 
+test("远端节点默认可以广播，运行中关闭广播后仍可定向点名",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-remote-mentions-"));
+  const origin=new FlowRuntime(new FlowStore(join(dir,"origin.json")));
+  const worker=new RemoteFlowWorker(join(dir,"worker.json"));
+  const local=native(dir), peer=native(dir);
+  const remoteApi={...peer.api,hosts:{list:async()=>({self:{serverId:"peer"},hosts:[]})}} as unknown as PaseoApi;
+  origin.attach(local.api);
+  t.after(async()=>{origin.dispose();worker.flow.dispose();await rm(dir,{recursive:true,force:true});});
+  const author:WorkNode={...work("author"),remote:{hostId:"peer",mode:"existing"}};
+  const saved=origin.save({...graph(author,work("reader")),entries:["author","reader"]});
+  const id=await origin.start(saved.id,saved.revision,"mentions");
+  const nextJob=()=>remoteWorkerRpc.input.parse(origin.remoteJobs("local")[0]);
+  const first=nextJob();
+  assert(first.task.kind==="agent");
+  assert.equal(first.task.allowMentionAll,true);
+  const initial=await worker.execute(first,remoteApi);
+  assert(initial.binding);
+  const workerRun=initial.binding.workerRun;
+  await origin.receiveRemoteResult(first,"peer",initial);
+  assert.equal(flowChatPage(worker.flow.store.run(workerRun),"author",0).canMentionAll,true);
+
+  await worker.flow.chat(workerRun,"author","agent","@全员 核对进度","author");
+  const poll=nextJob();
+  await origin.receiveRemoteResult(poll,"peer",await worker.execute(poll,remoteApi));
+  assert.equal(origin.store.run(id).messages.at(-1)!.target,"@all");
+  assert(local.sent.some(message=>message.id===origin.store.run(id).states.reader.agentId && message.text.includes("核对进度")));
+
+  await worker.flow.chat(workerRun,"author","agent","@全员 迟到的广播","author");
+  const pending=nextJob();
+  const late=await worker.execute(pending,remoteApi);
+  origin.setBroadcastPermission(id,"author",false);
+  const before=local.sent.length;
+  await origin.receiveRemoteResult(pending,"peer",late);
+  const stored=origin.store.run(id).messages.at(-1)!;
+  assert.equal(stored.text,"@全员 迟到的广播");
+  assert.equal(stored.target,undefined);
+  assert.equal(local.sent.length,before);
+
+  const restricted=nextJob();
+  await worker.execute(restricted,remoteApi);
+  assert.equal(flowChatPage(worker.flow.store.run(workerRun),"author",0).canMentionAll,false);
+  await assert.rejects(worker.flow.chat(workerRun,"author","agent","再广播","author","@all"),/权限/);
+  await worker.flow.chat(workerRun,"author","agent","@reader 单独核对","author");
+  await origin.receiveRemoteResult(restricted,"peer",await worker.execute(restricted,remoteApi));
+  assert.equal(origin.store.run(id).messages.at(-1)!.target,"reader");
+  assert.match(local.sent.at(-1)!.text,/单独核对/);
+});
+
 test("跨机摘要等待原主机验收，迟到确认只能对应原提交",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-remote-review-"));
   const origin=new FlowRuntime(new FlowStore(join(dir,"origin.json")));

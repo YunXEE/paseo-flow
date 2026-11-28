@@ -24,7 +24,7 @@ import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-d
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
 import { recordView, requireReview, scheduleClosedDeliveries } from "./flow-delivery-review";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
-import { broadcastTarget, outputs } from "../shared/flow";
+import { broadcastTarget, canMentionAll, outputs } from "../shared/flow";
 import { evaluatePullRequest, githubPullRequests, type PullRequestService } from "./flow-pr";
 import { addressedTo, appendDecisions, chatAddress, decisionLine, flowContext, hasHumanGate, pendingMention } from "./flow-collaboration";
 
@@ -220,7 +220,7 @@ export class FlowRuntime {
       const next=node.next.map(id=>run.graph.nodes.find(n=>n.id===id)).filter(n=>!!n);
       const from=run.graph.nodes.find(n=>n.id===state.from)?.name;
       const members=run.graph.nodes.filter(n=>n.kind==="agent").map(({id,name})=>({id,name}));
-      return [{origin,run:run.id,node:node.id,visit:state.visit,agent:state.agentId,name:run.graph.name,target:node.remote,task:node,
+      return [{origin,run:run.id,node:node.id,visit:state.visit,agent:state.agentId,name:run.graph.name,target:node.remote,task:{...node,allowMentionAll:canMentionAll(node)},
         context,contextThrough:run.messages.at(-1)?.seq??0,after:binding?.chatSeq??0,
         decisions:run.decisions??[], decisionRevision:run.decisionRevision??0, ackDecisions:binding?.decisionIds,
         neighborhood:{previous,next:next.map(n=>n.name),from},members, humanSuccessors:next.length>0&&next.every(n=>n.kind==="human"),
@@ -336,7 +336,7 @@ export class FlowRuntime {
               current.messages[current.messages.length-1].replyTo=answer.seq;
               (answer.deliveredTo??={})[nodeId]=visit;
             }
-            if(message.target===broadcastTarget ? node.allowMentionAll : current.graph.nodes.some(n=>n.kind==="agent"&&n.id===message.target))
+            if(message.target===broadcastTarget ? canMentionAll(node) : current.graph.nodes.some(n=>n.kind==="agent"&&n.id===message.target))
               current.messages[current.messages.length-1].target=message.target;
             currentBinding.chatSeq=message.seq;
           }
@@ -394,7 +394,7 @@ export class FlowRuntime {
         if(actor==="agent" && (!author || author.kind!=="agent" || r.states[author.id].archived))throw Error("未绑定本次 Flow 的 Agent");
         if(actor==="agent" && node && !(r.status==="active" && r.states[node].phase==="running") && !pendingMention(r,node))
           throw Error("本轮已收尾；等维护者答复或新的点名后再发言");
-        if(to===broadcastTarget && actor==="agent" && (author?.kind!=="agent" || !author.allowMentionAll))throw Error("本节点没有 @全员 权限");
+        if(to===broadcastTarget && actor==="agent" && (author?.kind!=="agent" || !canMentionAll(author)))throw Error("本节点没有 @全员 权限");
         if(r.status==="closing" || (r.status==="closed" && !to && actor!=="agent"))throw Error("本次运行已关闭");
         if(to && to!==broadcastTarget && r.states[to]?.archived)throw Error("该节点会话已归档");
         if(to && to!==broadcastTarget && r.states[to] && !r.states[to].agentId)throw Error("该节点尚未创建会话");

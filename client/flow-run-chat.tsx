@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type { Message } from "../shared/flow";
 import { ChatScrollPosition, findChatReference, recentChatLimit } from "./flow-chat-scroll";
 import { recipientLabel } from "./flow-chat-target";
@@ -26,6 +26,7 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
   const [prefixCount, setPrefixCount] = useState(0);
   const [query, setQuery] = useState("");
   const [lookupError, setLookupError] = useState("");
+  const [expandedRecords, setExpandedRecords] = useState<Set<number>>(() => new Set());
   const [reference, setReference] = useState<{seq:number; visit:number} | null>(null);
   const first = position.windowStart(messages.length);
   const newest = messages.at(-1)?.seq;
@@ -70,6 +71,15 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
     }
     showAll(!all);
   }
+  function toggleRecord(seq: number) {
+    position.pauseFollowing();
+    setExpandedRecords(previous => {
+      const next = new Set(previous);
+      if (next.has(seq)) next.delete(seq);
+      else next.add(seq);
+      return next;
+    });
+  }
   useLayoutEffect(() => {
     if (confirming) {
       // The explicit end-run action opens its existing confirmation above the history.
@@ -93,13 +103,21 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
   function row(m: Message) {
     const system = m.actor === "system";
     const selected = reference?.seq === m.seq;
+    const expanded = expandedRecords.has(m.seq);
     return <View key={m.seq} style={{padding:7, borderRadius:5, backgroundColor:selected ? c.surface2 : system ? c.surface0 : c.surface1, gap:3,
       ...(selected ? {borderLeftWidth:3, borderLeftColor:c.accent} : {})}}>
-      <Label c={c} muted><Text selectable style={{color:selected ? c.accent : c.foregroundMuted}}>#{m.seq}</Text>{"　"}
-        <Text testID="flow-chat-author" style={{color:colorFor(m) ?? c.foregroundMuted}}>{system ? "流程 · " : ""}{m.by}</Text>
+      {system ? <Pressable accessibilityRole="button" accessibilityLabel={`流程记录 #${m.seq} · ${m.by}`}
+        aria-expanded={expanded} onPress={() => toggleRecord(m.seq)}
+        style={{flexDirection:"row", alignItems:"center", gap:7, paddingVertical:3}}>
+        <Text style={{color:selected ? c.accent : c.foregroundMuted, fontSize:12}}>{expanded ? "▾" : "▸"} #{m.seq}</Text>
+        <Text testID="flow-chat-author" numberOfLines={1} style={{color:c.foregroundMuted, fontSize:12, flexShrink:1}}>流程 · {m.by}</Text>
+        <Text numberOfLines={1} style={{color:c.foreground, fontSize:12, maxWidth:"35%"}}>{m.text.split(/ · |[\r\n]/, 1)[0]}</Text>
+        <Text testID="flow-chat-time" style={{color:c.foregroundMuted, fontSize:12}}>{formatChatTime(m.at, today)}</Text>
+      </Pressable> : <Label c={c} muted><Text selectable style={{color:selected ? c.accent : c.foregroundMuted}}>#{m.seq}</Text>{"　"}
+        <Text testID="flow-chat-author" style={{color:colorFor(m) ?? c.foregroundMuted}}>{m.by}</Text>
         {"　"}<Text testID="flow-chat-time">{formatChatTime(m.at, today)}</Text>
-        {m.target&&<Text style={{color:c.accent}}>　{recipientLabel(m.target,nodes)}</Text>}</Label>
-      <Text selectable style={{color:system ? c.foregroundMuted : c.foreground, fontSize:13}}>{m.text}</Text>
+        {m.target&&<Text style={{color:c.accent}}>　{recipientLabel(m.target,nodes)}</Text>}</Label>}
+      {(!system || expanded) && <Text selectable style={{color:system ? c.foregroundMuted : c.foreground, fontSize:13}}>{m.text}</Text>}
     </View>;
   }
   return <View style={{flex:1, minHeight:0}}>

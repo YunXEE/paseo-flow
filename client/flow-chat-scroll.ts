@@ -27,6 +27,7 @@ export class ChatScrollPosition {
   }
 
   resetWindow(count: number) { this.recentStart = Math.max(0, count - recentChatLimit); }
+  pauseFollowing() { this.following = false; }
   canFollow() { return this.following && this.viewport > 0 && this.content > 0; }
   viewportChanged(height: number) { this.viewport = height; return this.canFollow(); }
   contentChanged(height: number) { this.content = height; return this.canFollow(); }

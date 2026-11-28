@@ -2,7 +2,7 @@ import { useEffect, useReducer, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { catalogRpc, profilesRpc, units, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
+import { canMentionAll, catalogRpc, profilesRpc, units, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
 import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { Deliverables } from "./flow-deliverables";
 import { GuidanceFields } from "./flow-guidance-fields";
@@ -109,8 +109,8 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
   return <>
     <Field c={c} title="任务说明" value={node.prompt} maxLength={14000} minHeight={140} autoGrow heading hint="说明这个节点要完成什么" onChange={prompt=>edit({prompt})}/>
     <Deliverables c={c} items={node.deliverables??[]} change={deliverables=>edit({deliverables})}/>
-    <Row><Button c={c} title="允许本节点 @全员" active={!!node.allowMentionAll}
-      onPress={()=>edit({allowMentionAll:!node.allowMentionAll})}/></Row>
+    <Row><Button c={c} title={canMentionAll(node)?"@全员 已开启":"@全员 已关闭"} active={canMentionAll(node)}
+      onPress={()=>edit({allowMentionAll:!canMentionAll(node)})}/></Row>
     <GuidanceFields c={c} node={node} edit={edit} hostId={remote?.hostId??hostId} cwd={workspaces.find(w=>w.id===node.workspaceId)?.cwd}
       provider={chosen?.provider??(node.profileId?undefined:node.provider)}/>
     <View style={{gap:6}}>

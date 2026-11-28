@@ -1,7 +1,7 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
-import { archiveDelivery, archiveFlowWorkspace, artifactRpc, chatTargetSchema, decisionClaimSchema, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
+import { archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatTargetSchema, decisionClaimSchema, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
 import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, clearFlowCache, closeRun, deleteFlow, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
@@ -22,7 +22,7 @@ export function flowChatPage(run: Run, nodeId: string, after: number) {
     run: run.id, node: nodeId, visit: run.states[nodeId].visit, deliverables: task?.deliverables ?? [],
     decisions: run.decisions ?? [], decisionRevision: run.decisionRevision ?? 0, replyTo:run.states[nodeId].replyTo,
     members:run.remoteSource?.members ?? run.graph.nodes.filter(n=>n.kind==="agent").map(({id,name})=>({id,name})),
-    canMentionAll: task?.allowMentionAll === true,
+    canMentionAll: canMentionAll(task),
     ...readNodeGuidance(task ?? {}), messages, more: (messages.at(-1)?.seq ?? after) < run.messages.length,
   };
 }
@@ -100,7 +100,7 @@ export function contributeFlow(server: PluginServerContext) {
       const owner=withAgent(agent.id,paseo),a=owner.required(agent.id);
       return {text:JSON.stringify(flowChatPage(owner.store.run(a.run),a.node,after))};
     }});
-  const chat=defineAgentTool({name:"flow_post_message",title:"发送到 Flow 群聊",description:"Post to the shared chat. Set target to a node ID to mention that agent, or to @all if granted broadcast permission. Omit target for an ordinary chat entry.",
+  const chat=defineAgentTool({name:"flow_post_message",title:"发送到 Flow 群聊",description:"Post to the shared chat. Set target to a node ID to mention that agent, or to @all for everyone (enabled by default). Omit target for an ordinary chat entry.",
     input:z.object({text:z.string().trim().min(1).max(8000),target:chatTargetSchema.optional()}),async execute({text,target},{agent,paseo}){
       const owner=withAgent(agent.id,paseo),a=owner.required(agent.id),r=owner.store.run(a.run);
       await owner.chat(a.run,r.graph.nodes.find(n=>n.id===a.node)!.name,"agent",text,a.node,target);return {text:"已发到本次 Flow 群聊"};

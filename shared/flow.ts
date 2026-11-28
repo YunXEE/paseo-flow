@@ -126,6 +126,9 @@ export const nodeSchema = z.discriminatedUnion("kind", [
 ]);
 export type FlowNode = z.infer<typeof nodeSchema>;
 export type WorkNode = z.infer<typeof workSchema>;
+export function canMentionAll(node?: Pick<WorkNode,"allowMentionAll">): boolean {
+  return !!node && node.allowMentionAll !== false;
+}
 export function normalizeNodeGuidance(node: FlowNode): FlowNode {
   if (node.kind !== "agent" || (!node.skill && !node.constraints && !node.encouragements)) return node;
   const {constraints, encouragements} = readNodeGuidance(node);
