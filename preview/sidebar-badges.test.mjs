@@ -32,7 +32,7 @@ test("the sidebar header offers separate plugin settings and display preference 
     style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [], onPluginSettings() {},
   })));
   const gear = document.querySelector('[data-testid="coco-plugin-settings"]');
-  assert.equal(gear.getAttribute("aria-label"), "CoCo 工作台插件设置");
+  assert.equal(gear.getAttribute("aria-label"), "Flow工作台插件设置");
   assert.equal(gear.querySelector("svg").getAttribute("data-icon"), "Settings");
   assert.equal(gear.nextElementSibling.getAttribute("data-testid"), "coco-display-trigger");
 });
@@ -70,7 +70,7 @@ for (const surface0 of ["#181b1a", "#ffffff"]) {
     const Icon = ({ name }) => h("svg", { "data-icon": name });
     const sections = Object.entries(groupIcons).map(([status]) =>
       h(SidebarGroup, { key: status, title: status, count: 1, status },
-        h(SidebarWorkspace, { name: "CoCo工作台开发", metadata: { project: "CoCoWorkBench" }, identity: "workbench",
+        h(SidebarWorkspace, { name: "Flow工作台开发", metadata: { project: "CoCoWorkBench" }, identity: "workbench",
           selected: true, status, expanded: false, expandable: false })));
     const html = renderToStaticMarkup(h(SidebarFrame, {
       colors: { surface0, surface2: "#888888", foregroundMuted: "#999999" },

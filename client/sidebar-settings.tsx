@@ -75,7 +75,7 @@ export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {
     {settings.status === "invalid" && <Button c={c} title="恢复默认样式" onPress={() => void settings.reset()}/>}
   </View>;
   return <ScrollView contentContainerStyle={{ padding: 16, gap: 16, width: "100%", maxWidth: 560 }}>
-    <Text style={{ color: c.foregroundMuted }}>调整会实时显示在 CoCo 侧栏，并保存到这台设备。</Text>
+    <Text style={{ color: c.foregroundMuted }}>调整会实时显示在工作台侧栏，并保存到这台设备。</Text>
     {sidebarStyleControls.map(({ key, name, min, max }) => <View key={key} style={{ gap: 6 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         <Text style={{ color: c.foreground }}>{name}</Text>

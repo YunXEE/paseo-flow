@@ -4,11 +4,32 @@ import type { AgentRef, WorkspaceRef } from "@getpaseo/plugin/client";
 import type { Execution, Message } from "../shared/flow";
 import { chatAuthorColors, formatChatTime, nodeHistory } from "./flow-history";
 import { ChatScrollPosition, findChatReference } from "./flow-chat-scroll";
+import { prepareChatMessage, recipientLabel } from "./flow-chat-target";
 import { currentTaskRequest, openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, requestsCurrentVisit, sidebarAgent, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
 import { deliveryIsVisible, observeRunVisibility } from "./flow-delivery-visibility";
 import { hostRpcSources } from "./host-rpc";
 import { captureWorkspace, closeLegacyTaskTabs, installRepositoryExplorer, restoreWorkspace, taskPanelId, taskTabId } from "./flow-task-layout";
 import { parseHTML } from "linkedom";
+
+test("群聊仅投递给点名的收件人；普通正文保留原样",()=>{
+  const nodes=[{id:"a",name:"设计"},{id:"b",name:"设计 B"}];
+  assert.deepEqual(prepareChatMessage("请 @设计 B 帮忙",undefined,nodes),{text:"请 @设计 B 帮忙"});
+  assert.deepEqual(prepareChatMessage("@设计 B：核实一下",undefined,nodes),{target:"b",text:"核实一下"});
+  assert.deepEqual(prepareChatMessage("＠全员 更新",undefined,nodes),{target:"@all",text:"更新"});
+  assert.deepEqual(prepareChatMessage("只点此人","all",[{id:"all",name:"负责人"}]),{target:"all",text:"只点此人"});
+  assert.deepEqual(prepareChatMessage("核实一下","a",nodes),{target:"a",text:"核实一下"});
+  assert.throws(()=>prepareChatMessage("@设计 B 核实一下","a",nodes),/不同/);
+  assert.throws(()=>prepareChatMessage("@设计 B",undefined,nodes),/填写/);
+  assert.throws(()=>prepareChatMessage("@离线了 核实",undefined,nodes),/未找到/);
+  assert.throws(()=>prepareChatMessage("核实","missing",nodes),/不可用/);
+});
+
+test("同名 Agent 需按节点 ID 点名",()=>{
+  const nodes=[{id:"left",name:"审查"},{id:"right",name:"审查"}];
+  assert.equal(recipientLabel("right",nodes),"@审查 (right)");
+  assert.throws(()=>prepareChatMessage("@审查 核实",undefined,nodes),/同名/);
+  assert.deepEqual(prepareChatMessage("@审查 核实","right",nodes),{target:"right",text:"核实"});
+});
 
 test("群聊初次打开和重新进入时，内容与视口无论谁先完成布局都能定位最后一条", () => {
   const chat = new ChatScrollPosition();

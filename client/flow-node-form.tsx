@@ -92,7 +92,7 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
     queryFn:()=>remoteRpc!(catalogRpc,{}),staleTime:15000,retry:false});
   const projects=useQuery({queryKey:["flow-remote-projects",remote?.hostId],enabled:target?.status==="online"&&remote?.mode==="new",
     queryFn:async()=>(await getPaseoClient(remote!.hostId).projects.list()).projects,staleTime:15000,retry:false});
-  const profiles=remote?{choices:remoteProfiles.data??[],loading:remoteProfiles.isFetching,error:remoteRpc?remoteProfiles.error?.message:"请连接运行 CoCo 工作台的执行主机。",
+  const profiles=remote?{choices:remoteProfiles.data??[],loading:remoteProfiles.isFetching,error:remoteRpc?remoteProfiles.error?.message:"请连接运行 Flow工作台的执行主机。",
     refresh:()=>{if(remoteRpc) void remoteProfiles.refetch();}}:localProfiles;
   const workspaces=remote?remoteWorkspaces.data??[]:localWorkspaces;
   const hostName=remote?target?.label??remote.hostId:hosts.find(host=>host.serverId===hostId)?.label??"当前主机";
@@ -109,6 +109,8 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
   return <>
     <Field c={c} title="任务说明" value={node.prompt} maxLength={14000} minHeight={140} autoGrow heading hint="说明这个节点要完成什么" onChange={prompt=>edit({prompt})}/>
     <Deliverables c={c} items={node.deliverables??[]} change={deliverables=>edit({deliverables})}/>
+    <Row><Button c={c} title="允许本节点 @全员" active={!!node.allowMentionAll}
+      onPress={()=>edit({allowMentionAll:!node.allowMentionAll})}/></Row>
     <GuidanceFields c={c} node={node} edit={edit} hostId={remote?.hostId??hostId} cwd={workspaces.find(w=>w.id===node.workspaceId)?.cwd}
       provider={chosen?.provider??(node.profileId?undefined:node.provider)}/>
     <View style={{gap:6}}>

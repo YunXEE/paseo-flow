@@ -14,6 +14,7 @@ export function showAgentInSidebar(agent: Pick<PluginAgentSnapshot, "background"
 const flowRowStates = {
   pending: { status: "pending", state: "未开始" },
   running: { status: "running", state: "进行中" },
+  waiting: { status: "needs_input", state: "待维护者答复" },
   blocked: { status: "needs_input", state: "阻断" },
   done: { status: "done", state: "已完成" },
 } as const satisfies Record<Badge["phase"], RowState>;

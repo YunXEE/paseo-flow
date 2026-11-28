@@ -305,10 +305,10 @@ test("半途结束后只可查看当前会话最后一次真实交付，正在�
 });
 
 test("归档工作区按 Agent 的实际工作区检查未读，同一工作区并发交付优先登记", async t => {
-  const run=start(work("task"));
+  const run=start({...work("task"),deliverables:[{id:"url",name:"成果链接",des:"交付页面",check:{type:"url" as const}}]});
   const host=await fixtures(t,run);
   await host.runtime.archiveWorkspace("launch-ws");
-  const report=host.runtime.report(run.states.task.agentId!,1,"delivery",false);
+  const report=host.runtime.report(run.states.task.agentId!,1,"delivery",false,[],[],[{itemId:"url",value:"https://example.com/result"}]);
   const archive=host.runtime.archiveWorkspace("agents-ws");
   await report;
   await assert.rejects(archive,/未查看/);

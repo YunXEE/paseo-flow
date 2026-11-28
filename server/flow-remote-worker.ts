@@ -34,14 +34,16 @@ export class RemoteFlowWorker {
           const createdWorkspace=job.target.mode==="new" && node?.kind==="agent" ? node.workspaceId : undefined;
           this.flow.store.update(existing.id,run=>{run.remoteSource={host:job.origin,run:job.run,createdWorkspace};});
         }
-        await this.flow.syncWorkerContext(existing.id,job.context);
+        await this.flow.syncWorkerContext(existing.id,job);
         return this.result(this.flow.store.run(existing.id),job);
       }
       promise=this.start(job,key,api);
       this.starting.set(key,promise);
     }
     try {
-      return this.result(this.flow.store.run(await promise),job);
+      const runId=await promise;
+      await this.flow.syncWorkerContext(runId,job);
+      return this.result(this.flow.store.run(runId),job);
     } catch (e) {
       return {phase:"blocked",reason:e instanceof Error ? e.message : String(e)};
     } finally {
@@ -69,8 +71,9 @@ export class RemoteFlowWorker {
       id:key,name:job.name,revision:old?.revision??0,entry:job.node,
       nodes:[{...job.task,remote:undefined,workspaceId,next:[]}],
     });
-    return this.flow.start(graph.id,graph.revision,key,{agent:job.agent,context:job.context,
-      source:{host:job.origin,run:job.run,createdWorkspace:projectId ? workspaceId : undefined}});
+    return this.flow.start(graph.id,graph.revision,key,{agent:job.agent,job,
+      source:{host:job.origin,run:job.run,createdWorkspace:projectId ? workspaceId : undefined,
+        members:job.members,neighborhood:job.neighborhood,humanSuccessors:job.humanSuccessors}});
   }
 
   private result(run: Run, job: RemoteJob): RemoteResult {
@@ -78,19 +81,29 @@ export class RemoteFlowWorker {
     const node=run.graph.nodes.find(node=>node.id===job.node);
     if (node?.kind!=="agent" || state?.agentId!==job.agent) throw Error("执行记录与本轮远端会话不符");
     const binding={workerRun:run.id,workspaceId:state.workspaceId??node.workspaceId};
-    const chat=run.messages.filter(message=>message.actor==="agent"&&message.node===job.node&&message.seq>job.after)
-      .map(({seq,by,text})=>({seq,by,text}));
-    if (chat.length>64) return {phase:"running",binding,turns:state.turns,chat:chat.slice(0,64)};
+    const chat=run.messages.filter(message=>message.actor==="agent"&&message.node===job.node&&message.originSeq===undefined&&message.seq>job.after)
+      .map(({seq,by,text,target,replyTo})=>({seq,by,text,target,replyTo:replyTo===undefined?undefined:run.messages.find(m=>m.seq===replyTo)?.originSeq}));
+    const pending=new Set(run.remoteSource?.pendingDecisionIds);
+    const decisions=(run.decisions??[]).filter(d=>pending.has(d.id)).map(d=>{
+      const original=run.messages.find(m=>m.seq===d.sourceSeq && m.actor==="user")?.originSeq;
+      if(!original)throw Error("远端判据缺少原群用户消息");
+      return {...d,sourceSeq:original,visit:job.visit};
+    });
+    const progress={contextSeq:run.remoteContextSeq,resultSeq:run.messages.length,archived:state.archived,decisions,
+      replyTo:run.messages.find(m=>m.seq===state.replyTo)?.originSeq,chat};
+    if (chat.length>64) return {phase:"running",binding,turns:state.turns,...progress,chat:chat.slice(0,64)};
     if (state.phase==="done") return {
-      phase:"done",binding,summary:state.result,turns:state.turns,chat,
+      phase:"done",binding,summary:state.result,turns:state.turns,confirmedSubmission:run.remoteSource?.confirmedSubmission,...progress,
       receipts:state.receipts,commits:state.commits,artifacts:state.artifacts,
     };
-    if (state.phase==="blocked") return {phase:"blocked",binding,reason:state.reason,chat};
-    return {phase:"running",binding,turns:state.turns,chat};
+    if (state.phase==="waiting") return {phase:"waiting",binding,turns:state.turns,reason:state.reason,
+      pendingSubmission:state.pendingSubmission && {...state.pendingSubmission,visit:job.visit},...progress};
+    if (state.phase==="blocked") return {phase:"blocked",binding,reason:state.reason,...progress};
+    return {phase:"running",binding,turns:state.turns,...progress};
   }
 
   artifact(run: string, sha: string, offset: number) {
-    const artifact=Object.values(this.flow.store.run(run).states).flatMap(state=>state.artifacts).find(value=>value.sha===sha);
+    const artifact=Object.values(this.flow.store.run(run).states).flatMap(state=>[...state.artifacts,...(state.pendingSubmission?.artifacts??[])]).find(value=>value.sha===sha);
     if (!artifact) throw Error("预览不属于远端节点");
     return readArtifact(this.flow.store.evidenceDirectory,artifact,offset);
   }

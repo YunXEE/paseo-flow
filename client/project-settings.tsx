@@ -8,8 +8,8 @@ import { useProjectSettingsRevision } from "./project-mode";
 
 const options: readonly { value: ProjectPreference; label: string }[] = [
   { value: "native", label: "Paseo 原生" },
-  { value: "coco", label: "CoCo + 原生 diff" },
-  { value: "categorized", label: "CoCo + 分类更改" },
+  { value: "coco", label: "Flow工作台 + 原生 diff" },
+  { value: "categorized", label: "Flow工作台 + 分类更改" },
 ];
 
 export function ProjectSettings({ host, theme }: PluginSurfaceProps) {

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { validateWebhookSource, webhookSourceSchema } from "./external-webhook";
 
 const id = z.string().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/);
+export const broadcastTarget = "@all";
+export const chatTargetSchema = z.union([id,z.literal(broadcastTarget)]);
 export const units = ["ns", "us", "ms", "s", "B", "KiB", "MiB", "GiB", "count", "fps", "%"] as const;
 export const unitSchema = z.enum(units);
 export const ruleSchema = z.object({
@@ -32,6 +34,14 @@ export const deliveryItemSchema = z.object({ id:id.default(newItemId), name:z.st
 export type DeliveryItem = z.infer<typeof deliveryItemSchema>;
 export const submittedItemSchema = z.object({ itemId:id, value:z.string().trim().min(1).max(8000) });
 export type SubmittedItem = z.infer<typeof submittedItemSchema>;
+const decisionText = z.string().trim().min(1).max(2000).regex(/^[^\r\n]+$/, "每条判据请单独写一行");
+export const decisionClaimSchema = z.object({text:decisionText, sourceSeq:z.number().int().positive()}).strict();
+export type DecisionClaim = z.infer<typeof decisionClaimSchema>;
+export const decisionSchema = z.object({
+  id, text:decisionText, node:id.nullable(), agent:z.string().nullable(), visit:z.number().int().positive().optional(),
+  sourceSeq:z.number().int().positive().optional(), at:z.string(), updatedAt:z.string().optional(),
+});
+export type FlowDecision = z.infer<typeof decisionSchema>;
 export const receiptSchema = z.object({ itemId:id, visit:z.number().int(), value:z.string(), sha256:z.string().optional(), bytes:z.number().optional() });
 export type Receipt = z.infer<typeof receiptSchema>;
 const profileChoiceSchema = z.object({ id:z.string(), name:z.string(), provider:z.string(), model:z.string().optional(),
@@ -81,7 +91,7 @@ const workFields = { name:common.name, kind: z.literal("agent"), workspaceId: z.
   worktree:z.object({base:z.string().trim().max(240), createFrom:z.string().trim().max(240).optional(),
     branchName:z.string().trim().max(240).optional(), branchMode:z.literal("exact").optional(),
     archiveOnMerge:z.boolean().optional()}).strict().optional(),
-  profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(),
+  profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(), allowMentionAll:z.boolean().optional(),
   prompt: z.string().max(14000), skill: z.string().max(guidanceValueLimits.skill).default(""), join: joinSchema,
 };
 const guidanceFields = {constraints:guidanceList, encouragements:guidanceList};
@@ -171,6 +181,7 @@ export const drawingSchema = z.object({ id, project: id.optional(), name: z.stri
 export type Drawing = z.infer<typeof drawingSchema>;
 export const messageActorSchema = z.enum(["user", "agent", "system"]);
 const messageSchema = z.object({ seq: z.number().int(), originSeq: z.number().int().positive().optional(), at: z.string(), by: z.string(), actor: messageActorSchema, text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional(), suggestion:z.string().optional(),
+  target:chatTargetSchema.optional(), replyTo:z.number().int().positive().optional(), deliveredTo:z.record(z.string(),z.number().int().positive()).optional(),
   pendingTimelineAgent:z.string().optional() });
 export type Message = z.infer<typeof messageSchema>;
 export const nativeDeliveryKind = "flow-node-delivery";
@@ -181,13 +192,21 @@ export const nativeDeliverySchema = z.object({
 export type NativeDelivery = z.infer<typeof nativeDeliverySchema>;
 export const artifactSchema=z.object({sha:z.string().regex(/^[0-9a-f]{64}$/),name:z.string(),path:z.string(),mime:z.string(),bytes:z.number().int().nonnegative(),visit:z.number().int()});
 export type Artifact=z.infer<typeof artifactSchema>;
+const recordedCommitSchema=z.object({hash:z.string(),cwd:z.string(),visit:z.number().int()});
+export const pendingSubmissionSchema=z.object({
+  id:id.optional(), summary:z.string(), visit:z.number().int().positive(),
+  receipts:z.array(receiptSchema).optional(), commits:z.array(recordedCommitSchema).optional(), artifacts:z.array(artifactSchema).optional(),
+});
 const deliveryReviewSchema = z.object({
   visit:z.number().int().positive(), viewed:z.boolean(), archive:z.enum(["none","manual","queued","archived"]), error:z.string().optional(),
 });
 export type DeliveryReview = z.infer<typeof deliveryReviewSchema>;
 const handoffSchema = z.object({agents:z.record(z.string(),z.number().int().positive()), suggestions:z.array(z.number().int().positive())});
 export type Handoff = z.infer<typeof handoffSchema>;
-const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
+const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "waiting", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
+  lastInteractionAt:z.string().optional(), remindedAt:z.string().optional(), replyTo:z.number().int().positive().optional(),
+  closedThrough:z.number().int().nonnegative().optional(),
+  pendingSubmission:pendingSubmissionSchema.optional(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
   reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
   from: z.string().nullable(), joinWaiting:z.boolean().optional(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
@@ -197,8 +216,11 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   pullRequest:z.object({url:z.string().url(), head:z.string().optional(), mergeable:z.boolean().optional(),
     dispatched:z.array(z.string()).optional(), watcher:z.string().optional(), cleanup:z.string().optional()}).optional(),
   arriving:z.record(z.string(),z.array(handoffSchema.nullable())).optional(), queuedHandoffs:z.array(handoffSchema.nullable()).optional(),
-  remoteVisits:z.array(z.object({ visit:z.number().int().positive(), workerRun:id, workspaceId:z.string().min(1), chatSeq:z.number().int().nonnegative().optional() })).optional(),
-  archived: z.boolean(), commits: z.array(z.object({ hash:z.string(), cwd:z.string(), visit:z.number().int() })).default([]) });
+  remoteStartSeq:z.number().int().nonnegative().optional(),
+  remoteVisits:z.array(z.object({ visit:z.number().int().positive(), workerRun:id, workspaceId:z.string().min(1),
+    chatSeq:z.number().int().nonnegative().optional(), contextSeq:z.number().int().nonnegative().optional(),
+    resultSeq:z.number().int().nonnegative().optional(), decisionIds:z.array(id).optional(), approveSubmission:id.optional() })).optional(),
+  archived: z.boolean(), commits: z.array(recordedCommitSchema).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
 export function canEditPendingNode(state?: Execution): boolean {
   return !!state && state.visit === 0 && state.agentId === null && (state.phase === "pending" || isWaitingForJoin(state));
@@ -209,11 +231,16 @@ export function isWaitingForJoin(state: Execution): boolean {
   return state.phase === "blocked" && (state.joinWaiting ?? (state.reason === joinWaitReason && Object.values(state.arrivals).some(Boolean)));
 }
 export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(launchProfileSchema).optional(), workspaceId: z.string().optional(), cwd: z.string().optional(), started: z.string(),
+  decisions:z.array(decisionSchema).optional(), decisionRevision:z.number().int().nonnegative().optional(),
+  decisionClaimKeys:z.array(z.string()).optional(),
   extensions:z.array(attachmentSchema.extend({node:id})).optional(),
   graphEdits:z.array(z.object({request:id, signature:z.string(), nodes:z.array(id), links:z.array(linkSchema)})).optional(),
   webhookReceipts:z.array(z.object({ path:z.string(), delivery:z.string(), fingerprint:z.string() })).optional(),
   remoteContextSeq:z.number().int().nonnegative().optional(),
-  remoteSource:z.object({ host:id, run:id, createdWorkspace:z.string().min(1).optional() }).optional(),
+  remoteSource:z.object({ host:id, run:id, createdWorkspace:z.string().min(1).optional(),
+    neighborhood:z.object({previous:z.array(z.string()), next:z.array(z.string()), from:z.string().optional()}).optional(),
+    members:z.array(z.object({id,name:z.string()})).optional(), humanSuccessors:z.boolean().optional(),
+    pendingDecisionIds:z.array(id).optional(), decisionRevision:z.number().int().nonnegative().optional(), confirmedSubmission:id.optional() }).optional(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string() });
@@ -274,7 +301,7 @@ export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSch
 export const applyRunGraph = defineRpc({ name:"flow.apply-graph", input:runGraphEditSchema.extend({run:id}), output:z.object({run:id}) });
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
 export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
-  action:z.enum(["yes","no","retry"]), suggestion:z.string().trim().max(4000).optional() }), output:z.boolean() });
+  action:z.enum(["yes","no","retry","accept"]), submissionId:id.optional(), suggestion:z.string().trim().max(4000).optional() }), output:z.boolean() });
 const reviewRequest = z.object({run:id,node:id,visit:z.number().int().positive()}).strict();
 export const markDeliveryViewed = defineRpc({name:"flow.delivery-viewed", input:reviewRequest, output:z.boolean()});
 export const archiveDelivery = defineRpc({name:"flow.delivery-archive", input:reviewRequest, output:z.boolean()});
@@ -284,7 +311,13 @@ export const webhookIntegration = defineRpc({ name:"flow.webhook-integration",
   input:z.object({run:id,node:id,visit:z.number().int().positive(),action:z.enum(["details","secret","check"]).optional()}).strict(),
   output:z.object({url:z.string().url(),secret:z.string().optional(),detail:z.string().optional(),result:z.enum(["yes","no","ignored"]).optional()}) });
 export type WebhookIntegrationReply = z.infer<typeof webhookIntegration.output>;
-export const sendChat = defineRpc({ name:"flow.chat", input:z.object({ run:id, text:z.string().trim().min(1).max(8000) }), output:z.boolean() });
+export const sendChat = defineRpc({ name:"flow.chat", input:z.object({ run:id, text:z.string().trim().min(1).max(8000), target:chatTargetSchema.optional() }), output:z.boolean() });
+export const updateDecision = defineRpc({name:"flow.edit-decision",input:z.object({
+  run:id, action:z.enum(["add","update","delete"]), id:id.optional(), text:decisionText.optional(), expectedText:decisionText.optional(),
+}).strict(),output:z.boolean()});
+export const setBroadcastPermission = defineRpc({name:"flow.set-broadcast-permission",input:z.object({
+  run:id, node:id, allowed:z.boolean(),
+}).strict(),output:z.boolean()});
 export const closeRun = defineRpc({ name:"flow.close", input:z.object({ run:id }), output:z.boolean() });
 export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), output:z.array(z.object({ agent:z.string(), node:z.string(),
   nodeId:id.optional(), visit:z.number().int().nonnegative().optional(), tag:z.string(), run:z.string(), originHost:id.optional(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string(), pendingArchive:z.boolean().optional(), unviewed:z.boolean().optional() })) });

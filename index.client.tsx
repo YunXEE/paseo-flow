@@ -12,7 +12,7 @@ import { contributeHostRpc } from "./client/host-rpc";
 import { contributeDeliveryTimeline } from "./client/flow-delivery-timeline";
 
 export default function contribute(client: PluginClientContext) {
-  const name="CoCo工作台";
+  const name="Flow工作台";
   client.addScreen({ id:"flow",title:name,Component:p=><WorkbenchScreen {...p} client={client}/> });
   client.addSidebarView({id:"flow-workspace-status",title:name,Component:p=><FlowSidebar {...p} client={client}/>});
   client.addScreen({id:"sidebar-style",title:"侧栏实时调样",Component:SidebarSettings});

@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { artifactSchema, messageActorSchema, nodeSchema, receiptSchema, remotePlacementSchema } from "./flow";
+import { artifactSchema, chatTargetSchema, decisionSchema, messageActorSchema, nodeSchema, pendingSubmissionSchema, receiptSchema, remotePlacementSchema } from "./flow";
 
 const reference = z.string().min(1).max(160);
 const jobIdentity = z.object({
@@ -10,22 +10,32 @@ const jobIdentity = z.object({
   visit: z.number().int().positive(),
   agent: z.string().uuid(),
 });
-const chatMessage=z.object({seq:z.number().int().positive(),by:z.string(),text:z.string()});
+const seq=z.number().int().nonnegative();
+const chatMessage=z.object({seq:seq.positive(),by:z.string(),text:z.string(),target:chatTargetSchema.optional(),replyTo:seq.positive().optional()});
 const job = jobIdentity.extend({
   name: z.string().min(1).max(100),
   target: remotePlacementSchema,
   task: nodeSchema,
-  context: z.array(chatMessage.extend({actor:messageActorSchema.optional()})).max(16),
+  context: z.array(chatMessage.extend({actor:messageActorSchema.optional()})),
+  contextThrough:seq.optional(),
+  decisions:z.array(decisionSchema).optional(), decisionRevision:seq.optional(), ackDecisions:z.array(reference).optional(),
+  members:z.array(z.object({id:reference,name:z.string()})).optional(),
+  neighborhood:z.object({previous:z.array(z.string()),next:z.array(z.string()),from:z.string().optional()}).optional(),
+  humanSuccessors:z.boolean().optional(), approveSubmission:reference.optional(),
   after: z.number().int().nonnegative(),
 });
 const binding = z.object({ workerRun: reference, workspaceId: reference });
 const chat=z.array(chatMessage).max(64).optional();
+const progress={chat, contextSeq:seq.optional(), resultSeq:seq.optional(), replyTo:seq.optional(),
+  decisions:z.array(decisionSchema).optional(), archived:z.boolean().optional()};
 const result = z.discriminatedUnion("phase", [
-  z.object({ phase: z.literal("running"), binding, turns: z.array(z.string()),chat }),
-  z.object({ phase: z.literal("blocked"), binding: binding.optional(), reason: z.string().min(1),chat }),
+  z.object({ phase: z.literal("running"), binding, turns: z.array(z.string()),...progress }),
+  z.object({ phase: z.literal("blocked"), binding: binding.optional(), reason: z.string().min(1),...progress }),
+  z.object({ phase: z.literal("waiting"), binding, reason:z.string().min(1), turns:z.array(z.string()),
+    pendingSubmission:pendingSubmissionSchema.optional(),...progress }),
   z.object({
-    phase: z.literal("done"), binding, summary: z.string().min(1),
-    turns: z.array(z.string()),chat,
+    phase: z.literal("done"), binding, summary: z.string().min(1), confirmedSubmission:reference.optional(),
+    turns: z.array(z.string()),...progress,
     receipts: z.array(receiptSchema).max(64),
     commits: z.array(z.object({ hash: z.string().regex(/^[0-9a-f]{40,64}$/i), cwd: z.string(), visit: z.number().int().positive() })),
     artifacts: z.array(artifactSchema),

@@ -62,6 +62,13 @@ const human=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:
 const metric=(id:string,yes:string|null,no:string|null)=>({id,name:id,x:0,y:0,kind:"metric" as const,workspaceId:"ws",rule,yes,no});
 const graph=(...nodes:FlowNode[]):Drawing=>({id:"flow",project:"project",name:"示例",revision:0,entry:nodes[0]?.id??null,nodes});
 
+async function acceptSummary(runtime:FlowRuntime,run:string,node:string) {
+  const state=runtime.store.run(run).states[node];
+  assert.equal(state.phase,"waiting");
+  assert(state.pendingSubmission?.id);
+  await runtime.confirmSubmission(run,node,state.visit,state.pendingSubmission.id);
+}
+
 test("从判断的空出口追加，不改回路、原节点位置、既有交付或模板",()=>{
   const template=graph(work("trace","review"),{...human("review",null,"trace"),x:280});
   const run=makeRun(template,"append-yes");
@@ -116,14 +123,16 @@ test("追加与交付串行，重试和重开只派发一次，另一客户端�
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const file=join(dir,"state.json"),store=new FlowStore(file),runtime=new FlowRuntime(store),host=native(dir);
   runtime.attach(host.api);t.after(()=>runtime.dispose());
-  const template=runtime.save(graph({...work("trace"),deliverables:[]}));
+  const trace:WorkNode={...work("trace"),deliverables:[{id:"trace",name:"结论文件",des:"HTML",check:{type:"file",extensions:["html"]}}]};
+  const template=runtime.save(graph(trace));
   const id=await runtime.start(template.id,template.revision,"once");
   const parent=store.run(id).states.trace.agentId!;
   const at={source:"trace",port:"next"} as const;
   const child={...work("follow"),profileId:"other",deliverables:[]};
   host.profiles.push({...host.profiles[0],id:"other",model:"other-model"});
   // Deliver first so the last node moves to ready before the queued append.
-  await Promise.all([runtime.report(parent,1,"结论",false),runtime.appendNode(id,at,child),runtime.appendNode(id,at,child)]);
+  await writeFile(join(dir,"trace.html"),"<p>结论</p>");
+  await Promise.all([runtime.report(parent,1,"结论",false,[],[],[{itemId:"trace",value:"trace.html"}]),runtime.appendNode(id,at,child),runtime.appendNode(id,at,child)]);
   await assert.rejects(runtime.appendNode(id,at,work("racer")),/出口/);
   const restored=new FlowStore(file).run(id);
   assert.deepEqual(restored.extensions,[{...at,node:"follow"}]);
@@ -150,6 +159,7 @@ test("全图一次接入独立任务和共同后继，主机重开后保留 Prof
   const id=await runtime.start(template.id,template.revision,"original");
   const originalAgent=runtime.store.run(id).states.spec.agentId!;
   await runtime.report(originalAgent,1,"设计已交付",false);
+  await acceptSummary(runtime,id,"spec");
   const before=structuredClone(runtime.store.run(id));
   assert.equal(before.status,"ready");
   const edit:RunGraphEdit={request:"add-review",moves:[],nodes:[
@@ -172,10 +182,12 @@ test("全图一次接入独立任务和共同后继，主机重开后保留 Prof
   const reopened=new FlowRuntime(new FlowStore(file));reopened.attach(host.api);t.after(()=>reopened.dispose());
   await reopened.applyGraph(id,edit);
   await reopened.report(applied.states.test.agentId!,1,"验证已交付",false);
+  await acceptSummary(reopened,id,"test");
   const reviewed=reopened.store.run(id);
   assert.equal(reviewed.states.review.visit,1);
   assert.deepEqual(host.created,[originalAgent,applied.states.test.agentId,reviewed.states.review.agentId]);
   await reopened.report(reviewed.states.review.agentId!,1,"验收结果",false);
+  await acceptSummary(reopened,id,"review");
   assert.equal(reopened.store.run(id).status,"ready");
   assert.deepEqual(reopened.store.current.drawings,[template]);
 });
@@ -205,6 +217,7 @@ test("未开始的任务从运行图修改，重开后第一次派发采用新�
   const run=reopened.store.run(id);
   assert.deepEqual(runNodeSettings(run.graph.nodes[1]),after);
   await reopened.report(run.states.start.agentId!,1,"上游已交付",false);
+  await acceptSummary(reopened,id,"start");
   const later=reopened.store.run(id).states.later;
   assert.equal(later.visit,1);
   assert.equal((host.configs[1] as {provider:string}).provider,"omp/review-model");
@@ -465,6 +478,7 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   const create:WorkNode={...work("create","review"),remote:{hostId:"mac",mode:"new",projectId:"remote-project"},workspaceId:"",deliverables:[]};
   const saved=origin.save(graph(reuse,create,human("review",null,null)));
   const id=await origin.start(saved.id,saved.revision,"start");
+  origin.editDecision(id,"add",undefined,"维护者指定在原工作区检查");
   assert.deepEqual(root.created,[]);
   origin.store.update(id,run=>{
     append(run,"system","Flow","仅发起端保留的运行记录");
@@ -480,16 +494,28 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.deepEqual(parallel[1],parallel[0]);
   assert.deepEqual(target.createdIn,["remote-existing"]);
   assert.deepEqual(createdWorkspaces,[]);
+  assert(target.sent.some(message=>message.text.includes("维护者指定在原工作区检查") && message.text.includes("create")));
+  assert(target.sent.every(message=>!message.text.includes("开工前请对齐范围")));
   assert.equal(worker.flow.ownsWorkspace("remote-existing"),false);
   assert.equal(await origin.receiveRemoteResult(first,"wrong-host",parallel[0]),false);
   assert.equal(await origin.receiveRemoteResult(first,"mac",parallel[0]),true);
-  await origin.chat(id,"你","user","核实模型范围",null);
+  const waitRun=parallel[0].binding?.workerRun;
+  assert(waitRun);
+  worker.flow.store.update(waitRun,r=>{delete r.remoteSource;});
+  await worker.execute(first,remoteApi);
+  await worker.flow.wait(first.agent,1,"请决定模型范围");
+  await origin.receiveRemoteResult(first,"mac",await worker.execute(first,remoteApi));
+  assert.equal(origin.store.run(id).states.reuse.phase,"waiting");
+  await origin.chat(id,"你","user","普通群聊没有收件人",null);
+  await origin.chat(id,"你","user","核实模型范围",null,"reuse");
   origin.store.update(id,run=>append(run,"system","Flow","已交付上游的核查结果"));
+  await origin.chat(id,"你","user","只通知已开工的节点",null,"@all");
   const [afterChat]=origin.remoteJobs("windows");
   const update=await worker.execute(remoteWorkerRpc.input.parse(afterChat),remoteApi);
-  assert.deepEqual(update.chat,[]);
+  await origin.receiveRemoteResult(afterChat,"mac",update);
+  assert.equal(origin.store.run(id).states.reuse.phase,"running");
   assert(target.sent.some(message=>message.text.includes("核实模型范围")));
-  assert(target.sent.some(message=>message.text.includes("已交付上游的核查结果")));
+  assert(target.sent.every(message=>!message.text.includes("已交付上游的核查结果") && !message.text.includes("普通群聊没有收件人")));
   if (parallel[0].phase!=="running") throw Error("Expected a running worker");
   const workerPage=flowChatPage(worker.flow.store.run(parallel[0].binding.workerRun),"reuse",0);
   assert.deepEqual(workerPage.constraints,reuse.constraints);
@@ -518,10 +544,9 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.equal(origin.remoteJobs("windows")[0].node,"reuse");
   await worker.flow.report(first.agent,1,"远端交付",false,[],[],[
     {itemId:"document",value:"result.md"},{itemId:"revision",value:hash.slice(0,12)},
-  ]);
+  ],[{text:"维护者要求核实模型范围",sourceSeq:question.seq}]);
   worker.flow.dispose();
   worker=new RemoteFlowWorker(workerFile);
-  worker.flow.store.update(parallel[0].binding.workerRun, run=>{delete run.remoteSource;});
   const delivery=await worker.execute(first,remoteApi);
   assert.equal(delivery.phase,"done");
   if(delivery.phase!=="done")throw Error("Expected delivery");
@@ -530,11 +555,30 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.equal(Buffer.from((await worker.artifact(delivery.binding.workerRun,delivery.artifacts[0].sha,0)).chunk,"base64").toString(),"verified on the remote checkout");
   assert.equal(await origin.receiveRemoteResult(first,"mac",delivery),true);
   assert.equal(await origin.receiveRemoteResult(first,"mac",delivery),false);
+  const imported=origin.store.run(id).decisions!.find(d=>d.node==="reuse")!;
+  assert.equal(imported.sourceSeq,question.originSeq);
+  assert.equal(imported.agent,first.agent);
+  origin.editDecision(id,"delete",imported.id);
+  await origin.chat(id,"你","user","为什么沿用这个模型？",null,"reuse");
+  const awake=origin.remoteJobs("windows").find(job=>job.node==="reuse")!;
+  const awakened=await worker.execute(awake,remoteApi);
+  await origin.receiveRemoteResult(awake,"mac",awakened);
+  const afterWake=worker.flow.store.run(waitRun);
+  assert.equal(afterWake.decisions?.some(d=>d.id===imported.id),false);
+  const ask=afterWake.messages.find(m=>m.text==="为什么沿用这个模型？")!;
+  assert.equal(await worker.flow.report(first.agent,1,"答问：遵循当前设置",false,[],[],[],[],ask.seq),"answered");
+  const reply=await worker.execute(awake,remoteApi);
+  assert.equal(await origin.receiveRemoteResult(awake,"mac",reply),true);
+  assert.equal(origin.store.run(id).messages.find(m=>m.text==="答问：遵循当前设置")?.replyTo,ask.originSeq);
+  assert.equal(origin.store.run(id).states.create.visit,1);
+  assert.equal(origin.store.run(id).decisions!.some(d=>d.id===imported.id),false);
+  assert.equal(origin.remoteJobs("windows").some(j=>j.node==="reuse"),false);
   const [second]=origin.remoteJobs("windows");
   assert.equal(second.node,"create");
   assert(second.context.some(message=>message.text.includes("远端交付")));
   assert(second.context.some(message=>message.text.includes("result.md")&&message.text.includes(hash)));
   assert.equal((await worker.execute(second,remoteApi)).phase,"running");
+  assert(target.sent.filter(message=>message.id===second.agent).every(message=>!message.text.includes("只通知已开工的节点")));
   assert.deepEqual(createdWorkspaces,["remote-new"]);
   assert.equal(worker.flow.ownsWorkspace("remote-new"),true);
   assert(new FlowStore(workerFile).current.runs.some(run=>run.remoteSource?.createdWorkspace==="remote-new"));
@@ -557,6 +601,56 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.equal(await origin.receiveRemoteArchive(archive),true);
   assert.deepEqual(target.archived,[first.agent]);
   assert.deepEqual(root.archived,[]);
+});
+
+test("跨机摘要等待原主机验收，迟到确认只能对应原提交",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-remote-review-"));
+  const origin=new FlowRuntime(new FlowStore(join(dir,"origin.json")));
+  const worker=new RemoteFlowWorker(join(dir,"worker.json"));
+  const local=native(dir), peer=native(dir);
+  const remoteApi={...peer.api,hosts:{list:async()=>({self:{serverId:"peer"},hosts:[]})}} as unknown as PaseoApi;
+  origin.attach(local.api);
+  t.after(async()=>{origin.dispose();worker.flow.dispose();await rm(dir,{recursive:true,force:true});});
+  const author:WorkNode={...work("author","next"),deliverables:[],remote:{hostId:"peer",mode:"existing"}};
+  const saved=origin.save(graph(author,work("next")));
+  const id=await origin.start(saved.id,saved.revision,"remote-approval");
+  async function poll() {
+    const job=origin.remoteJobs("local").find(j=>j.node==="author")!;
+    await origin.receiveRemoteResult(job,"peer",await worker.execute(job,remoteApi));
+    return job;
+  }
+  const first=await poll();
+  const remoteBinding=origin.store.run(id).states.author.remoteVisits![0];
+  const oldFinish={phase:"done" as const,binding:remoteBinding,turns:[],summary:"旧执行端的无证据摘要",
+    receipts:[],commits:[],artifacts:[]};
+  assert.equal(await origin.receiveRemoteResult(first,"peer",oldFinish),false);
+  assert.equal(origin.store.run(id).states.next.visit,0);
+  assert.match(origin.store.run(id).states.author.reason,/验收回执/);
+  await writeFile(join(dir,"candidate.html"),"<html>candidate</html>");
+  assert.equal(await worker.flow.report(first.agent,1,"附待验预览",false,[],["candidate.html"]),"pending");
+  await poll();
+  const pending=origin.store.run(id).states.author.pendingSubmission!;
+  assert.equal(origin.store.run(id).states.next.visit,0);
+  assert.equal(origin.store.run(id).states.author.artifacts.length,0);
+  const candidate=pending.artifacts![0];
+  const preview=await worker.artifact(remoteBinding.workerRun,candidate.sha,0);
+  assert.equal(Buffer.from(preview.chunk,"base64").toString(),"<html>candidate</html>");
+  await origin.confirmSubmission(id,"author",1,pending.id);
+  const old=origin.remoteJobs("local")[0];
+  await origin.chat(id,"你","user","重新核对结果",null,"author");
+  await poll();
+  assert.equal(origin.store.run(id).states.author.phase,"running");
+  assert.equal(await worker.flow.report(first.agent,1,"已重查",false),"pending");
+  const stale=await worker.execute(old,remoteApi);
+  assert.equal(stale.phase,"waiting");
+  await poll();
+  const revised=origin.store.run(id).states.author.pendingSubmission!;
+  assert.notEqual(revised.id,pending.id);
+  await origin.confirmSubmission(id,"author",1,revised.id);
+  await poll();
+  assert.equal(origin.store.run(id).states.author.result,"已重查");
+  assert.equal(origin.store.run(id).states.next.visit,1);
+  assert.equal(await origin.receiveRemoteResult(first,"peer",stale),false);
 });
 
 test("无所属项目的 Flow 按节点跨项目派发，指标读取所选工作区，重启后接力",async t=>{
@@ -604,7 +698,9 @@ test("无所属项目的 Flow 按节点跨项目派发，指标读取所选工�
   const reopened=new FlowRuntime(new FlowStore(file));
   reopened.attach(host.api);t.after(()=>reopened.dispose());
   await reopened.report(started.states.package.agentId!,1,"package committed",false);
+  await acceptSummary(reopened,id,"package");
   await reopened.report(reopened.store.run(id).states.host.agentId!,1,"host verified",false);
+  await acceptSummary(reopened,id,"host");
   assert.deepEqual(host.createdIn,["ws","host-ws"]);
   assert.deepEqual(host.configs.map(config=>(config as {provider:string}).provider),["omp/package-default","omp/host-default"]);
   assert.equal(Object.hasOwn(host.configs[1],"systemPrompt"),false);
@@ -723,6 +819,7 @@ test("首次和返工派发必须遵守的约束与可选鼓励，未填的节�
   const prompt=host.sent.find(m=>m.id===plain)!.text;
   assert.doesNotMatch(prompt,/约束（必须遵守）|鼓励（可按需采纳）/);
   await runtime.report(plain,1,"结束",false);
+  await acceptSummary(runtime,id,"plain");
   assert.equal(runtime.store.run(id).status,"ready");
 });
 
@@ -852,11 +949,15 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   const receipt=[{itemId:"result",value:hash}];
   const main=state().split.agentId!;await runtime.report(main,1,"分发",false,[],[],receipt);
   const a=state().A.agentId!, b=state().B.agentId!;
-  assert(mock.sent.some(m=>m.id===a&&m.text.includes("实现提交 · "+hash)));
+  assert(!mock.sent.some(m=>m.id===a&&m.text.includes("实现提交 · "+hash)));
+  assert(flowChatPage(runtime.store.run(id),"A",0).messages.some(m=>m.text.includes("实现提交 · "+hash)));
   assert.equal(mock.created.length,3);assert.notEqual(a,b);
-  await runtime.chat(id,"A","agent","请核对参数","A");await runtime.tick();
+  await runtime.chat(id,"A","agent","普通群聊","A");await runtime.tick();
+  assert(!mock.sent.some(m=>m.text.includes("普通群聊")));
+  await runtime.chat(id,"A","agent","请核对参数","A","B");await runtime.tick();
   const question = runtime.store.run(id).messages.find(message => message.text === "请核对参数")!;
-  assert(mock.sent.some(m=>m.id===b&&m.text.includes(`[#${question.seq} · Agent · A] 请核对参数`)));
+  assert.equal(question.target,"B");
+  assert(mock.sent.some(m=>m.id===b&&m.text.includes("请核对参数")&&m.text.includes("#"+question.seq)));
   assert(!mock.sent.some(m=>m.id===main&&m.text.includes("请核对参数")));
   runtime.onTurn(a,"turn1",true);runtime.onTurn(a,"turn1",true);assert.equal(runtime.badges().find(x=>x.agent===a)?.round,1);
   await runtime.report(b,1,"B 完成",false,[],[],receipt);

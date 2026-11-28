@@ -2,13 +2,16 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
-import { getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, type Attachment, type Run } from "../shared/flow";
+import { getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, setBroadcastPermission, type Attachment, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
 import { FullRunGraph } from "./flow-run-fullscreen";
-import { NodeHistory } from "./flow-node-history";
+import { NodeHistory, SubmissionEvidence, type RecordedCommit } from "./flow-node-history";
 import { WebhookControls } from "./flow-webhook";
 import { RunChat } from "./flow-run-chat";
+import { ChatComposer } from "./flow-chat-composer";
+import { chatRecipients, prepareChatMessage } from "./flow-chat-target";
+import { RunDecisions } from "./flow-run-decisions";
 import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { changesRpc, historyRpc, diffRpc } from "../shared/changes";
 import { useProjectMode } from "./project-mode";
@@ -90,7 +93,7 @@ export function RunRoom(props:Props) {
     enabled:visible, notifyOnChangeProps:visible?undefined:[],
     refetchInterval:visible?q=>{
       const run=q.state.data;
-      return run?.status==="closed"&&!run.graph.nodes.some(n=>{const archive=deliveryReview(run,n.id)?.archive;return archive==="manual"||archive==="queued";})?false:2000;
+      return run?.status==="closed"&&!chatRecipients(run).length&&!run.graph.nodes.some(n=>{const archive=deliveryReview(run,n.id)?.archive;return archive==="manual"||archive==="queued";})?false:2000;
     }:false,retry:false});
   return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,minHeight:0}}>
     {q.data ? <RunView key={JSON.stringify([props.host,props.runId])} {...props} run={q.data} visible={visible}
@@ -101,14 +104,16 @@ export function RunRoom(props:Props) {
 function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,openAgent,openChanges,queryError,refresh,visible}:Props & {
   run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>;
 }) {
-  const act=useRpc(humanAction),post=useRpc(sendChat),close=useRpc(closeRun);
+  const act=useRpc(humanAction),post=useRpc(sendChat),close=useRpc(closeRun),grant=useRpc(setBroadcastPermission);
   const hosts=useHosts();
   const bound=initialAgent?r.graph.nodes.find(n=>n.kind==="agent"&&(r.states[n.id]?.workspaceId??n.workspaceId)===taskWorkspace&&r.states[n.id]?.agentId===initialAgent):undefined;
   const manual=r.graph.nodes.filter(n=>deliveryReview(r,n.id)?.archive==="manual");
-  const [nodeId,select]=useState(()=>bound?.id??manual[0]?.id??r.graph.nodes.find(n=>r.states[n.id]?.phase==="blocked")?.id??r.graph.entry);
+  const [nodeId,select]=useState(()=>bound?.id??r.graph.nodes.find(n=>r.states[n.id]?.phase==="waiting")?.id??manual[0]?.id??r.graph.nodes.find(n=>r.states[n.id]?.phase==="blocked")?.id??r.graph.entry);
   const [reading,read]=useState<{node:string;visit:number}|null>(null);
-  const [view,switchView]=useState<TaskTarget["view"]>(initialView??"records");
+  const [view,switchView]=useState<TaskTarget["view"]|"decisions">(initialView??"records");
   const [draft,write]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[confirm,askClose]=useState(false);
+  const [target,setTarget]=useState<string>();
+  const sending=useRef(false);
   const [all,showAll]=useState(false);
   const [chatVisit,setChatVisit]=useState(0);
   const [attachment,setAttachment]=useState<Attachment|null>(null);
@@ -123,21 +128,33 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   const s=n?r.states[n.id]:undefined;
   const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
   const closed=r.status==="closed"||r.status==="closing";
+  const recipients=chatRecipients(r);
+  const waiting=r.graph.nodes.filter(node=>r.states[node.id]?.phase==="waiting");
   function readingTarget(id:string){return deliveryReview(r,id)?.visit??Math.max(1,r.states[id].visit);}
   function selectNode(id:string){select(id);pickView("records",id);}
-  function pickView(next:TaskTarget["view"],selected=nodeId,canRead=true){
+  function pickView(next:typeof view,selected=nodeId,canRead=true){
     if(next==="chat") setChatVisit(visit=>visit+1);
     read(canRead&&next==="records"&&selected&&r.states[selected]?{node:selected,visit:readingTarget(selected)}:null);
     setAttachment(null);switchView(next);askClose(false);setError("");
   }
   async function command<T,>(fn:()=>Promise<T>,after?:(value:T)=>void){
-    if(busy)return;setBusy(true);setError("");
-    try{const result=await fn();await refresh();after?.(result);}catch(e){setError(String(e));}finally{setBusy(false);}
+    if(sending.current)return;sending.current=true;setBusy(true);setError("");
+    try{const result=await fn();await refresh();after?.(result);}catch(e){setError(e instanceof Error?e.message:String(e));}finally{sending.current=false;setBusy(false);}
+  }
+  function address(node:string) {setTarget(node);pickView("chat");}
+  function renderCommit(v:RecordedCommit) {
+    if(!n||!s)return null;
+    const remote=n.kind==="agent"?n.remote:undefined;
+    const workspaceId=remote?s.remoteVisits?.find(record=>record.visit===v.visit)?.workspaceId??"":n.kind==="agent"?s.workspaceId??n.workspaceId:r.workspaceId??"";
+    return <CommitReview key={v.cwd+v.hash} c={c} host={remote?.hostId??host} remote={!!remote} visible={visible} record={{hash:v.hash,cwd:v.cwd,workspaceId}}/>;
   }
   return <View style={{flex:1,minWidth:0,minHeight:0,backgroundColor:c.surface0}}>
     <View style={{paddingHorizontal:12,paddingVertical:8,gap:3}}>
       <Label c={c}>{r.graph.name} · {runStatusLabel(r.status,manual.length)}</Label>
       <Label c={c} muted>{r.graph.nodes.filter(n=>r.states[n.id]?.phase==="done").length}/{r.graph.nodes.length} 节点已完成</Label>
+      {waiting.length>0&&<ScrollView horizontal style={{flexGrow:0}} contentContainerStyle={{gap:6}} keyboardShouldPersistTaps="handled">
+        {waiting.map(node=><Button c={c} key={node.id} title={"待处理 · "+node.name} onPress={()=>selectNode(node.id)}/>)}
+      </ScrollView>}
       {!!(error||queryError||r.error)&&<Text selectable style={{color:c.statusDanger}}>{error||queryError||r.error}</Text>}
     </View>
     {n&&<RunDiagram c={c} run={r} nodeId={n.id} select={selectNode} onExpand={()=>setFullGraph(true)} onAppend={at=>{
@@ -147,23 +164,40 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
     <View style={{paddingHorizontal:10,paddingVertical:5,borderBottomWidth:1,borderColor:c.border}}>
       <Row><Button c={c} title="节点记录" active={view==="records"&&!attachment} onPress={()=>pickView("records")}/>
         <Button c={c} title="Flow 群聊" active={view==="chat"&&!attachment} onPress={()=>pickView("chat")}/>
+        <Button c={c} title="维护者判据" active={view==="decisions"&&!attachment} onPress={()=>pickView("decisions")}/>
         {r.status==="ready"&&<Button c={c} title="结束运行" onPress={()=>{pickView("chat");askClose(true);}}/>}
       </Row>
     </View>
-    {view==="chat"&&!attachment?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} all={all} showAll={showAll} confirming={confirm&&!closed} header={<>
+    {view==="chat"&&!attachment?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} nodes={r.graph.nodes.filter(node=>node.kind==="agent")} all={all} showAll={showAll} confirming={confirm&&!closed} header={<>
       {!closed&&r.status==="ready"&&<Label c={c} muted>本次路径已完成，等待你手动结束。</Label>}
       {confirm&&!closed&&<Row><Label c={c} muted>结束时会归档已查看的交付会话，未查看的保留到手动归档。</Label>
         <Button c={c} title="确认结束" disabled={busy} onPress={()=>void command(()=>close({run:r.id}))}/>
         <Button c={c} title="继续运行" onPress={()=>askClose(false)}/></Row>}
-    </>}>{afterSend=>!closed&&<><Field c={c} title="发给这个 Flow 的所有成员" value={draft} onChange={write} multi/>
-      <Row><Button c={c} title="发送消息" disabled={busy||!draft.trim()} onPress={()=>void command(async()=>{await post({run:r.id,text:draft});write("");afterSend();})}/>
-        {!confirm&&<Button c={c} title="手动结束 Flow" onPress={()=>askClose(true)}/>}</Row>
-    </>}</RunChat>:<ScrollView key={attachment?attachment.source+":"+attachment.port:nodeId} style={{flex:1,minHeight:0}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:12,gap:10}}>
+    </>}>{afterSend=>r.status!=="closing"&&(!closed||!!recipients.length)&&<ChatComposer c={c} draft={draft} write={write} target={target} select={setTarget} recipients={recipients}
+      busy={busy} closed={closed} close={closed||confirm?undefined:()=>askClose(true)} send={()=>void command(async()=>{
+        const message=prepareChatMessage(draft,target,recipients);
+        await post({run:r.id,...message});
+        write(current=>current===draft?"":current);
+        setTarget(undefined);afterSend();
+      })}/>}</RunChat>:<ScrollView key={attachment?attachment.source+":"+attachment.port:view==="decisions"?"decisions":nodeId} style={{flex:1,minHeight:0}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:12,gap:10}}>
       {attachment&&n&&!closed?<RunAppendForm c={c} host={host} run={r} source={n} port={attachment.port} busy={busy}
         cancel={()=>setAttachment(null)} submit={fn=>void command(fn,selectNode)}/>:
+        view==="decisions"?<RunDecisions c={c} run={r} refresh={refresh}/>:
         view==="records"&&n&&s?<><Label c={c}>{n.name} · {phaseLabels[s.phase]}</Label>
         {initialAgent&&!bound&&<Label c={c} muted>本次运行中找不到这个 Agent 的节点。</Label>}
         {n.kind==="agent"&&r.profiles?.some(p=>p.id===n.profileId)&&<Label c={c} muted>Agent Profile · {r.profiles.find(p=>p.id===n.profileId)?.name}</Label>}
+        {n.kind==="agent"&&!closed&&<Row><Button c={c} title={n.allowMentionAll?"撤销 @全员 权限":"授权此节点 @全员"} active={!!n.allowMentionAll} disabled={busy}
+          onPress={()=>void command(()=>grant({run:r.id,node:n.id,allowed:!n.allowMentionAll}))}/></Row>}
+        {n.kind==="agent"&&s.phase==="waiting"&&!closed&&<View style={{padding:9,gap:7,backgroundColor:c.surface1,borderRadius:6}}>
+          <Label c={c}>{s.pendingSubmission?"交付待确认":"等待你的答复"}</Label>
+          <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:20}}>{s.pendingSubmission?.summary??s.reason}</Text>
+          {s.pendingSubmission&&<SubmissionEvidence key={s.pendingSubmission.id} c={c} run={r} node={n}
+            record={{visit:s.pendingSubmission.visit, receipts:s.pendingSubmission.receipts??[], commits:s.pendingSubmission.commits??[],
+              artifacts:s.pendingSubmission.artifacts??[]}} renderCommit={renderCommit}/>}
+          <Row>{s.pendingSubmission&&<Button c={c} title="确认交付" disabled={busy}
+            onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"accept",submissionId:s.pendingSubmission!.id}))}/>}
+            <Button c={c} title={s.pendingSubmission?"要求修改":"回复并继续"} onPress={()=>address(n.id)}/></Row>
+        </View>}
         {n.kind==="agent"&&n.remote&&<Label c={c} muted>{hosts.find(target=>target.serverId===n.remote!.hostId)?.label??n.remote.hostId}
           {s.phase==="running"&&!s.remoteVisits?.some(record=>record.visit===s.visit)?" · 等待执行主机接单":""}</Label>}
         {n.kind==="agent"&&s.agentId&&(!n.remote||s.remoteVisits?.some(record=>record.visit===s.visit))&&<Row>
@@ -175,11 +209,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
           c={c} run={r.id} node={n.id} visit={s.visit} refresh={refresh}/>:
           s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
         <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} readingVisit={reading?.node===n.id?reading.visit:undefined}
-          onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={v=>{
-            const remote=n.kind==="agent"?n.remote:undefined;
-            const workspaceId=remote?s.remoteVisits?.find(record=>record.visit===v.visit)?.workspaceId??"":n.kind==="agent"?s.workspaceId??n.workspaceId:r.workspaceId??"";
-            return <CommitReview key={v.cwd+v.hash} c={c} host={remote?.hostId??host} remote={!!remote} visible={visible} record={{hash:v.hash,cwd:v.cwd,workspaceId}}/>;
-          }}/>
+          onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={renderCommit}/>
       </>:<Label c={c} muted>此运行没有节点记录。</Label>}
     </ScrollView>}
     {fullGraph&&<FullRunGraph c={c} host={host} run={r} nodeId={n?.id} refresh={refresh} onClose={()=>setFullGraph(false)}/>}

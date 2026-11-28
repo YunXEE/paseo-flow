@@ -49,11 +49,11 @@ export function SidebarFrame({ colors, style, Icon, onWorkbench, onSettings, onP
       {Platform.OS === "web" && <style>{sidebarWebStyles}</style>}
       <View style={{ paddingHorizontal: 12, paddingVertical: 4 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="打开 CoCo工作台" onPress={onWorkbench}>
-            <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 20, fontWeight: "700" }}>CoCo工作台</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="打开 Flow工作台" onPress={onWorkbench}>
+            <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 20, fontWeight: "700" }}>Flow工作台</Text>
           </Pressable>
           <View style={{ flexDirection: "row", alignItems: "center" }}>
-            {onPluginSettings && <Pressable accessibilityRole="button" accessibilityLabel="CoCo 工作台插件设置"
+            {onPluginSettings && <Pressable accessibilityRole="button" accessibilityLabel="Flow工作台插件设置"
               onPress={onPluginSettings} testID="coco-plugin-settings" style={headerButtonStyle}>
               <Icon name="Settings" size={14} color={c.foregroundMuted}/>
             </Pressable>}

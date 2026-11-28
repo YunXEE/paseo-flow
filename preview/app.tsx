@@ -114,7 +114,7 @@ function App() {
   }
   return <>
     <header className="appbar"><div className="bar-inner"><span className="brand-mark" aria-hidden="true"><i/><i/></span>
-      <b>CoCoWorkbench</b><span className="bar-divider"/><span>侧栏调样</span></div></header>
+      <b>Flow工作台</b><span className="bar-divider"/><span>侧栏调样</span></div></header>
     <main className="lab">
       <div className="intro"><h1>侧栏样式</h1><p>展开工作区查看会话，拖动滑块对照字号与留白。</p></div>
       <div className="layout">
@@ -170,7 +170,7 @@ function App() {
               <option value="aggregate">COCO.json · 聚合 Commit</option><option value="workspace">COCO.json · 仅展开会话</option><option value="native">无配置 · Paseo 原生 diff</option></select></label>
             <Slider name="预览宽度" min={250} max={480} value={width} change={setWidth}/>
           </div>
-          <div className="export"><h3>应用到 CoCo工作台</h3><p>在 CoCo 侧栏的「显示偏好 → 侧栏样式」中可直接调节，也可导入下方 JSON。</p>
+          <div className="export"><h3>应用到 Flow工作台</h3><p>在工作台侧栏的「显示偏好 → 侧栏样式」中可直接调节，也可导入下方 JSON。</p>
             <textarea aria-label="样式 JSON" ref={jsonField} value={json} readOnly spellCheck={false}/>
             <button className="copy" onClick={()=>void copy()}>复制样式 JSON <span aria-hidden="true">↗</span></button>
             {feedback&&<small role="status">{feedback}</small>}

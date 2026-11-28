@@ -93,12 +93,12 @@ export function enter(r: Run, id: string, from: string | null, handoff?: Handoff
     from = admitted.from;
     handoff = admitted.handoff;
   }
-  if (s.phase === "running" || (s.phase === "blocked" && !waiting)) {
+  if (s.phase === "running" || s.phase==="waiting" || (s.phase === "blocked" && !waiting)) {
     queueHandoff(s.queuedHandoffs ??= [], s.queued, handoff ?? mergeHandoffs([]));
     s.queued++;
     return;
   }
-  activate(s,n,from,handoff);
+  activate(s,n,from,r.messages.length,handoff);
 }
 
 /** Reconcile already-saved waits with the same join rules used for new arrivals. */
@@ -119,7 +119,7 @@ export function recoverJoinWaits(run: Run) {
     const required = incoming.get(node.id)!;
     const first = takeJoinedHandoff(run, node.id, required, trigger);
     if (first) {
-      activate(state, node, first.from, first.handoff);
+      activate(state, node, first.from, run.messages.length,first.handoff);
       for (let more = takeJoinedHandoff(run, node.id, required, trigger); more; more = takeJoinedHandoff(run, node.id, required, trigger)) {
         queueHandoff(state.queuedHandoffs ??= [], state.queued, more.handoff);
         state.queued++;
@@ -130,8 +130,10 @@ export function recoverJoinWaits(run: Run) {
     }
   }
 }
-function activate(s: Execution, n: FlowNode, from: string | null, handoff?: Handoff) {
+function activate(s: Execution, n: FlowNode, from: string | null, delivery:number, handoff?: Handoff) {
   delete s.lastExit;
+  s.delivery=delivery;
+  delete s.pendingSubmission;delete s.replyTo;delete s.lastInteractionAt;delete s.remindedAt;
   if (handoff) s.handoff = handoff;
   else delete s.handoff;
   if (n.kind === "agent") nextAgentSession(s);
@@ -162,14 +164,14 @@ export function finish(r: Run, id: string, visit: number, summary: string, choic
   recordCompletion(r,n,choice);
   const handoff=outgoingHandoff(r,n);
   const dest=outputTargets(n,s.lastExit);
-  if (s.queued>0) { s.queued--; activate(s,n,null,s.queuedHandoffs?.shift() ?? undefined); }
+  if (s.queued>0) { s.queued--; activate(s,n,null,r.messages.length,s.queuedHandoffs?.shift() ?? undefined); }
   for (const target of dest) enter(r,target,id,handoff);
   settleRun(r);
   return entry;
 }
 
 function settleRun(run: Run) {
-  if (Object.values(run.states).some(s => s.phase === "running" || (s.phase === "blocked" && !isWaitingForJoin(s)))) return;
+  if (Object.values(run.states).some(s => s.phase === "running" || s.phase==="waiting" || (s.phase === "blocked" && !isWaitingForJoin(s)))) return;
   const incomplete = Object.entries(run.states).filter(([, s]) => Object.values(s.arrivals).some(Boolean));
   if (incomplete.length) {
     for (const [id, state] of incomplete) {
@@ -323,6 +325,7 @@ export function retry(r: Run, n: FlowNode, visit: number) {
   const s=r.states[n.id];
   if (r.status!=="active" || s.visit!==visit || s.phase!=="blocked" || n.kind==="human" || n.kind==="webhook" || s.visit===0 || isWaitingForJoin(s)) throw Error("当前节点没有可重试的工作");
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";
+  s.delivery=r.messages.length;delete s.replyTo;delete s.remindedAt;delete s.lastInteractionAt;
 }
 export function validateCurrent(r: Run, id: string, visit: number, agentId: string) {
   const s=r.states[id];

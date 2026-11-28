@@ -25,35 +25,17 @@ interface HistoryProps {
   c:Colors;host:string;run:Run;node:FlowNode;active:boolean;readingVisit?:number;
   onReadVisit:(visit?:number)=>void;renderCommit:(commit:RecordedCommit)=>ReactNode;
 }
-function VisitRecord({c,host,run,node,record,current,active,readingVisit,onReadVisit,renderCommit}:HistoryProps & {record:Visit;current:boolean}) {
-  const [open,setOpen]=useState<boolean>();
+export function SubmissionEvidence({c,run,node,record,renderCommit}:Pick<HistoryProps,"c"|"run"|"node"|"renderCommit"> & {
+  record:Pick<Visit,"visit"|"receipts"|"commits"|"artifacts">;
+}) {
   const [preview,show]=useState<Artifact|null>(null),[commit,showCommit]=useState<RecordedCommit|null>(null);
   const [error,fail]=useState("");
-  const expanded=open??(readingVisit!==undefined?readingVisit===record.visit:current), state=run.states[node.id];
-  const latest=deliveryReview(run,node.id);
-  const review=latest?.visit===record.visit?latest:undefined;
   const remote=node.kind==="agent"?node.remote:undefined;
-  const binding=state.remoteVisits?.find(value=>value.visit===record.visit);
-  const delivery=review?record.events.findLast(m=>m.actor==="system"&&m.text.startsWith("已交付 · ")):undefined;
+  const binding=run.states[node.id].remoteVisits?.find(value=>value.visit===record.visit);
   const items=node.kind==="agent"?node.deliverables??[]:[];
-  const remaining=current?items.filter(item=>!record.receipts.some(r=>r.itemId===item.id)):[];
   const previewed=new Set<Artifact>();
   const showArtifact=(a:Artifact)=>{show(preview?.sha===a.sha&&preview.path===a.path?null:a);showCommit(null);};
-  return <View style={{gap:8,borderTopWidth:1,borderColor:c.border,paddingTop:9}}>
-    <Pressable accessibilityRole="button" accessibilityState={{expanded}} accessibilityLabel={"第 "+record.visit+" 次记录"}
-      onPress={()=>{setOpen(!expanded);onReadVisit(!expanded&&review?record.visit:undefined);}}
-      style={{flexDirection:"row",alignItems:"center",gap:7,paddingVertical:3}}>
-      <Icon name={expanded?"ChevronDown":"ChevronRight"} size={14} color={c.foregroundMuted}/>
-      <Label c={c}>第 {record.visit} 次</Label>
-    </Pressable>
-    {expanded&&<>
-      {current&&!!state.reason&&<Text selectable style={{color:c.statusWarning,fontSize:13}}>{state.reason}</Text>}
-      {review&&<DeliveryRecord c={c} host={host} run={run.id} node={node.id} review={review} active={active} selected={readingVisit===record.visit}
-        onSelect={()=>onReadVisit(record.visit)} summary={delivery?.text||state.result||"第 "+record.visit+" 次交付已完成。"}
-        author={delivery&&delivery.by+" · "+new Date(delivery.at).toLocaleString()}/>}
-      <Events c={c} events={delivery?record.events.filter(m=>m!==delivery):record.events}/>
-      {current&&!review&&!!state.result&&!record.events.some(m=>m.actor==="system"&&m.text.endsWith(" · "+state.result))&&
-        <Text selectable style={{color:c.foreground,fontSize:13}}>{state.result}</Text>}
+  return <>
       {record.receipts.map((r,i)=>{
         const item=items.find(v=>v.id===r.itemId);
         const file=record.artifacts.find(a=>a.path===r.value&&a.sha===r.sha256),url=webLink(r.value);
@@ -66,7 +48,6 @@ function VisitRecord({c,host,run,node,record,current,active,readingVisit,onReadV
             <Text selectable style={{color:c.foreground,fontSize:13}}>{r.value}</Text>}
         </View>;
       })}
-      {remaining.map(i=><View key={i.id}><Label c={c} muted>{i.name} · 待交付</Label>{!!i.des&&<Label c={c} muted>{i.des}</Label>}</View>)}
       <Row>{record.artifacts.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} title={"预览 "+a.name}
         active={preview?.sha===a.sha} onPress={()=>showArtifact(a)}/>)}
         {record.commits.map((v,i)=><Button key={v.cwd+v.hash+i} c={c} title={"Commit "+v.hash.slice(0,10)}
@@ -74,6 +55,33 @@ function VisitRecord({c,host,run,node,record,current,active,readingVisit,onReadV
       {preview&&<Preview c={c} run={run.id} a={preview} remote={remote&&binding?{hostId:remote.hostId,workerRun:binding.workerRun}:undefined}/>}
       {commit&&renderCommit(commit)}
       {!!error&&<Text style={{color:c.statusDanger}}>{error}</Text>}
+  </>;
+}
+function VisitRecord({c,host,run,node,record,current,active,readingVisit,onReadVisit,renderCommit}:HistoryProps & {record:Visit;current:boolean}) {
+  const [open,setOpen]=useState<boolean>();
+  const expanded=open??(readingVisit!==undefined?readingVisit===record.visit:current), state=run.states[node.id];
+  const latest=deliveryReview(run,node.id);
+  const review=latest?.visit===record.visit?latest:undefined;
+  const delivery=review?record.events.findLast(m=>m.actor==="system"&&m.text.startsWith("已交付 · ")):undefined;
+  const items=node.kind==="agent"?node.deliverables??[]:[];
+  const remaining=current&&!state.pendingSubmission?items.filter(item=>!record.receipts.some(r=>r.itemId===item.id)):[];
+  return <View style={{gap:8,borderTopWidth:1,borderColor:c.border,paddingTop:9}}>
+    <Pressable accessibilityRole="button" accessibilityState={{expanded}} accessibilityLabel={"第 "+record.visit+" 次记录"}
+      onPress={()=>{setOpen(!expanded);onReadVisit(!expanded&&review?record.visit:undefined);}}
+      style={{flexDirection:"row",alignItems:"center",gap:7,paddingVertical:3}}>
+      <Icon name={expanded?"ChevronDown":"ChevronRight"} size={14} color={c.foregroundMuted}/>
+      <Label c={c}>第 {record.visit} 次</Label>
+    </Pressable>
+    {expanded&&<>
+      {current&&!!state.reason&&state.phase!=="waiting"&&<Text selectable style={{color:c.statusWarning,fontSize:13}}>{state.reason}</Text>}
+      {review&&<DeliveryRecord c={c} host={host} run={run.id} node={node.id} review={review} active={active} selected={readingVisit===record.visit}
+        onSelect={()=>onReadVisit(record.visit)} summary={delivery?.text||state.result||"第 "+record.visit+" 次交付已完成。"}
+        author={delivery&&delivery.by+" · "+new Date(delivery.at).toLocaleString()}/>}
+      <Events c={c} events={delivery?record.events.filter(m=>m!==delivery):record.events}/>
+      {current&&!review&&!!state.result&&!record.events.some(m=>m.actor==="system"&&m.text.endsWith(" · "+state.result))&&
+        <Text selectable style={{color:c.foreground,fontSize:13}}>{state.result}</Text>}
+      <SubmissionEvidence c={c} run={run} node={node} record={record} renderCommit={renderCommit}/>
+      {remaining.map(i=><View key={i.id}><Label c={c} muted>{i.name} · 待交付</Label>{!!i.des&&<Label c={c} muted>{i.des}</Label>}</View>)}
     </>}
   </View>;
 }

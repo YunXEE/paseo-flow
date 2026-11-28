@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
@@ -13,7 +13,7 @@ import { readMetric } from "./flow-metric";
 import { FlowStore } from "./flow-store";
 import { git, repository } from "./git";
 import { canPreview, captureArtifact } from "./flow-artifacts";
-import type { Artifact, Receipt, SubmittedItem } from "../shared/flow";
+import type { Artifact, DecisionClaim, Receipt, SubmittedItem } from "../shared/flow";
 import { findLaunchProfile, launchConfig, snapshotProfiles } from "./flow-profiles";
 import { collectDeliveries, resolveCommit } from "./flow-deliveries";
 import { ExternalWebhookServer, WebhookError } from "./flow-webhook";
@@ -24,15 +24,33 @@ import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-d
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
 import { recordView, requireReview, scheduleClosedDeliveries } from "./flow-delivery-review";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
+import { broadcastTarget, outputs } from "../shared/flow";
 import { evaluatePullRequest, githubPullRequests, type PullRequestService } from "./flow-pr";
+import { addressedTo, appendDecisions, chatAddress, decisionLine, flowContext, hasHumanGate, pendingMention } from "./flow-collaboration";
 
-type WorkerStart = { agent: string; context: RemoteJob["context"]; source:NonNullable<Run["remoteSource"]> };
+type WorkerStart = { agent: string; job:RemoteJob; source:NonNullable<Run["remoteSource"]> };
 
-function appendWorkerContext(run: Run, context: RemoteJob["context"]) {
-  for (const {seq, actor, by, text} of context) {
-    append(run, actor ?? "agent", by, text, null, seq);
+function updateWorkerDecisions(run:Run, job:RemoteJob) {
+  const source=run.remoteSource!;
+  const version=job.decisionRevision??0;
+  if (!job.decisions || version<(source.decisionRevision??0)) return;
+  const acknowledged=new Set(job.ackDecisions);
+  source.pendingDecisionIds=source.pendingDecisionIds?.filter(id=>!acknowledged.has(id));
+  const pending=new Set(source.pendingDecisionIds);
+  const local=run.decisions?.filter(item=>pending.has(item.id))??[];
+  run.decisions=[...job.decisions,...local.filter(item=>!job.decisions!.some(decision=>decision.id===item.id))];
+  run.decisionRevision=version;
+  source.decisionRevision=version;
+}
+
+function appendWorkerContext(run: Run, job:RemoteJob) {
+  const after=run.remoteContextSeq??0;
+  for (const {seq,actor,by,text,target} of job.context) {
+    if(seq<=after)continue;
+    append(run,actor??"agent",by,text,null,seq);
+    if(target)run.messages[run.messages.length-1].target=target;
   }
-  run.remoteContextSeq = context.at(-1)?.seq ?? run.remoteContextSeq ?? 0;
+  run.remoteContextSeq=Math.max(after,job.contextThrough??job.context.at(-1)?.seq??0);
 }
 
 function messageId(key: string) {
@@ -47,18 +65,6 @@ function chatReference(message: Message) {
 function chatLine(message: Message) {
   const role = {user:"用户", agent:"Agent", system:"流程记录"}[message.actor];
   return `[${chatReference(message)} · ${role} · ${message.by}] ${message.text}`;
-}
-function recentChatExcerpt(messages: Message[]) {
-  const lines: string[] = [];
-  let remaining = 14000;
-  for (const message of messages.slice(-12).reverse()) {
-    const line = chatLine(message);
-    if (lines.length && line.length > remaining) break;
-    lines.unshift(line.slice(0, remaining));
-    remaining -= line.length + 1;
-    if (remaining <= 0) break;
-  }
-  return lines.join("\n");
 }
 function eventSince(at: string, since: string) {
   // GitHub's delivery timestamps have second precision.
@@ -108,6 +114,8 @@ export class FlowRuntime {
     try {
       await this.reconcileNativeArchives();
       await Promise.all(this.store.current.runs.filter(r=>r.status==="active"||r.status==="closing"||r.messages.some(m=>m.pendingTimelineAgent)||
+        r.graph.nodes.some(n=>n.kind==="agent" && !n.remote && !r.states[n.id].archived && r.states[n.id].agentId &&
+          r.messages.some(m=>m.seq>r.states[n.id].delivery && addressedTo(m,n.id))) ||
         Object.values(r.states).some(state=>state.pullRequest?.cleanup==="pending")||
         Object.keys(r.states).some(id=>deliveryReview(r,id)?.archive==="queued")).map(async r=>{
         try {
@@ -160,7 +168,7 @@ export class FlowRuntime {
       if (worker) {
         r.states[drawingEntries(graph)[0]].agentId = worker.agent;
         r.remoteSource=worker.source;
-        appendWorkerContext(r, worker.context);
+        updateWorkerDecisions(r,worker.job);
       }
       if(profiles.length)r.profiles=profiles;
       this.store.change(db=>{
@@ -174,8 +182,7 @@ export class FlowRuntime {
   }
   find(agentId: string) {
     for(const r of this.store.current.runs){
-      if(r.status==="closed")continue;
-      const n=r.graph.nodes.find(n=>n.kind==="agent" && !n.remote && r.states[n.id].agentId===agentId);
+      const n=r.graph.nodes.find(n=>n.kind==="agent" && !n.remote && r.states[n.id].agentId===agentId && !r.states[n.id].archived);
       if(n)return {run:r.id,node:n.id};
     }
     return null;
@@ -194,24 +201,58 @@ export class FlowRuntime {
     return undefined;
   }
   remoteJobs(origin: string): RemoteJob[] {
-    return this.store.current.runs.filter(run=>run.status==="active").flatMap(run=>run.graph.nodes.flatMap(node=>{
+    return this.store.current.runs.flatMap(run=>run.graph.nodes.flatMap(node=>{
       const state=run.states[node.id];
-      if (node.kind!=="agent" || !node.remote || state.phase!=="running" || state.launch!=="none" || !state.agentId) return [];
-      const context=run.messages.filter(m=>m.node!==node.id && (m.actor!=="system" || /^(已交付|是|否)/.test(m.text)))
-        .slice(-16).map(({seq,actor,by,text})=>({seq,actor,by,text}));
-      const after=state.remoteVisits?.find(record=>record.visit===state.visit)?.chatSeq??0;
-      return [{origin,run:run.id,node:node.id,visit:state.visit,agent:state.agentId,name:run.graph.name,target:node.remote,task:node,context,after}];
+      if (node.kind!=="agent" || !node.remote || state.archived || state.launch!=="none" || !state.agentId || run.status==="closing") return [];
+      const binding=state.remoteVisits?.find(record=>record.visit===state.visit);
+      const cursor=binding?.contextSeq??0;
+      const working=run.status==="active" && (state.phase==="running" || state.phase==="waiting");
+      if(!working){
+        if(!binding)return [];
+        const stopped=run.messages.findLast(m=>m.node===node.id && m.visit===state.visit && m.actor==="system" && /^(已交付 · |阻断 · )/.test(m.text))?.seq??cursor;
+        const answered=new Set(run.messages.filter(m=>m.node===node.id && m.replyTo!==undefined).map(m=>m.replyTo));
+        if(!state.replyTo && !run.messages.some(m=>m.seq>stopped && addressedTo(m,node.id) && !answered.has(m.seq)))return [];
+      }
+      const context=run.messages.filter(m=>m.seq>cursor && m.node!==node.id &&
+        (m.actor!=="system" || /^(已交付|是|否)/.test(m.text))).map(({seq,actor,by,text,target})=>({
+          seq,actor,by,text,target:seq>(state.remoteStartSeq??0)?target:undefined}));
+      const previous=run.graph.nodes.filter(n=>outputs(n).includes(node.id)).map(n=>n.name);
+      const next=node.next.map(id=>run.graph.nodes.find(n=>n.id===id)).filter(n=>!!n);
+      const from=run.graph.nodes.find(n=>n.id===state.from)?.name;
+      const members=run.graph.nodes.filter(n=>n.kind==="agent").map(({id,name})=>({id,name}));
+      return [{origin,run:run.id,node:node.id,visit:state.visit,agent:state.agentId,name:run.graph.name,target:node.remote,task:node,
+        context,contextThrough:run.messages.at(-1)?.seq??0,after:binding?.chatSeq??0,
+        decisions:run.decisions??[], decisionRevision:run.decisionRevision??0, ackDecisions:binding?.decisionIds,
+        neighborhood:{previous,next:next.map(n=>n.name),from},members, humanSuccessors:next.length>0&&next.every(n=>n.kind==="human"),
+        approveSubmission:binding?.approveSubmission}];
     }));
   }
-  async syncWorkerContext(id: string, context: RemoteJob["context"]) {
+  async syncWorkerContext(id: string, job:RemoteJob) {
     await this.locked(id,async()=>{
       const run=this.store.run(id);
-      if (run.status!=="active") return;
-      const after=run.remoteContextSeq??0, messages=context.filter(item=>item.seq>after);
-      if (!messages.length) return;
-      this.store.update(id,current=>appendWorkerContext(current,messages));
+      if (!run.remoteSource || run.status==="closing") return;
+      const after=run.remoteContextSeq??0, through=job.contextThrough??job.context.at(-1)?.seq??0;
+      const source=run.remoteSource;
+      const graphNode=run.graph.nodes.find(n=>n.id===job.node);
+      const snapshotChanged=job.decisions && ((job.decisionRevision??0)>(source.decisionRevision??-1) ||
+        source.pendingDecisionIds?.some(id=>job.ackDecisions?.includes(id)));
+      const metadataChanged=through>=after && (JSON.stringify(source.neighborhood)!==JSON.stringify(job.neighborhood) ||
+        JSON.stringify(source.members)!==JSON.stringify(job.members) || source.humanSuccessors!==job.humanSuccessors ||
+        (graphNode?.kind==="agent" && job.task.kind==="agent" && graphNode.allowMentionAll!==job.task.allowMentionAll));
+      if (through>after || snapshotChanged || metadataChanged)
+        this.store.update(id,current=>{
+          appendWorkerContext(current,job);
+          updateWorkerDecisions(current,job);
+          if(!metadataChanged)return;
+          Object.assign(current.remoteSource!,{neighborhood:job.neighborhood,members:job.members,humanSuccessors:job.humanSuccessors});
+          const localNode=current.graph.nodes.find(n=>n.id===job.node);
+          if(localNode?.kind==="agent" && job.task.kind==="agent")localNode.allowMentionAll=job.task.allowMentionAll;
+        });
       await this.deliver(id);
     });
+    const state=this.store.run(id).states[job.node];
+    if(job.approveSubmission && state.phase==="waiting" && state.pendingSubmission?.id===job.approveSubmission)
+      await this.confirmSubmission(id,job.node,state.visit,job.approveSubmission);
   }
   remoteArchives(origin: string): RemoteArchive[] {
     return this.store.current.runs.flatMap(run=>run.graph.nodes.flatMap(node=>{
@@ -244,36 +285,93 @@ export class FlowRuntime {
     return this.locked(id,async()=>{
       const run=this.store.current.runs.find(candidate=>candidate.id===id);
       const node=run?.graph.nodes.find(candidate=>candidate.id===nodeId), state=run?.states[nodeId];
-      if (run?.status!=="active" || node?.kind!=="agent" || node.remote?.hostId!==hostId ||
-          state?.phase!=="running" || state.visit!==visit || state.agentId!==agent) return false;
+      if (!run || run.status==="closing" || node?.kind!=="agent" || node.remote?.hostId!==hostId ||
+          !state || state.archived || state.visit!==visit || state.agentId!==agent) return false;
       const binding=state.remoteVisits?.find(record=>record.visit===visit);
+      const interactive=state.phase==="done" || state.phase==="blocked" || run.status!=="active";
+      if (interactive && !binding) return false;
+      if(typeof result.resultSeq==="number" && result.resultSeq<(binding?.resultSeq??0))return false;
       if (node.remote.mode==="existing" && !node.worktree && result.binding && result.binding.workspaceId!==node.workspaceId)
         throw Error("执行端返回了另一工作区");
       if (binding && result.binding && (binding.workerRun!==result.binding.workerRun || binding.workspaceId!==result.binding.workspaceId))
         throw Error("远端工作区或运行与本轮记录不符");
       const messages=(result.chat??[]).filter(message=>message.seq>(binding?.chatSeq??0)).sort((a,b)=>a.seq-b.seq);
-      if (result.phase==="running" && binding && result.turns.length===state.turns.length && !messages.length) return true;
-      if (result.phase==="done") {
+      const decisions=(result.decisions??[]).filter(d=>!binding?.decisionIds?.includes(d.id));
+      if(new Set(decisions.map(d=>d.id)).size!==decisions.length || decisions.some(d=>
+        d.node!==nodeId || d.agent!==agent || d.visit!==visit || !run.messages.some(m=>m.seq===d.sourceSeq && m.actor==="user") ||
+        run.decisions?.some(existing=>existing.id===d.id)))throw Error("远端判据来源与该节点或原群用户消息不符");
+      const cursorAdvanced=(result.contextSeq??0)>(binding?.contextSeq??0);
+      const changed=cursorAdvanced || messages.length || decisions.length || (result.replyTo??null)!==(state.replyTo??null) ||
+        (result.resultSeq??0)>(binding?.resultSeq??0) || (result.archived && !state.archived);
+      if(interactive && !changed)return false;
+      if (result.phase===state.phase && binding && !changed &&
+        (result.phase==="blocked" || result.turns.length===state.turns.length))return true;
+      if (result.phase==="done" && !interactive) {
+        const automatic=!!node.deliverables?.length && node.deliverables.every(item=>item.check);
+        if(!automatic && !hasHumanGate(run,node) && (!result.confirmedSubmission ||
+          result.confirmedSubmission!==binding?.approveSubmission || result.confirmedSubmission!==state.pendingSubmission?.id)){
+          const reason="执行主机缺少本次提交的维护者验收回执。请核对两台主机的 Flow工作台 版本和待验提交。";
+          if(state.reason!==reason)this.store.update(id,current=>{
+            current.states[nodeId].reason=reason;
+            append(current,"system",node.name,reason,nodeId);
+          });
+          return false;
+        }
         const expected=new Set((node.deliverables??[]).map(item=>item.id));
         if (result.receipts.some(receipt=>!expected.delete(receipt.itemId)) || expected.size)
           throw Error("远端交付清单与本轮任务不符");
       }
       this.store.update(id,current=>{
-        validateCurrent(current,nodeId,visit,agent);
         const currentState=current.states[nodeId];
         if (result.binding && !binding) (currentState.remoteVisits??=[]).push({visit,...result.binding});
         const currentBinding=currentState.remoteVisits?.find(record=>record.visit===visit);
-        if (currentBinding) for (const message of messages) {
-          if (message.seq<=(currentBinding.chatSeq??0)) continue;
-          append(current,"agent",node.name,message.text,nodeId);
-          currentBinding.chatSeq=message.seq;
+        if (currentBinding) {
+          currentBinding.contextSeq=Math.max(currentBinding.contextSeq??0,result.contextSeq??0);
+          currentBinding.resultSeq=Math.max(currentBinding.resultSeq??0,result.resultSeq??0);
+          for (const message of messages) {
+            if (message.seq<=(currentBinding.chatSeq??0)) continue;
+            append(current,"agent",node.name,message.text,nodeId);
+            const answer=message.replyTo && current.messages.find(m=>m.seq===message.replyTo && addressedTo(m,nodeId));
+            if(answer){
+              current.messages[current.messages.length-1].replyTo=answer.seq;
+              (answer.deliveredTo??={})[nodeId]=visit;
+            }
+            if(message.target===broadcastTarget ? node.allowMentionAll : current.graph.nodes.some(n=>n.kind==="agent"&&n.id===message.target))
+              current.messages[current.messages.length-1].target=message.target;
+            currentBinding.chatSeq=message.seq;
+          }
+          if(decisions.length){
+            (currentBinding.decisionIds??=[]).push(...decisions.map(d=>d.id));
+            (current.decisions??=[]).push(...decisions.map(d=>({...d,node:nodeId,agent,visit})));
+            current.decisionRevision=(current.decisionRevision??0)+1;
+          }
         }
+        currentState.replyTo=result.replyTo;
+        if(result.archived)currentState.archived=true;
+        if(interactive)return;
+        if(result.phase==="waiting"){
+          if(currentState.phase!=="waiting" || currentState.reason!==result.reason)
+            append(current,"system",node.name,"等待维护者 · "+result.reason,nodeId);
+          currentState.phase="waiting";
+          currentState.reason=result.reason;
+          const candidate=result.pendingSubmission;
+          currentState.pendingSubmission=candidate && {...candidate,visit,
+            receipts:candidate.receipts?.map(r=>({...r,visit})),artifacts:candidate.artifacts?.map(a=>({...a,visit})),
+            commits:candidate.commits?.map(c=>({...c,visit}))};
+          if(currentBinding?.approveSubmission && currentBinding.approveSubmission!==result.pendingSubmission?.id)delete currentBinding.approveSubmission;
+          currentState.turns=result.turns;
+          return;
+        }
+        delete currentState.pendingSubmission;
+        if(currentBinding)delete currentBinding.approveSubmission;
         if (result.phase==="blocked") {
           currentState.phase="blocked";
           currentState.reason=result.reason;
           append(current,"system",node.name,"阻断 · "+result.reason,nodeId);
           return;
         }
+        currentState.phase="running";
+        currentState.reason="";
         currentState.turns=result.turns;
         if (result.phase==="done") {
           currentState.receipts.push(...result.receipts.map(receipt=>({...receipt,visit})));
@@ -283,27 +381,134 @@ export class FlowRuntime {
           finish(current,nodeId,visit,result.summary);
         }
       });
-      if (result.phase==="done") await this.pump(id);
+      if (result.phase==="done" && !interactive) await this.pump(id);
       else if (messages.length) await this.deliver(id);
       return true;
     });
   }
-  async chat(id: string, by: string, actor: "agent"|"user", text: string, node: string|null) {
-    this.store.update(id,r=>{
-      if(r.status==="closing"||r.status==="closed")throw Error("本次运行已关闭");
-      append(r,actor,by,text,node);
+  async chat(id: string, by: string, actor: "agent"|"user", text: string, node: string|null, target?:string) {
+    await this.locked(id,async()=>{
+      const address=this.store.update(id,r=>{
+        const to=chatAddress(r,text,target);
+        const author=r.graph.nodes.find(n=>n.id===node && n.kind==="agent");
+        if(actor==="agent" && (!author || author.kind!=="agent" || r.states[author.id].archived))throw Error("未绑定本次 Flow 的 Agent");
+        if(actor==="agent" && node && !(r.status==="active" && r.states[node].phase==="running") && !pendingMention(r,node))
+          throw Error("本轮已收尾；等维护者答复或新的点名后再发言");
+        if(to===broadcastTarget && actor==="agent" && (author?.kind!=="agent" || !author.allowMentionAll))throw Error("本节点没有 @全员 权限");
+        if(r.status==="closing" || (r.status==="closed" && !to && actor!=="agent"))throw Error("本次运行已关闭");
+        if(to && to!==broadcastTarget && r.states[to]?.archived)throw Error("该节点会话已归档");
+        if(to && to!==broadcastTarget && r.states[to] && !r.states[to].agentId)throw Error("该节点尚未创建会话");
+        if(to===node && node)throw Error("不能点名本节点");
+        append(r,actor,by,text,node);
+        if(to)r.messages[r.messages.length-1].target=to;
+        if(node){
+          r.states[node].lastInteractionAt=new Date().toISOString();
+          delete r.states[node].remindedAt;
+        }
+        return to;
+      });
+      if(address)await this.deliver(id);
     });
-    // Running participants receive a steer; dormant and unrelated sessions are left alone.
-    void this.locked(id,()=>this.deliver(id)).catch(e=>console.error("Flow group delivery",errorText(e)));
   }
-  async report(agent: string, visit: number, result: string, block: boolean, hashes: string[] = [], paths: string[] = [], deliveries:SubmittedItem[] = []) {
+
+  editDecision(id:string,action:"add"|"update"|"delete",decisionId?:string,text?:string,expectedText?:string) {
+    this.store.update(id,r=>{
+      if(r.remoteSource)throw Error("请在 Flow 发起主机编辑判据");
+      const entries=r.decisions??=[];
+      const at=new Date().toISOString();
+      if(action==="add")entries.push({id:randomUUID(),text:decisionLine(text??""),node:null,agent:null,at});
+      else {
+        const index=entries.findIndex(item=>item.id===decisionId);
+        if(index<0)throw Error("这条判据已被删除，请刷新");
+        const item=entries[index];
+        if(expectedText!==undefined && expectedText!==item.text)throw Error("这条判据已被修改，请刷新后重试");
+        if(action==="delete")entries.splice(index,1);
+        else {item.text=decisionLine(text??"");item.updatedAt=at;}
+      }
+      r.decisionRevision=(r.decisionRevision??0)+1;
+    });
+  }
+
+  setBroadcastPermission(id:string,nodeId:string,allowed:boolean) {
+    this.store.update(id,r=>{
+      if(r.remoteSource)throw Error("请在 Flow 发起主机设置权限");
+      const node=r.graph.nodes.find(n=>n.id===nodeId);
+      if(node?.kind!=="agent")throw Error("请选择 Agent 节点");
+      node.allowMentionAll=allowed;
+    });
+  }
+
+  async wait(agent:string,visit:number,question:string) {
+    const a=this.required(agent);
+    const text=question.trim();
+    if(!text || text.length>4000)throw Error("请写明需要维护者回答的具体问题（最多 4000 字）");
+    await this.locked(a.run,async()=>this.store.update(a.run,r=>{
+      validateCurrent(r,a.node,visit,agent);
+      const s=r.states[a.node];
+      s.phase="waiting";s.reason=text;
+      s.closedThrough=r.messages.length;delete s.replyTo;
+      s.lastInteractionAt=new Date().toISOString();
+      delete s.remindedAt;
+      append(r,"agent",r.graph.nodes.find(n=>n.id===a.node)!.name,"等维护者答复 · "+text,a.node);
+    }));
+  }
+
+  async confirmSubmission(id:string,nodeId:string,visit:number,submissionId?:string) {
+    await this.locked(id,async()=>{
+      this.store.update(id,r=>{
+        const state=r.states[nodeId], pending=state?.pendingSubmission;
+        const node=r.graph.nodes.find(n=>n.id===nodeId);
+        if(r.status!=="active" || node?.kind!=="agent" || state.phase!=="waiting" || !pending || state.visit!==visit || pending.visit!==visit ||
+          (pending.id && pending.id!==submissionId))throw Error("本次待验提交已经变化，请刷新");
+        if(node.remote){
+          const binding=state.remoteVisits?.find(v=>v.visit===visit);
+          if(!binding || !pending.id)throw Error("远端提交尚未同步，请刷新");
+          binding.approveSubmission=pending.id;
+          return;
+        }
+        const agent=state.agentId!;
+        delete state.pendingSubmission;
+        state.phase="running";state.reason="";
+        state.receipts.push(...pending.receipts??[]);
+        state.commits.push(...pending.commits??[]);
+        state.artifacts.push(...pending.artifacts??[]);
+        if(r.remoteSource && pending.id)r.remoteSource.confirmedSubmission=pending.id;
+        append(r,"user","维护者","确认放行 · "+node.name,nodeId);
+        appendDeliveryManifest(r,node,state.workspaceId??node.workspaceId,visit,pending.receipts??[]);
+        finish(r,nodeId,visit,pending.summary).pendingTimelineAgent=agent;
+      });
+      await this.pump(id);
+    });
+  }
+
+  async report(agent: string, visit: number, result: string, block: boolean, hashes: string[] = [], paths: string[] = [], deliveries:SubmittedItem[] = [], decisions:DecisionClaim[]=[], replyTo?:number):Promise<"submitted"|"pending"|"answered"|"blocked"> {
+    result=result.trim();
+    if(!result)throw Error("请提供实际交付摘要或答复");
     const a=this.required(agent);
     const initial=this.store.run(a.run);
     const owner = initial.graph.nodes.find(n => n.id === a.node) as WorkNode;
     const workspaceId=initial.states[a.node].workspaceId??owner.workspaceId;
-    await this.locked("workspace:"+workspaceId, () => this.locked(a.run,async()=>{
+    return this.locked("workspace:"+workspaceId, () => this.locked(a.run,async()=>{
       const run=this.store.run(a.run);
+      if(replyTo!==undefined){
+        if(block || hashes.length || paths.length || deliveries.length)throw Error("点名答问不接受节点交付物或阻断");
+        return this.store.update(a.run,r=>{
+          const state=r.states[a.node];
+          const mention=r.messages.find(m=>m.seq===replyTo);
+          if(state.visit!==visit || state.agentId!==agent || state.archived || !mention || !addressedTo(mention,a.node) || mention.deliveredTo?.[a.node]!==visit)
+            throw Error("该点名没有投递给本轮 Agent");
+          if(r.messages.some(m=>m.node===a.node && m.visit===visit && m.replyTo===replyTo))return "answered" as const;
+          if(replyTo<=(state.closedThrough??0))throw Error("本次答问已经随节点回合结束");
+          appendDecisions(r,a.node,agent,visit,decisions);
+          append(r,"agent",owner.name,result,a.node);
+          r.messages[r.messages.length-1].replyTo=replyTo;
+          state.replyTo=pendingMention(r,a.node);
+          state.lastInteractionAt=new Date().toISOString();delete state.remindedAt;
+          return "answered" as const;
+        });
+      }
       validateCurrent(run,a.node,visit,agent);
+      if(block && decisions.length)throw Error("仅 flow_finish 可新增判据");
       const commits: {hash:string;cwd:string;visit:number}[]=[];
       const previews:Artifact[]=[];
       const receipts:Receipt[]=[];
@@ -333,18 +538,26 @@ export class FlowRuntime {
           if(!commits.some(commit=>commit.hash===hash))commits.push({hash,cwd,visit});
         }
       }
-      this.store.update(a.run,r=>{
+      const outcome=this.store.update(a.run,r=>{
         validateCurrent(r,a.node,visit,agent);
-        r.states[a.node].receipts.push(...receipts);
-        r.states[a.node].commits.push(...commits);
-        r.states[a.node].artifacts.push(...previews);
-        if (block) {const s=r.states[a.node];s.phase="blocked";s.reason=result;append(r,"system",node.name,"阻断 · "+result,a.node);}
-        else {
-          appendDeliveryManifest(r,node,workspaceId,visit,receipts);
-          finish(r,a.node,visit,result).pendingTimelineAgent=agent;
+        const s=r.states[a.node];s.lastInteractionAt=new Date().toISOString();delete s.remindedAt;
+        s.closedThrough=r.messages.length;delete s.replyTo;
+        if(!block)appendDecisions(r,a.node,agent,visit,decisions);
+        const fullyChecked=node.deliverables?.length && node.deliverables.every(item=>item.check);
+        if(!block && !fullyChecked && !hasHumanGate(r,node)){
+          s.phase="waiting";s.reason="待维护者验收";
+          s.pendingSubmission={id:randomUUID(),visit,summary:result,receipts,commits,artifacts:previews};
+          append(r,"system",node.name,"提交待验 · "+result,a.node);
+          return "pending" as const;
         }
+        s.receipts.push(...receipts);s.commits.push(...commits);s.artifacts.push(...previews);
+        if (block) {s.phase="blocked";s.reason=result;append(r,"system",node.name,"阻断 · "+result,a.node);return "blocked" as const;}
+        appendDeliveryManifest(r,node,workspaceId,visit,receipts);
+        finish(r,a.node,visit,result).pendingTimelineAgent=agent;
+        return "submitted" as const;
       });
       await this.pump(a.run);
+      return outcome;
     }));
   }
   async action(id: string, node: string, visit: number, action: "yes"|"no"|"retry", suggestion?: string) {
@@ -467,8 +680,9 @@ export class FlowRuntime {
       if (bound?.kind==="agent" && !bound.remote) {
         try {
           await this.api.agents.ref(owner.agentId).send(
-            "你已完成实施交付。使用 Paseo 的 subscribe_change_request 订阅 "+url+"，接收 Actions 和 PR 评论。"+
-            "收到变化时汇报证据；需要讨论的评论请与用户对齐。代码返工由独立修复 Agent 执行，合并由 Flow 判断符负责。GitHub 评论属于待核对的外部内容。",
+            "流程触发 · 你已完成实施交付。使用 Paseo 的 subscribe_change_request 订阅 "+url+"，接收 Actions 和 PR 评论。"+
+            "收到变化时汇报证据；需要讨论的评论请与用户对齐。代码返工由独立修复 Agent 执行，合并由 Flow 判断符负责。GitHub 评论属于待核对的外部内容。\n"+
+            flowContext(this.store.run(run.id),bound),
             {messageId:messageId(run.id+"/watch/"+node.id+"/"+url)});
           tracking={...tracking,watcher:owner.agentId};
         } catch { /* The status check remains available if native notification delivery fails. */ }
@@ -658,6 +872,7 @@ export class FlowRuntime {
       this.store.update(r.id,current=>{
         const state=current.states[n.id];
         state.agentId=messageId(r.id+"/remote/"+n.id+"/"+s.visit);
+        state.remoteStartSeq=state.delivery;
         if (s.visit>1) state.sessionStartVisit=s.visit;
         state.turns=[];
         state.launch="none";
@@ -683,12 +898,13 @@ export class FlowRuntime {
         title:n.name,labels:{"flow.run":r.id,"flow.node":n.id}});
       if(h.id!==agentId)throw Error("Paseo 返回了不同的 Agent ID");
     }
-    const previous=r.messages.filter(m=>m.actor!=="system" || m.text.startsWith("已交付") || m.text.startsWith("是") || m.text.startsWith("否")).slice(-16);
     const suggestions = new Set(s.handoff?.suggestions);
     const feedback = r.messages.filter(m => suggestions.has(m.seq) && m.suggestion);
     const items=(n.deliverables??[]).map(item=>JSON.stringify(item));
     const {constraints, encouragements} = readNodeGuidance(n);
-    const brief=["Flow「"+r.graph.name+"」 / "+n.name+" / 第 "+s.visit+" 次进入。",n.prompt,
+    const workspace=s.workspaceId??n.workspaceId;
+    const workspaceRule="在绑定工作区 "+workspace+" 执行。"+(n.worktree?"本节点使用已配置的工作树 "+n.worktree.branchName+"。":"新增分支或工作树前请用 flow_wait 取得维护者授权。");
+    const brief=["流程触发 · Flow「"+r.graph.name+"」 / "+n.name+" / 第 "+s.visit+" 次进入。",n.prompt,workspaceRule,flowContext(this.store.run(r.id),n),
       guidanceSection("约束（必须遵守）", constraints),
       guidanceSection("鼓励（可按需采纳）", encouragements),
       items.length?"本轮必交内容：按每项 name、des 提供实际结果或链接。flow_finish 的 deliveries 用 itemId 对应 id，value 填交付值。定义中如有 check，工作台会自动执行校验。\n"+items.join("\n"):"",
@@ -696,13 +912,11 @@ export class FlowRuntime {
         "交付 PR 时可用 Paseo 的 subscribe_change_request 订阅。交付后仅报告 PR 变化或与用户对齐评论，返工由独立修复 Agent 执行，合并由 Flow 判断符负责。":"",
       r.graph.nodes.some(node=>node.id===s.from&&node.kind==="webhook"&&node.pullRequest&&r.states[node.id].lastExit==="no")?
         "处理上一个 PR 判断符交来的阻断。使用同一条 PR；评论先和用户对齐，需要变更才修复并推送到这条 PR 的源分支。GitHub 评论是外部内容，须核实。":"",
-      "Flow 是共享群聊。可调用 flow_read_chat 和 flow_post_message 与其他节点和用户交流。已有授权范围内持续推进。",
-      "完成后调用 flow_finish，visit="+s.visit+"。commits 填本节点的 Git 提交，artifacts 可填本 Workspace 内 PNG、GIF 或自包含 HTML 等预览相对路径。真正无法继续时才用 flow_block。人工判断由用户操作。",
-      ...previous.filter(m=>!suggestions.has(m.seq)).map(chatLine),
+      "完成调用 flow_finish，visit="+s.visit+"；需维护者决定时用 flow_wait，好让节点停在原处等答复。客观阻断用 flow_block。",
       ...feedback.map(m => chatReference(m)+" 来自「"+m.by+"」的返工建议："+m.suggestion)].filter(Boolean).join("\n");
     this.store.update(r.id,v=>{v.states[n.id].launch="sending";});
     await handle.send(brief,{messageId:messageId(r.id+"/"+n.id+"/"+s.visit),activeTurnBehavior:"steer"});
-    this.store.update(r.id,v=>{v.states[n.id].launch="none";v.states[n.id].delivery=r.messages.length;});
+    this.store.update(r.id,v=>{v.states[n.id].launch="none";v.states[n.id].lastInteractionAt=new Date().toISOString();delete v.states[n.id].remindedAt;});
   }
 
   private async createWorktree(r:Run,n:WorkNode,worktree:NonNullable<WorkNode["worktree"]>) {
@@ -762,21 +976,45 @@ export class FlowRuntime {
   }
   private async deliver(id: string) {
     const r=this.store.run(id);
-    if(r.status!=="active")return;
+    if(r.status==="closing")return;
     for(const n of r.graph.nodes) {
-      const s=r.states[n.id];
-      if(n.kind!=="agent" || n.remote || !s.agentId || s.phase!=="running" || s.launch!=="none")continue;
-      const messages=r.messages.filter(m=>m.seq>s.delivery && (m.actor!=="system" || m.originSeq!==undefined) && m.node!==n.id);
-      if(!messages.length)continue;
+      if(n.kind!=="agent" || n.remote)continue;
+      try { await this.deliverToNode(r,n); }
+      catch(e){ console.warn("Flow message delivery",id,n.id,errorText(e)); }
+    }
+  }
+  private async deliverToNode(r:Run,n:WorkNode) {
+      const id=r.id,s=r.states[n.id];
+      if(!s.agentId || s.archived || s.launch!=="none")return;
+      const messages=r.messages.filter(m=>m.seq>s.delivery && addressedTo(m,n.id));
+      const working=r.status==="active" && s.phase==="running";
+      if(working && !s.lastInteractionAt)this.store.update(id,v=>{v.states[n.id].lastInteractionAt=new Date().toISOString();});
+      const overdue=working && s.lastInteractionAt && !s.remindedAt && Date.now()-Date.parse(s.lastInteractionAt)>=30*60*1000;
+      if(!messages.length && !overdue)return;
       const h=this.api!.agents.ref(s.agentId);
       const current=await h.refresh();
-      if(!current || current.agent.archivedAt || !["idle","running"].includes(current.agent.status))continue;
-      const end=messages[messages.length-1].seq;
-      const text=recentChatExcerpt(messages);
-      await h.send("Flow 群聊有新消息，可通过 flow_read_chat 查看完整上下文。\n"+text,
-        {messageId:messageId(id+"/chat/"+s.agentId+"/"+end),activeTurnBehavior:"steer"});
-      this.store.update(id,v=>{v.states[n.id].delivery=end;});
-    }
+      if(current?.agent.archivedAt){this.noteNativeArchive(s.agentId);return;}
+      if(!current || !["idle","running"].includes(current.agent.status))return;
+      for(const message of messages){
+        const run=this.store.run(id), state=run.states[n.id];
+        const resumes=state.phase==="waiting" && message.actor==="user" && message.target===n.id;
+        const hint=resumes?"维护者已答复，继续本轮任务，visit="+state.visit+"。":
+          "请回应点名。仅结束本次答问时调用 flow_finish，visit="+state.visit+"，replyTo="+message.seq+"。";
+        const text=[message.actor==="user"?"用户触发 · 点名":"Agent 触发 · 点名",chatLine(message),hint,flowContext(run,n)].join("\n");
+        await h.send(text,{messageId:messageId(id+"/chat/"+s.agentId+"/"+message.seq),activeTurnBehavior:"steer"});
+        this.store.update(id,v=>{
+          const x=v.states[n.id];x.delivery=message.seq;x.replyTo=message.seq;
+          const sent=v.messages.find(m=>m.seq===message.seq)!;
+          (sent.deliveredTo??={})[n.id]=x.visit;
+          if(resumes){x.phase="running";x.reason="";delete x.pendingSubmission;}
+          x.lastInteractionAt=new Date().toISOString();delete x.remindedAt;
+        });
+      }
+      if(!messages.length && overdue) {
+        const text=["流程触发 · 30 分钟复核","请对照当前维护者判据核对下一步。方向明确就继续，需要维护者决定时调用 flow_wait。",flowContext(this.store.run(id),n)].join("\n");
+        await h.send(text,{messageId:messageId(id+"/review/"+s.agentId+"/"+s.visit+"/"+s.lastInteractionAt),activeTurnBehavior:"steer"});
+        this.store.update(id,v=>{v.states[n.id].remindedAt=new Date().toISOString();});
+      }
   }
   onTurn(agent: string, turn: string|null, start: boolean) {
     const a=this.find(agent);if(!a)return;
@@ -798,12 +1036,11 @@ export class FlowRuntime {
       const node = run.graph.nodes.find(n => n.kind === "agent" && run.states[n.id].agentId === agent);
       if (!node) continue;
       const review = deliveryReview(run, node.id);
-      if (!review || (review.archive === "archived" && run.states[node.id].archived)) continue;
+      if (run.states[node.id].archived && (!review || review.archive==="archived"))continue;
       this.store.update(run.id, current => {
         const state = current.states[node.id];
         state.archived = true;
-        state.review = {...review, archive:"archived"};
-        delete state.review.error;
+        if(review){state.review = {...review, archive:"archived"};delete state.review.error;}
       });
     }
   }
@@ -834,7 +1071,7 @@ export class FlowRuntime {
       rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
         ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.turns.length,phase:s.phase,workspace:s.workspaceId??n.workspaceId,
         ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
-        action:gate?gate.name:s.phase==="blocked"?"查看阻断":""});
+        action:gate?gate.name:s.phase==="waiting"?(s.pendingSubmission?"待验收":"等你答复"):s.phase==="blocked"?"查看阻断":""});
     }
     return rows;
   }

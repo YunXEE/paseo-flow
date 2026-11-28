@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { applyRunGraph,badgesRpc,catalogRpc,getRun,listFlows,mergeFlowPullRequest,profilesRpc } from "../shared/flow";
+import { applyRunGraph,badgesRpc,catalogRpc,getRun,listFlows,mergeFlowPullRequest,profilesRpc,setBroadcastPermission,updateDecision } from "../shared/flow";
 import { changesRpc,gitAvailableRpc,historyRpc,sidebarRpc } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
 import { projectIconRpc } from "../shared/project-icon";
@@ -20,13 +20,17 @@ try{
   const daemonVersion=client.getLastServerInfoMessage()?.version;
   assert(daemonVersion,"Paseo 未返回运行中的 daemon 版本");
   const installed=await client.listPlugins();
-  assert.equal(installed.find(p=>p.id===pluginId)?.status,"running");
+  const installation=installed.find(p=>p.id===pluginId);
+  assert.equal(installation?.status,"running");
+  assert.equal(installation?.name,"Flow工作台");
   const bundle=(await client.getPluginCatalog()).find(p=>p.id===pluginId)?.clientBundle;
   assert(bundle&&bundle.length>100);
   assert(bundle.includes("sidebar-style") && !bundle.includes("sidebar-preview.html"), "侧栏调样应从设置打开");
   assert(bundle.includes("flow-workspace-status") && !bundle.includes("sidebar-workspace-row-") && !bundle.includes('"flow-workspaces"'));
   assert(bundle.includes("flow-library") && bundle.includes("agent-flow-task") && bundle.includes("workspace-deck-entry-"));
   assert(bundle.includes("flow-run-expand") && bundle.includes("flow-run-fullscreen"));
+  assert(bundle.includes(updateDecision.name) && bundle.includes(setBroadcastPermission.name));
+  await assert.rejects(rpc(updateDecision.name,{run:randomUUID(),action:"add",text:"检查入口"}),/找不到这次运行/);
   assert(bundle.includes(mergeFlowPullRequest.name) && !bundle.includes("flow.local-webhook"));
   await assert.rejects(rpc(mergeFlowPullRequest.name,{run:randomUUID(),node:"pr",visit:1}),/找不到这次运行/);
   await assert.rejects(rpc(applyRunGraph.name,{run:randomUUID(),request:randomUUID(),nodes:[],links:[],moves:[]}),/找不到这次运行/);
@@ -46,6 +50,12 @@ try{
   assert(ws.length);const project=process.env.FLOW_PROJECT||ws[0].project;
   const index=listFlows.output.parse(await rpc(listFlows.name,{project,version:2}));
   const library=listFlows.output.parse(await rpc(listFlows.name,{version:2}));
+  const liveRuns=[];
+  for(const summary of library.runs.filter(r=>r.status==="active")){
+    const run=getRun.output.parse(await rpc(getRun.name,{run:summary.id}));
+    assert.equal(run.id,summary.id);
+    liveRuns.push({id:run.id,name:run.graph.name,nodes:run.graph.nodes.length,messages:run.messages.length,decisions:run.decisions?.length??0});
+  }
   const legacyLibrary=listFlows.output.parse(await rpc(listFlows.name,{}));
   assert.deepEqual(legacyLibrary.drawings.map(d=>d.id),library.drawings.map(d=>d.id));
   assert.deepEqual(legacyLibrary.runs.map(r=>r.id),library.runs.map(r=>r.id));
@@ -82,7 +92,7 @@ try{
   const absent=await client.fetchAgent(randomUUID()).catch((e:Error)=>String(e.message));
   console.log(JSON.stringify({plugin:"running",daemonVersion,clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
     projectIconsChecked:iconSamples.length,nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
-    libraryFlows:library.drawings.length,activeRuns:library.runs.filter(r=>r.status==="active").length,
+    libraryFlows:library.drawings.length,activeRuns:liveRuns.length,liveRuns,
     task:state&&{name:task!.node,visit:state.visit,receipts:state.receipts.length,snapshots:state.artifacts.length,commits:state.commits.map(v=>[v.visit,v.hash.slice(0,10)])},
     diffMode:mode.aggregateCommits?"aggregate":"native",gitHead,commitFiles,host:host&&{name:host.hostname,cpu:host.cpu,gpus:host.gpus.length,processCount:host.processCount,memoryTotal:host.memoryTotal},absentAgentResponse:absent===null?"null":typeof absent==="string"?absent:"record"},null,2));
 }finally{await client.close();}

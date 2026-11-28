@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ScrollView, Text, TextInput, View } from "react-native";
 import type { Message } from "../shared/flow";
 import { ChatScrollPosition, findChatReference, recentChatLimit } from "./flow-chat-scroll";
+import { recipientLabel } from "./flow-chat-target";
 import { chatAuthorColors, formatChatTime } from "./flow-history";
 import { statusPalette } from "./status-colors";
 import { Button, Label, Row, type Colors } from "./flow-ui";
@@ -11,6 +12,7 @@ const rowGap = 10;
 interface Props {
   c: Colors;
   messages: Message[];
+  nodes: {id:string;name:string}[];
   all: boolean;
   showAll: (all: boolean) => void;
   confirming: boolean;
@@ -18,7 +20,7 @@ interface Props {
   children: (afterSend: () => void) => ReactNode;
 }
 
-export function RunChat({c, messages, all, showAll, confirming, header, children}: Props) {
+export function RunChat({c, messages, nodes, all, showAll, confirming, header, children}: Props) {
   const scroll = useRef<ScrollView>(null);
   const [position] = useState(() => new ChatScrollPosition());
   const [prefixCount, setPrefixCount] = useState(0);
@@ -95,7 +97,8 @@ export function RunChat({c, messages, all, showAll, confirming, header, children
       ...(selected ? {borderLeftWidth:3, borderLeftColor:c.accent} : {})}}>
       <Label c={c} muted><Text selectable style={{color:selected ? c.accent : c.foregroundMuted}}>#{m.seq}</Text>{"　"}
         <Text testID="flow-chat-author" style={{color:colorFor(m) ?? c.foregroundMuted}}>{system ? "流程 · " : ""}{m.by}</Text>
-        {"　"}<Text testID="flow-chat-time">{formatChatTime(m.at, today)}</Text></Label>
+        {"　"}<Text testID="flow-chat-time">{formatChatTime(m.at, today)}</Text>
+        {m.target&&<Text style={{color:c.accent}}>　{recipientLabel(m.target,nodes)}</Text>}</Label>
       <Text selectable style={{color:system ? c.foregroundMuted : c.foreground, fontSize:13}}>{m.text}</Text>
     </View>;
   }

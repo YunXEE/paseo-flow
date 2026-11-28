@@ -76,7 +76,7 @@ function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend,delivered}
 }
 export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,delivered,canAppend=false}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
   routes:RoutedLink[];selection:Selection;entry:readonly string[];preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean}) {
-  const phaseColors={pending:c.foregroundMuted,running:statusPalette(c).running,blocked:c.statusWarning,done:c.statusSuccess};
+  const phaseColors={pending:c.foregroundMuted,running:statusPalette(c).running,waiting:c.accent,blocked:c.statusWarning,done:c.statusSuccess};
   const selected=new Set(selectedIds(selection));
   return <View pointerEvents="none" style={{position:absolute,left:0,right:0,top:0,bottom:0,overflow:"hidden"}}>
     <Grid c={c} size={size} camera={camera}/>

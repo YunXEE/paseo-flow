@@ -1,7 +1,7 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
-import { archiveDelivery, archiveFlowWorkspace, artifactRpc, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, submittedItemSchema, type Run } from "../shared/flow";
+import { archiveDelivery, archiveFlowWorkspace, artifactRpc, chatTargetSchema, decisionClaimSchema, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
 import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, clearFlowCache, closeRun, deleteFlow, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
@@ -20,6 +20,9 @@ export function flowChatPage(run: Run, nodeId: string, after: number) {
   const messages = run.messages.filter(message => message.seq > after).slice(0, 100);
   return {
     run: run.id, node: nodeId, visit: run.states[nodeId].visit, deliverables: task?.deliverables ?? [],
+    decisions: run.decisions ?? [], decisionRevision: run.decisionRevision ?? 0, replyTo:run.states[nodeId].replyTo,
+    members:run.remoteSource?.members ?? run.graph.nodes.filter(n=>n.kind==="agent").map(({id,name})=>({id,name})),
+    canMentionAll: task?.allowMentionAll === true,
     ...readNodeGuidance(task ?? {}), messages, more: (messages.at(-1)?.seq ?? after) < run.messages.length,
   };
 }
@@ -64,31 +67,62 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(getRun,({run},{paseo})=>publicRun(attach(paseo).store.run(run)));
   server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
   server.handle(applyRunGraph,async({run,...edit},{paseo})=>({run:await attach(paseo).applyGraph(run,edit)}));
-  server.handle(artifactRpc,({run,sha,offset},{paseo})=>{const store=attach(paseo).store;const artifact=Object.values(store.run(run).states).flatMap(s=>s.artifacts).find(a=>a.sha===sha);if(!artifact)throw Error("预览不属于本次运行");return readArtifact(store.evidenceDirectory,artifact,offset);});
-  server.handle(humanAction,async(i,{paseo})=>{await attach(paseo).action(i.run,i.node,i.visit,i.action,i.suggestion);return true;});
+  server.handle(artifactRpc,({run,sha,offset},{paseo})=>{
+    const store=attach(paseo).store;
+    const artifact=Object.values(store.run(run).states).flatMap(state=>state.artifacts.concat(state.pendingSubmission?.artifacts??[])).find(a=>a.sha===sha);
+    if(!artifact)throw Error("预览不属于本次运行");
+    return readArtifact(store.evidenceDirectory,artifact,offset);
+  });
+  server.handle(humanAction,async(i,{paseo})=>{
+    const runtime=attach(paseo);
+    if(i.action==="accept") await runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId);
+    else await runtime.action(i.run,i.node,i.visit,i.action,i.suggestion);
+    return true;
+  });
+  server.handle(updateDecision,async(i,{paseo})=>{
+    await attach(paseo).editDecision(i.run,i.action,i.id,i.text,i.expectedText);
+    return true;
+  });
+  server.handle(setBroadcastPermission,async(i,{paseo})=>{
+    await attach(paseo).setBroadcastPermission(i.run,i.node,i.allowed);
+    return true;
+  });
   server.handle(markDeliveryViewed,async({run,node,visit},{paseo})=>{await attach(paseo).markViewed(run,node,visit);return true;});
   server.handle(archiveDelivery,async({run,node,visit},{paseo})=>{await attach(paseo).archiveNode(run,node,visit);return true;});
   server.handle(archiveFlowWorkspace,async({workspace},{paseo})=>{await attach(paseo).archiveWorkspace(workspace);return true;});
   server.handle(mergeFlowPullRequest,async({run,node,visit},{paseo})=>{await attach(paseo).mergePullRequest(run,node,visit);return true;});
   server.handle(webhookIntegration,({run,node,visit,action},{paseo})=>attach(paseo).externalWebhook(run,node,visit,action));
-  server.handle(sendChat,async({run,text},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null);return true;});
+  server.handle(sendChat,async({run,text,target},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null,target);return true;});
   server.handle(closeRun,async({run},{paseo})=>{await attach(paseo).close(run);return true;});
   server.handle(badgesRpc,(_,{paseo})=>[...attach(paseo).badges(),...worker.flow.badges().filter(badge=>badge.originHost)]);
-  const messages=defineAgentTool({name:"flow_read_chat",title:"读取 Flow 群聊",description:"Read this node's visit, its author's deliverables, required constraints and optional encouragements. The messages field contains the shared conversation. Use after=0 for the start, or the last returned sequence.",
+  const messages=defineAgentTool({name:"flow_read_chat",title:"读取 Flow 群聊",description:"Read current maintainer decisions, this node's visit, guidance, required deliverables and shared chat. Use after=0 or the last returned sequence. User messages can be cited by sequence.",
     input:z.object({after:z.number().int().nonnegative().default(0)}),async execute({after},{agent,paseo}){
       const owner=withAgent(agent.id,paseo),a=owner.required(agent.id);
       return {text:JSON.stringify(flowChatPage(owner.store.run(a.run),a.node,after))};
     }});
-  const chat=defineAgentTool({name:"flow_post_message",title:"发送到 Flow 群聊",description:"Post to everyone in this run, including the user. Use for coordination, questions or handoff. Posting leaves the node running.",
-    input:z.object({text:z.string().trim().min(1).max(8000)}),async execute({text},{agent,paseo}){
+  const chat=defineAgentTool({name:"flow_post_message",title:"发送到 Flow 群聊",description:"Post to the shared chat. Set target to a node ID to mention that agent, or to @all if granted broadcast permission. Omit target for an ordinary chat entry.",
+    input:z.object({text:z.string().trim().min(1).max(8000),target:chatTargetSchema.optional()}),async execute({text,target},{agent,paseo}){
       const owner=withAgent(agent.id,paseo),a=owner.required(agent.id),r=owner.store.run(a.run);
-      await owner.chat(a.run,r.graph.nodes.find(n=>n.id===a.node)!.name,"agent",text,a.node);return {text:"已发到本次 Flow 群聊"};
+      await owner.chat(a.run,r.graph.nodes.find(n=>n.id===a.node)!.name,"agent",text,a.node,target);return {text:"已发到本次 Flow 群聊"};
     }});
   const report=z.object({visit:z.number().int().positive(),summary:z.string().trim().min(1).max(8000),deliveries:z.array(submittedItemSchema).max(64).default([]),commits:z.array(z.string().regex(/^[0-9a-f]{7,64}$/i)).max(32).default([]),artifacts:z.array(z.string().min(1).max(512)).max(8).default([])});
-  const deliver=(block:boolean)=>defineAgentTool({name:block?"flow_block":"flow_finish",title:block?"报告节点阻断":"交付节点结果",
-    description:block?"Report an actual blocker for your current node visit.":"Submit each itemId and its actual value as requested in the author's name and des. The saved optional check runs on the host. Use flow_read_chat for the item definitions. Successful delivery routes the next node.",
-    input:report,async execute({visit,summary,deliveries,commits,artifacts},{agent,paseo}){await withAgent(agent.id,paseo).report(agent.id,visit,summary,block,commits,artifacts,deliveries);return {text:block?"阻断已记录":"交付已记录"};}});
-  const tools=[messages,chat,deliver(false),deliver(true)];
+  const wait=defineAgentTool({name:"flow_wait",title:"等待维护者答复",
+    description:"Ask one specific question when proceeding requires the maintainer's decision. Pause this node and end the turn until the maintainer replies.",
+    input:z.object({visit:z.number().int().positive(),question:z.string().trim().min(1).max(4000)}),
+    async execute({visit,question},{agent,paseo}){await withAgent(agent.id,paseo).wait(agent.id,visit,question);return {text:"等待维护者答复，请结束本轮。"};}});
+  const block=defineAgentTool({name:"flow_block",title:"报告节点阻断",description:"Report an objective blocker for the current node visit.",
+    input:report,async execute({visit,summary,deliveries,commits,artifacts},{agent,paseo}){
+      await withAgent(agent.id,paseo).report(agent.id,visit,summary,true,commits,artifacts,deliveries);
+      return {text:"阻断已记录"};
+    }});
+  const finish=defineAgentTool({name:"flow_finish",title:"提交节点交付或答复",
+    description:"End this exchange. Submit each required item and evidence for task delivery. For a completed node answering a mention, pass replyTo from flow_read_chat. Optionally append decisions made by the maintainer in this exchange, one sentence per entry citing the user message sourceSeq.",
+    input:report.extend({decisions:z.array(decisionClaimSchema).max(64).default([]),replyTo:z.number().int().positive().optional()}),
+    async execute({visit,summary,deliveries,commits,artifacts,decisions,replyTo},{agent,paseo}){
+      const status=await withAgent(agent.id,paseo).report(agent.id,visit,summary,false,commits,artifacts,deliveries,decisions,replyTo);
+      return {text:({submitted:"交付已记录",pending:"交付待维护者确认",answered:"答问已结束",blocked:"阻断已记录"})[status]};
+    }});
+  const tools=[messages,chat,finish,block,wait];
   server.addHook("agent.open.before",async ({request},{paseo})=>{
     if(request.purpose==="history"||!withAgent(request.agentId,paseo).find(request.agentId))return;
     return {...request,tools:[...request.tools,...tools]};
