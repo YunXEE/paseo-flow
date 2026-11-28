@@ -116,7 +116,9 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
       </Pressable> : <Label c={c} muted><Text selectable style={{color:selected ? c.accent : c.foregroundMuted}}>#{m.seq}</Text>{"　"}
         <Text testID="flow-chat-author" style={{color:colorFor(m) ?? c.foregroundMuted}}>{m.by}</Text>
         {"　"}<Text testID="flow-chat-time">{formatChatTime(m.at, today)}</Text>
-        {m.target&&<Text style={{color:c.accent}}>　{recipientLabel(m.target,nodes)}</Text>}</Label>}
+        {m.target&&<Text style={{color:c.accent}}>　{recipientLabel(m.target,nodes)}</Text>}
+        {m.nativeRecipients&&<Text>　Paseo 已接收 {Object.keys(m.deliveredTo??{}).length}/{Object.keys(m.nativeRecipients).length}
+          {!!m.skippedRecipients?.length && ` · 跳过 ${m.skippedRecipients.length}`}</Text>}</Label>}
       {(!system || expanded) && <Text selectable style={{color:system ? c.foregroundMuted : c.foreground, fontSize:13}}>{m.text}</Text>}
     </View>;
   }

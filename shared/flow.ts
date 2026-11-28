@@ -185,6 +185,8 @@ export type Drawing = z.infer<typeof drawingSchema>;
 export const messageActorSchema = z.enum(["user", "agent", "system"]);
 const messageSchema = z.object({ seq: z.number().int(), originSeq: z.number().int().positive().optional(), at: z.string(), by: z.string(), actor: messageActorSchema, text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional(), suggestion:z.string().optional(),
   target:chatTargetSchema.optional(), replyTo:z.number().int().positive().optional(), deliveredTo:z.record(z.string(),z.number().int().positive()).optional(),
+  sourceAgentId:z.string().optional(), sourceAgentServerId:z.string().optional(), originRoutesMention:z.literal(true).optional(),
+  nativeRecipients:z.record(z.string(),z.string()).optional(), skippedRecipients:z.array(z.string()).optional(),
   pendingTimelineAgent:z.string().optional() });
 export type Message = z.infer<typeof messageSchema>;
 export const nativeDeliveryKind = "flow-node-delivery";
@@ -242,12 +244,21 @@ export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(l
   remoteContextSeq:z.number().int().nonnegative().optional(),
   remoteSource:z.object({ host:id, run:id, createdWorkspace:z.string().min(1).optional(),
     neighborhood:z.object({previous:z.array(z.string()), next:z.array(z.string()), from:z.string().optional()}).optional(),
-    members:z.array(z.object({id,name:z.string()})).optional(), humanSuccessors:z.boolean().optional(),
+    members:z.array(z.object({id,name:z.string(),agent:z.string().optional()})).optional(), memberSessionsKnown:z.boolean().optional(), humanSuccessors:z.boolean().optional(),
     pendingDecisionIds:z.array(id).optional(), decisionRevision:z.number().int().nonnegative().optional(), confirmedSubmission:id.optional() }).optional(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string() });
 export type Run = z.infer<typeof runSchema>;
+/** A remote session exists once its execution host has acknowledged its binding. */
+export function chatMembers(run:Run) {
+  return run.graph.nodes.flatMap(node=>{
+    const state=run.states[node.id];
+    if(node.kind!=="agent" || !state?.agentId || state.archived || state.launch!=="none" ||
+        (node.remote && !state.remoteVisits?.some(binding=>binding.visit===state.visit)))return [];
+    return [{id:node.id,name:node.name,agent:state.agentId}];
+  });
+}
 /** Only the owning native session can acknowledge the exact journal entry shown in its transcript. */
 export function nativeDeliveryReview(run: Run, agent: string, record: NativeDelivery) {
   if (run.id !== record.run || record.agent !== agent || run.states[record.node]?.agentId !== agent) return;

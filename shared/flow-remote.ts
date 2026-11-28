@@ -16,16 +16,24 @@ const job = jobIdentity.extend({
   name: z.string().min(1).max(100),
   target: remotePlacementSchema,
   task: nodeSchema,
-  context: z.array(chatMessage.extend({actor:messageActorSchema.optional()})),
+  context: z.array(chatMessage.extend({
+    actor:messageActorSchema.optional(),
+    // Older workers only relay 'target'. An origin dispatching through Paseo sends 'nativeTarget' instead.
+    nativeTarget:chatTargetSchema.optional(),
+    sourceAgentId:reference.optional(),sourceAgentServerId:reference.optional(),
+  })),
+  // Accepted origin message sequences for this recipient and visit; may arrive after the journal cursor advances.
+  nativeDelivered:z.array(seq.positive()).optional(),
   contextThrough:seq.optional(),
   decisions:z.array(decisionSchema).optional(), decisionRevision:seq.optional(), ackDecisions:z.array(reference).optional(),
-  members:z.array(z.object({id:reference,name:z.string()})).optional(),
+  members:z.array(z.object({id:reference,name:z.string(),agent:reference.optional()})).optional(),
+  memberSessionsKnown:z.boolean().optional(),
   neighborhood:z.object({previous:z.array(z.string()),next:z.array(z.string()),from:z.string().optional()}).optional(),
   humanSuccessors:z.boolean().optional(), approveSubmission:reference.optional(),
   after: z.number().int().nonnegative(),
 });
 const binding = z.object({ workerRun: reference, workspaceId: reference });
-const chat=z.array(chatMessage).max(64).optional();
+const chat=z.array(chatMessage.extend({nativeRecipients:z.record(reference,reference).optional()})).max(64).optional();
 const progress={chat, contextSeq:seq.optional(), resultSeq:seq.optional(), replyTo:seq.optional(),
   decisions:z.array(decisionSchema).optional(), archived:z.boolean().optional()};
 const result = z.discriminatedUnion("phase", [

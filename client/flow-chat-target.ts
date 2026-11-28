@@ -1,14 +1,11 @@
-import { broadcastTarget, type Run } from "../shared/flow";
+import { broadcastTarget, chatMembers, type Run } from "../shared/flow";
 
 type Recipient = { id:string; name:string };
 const prefix = /^[@＠]/u;
 const separator = /^[\s，,:：]/u;
 
 export function chatRecipients(run:Run):Recipient[] {
-  return run.graph.nodes.flatMap(node => {
-    const state = run.states[node.id];
-    return node.kind === "agent" && state?.agentId && !state.archived ? [{id:node.id,name:node.name}] : [];
-  });
+  return chatMembers(run).map(({id,name})=>({id,name}));
 }
 
 export function recipientLabel(id:string, recipients:Recipient[]) {

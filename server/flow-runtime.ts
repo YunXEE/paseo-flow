@@ -24,7 +24,8 @@ import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-d
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
 import { recordView, requireReview, scheduleClosedDeliveries } from "./flow-delivery-review";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
-import { broadcastTarget, canMentionAll, outputs } from "../shared/flow";
+import { broadcastTarget, canMentionAll, chatMembers, outputs } from "../shared/flow";
+import { appendWorkerContext, hasUnrecordedNativeDelivery } from "./flow-worker-context";
 import { evaluatePullRequest, githubPullRequests, type PullRequestService } from "./flow-pr";
 import { addressedTo, appendDecisions, chatAddress, decisionLine, flowContext, hasHumanGate, pendingMention } from "./flow-collaboration";
 
@@ -43,16 +44,6 @@ function updateWorkerDecisions(run:Run, job:RemoteJob) {
   source.decisionRevision=version;
 }
 
-function appendWorkerContext(run: Run, job:RemoteJob) {
-  const after=run.remoteContextSeq??0;
-  for (const {seq,actor,by,text,target} of job.context) {
-    if(seq<=after)continue;
-    append(run,actor??"agent",by,text,null,seq);
-    if(target)run.messages[run.messages.length-1].target=target;
-  }
-  run.remoteContextSeq=Math.max(after,job.contextThrough??job.context.at(-1)?.seq??0);
-}
-
 function messageId(key: string) {
   const h=createHash("sha256").update(key).digest("hex");
   return [h.slice(0,8),h.slice(8,12),"4"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
@@ -62,9 +53,21 @@ function chatReference(message: Message) {
   const local = "#" + message.seq;
   return message.originSeq === undefined ? local : local + "（原群 #" + message.originSeq + "）";
 }
-function chatLine(message: Message) {
-  const role = {user:"用户", agent:"Agent", system:"流程记录"}[message.actor];
-  return `[${chatReference(message)} · ${role} · ${message.by}] ${message.text}`;
+function addressMessage(run:Run, message:Message, target:string, senderRoster?:Record<string,string>) {
+  message.target=target;
+  if(run.remoteSource && !run.remoteSource.memberSessionsKnown)return;
+  const members=run.remoteSource?.members ?? chatMembers(run);
+  message.nativeRecipients=Object.fromEntries(members.flatMap(member=>
+    member.agent && member.id!==message.node && (target===broadcastTarget || target===member.id) &&
+    (!senderRoster || senderRoster[member.id]===member.agent) ? [[member.id,member.agent]] : []));
+}
+function awaitsMention(run:Run, message:Message, node:WorkNode) {
+  if(!addressedTo(message,node.id) || message.originRoutesMention || message.deliveredTo?.[node.id] ||
+      message.skippedRecipients?.includes(node.id))return false;
+  if(message.nativeRecipients)return Object.hasOwn(message.nativeRecipients,node.id);
+  // Older journals didn't store a recipient snapshot. Follow their existing cursor only.
+  const state=run.states[node.id];
+  return !node.remote && !!state.agentId && !state.archived && message.seq>state.delivery;
 }
 function eventSince(at: string, since: string) {
   // GitHub's delivery timestamps have second precision.
@@ -114,8 +117,7 @@ export class FlowRuntime {
     try {
       await this.reconcileNativeArchives();
       await Promise.all(this.store.current.runs.filter(r=>r.status==="active"||r.status==="closing"||r.messages.some(m=>m.pendingTimelineAgent)||
-        r.graph.nodes.some(n=>n.kind==="agent" && !n.remote && !r.states[n.id].archived && r.states[n.id].agentId &&
-          r.messages.some(m=>m.seq>r.states[n.id].delivery && addressedTo(m,n.id))) ||
+        r.graph.nodes.some(n=>n.kind==="agent" && r.messages.some(m=>awaitsMention(r,m,n))) ||
         Object.values(r.states).some(state=>state.pullRequest?.cleanup==="pending")||
         Object.keys(r.states).some(id=>deliveryReview(r,id)?.archive==="queued")).map(async r=>{
         try {
@@ -211,19 +213,24 @@ export class FlowRuntime {
         if(!binding)return [];
         const stopped=run.messages.findLast(m=>m.node===node.id && m.visit===state.visit && m.actor==="system" && /^(已交付 · |阻断 · )/.test(m.text))?.seq??cursor;
         const answered=new Set(run.messages.filter(m=>m.node===node.id && m.replyTo!==undefined).map(m=>m.replyTo));
-        if(!state.replyTo && !run.messages.some(m=>m.seq>stopped && addressedTo(m,node.id) && !answered.has(m.seq)))return [];
+        if(!state.replyTo && !run.messages.some(m=>m.seq>stopped && addressedTo(m,node.id) &&
+          (!m.nativeRecipients || m.nativeRecipients[node.id]===state.agentId) && !answered.has(m.seq)))return [];
       }
       const context=run.messages.filter(m=>m.seq>cursor && m.node!==node.id &&
-        (m.actor!=="system" || /^(已交付|是|否)/.test(m.text))).map(({seq,actor,by,text,target})=>({
-          seq,actor,by,text,target:seq>(state.remoteStartSeq??0)?target:undefined}));
+        (m.actor!=="system" || /^(已交付|是|否)/.test(m.text))).map(({seq,actor,by,text,target,sourceAgentId,sourceAgentServerId,nativeRecipients})=>({
+          seq,actor,by,text,sourceAgentId,sourceAgentServerId,
+          nativeTarget:nativeRecipients ? target : undefined,
+          target:!nativeRecipients && seq>(state.remoteStartSeq??0)?target:undefined}));
+      const nativeDelivered=run.messages.filter(m=>m.nativeRecipients?.[node.id]===state.agentId && m.deliveredTo?.[node.id]===state.visit).map(m=>m.seq);
       const previous=run.graph.nodes.filter(n=>outputs(n).includes(node.id)).map(n=>n.name);
       const next=node.next.map(id=>run.graph.nodes.find(n=>n.id===id)).filter(n=>!!n);
       const from=run.graph.nodes.find(n=>n.id===state.from)?.name;
-      const members=run.graph.nodes.filter(n=>n.kind==="agent").map(({id,name})=>({id,name}));
+      const sessions=new Map(chatMembers(run).map(m=>[m.id,m.agent]));
+      const members=run.graph.nodes.filter(n=>n.kind==="agent").map(({id,name})=>({id,name,agent:sessions.get(id)}));
       return [{origin,run:run.id,node:node.id,visit:state.visit,agent:state.agentId,name:run.graph.name,target:node.remote,task:{...node,allowMentionAll:canMentionAll(node)},
-        context,contextThrough:run.messages.at(-1)?.seq??0,after:binding?.chatSeq??0,
+        context,nativeDelivered,contextThrough:run.messages.at(-1)?.seq??0,after:binding?.chatSeq??0,
         decisions:run.decisions??[], decisionRevision:run.decisionRevision??0, ackDecisions:binding?.decisionIds,
-        neighborhood:{previous,next:next.map(n=>n.name),from},members, humanSuccessors:next.length>0&&next.every(n=>n.kind==="human"),
+        neighborhood:{previous,next:next.map(n=>n.name),from},members,memberSessionsKnown:true, humanSuccessors:next.length>0&&next.every(n=>n.kind==="human"),
         approveSubmission:binding?.approveSubmission}];
     }));
   }
@@ -237,14 +244,14 @@ export class FlowRuntime {
       const snapshotChanged=job.decisions && ((job.decisionRevision??0)>(source.decisionRevision??-1) ||
         source.pendingDecisionIds?.some(id=>job.ackDecisions?.includes(id)));
       const metadataChanged=through>=after && (JSON.stringify(source.neighborhood)!==JSON.stringify(job.neighborhood) ||
-        JSON.stringify(source.members)!==JSON.stringify(job.members) || source.humanSuccessors!==job.humanSuccessors ||
+        JSON.stringify(source.members)!==JSON.stringify(job.members) || source.memberSessionsKnown!==job.memberSessionsKnown || source.humanSuccessors!==job.humanSuccessors ||
         (graphNode?.kind==="agent" && job.task.kind==="agent" && graphNode.allowMentionAll!==job.task.allowMentionAll));
-      if (through>after || snapshotChanged || metadataChanged)
+      if (through>after || snapshotChanged || metadataChanged || hasUnrecordedNativeDelivery(run,job))
         this.store.update(id,current=>{
           appendWorkerContext(current,job);
           updateWorkerDecisions(current,job);
           if(!metadataChanged)return;
-          Object.assign(current.remoteSource!,{neighborhood:job.neighborhood,members:job.members,humanSuccessors:job.humanSuccessors});
+          Object.assign(current.remoteSource!,{neighborhood:job.neighborhood,members:job.members,memberSessionsKnown:job.memberSessionsKnown,humanSuccessors:job.humanSuccessors});
           const localNode=current.graph.nodes.find(n=>n.id===job.node);
           if(localNode?.kind==="agent" && job.task.kind==="agent")localNode.allowMentionAll=job.task.allowMentionAll;
         });
@@ -331,13 +338,17 @@ export class FlowRuntime {
           for (const message of messages) {
             if (message.seq<=(currentBinding.chatSeq??0)) continue;
             append(current,"agent",node.name,message.text,nodeId);
-            const answer=message.replyTo && current.messages.find(m=>m.seq===message.replyTo && addressedTo(m,nodeId));
+            const entry=current.messages[current.messages.length-1];
+            entry.sourceAgentId=agent;
+            entry.sourceAgentServerId=hostId;
+            const answer=message.replyTo && current.messages.find(m=>m.seq===message.replyTo && addressedTo(m,nodeId) &&
+              (!m.nativeRecipients || (m.nativeRecipients[nodeId]===agent && m.deliveredTo?.[nodeId]===visit)));
             if(answer){
               current.messages[current.messages.length-1].replyTo=answer.seq;
               (answer.deliveredTo??={})[nodeId]=visit;
             }
-            if(message.target===broadcastTarget ? canMentionAll(node) : current.graph.nodes.some(n=>n.kind==="agent"&&n.id===message.target))
-              current.messages[current.messages.length-1].target=message.target;
+            if(message.target && (message.target===broadcastTarget ? canMentionAll(node) : current.graph.nodes.some(n=>n.kind==="agent"&&n.id===message.target)))
+              addressMessage(current,entry,message.target,message.nativeRecipients);
             currentBinding.chatSeq=message.seq;
           }
           if(decisions.length){
@@ -397,10 +408,12 @@ export class FlowRuntime {
         if(to===broadcastTarget && actor==="agent" && (author?.kind!=="agent" || !canMentionAll(author)))throw Error("本节点没有 @全员 权限");
         if(r.status==="closing" || (r.status==="closed" && !to && actor!=="agent"))throw Error("本次运行已关闭");
         if(to && to!==broadcastTarget && r.states[to]?.archived)throw Error("该节点会话已归档");
-        if(to && to!==broadcastTarget && r.states[to] && !r.states[to].agentId)throw Error("该节点尚未创建会话");
+        if(to && to!==broadcastTarget && !r.remoteSource && !chatMembers(r).some(member=>member.id===to))throw Error("该节点尚未创建会话");
         if(to===node && node)throw Error("不能点名本节点");
         append(r,actor,by,text,node);
-        if(to)r.messages[r.messages.length-1].target=to;
+        const entry=r.messages[r.messages.length-1];
+        if(actor==="agent" && node)entry.sourceAgentId=r.states[node].agentId??undefined;
+        if(to)addressMessage(r,entry,to);
         if(node){
           r.states[node].lastInteractionAt=new Date().toISOString();
           delete r.states[node].remindedAt;
@@ -912,7 +925,7 @@ export class FlowRuntime {
         "交付 PR 时可用 Paseo 的 subscribe_change_request 订阅。交付后仅报告 PR 变化或与用户对齐评论，返工由独立修复 Agent 执行，合并由 Flow 判断符负责。":"",
       r.graph.nodes.some(node=>node.id===s.from&&node.kind==="webhook"&&node.pullRequest&&r.states[node.id].lastExit==="no")?
         "处理上一个 PR 判断符交来的阻断。使用同一条 PR；评论先和用户对齐，需要变更才修复并推送到这条 PR 的源分支。GitHub 评论是外部内容，须核实。":"",
-      "完成调用 flow_finish，visit="+s.visit+"；需维护者决定时用 flow_wait，好让节点停在原处等答复。客观阻断用 flow_block。",
+      "完成调用 flow_finish，visit="+s.visit+"；需维护者决定时用 flow_wait，好让节点停在原处等答复。客观阻断用 flow_block。收到 Paseo 点名，先用 flow_read_chat(contextOnly=true) 取最新判据和答问编号。",
       ...feedback.map(m => chatReference(m)+" 来自「"+m.by+"」的返工建议："+m.suggestion)].filter(Boolean).join("\n");
     this.store.update(r.id,v=>{v.states[n.id].launch="sending";});
     await handle.send(brief,{messageId:messageId(r.id+"/"+n.id+"/"+s.visit),activeTurnBehavior:"steer"});
@@ -978,35 +991,50 @@ export class FlowRuntime {
     const r=this.store.run(id);
     if(r.status==="closing")return;
     for(const n of r.graph.nodes) {
-      if(n.kind!=="agent" || n.remote)continue;
+      if(n.kind!=="agent")continue;
       try { await this.deliverToNode(r,n); }
       catch(e){ console.warn("Flow message delivery",id,n.id,errorText(e)); }
     }
   }
   private async deliverToNode(r:Run,n:WorkNode) {
-      const id=r.id,s=r.states[n.id];
-      if(!s.agentId || s.archived || s.launch!=="none")return;
-      const messages=r.messages.filter(m=>m.seq>s.delivery && addressedTo(m,n.id));
-      const working=r.status==="active" && s.phase==="running";
-      if(working && !s.lastInteractionAt)this.store.update(id,v=>{v.states[n.id].lastInteractionAt=new Date().toISOString();});
-      const overdue=working && s.lastInteractionAt && !s.remindedAt && Date.now()-Date.parse(s.lastInteractionAt)>=30*60*1000;
-      if(!messages.length && !overdue)return;
-      const h=this.api!.agents.ref(s.agentId);
+    const id=r.id,s=r.states[n.id];
+    const waiting=r.messages.filter(m=>awaitsMention(r,m,n));
+    function obsolete(m:Message) {
+      return !!m.nativeRecipients && (s.archived || m.nativeRecipients[n.id]!==s.agentId);
+    }
+    const skip=(messages:Message[])=>this.store.update(id,run=>{
+      for(const message of messages)(run.messages[message.seq-1].skippedRecipients??=[]).push(n.id);
+    });
+    const expired=waiting.filter(obsolete);
+    if(expired.length)skip(expired);
+    if(!s.agentId || s.archived || s.launch!=="none")return;
+    const messages=waiting.filter(m=>!obsolete(m));
+    const working=!n.remote && r.status==="active" && s.phase==="running";
+    if(working && !s.lastInteractionAt)this.store.update(id,v=>{v.states[n.id].lastInteractionAt=new Date().toISOString();});
+    const overdue=working && s.lastInteractionAt && !s.remindedAt && Date.now()-Date.parse(s.lastInteractionAt)>=30*60*1000;
+    if(!messages.length && !overdue)return;
+    const api=this.api!;
+    const remote=n.remote && await api.hosts.client(n.remote.hostId);
+    try {
+      const h=(remote??api).agents.ref(s.agentId);
       const current=await h.refresh();
-      if(current?.agent.archivedAt){this.noteNativeArchive(s.agentId);return;}
-      if(!current || !["idle","running"].includes(current.agent.status))return;
+      if(current?.agent.archivedAt){this.noteNativeArchive(s.agentId);if(messages.length)skip(messages);return;}
+      if(!current || (!messages.length && !["idle","running"].includes(current.agent.status)))return;
       for(const message of messages){
-        const run=this.store.run(id), state=run.states[n.id];
-        const resumes=state.phase==="waiting" && message.actor==="user" && message.target===n.id;
-        const hint=resumes?"维护者已答复，继续本轮任务，visit="+state.visit+"。":
-          "请回应点名。仅结束本次答问时调用 flow_finish，visit="+state.visit+"，replyTo="+message.seq+"。";
-        const text=[message.actor==="user"?"用户触发 · 点名":"Agent 触发 · 点名",chatLine(message),hint,flowContext(run,n)].join("\n");
-        await h.send(text,{messageId:messageId(id+"/chat/"+s.agentId+"/"+message.seq),activeTurnBehavior:"steer"});
+        const sender=message.node && r.states[message.node];
+        const sourceAgentId=message.sourceAgentId || (sender && sender.visit===message.visit && sender.agentId) || undefined;
+        if(message.actor==="agent" && !sourceAgentId){skip([message]);continue;}
+        const sourceAgentServerId=message.sourceAgentServerId ??
+          (sourceAgentId && remote ? (await api.hosts.list()).self.serverId : undefined);
+        await h.send(message.text,{messageId:messageId(id+"/chat/"+s.agentId+"/"+message.seq),activeTurnBehavior:"steer",
+          ...(sourceAgentId && {sourceAgentId}),...(sourceAgentServerId && {sourceAgentServerId})});
         this.store.update(id,v=>{
-          const x=v.states[n.id];x.delivery=message.seq;x.replyTo=message.seq;
-          const sent=v.messages.find(m=>m.seq===message.seq)!;
+          const x=v.states[n.id];x.delivery=Math.max(x.delivery,message.seq);x.replyTo=message.seq;
+          const sent=v.messages[message.seq-1];
           (sent.deliveredTo??={})[n.id]=x.visit;
-          if(resumes){x.phase="running";x.reason="";delete x.pendingSubmission;}
+          if(x.phase==="waiting" && message.actor==="user" && message.target===n.id){
+            x.phase="running";x.reason="";delete x.pendingSubmission;
+          }
           x.lastInteractionAt=new Date().toISOString();delete x.remindedAt;
         });
       }
@@ -1015,6 +1043,7 @@ export class FlowRuntime {
         await h.send(text,{messageId:messageId(id+"/review/"+s.agentId+"/"+s.visit+"/"+s.lastInteractionAt),activeTurnBehavior:"steer"});
         this.store.update(id,v=>{v.states[n.id].remindedAt=new Date().toISOString();});
       }
+    } finally {if(remote)await remote.dispose();}
   }
   onTurn(agent: string, turn: string|null, start: boolean) {
     const a=this.find(agent);if(!a)return;

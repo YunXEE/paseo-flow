@@ -2,6 +2,7 @@ import { useEffect, useRef, type JSXElementConstructor, type ReactNode } from "r
 import { AccessibilityInfo, Animated, Easing, Platform, View } from "react-native";
 import type { WorkspaceIndicator } from "@getpaseo/plugin";
 import { SidebarArtwork } from "./sidebar-artwork";
+import type { HostGlyph } from "./host-appearance";
 
 export const statusLabels = {
   needs_input: "需要输入", failed: "失败", attention: "待查看", running: "运行中", done: "已完成",
@@ -11,7 +12,7 @@ export const groupIcons = {
   needs_input: "CircleAlert", failed: "CircleX", attention: "CircleCheck", running: "CircleDot", done: "CircleCheck",
 } as const satisfies Record<WorkspaceIndicator, string>;
 export type SidebarIconName = typeof groupIcons[WorkspaceIndicator] | "ChevronDown" | "ChevronRight" | "ChevronLeft"
-  | "EllipsisVertical" | "Archive" | "Circle" | "GitBranch" | "Folder" | "Server" | "Globe" | "Settings" | "Settings2"
+  | "EllipsisVertical" | "Archive" | "Circle" | "GitBranch" | "Folder" | HostGlyph | "Globe" | "Settings" | "Settings2"
   | "Type" | "CircleDashed" | "Check" | "Plus" | "Pin" | "Captions" | "EyeOff" | "Diff" | "Clock" | "GitPullRequest" | "GitMerge";
 export type SidebarIcon = JSXElementConstructor<{
   name?: SidebarIconName;

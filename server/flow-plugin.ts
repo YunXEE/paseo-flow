@@ -1,7 +1,7 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
-import { archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatTargetSchema, decisionClaimSchema, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
+import { archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
 import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, clearFlowCache, closeRun, deleteFlow, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
@@ -14,14 +14,14 @@ import { dirname, join } from "node:path";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remoteArtifactRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 import { RemoteFlowWorker } from "./flow-remote-worker";
 
-export function flowChatPage(run: Run, nodeId: string, after: number) {
+export function flowChatPage(run: Run, nodeId: string, after: number, contextOnly=false) {
   const node = run.graph.nodes.find(node => node.id === nodeId);
   const task = node?.kind === "agent" ? node : undefined;
-  const messages = run.messages.filter(message => message.seq > after).slice(0, 100);
+  const messages = contextOnly ? [] : run.messages.filter(message => message.seq > after).slice(0, 100);
   return {
     run: run.id, node: nodeId, visit: run.states[nodeId].visit, deliverables: task?.deliverables ?? [],
     decisions: run.decisions ?? [], decisionRevision: run.decisionRevision ?? 0, replyTo:run.states[nodeId].replyTo,
-    members:run.remoteSource?.members ?? run.graph.nodes.filter(n=>n.kind==="agent").map(({id,name})=>({id,name})),
+    members:run.remoteSource?.members?.filter(m=>!run.remoteSource?.memberSessionsKnown || m.agent) ?? chatMembers(run),
     canMentionAll: canMentionAll(task),
     ...readNodeGuidance(task ?? {}), messages, more: (messages.at(-1)?.seq ?? after) < run.messages.length,
   };
@@ -95,10 +95,10 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(sendChat,async({run,text,target},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null,target);return true;});
   server.handle(closeRun,async({run},{paseo})=>{await attach(paseo).close(run);return true;});
   server.handle(badgesRpc,(_,{paseo})=>[...attach(paseo).badges(),...worker.flow.badges().filter(badge=>badge.originHost)]);
-  const messages=defineAgentTool({name:"flow_read_chat",title:"读取 Flow 群聊",description:"Read current maintainer decisions, this node's visit, guidance, required deliverables and shared chat. Use after=0 or the last returned sequence. User messages can be cited by sequence.",
-    input:z.object({after:z.number().int().nonnegative().default(0)}),async execute({after},{agent,paseo}){
+  const messages=defineAgentTool({name:"flow_read_chat",title:"读取 Flow 群聊",description:"On a native Paseo mention, use contextOnly=true for current maintainer decisions, visit, deliverables and replyTo without chat history. To read the shared journal, use after=0 or a previous sequence. Cite user messages by sequence.",
+    input:z.object({after:z.number().int().nonnegative().default(0),contextOnly:z.boolean().default(false)}),async execute({after,contextOnly},{agent,paseo}){
       const owner=withAgent(agent.id,paseo),a=owner.required(agent.id);
-      return {text:JSON.stringify(flowChatPage(owner.store.run(a.run),a.node,after))};
+      return {text:JSON.stringify(flowChatPage(owner.store.run(a.run),a.node,after,contextOnly))};
     }});
   const chat=defineAgentTool({name:"flow_post_message",title:"发送到 Flow 群聊",description:"Post to the shared chat. Set target to a node ID to mention that agent, or to @all for everyone (enabled by default). Omit target for an ordinary chat entry.",
     input:z.object({text:z.string().trim().min(1).max(8000),target:chatTargetSchema.optional()}),async execute({text,target},{agent,paseo}){
@@ -125,7 +125,10 @@ export function contributeFlow(server: PluginServerContext) {
   const tools=[messages,chat,finish,block,wait];
   server.addHook("agent.open.before",async ({request},{paseo})=>{
     if(request.purpose==="history"||!withAgent(request.agentId,paseo).find(request.agentId))return;
-    return {...request,tools:[...request.tools,...tools]};
+    const instructions="收到 Flow 点名时，先用 flow_read_chat(contextOnly=true) 读取当前维护者判据和 replyTo。已交付节点只答问时，用该 replyTo 调用 flow_finish。";
+    const prompt="appendSystemPrompt" in request && Array.isArray(request.appendSystemPrompt) ?
+      {appendSystemPrompt:[...request.appendSystemPrompt,instructions]} : {};
+    return {...request,...prompt,tools:[...request.tools,...tools]};
   });
   server.addHook("agent.turn.before",async ({agent,turnId},{paseo})=>withAgent(agent.id,paseo).onTurn(agent.id,turnId,true));
   server.addHook("agent.turn.after",async ({agent,turnId},{paseo})=>withAgent(agent.id,paseo).onTurn(agent.id,turnId,false));

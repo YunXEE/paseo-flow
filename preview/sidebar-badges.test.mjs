@@ -25,6 +25,33 @@ previewImports.deregister();
 
 const groupIcons = { attention: "CircleCheck", running: "CircleDot", needs_input: "CircleAlert", done: "CircleCheck", failed: "CircleX" };
 
+test("workspace host badges use the host's chosen icon, then its detected machine, then Server", () => {
+  const renderHost = (appearance, machineKind) => {
+    const html = renderToStaticMarkup(h(SidebarFrame, {
+      colors: { surface0: "#181b1a", foregroundMuted: "#999999" },
+      Icon: ({ name }) => h("svg", { "data-icon": name }),
+      style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [],
+    }, h(SidebarWorkspace, { name: "工作区", metadata: { project: "项目", host: { label: "主机", appearance, machineKind } },
+      identity: "project", status: "running", expanded: false, expandable: false })));
+    const { document } = parseHTML(html);
+    assert.ok(document.querySelector('[data-testid="coco-meta-Folder"] [data-icon="Folder"]'));
+    return document.querySelector('[data-testid="coco-meta-Server"]');
+  };
+  const icons = { server:"Server", laptop:"Laptop", desktop:"Monitor", mini:"Computer", workstation:"PcCase",
+    cloud:"Cloud", container:"Container", board:"Cpu", terminal:"Terminal" };
+  for (const [icon, glyph] of Object.entries(icons)) {
+    const badge = renderHost({ icon, badgeDisplay:"icon" }, "terminal");
+    assert.equal(badge.querySelector("svg").getAttribute("data-icon"), glyph);
+    assert.equal(badge.getAttribute("aria-label"), "主机");
+    assert.equal(badge.textContent, "");
+  }
+  const auto = renderHost({ icon:"future-icon", badgeDisplay:"name" }, "laptop");
+  assert.ok(auto.querySelector('[data-icon="Laptop"]'));
+  assert.equal(auto.textContent, "主机");
+  assert.ok(renderHost(undefined, null).querySelector('[data-icon="Server"]'));
+  assert.equal(renderHost({ icon:"cloud", badgeDisplay:"hidden" }, "desktop"), null);
+});
+
 test("the sidebar header offers separate plugin settings and display preference buttons", () => {
   const { document } = parseHTML(renderToStaticMarkup(h(SidebarFrame, {
     colors: { surface0: "#181b1a", foregroundMuted: "#999999" },

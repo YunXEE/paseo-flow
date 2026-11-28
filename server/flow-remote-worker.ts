@@ -73,7 +73,8 @@ export class RemoteFlowWorker {
     });
     return this.flow.start(graph.id,graph.revision,key,{agent:job.agent,job,
       source:{host:job.origin,run:job.run,createdWorkspace:projectId ? workspaceId : undefined,
-        members:job.members,neighborhood:job.neighborhood,humanSuccessors:job.humanSuccessors}});
+        members:job.members,memberSessionsKnown:job.memberSessionsKnown,
+        neighborhood:job.neighborhood,humanSuccessors:job.humanSuccessors}});
   }
 
   private result(run: Run, job: RemoteJob): RemoteResult {
@@ -82,7 +83,8 @@ export class RemoteFlowWorker {
     if (node?.kind!=="agent" || state?.agentId!==job.agent) throw Error("执行记录与本轮远端会话不符");
     const binding={workerRun:run.id,workspaceId:state.workspaceId??node.workspaceId};
     const chat=run.messages.filter(message=>message.actor==="agent"&&message.node===job.node&&message.originSeq===undefined&&message.seq>job.after)
-      .map(({seq,by,text,target,replyTo})=>({seq,by,text,target,replyTo:replyTo===undefined?undefined:run.messages.find(m=>m.seq===replyTo)?.originSeq}));
+      .map(({seq,by,text,target,nativeRecipients,replyTo})=>({seq,by,text,target,nativeRecipients,
+        replyTo:replyTo===undefined?undefined:run.messages.find(m=>m.seq===replyTo)?.originSeq}));
     const pending=new Set(run.remoteSource?.pendingDecisionIds);
     const decisions=(run.decisions??[]).filter(d=>pending.has(d.id)).map(d=>{
       const original=run.messages.find(m=>m.seq===d.sourceSeq && m.actor==="user")?.originSeq;

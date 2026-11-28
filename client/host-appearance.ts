@@ -10,9 +10,23 @@ const foregrounds = {
   amber: ["#716239", "#b29d64"], blue: ["#39649e", "#7ba1d5"],
 } as const;
 
-export type HostAppearance = { color?: string; badgeDisplay?: "name" | "icon" | "hidden" | null };
+export type HostAppearance = { color?: string; icon?: string | null; badgeDisplay?: "name" | "icon" | "hidden" | null };
 type HostProfile = { serverId: string; appearance?: HostAppearance };
-export type HostBadge = { label: string; appearance?: HostAppearance };
+export type HostBadge = { label: string; appearance?: HostAppearance; machineKind?: string | null };
+
+const glyphs = {
+  server: "Server", laptop: "Laptop", desktop: "Monitor", mini: "Computer", workstation: "PcCase",
+  cloud: "Cloud", container: "Container", board: "Cpu", terminal: "Terminal",
+} as const;
+export type HostGlyph = typeof glyphs[keyof typeof glyphs];
+
+export function hostGlyph(host: HostBadge): HostGlyph {
+  for (const value of [host.appearance?.icon, host.machineKind]) {
+    const key = value?.trim();
+    if (key && Object.hasOwn(glyphs, key)) return glyphs[key as keyof typeof glyphs];
+  }
+  return "Server";
+}
 
 export function hostForeground(appearance: HostAppearance | undefined, dark: boolean, muted: string) {
   const color = appearance?.color;
@@ -25,6 +39,7 @@ export function hostForeground(appearance: HostAppearance | undefined, dark: boo
 interface HostRegistry {
   getHosts(): readonly HostProfile[];
   subscribeHostList(listener: () => void): () => void;
+  getClient?(serverId: string): { getLastServerInfoMessage?(): { machineKind?: string | null } | null } | null;
 }
 function registry() {
   const source = (globalThis as { __paseoHostRuntimeStore?: Partial<HostRegistry> }).__paseoHostRuntimeStore;
@@ -33,6 +48,10 @@ function registry() {
 const empty: readonly HostProfile[] = [];
 const getProfiles = () => registry()?.getHosts() ?? empty;
 const subscribe = (listener: () => void) => registry()?.subscribeHostList(listener) ?? (() => {});
+
+export function detectedHostKind(serverId: string) {
+  return registry()?.getClient?.(serverId)?.getLastServerInfoMessage?.()?.machineKind;
+}
 
 export function useHostAppearances() {
   const profiles = useSyncExternalStore(subscribe, getProfiles, () => empty);

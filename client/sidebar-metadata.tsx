@@ -4,7 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PaseoWorkspace } from "@getpaseo/client";
 import type { SidebarDisplay } from "./sidebar-display";
 import type { SidebarIcon, SidebarIconName } from "./sidebar-status";
-import { hostForeground, type HostBadge } from "./host-appearance";
+import { hostForeground, hostGlyph, type HostBadge } from "./host-appearance";
 
 export type ServiceSummary = { name: string; health: "healthy" | "unhealthy" | null };
 export type WorkspaceMetadata = {
@@ -34,7 +34,7 @@ export function WorkspaceMetaLine({ data, display, inProject, colors, dark, size
   if (display.branch && display.title !== "branch" && data.branch) items.push({ key: "GitBranch", icon: "GitBranch", text: data.branch, color: muted });
   if (display.project && !inProject) items.push({ key: "Folder", icon: "Folder", text: data.project, color: muted });
   if (display.host && data.host && data.host.appearance?.badgeDisplay !== "hidden") {
-    items.push({ key: "Server", icon: "Server", text: data.host.label, iconOnly: data.host.appearance?.badgeDisplay === "icon",
+    items.push({ key: "Server", icon: hostGlyph(data.host), text: data.host.label, iconOnly: data.host.appearance?.badgeDisplay === "icon",
       color: hostForeground(data.host.appearance, dark, muted) });
   }
   if (display.changeRequest && data.request) items.push({ key: "request", icon: data.request.merged ? "GitMerge" : "GitPullRequest",
@@ -49,7 +49,7 @@ export function WorkspaceMetaLine({ data, display, inProject, colors, dark, size
     {items.map(({ key, icon, text, color, iconOnly }, i) =>
       <Fragment key={key}>
         {i > 0 && <Text accessible={false} style={{ ...label, flexShrink: 0, color: muted, opacity: 0.7 }}>·</Text>}
-        <View testID={"coco-meta-" + key} accessible={iconOnly} accessibilityLabel={iconOnly ? text : undefined} style={{ flexDirection: "row", alignItems: "center", minWidth: 12, gap: 3, flexShrink: icon === "Server" ? 100 : 1 }}>
+        <View testID={"coco-meta-" + key} accessible={iconOnly} accessibilityLabel={iconOnly ? text : undefined} style={{ flexDirection: "row", alignItems: "center", minWidth: 12, gap: 3, flexShrink: key === "Server" ? 100 : 1 }}>
           <View style={{ width: 12, flexShrink: 0 }}><Icon name={icon} size={12} color={color}/></View>
           {!iconOnly && <Text numberOfLines={1} ellipsizeMode="tail" style={{ ...label, color }}>{text}</Text>}
         </View>

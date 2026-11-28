@@ -3,9 +3,9 @@ import test from "node:test";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
-import type { PaseoAgentConfig, PaseoApi } from "@getpaseo/client";
+import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "@getpaseo/client";
 import { addOutputTarget, deliveryItemSchema, drawingSchema, evaluate, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
-import { append, attachSuccessor, finish, flowIndex, makeRun } from "./flow-engine";
+import { append, attachSuccessor, enter, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowRuntime } from "./flow-runtime";
 import { flowChatPage } from "./flow-plugin";
@@ -293,15 +293,20 @@ test("画布允许保存草图；运行前检查悬空引用和纯指标回路",
 
 function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"project"}]]), modelForDirectory=(_cwd:string)=>"native-default"){
   const members=new Map<string,{id:string;status:string;archivedAt:string|null;labels:Record<string,string>}>();
-  const created:string[]=[], archived:string[]=[], sent:{id:string;text:string;key:string}[]=[];
+  type Send=PaseoAgentSendOptions & {id:string;text:string};
+  const created:string[]=[], archived:string[]=[], sent:Send[]=[], attempts:Send[]=[];
   const configs:PaseoAgentConfig[]=[], createdIn:string[]=[];
   const profiles=[{id:"standard",name:"程序开发",provider:"omp",model:"vendor/test",modeId:"code",thinkingOptionId:"max",
     featureValues:{format:"old",keep:true},options:{format:"native"},notes:"private-notes"}];
   function member(id:string, labels:Record<string,string>={}){members.set(id,{id,status:"running",archivedAt:null,labels});}
   const agentRef=(id:string)=>({id,refresh:async()=>members.has(id)?{agent:members.get(id)}:null,
-    send:async(text:string,o:{messageId:string})=>{if(!sent.some(m=>m.key===o.messageId))sent.push({id,text,key:o.messageId});},
+    send:async(text:string,o:PaseoAgentSendOptions)=>{
+      const message={id,text,...o};
+      attempts.push(message);
+      if(!sent.some(m=>m.messageId===o.messageId))sent.push(message);
+    },
     archive:async()=>{archived.push(id);const a=members.get(id)!;a.archivedAt="now";return {archivedAt:a.archivedAt};}});
-  const api={config:{get:async()=>({config:{agentProfiles:profiles}})},
+  const api={config:{get:async()=>({config:{agentProfiles:profiles}})},hosts:{list:async()=>({self:{serverId:"local"},hosts:[]})},
     providers:{listModels:async(_provider:string,options:{cwd:string})=>({models:[{id:"other"},{id:modelForDirectory(options.cwd),isDefault:true}]})},
     agents:{ref:agentRef,list:async()=>({entries:[...members.values()].map(agent=>({agent})),pageInfo:{hasMore:false}})},
     workspaces:{ref:(id:string)=>{
@@ -310,7 +315,14 @@ function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"
         member(o.agentId,o.labels);created.push(o.agentId);createdIn.push(id);configs.push(o.config);return agentRef(o.agentId);
       }}};
     }}} as unknown as PaseoApi;
-  return {api,member,created,createdIn,archived,sent,configs,profiles};
+  return {api,member,created,createdIn,archived,sent,attempts,configs,profiles};
+}
+
+function withPeer(origin:PaseoApi, originId:string, peer:PaseoApi, peerId:string):PaseoApi {
+  return {...origin,hosts:{list:async()=>({self:{serverId:originId},hosts:[]}),client:async(serverId:string)=>{
+    assert.equal(serverId,peerId);
+    return {...peer,dispose:async()=>{}};
+  }}} as unknown as PaseoApi;
 }
 
 test("删除模板保留运行快照和群聊，清除缓存移除本机 Flow 记录及预览",async t=>{
@@ -468,7 +480,7 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
       return {...targetApi.workspaces.ref("remote-new"),id:"remote-new"};
     }},
   } as unknown as PaseoApi;
-  origin.attach(root.api);
+  origin.attach(withPeer(root.api,"windows",remoteApi,"mac"));
   const items:WorkNode["deliverables"]=[
     {id:"document",name:"文档",des:"在执行机提交文档",check:{type:"file",text:true}},
     {id:"revision",name:"提交",des:"在执行机校验提交",check:{type:"commit"}},
@@ -535,9 +547,11 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.deepEqual(journal.map(message=>message.seq),journal.map((_,index)=>index+1));
   assert.notEqual(relayed[0].originSeq,relayed[0].seq);
   const question = relayed.find(message => message.text === "核实模型范围")!;
-  assert(target.sent.some(message => message.text.includes(
-    `[#${question.seq}（原群 #${question.originSeq}） · 用户 · 你] 核实模型范围`,
-  )));
+  const delivered=target.attempts.filter(message=>message.id===first.agent && message.text==="核实模型范围");
+  assert.equal(delivered.length,1);
+  assert.equal(delivered[0].sourceAgentId,undefined);
+  assert.equal(question.target,first.node);
+  assert.equal(workerPage.replyTo,relayed.find(message=>message.text==="只通知已开工的节点")!.seq);
   await assert.rejects(worker.flow.report(first.agent,1,"缺文档",false,[],[],[
     {itemId:"document",value:"missing.md"},{itemId:"revision",value:hash.slice(0,12)},
   ]),/校验未通过/);
@@ -609,7 +623,7 @@ test("远端节点默认可以广播，运行中关闭广播后仍可定向点�
   const worker=new RemoteFlowWorker(join(dir,"worker.json"));
   const local=native(dir), peer=native(dir);
   const remoteApi={...peer.api,hosts:{list:async()=>({self:{serverId:"peer"},hosts:[]})}} as unknown as PaseoApi;
-  origin.attach(local.api);
+  origin.attach(withPeer(local.api,"local",remoteApi,"peer"));
   t.after(async()=>{origin.dispose();worker.flow.dispose();await rm(dir,{recursive:true,force:true});});
   const author:WorkNode={...work("author"),remote:{hostId:"peer",mode:"existing"}};
   const saved=origin.save({...graph(author,work("reader")),entries:["author","reader"]});
@@ -624,11 +638,39 @@ test("远端节点默认可以广播，运行中关闭广播后仍可定向点�
   await origin.receiveRemoteResult(first,"peer",initial);
   assert.equal(flowChatPage(worker.flow.store.run(workerRun),"author",0).canMentionAll,true);
 
+  const reader=origin.store.run(id).states.reader.agentId!;
+  const request="  请确认这两行\n  第二行  ";
+  await origin.chat(id,"维护者","user",request,null,"@all");
+  const fromUser=peer.attempts.filter(m=>m.id===first.agent && m.text===request);
+  assert.equal(fromUser.length,1);
+  assert.equal(fromUser[0].activeTurnBehavior,"steer");
+  assert.equal(fromUser[0].sourceAgentId,undefined);
+  assert.equal(fromUser[0].sourceAgentServerId,undefined);
+  const direct="@author 请复核";
+  await origin.chat(id,"reader","agent",direct,"reader");
+  const fromReader=peer.attempts.filter(m=>m.id===first.agent && m.text===direct);
+  assert.equal(fromReader.length,1);
+  assert.equal(fromReader[0].sourceAgentId,reader);
+  assert.equal(fromReader[0].sourceAgentServerId,"local");
+  const inbound=nextJob();
+  await origin.receiveRemoteResult(inbound,"peer",await worker.execute(inbound,remoteApi));
+  await worker.execute(inbound,remoteApi);
+  await origin.tick();
+  assert.equal(peer.attempts.filter(m=>m.text===request || m.text===direct).length,2);
+  const authorPage=flowChatPage(worker.flow.store.run(workerRun),"author",0);
+  assert.equal(authorPage.replyTo,authorPage.messages.find(m=>m.text===direct)!.seq);
+
   await worker.flow.chat(workerRun,"author","agent","@全员 核对进度","author");
   const poll=nextJob();
-  await origin.receiveRemoteResult(poll,"peer",await worker.execute(poll,remoteApi));
+  const remotePost=await worker.execute(poll,remoteApi);
+  await origin.receiveRemoteResult(poll,"peer",remotePost);
+  await origin.receiveRemoteResult(poll,"peer",remotePost);
   assert.equal(origin.store.run(id).messages.at(-1)!.target,"@all");
-  assert(local.sent.some(message=>message.id===origin.store.run(id).states.reader.agentId && message.text.includes("核对进度")));
+  const fromPeer=local.attempts.filter(m=>m.id===reader && m.text==="@全员 核对进度");
+  assert.equal(fromPeer.length,1);
+  assert.equal(fromPeer[0].sourceAgentId,first.agent);
+  assert.equal(fromPeer[0].sourceAgentServerId,"peer");
+  assert(!peer.attempts.some(m=>m.text==="@全员 核对进度"));
 
   await worker.flow.chat(workerRun,"author","agent","@全员 迟到的广播","author");
   const pending=nextJob();
@@ -648,7 +690,55 @@ test("远端节点默认可以广播，运行中关闭广播后仍可定向点�
   await worker.flow.chat(workerRun,"author","agent","@reader 单独核对","author");
   await origin.receiveRemoteResult(restricted,"peer",await worker.execute(restricted,remoteApi));
   assert.equal(origin.store.run(id).messages.at(-1)!.target,"reader");
-  assert.match(local.sent.at(-1)!.text,/单独核对/);
+  assert.equal(local.sent.at(-1)!.text,"@reader 单独核对");
+});
+
+test("远端广播入群前有成员换届，只投递给两次名单中相同的会话",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-remote-roster-"));
+  const origin=new FlowRuntime(new FlowStore(join(dir,"origin.json")));
+  const worker=new RemoteFlowWorker(join(dir,"worker.json"));
+  const local=native(dir), peer=native(dir);
+  const remoteApi=withPeer(peer.api,"peer",local.api,"local");
+  origin.attach(withPeer(local.api,"local",remoteApi,"peer"));
+  t.after(async()=>{origin.dispose();worker.flow.dispose();await rm(dir,{recursive:true,force:true});});
+  const author:WorkNode={...work("author"),remote:{hostId:"peer",mode:"existing"}};
+  const saved=origin.save({...graph(author,work("reader","later"),work("steady"),work("later")),entries:["author","reader","steady"]});
+  const id=await origin.start(saved.id,saved.revision,"roster");
+  const nextJob=()=>remoteWorkerRpc.input.parse(origin.remoteJobs("local")[0]);
+  const start=nextJob();
+  const initial=await worker.execute(start,remoteApi);
+  assert(initial.binding);
+  const workerRun=initial.binding.workerRun;
+  await origin.receiveRemoteResult(start,"peer",initial);
+  const known=nextJob();
+  await worker.execute(known,remoteApi);
+  const oldReader=origin.store.run(id).states.reader.agentId!;
+  const steady=origin.store.run(id).states.steady.agentId!;
+  const text="按发言时的会话名单派发";
+  const legacyText="旧执行端没有附带会话名单";
+  await worker.flow.chat(workerRun,"author","agent",text,"author","@all");
+  await worker.flow.chat(workerRun,"author","agent",legacyText,"author","@all");
+
+  const replacement="replacement-reader-session";
+  local.member(replacement);
+  origin.store.update(id,run=>{
+    run.states.reader.agentId=replacement;
+    run.states.reader.visit++;
+    enter(run,"later",null);
+  });
+  await origin.tick();
+  const later=origin.store.run(id).states.later.agentId!;
+  assert(later && replacement!==oldReader);
+  const updated=nextJob();
+  const result=remoteWorkerRpc.output.parse(await worker.execute(updated,remoteApi));
+  const modern=result.chat!.find(message=>message.text===text)!;
+  assert.deepEqual(modern.nativeRecipients,{reader:oldReader,steady});
+  delete result.chat!.find(message=>message.text===legacyText)!.nativeRecipients;
+  await origin.receiveRemoteResult(updated,"peer",result);
+  await origin.receiveRemoteResult(updated,"peer",result);
+  await origin.tick();
+  assert.deepEqual(local.attempts.filter(m=>m.text===text).map(m=>m.id),[steady]);
+  assert.deepEqual(local.attempts.filter(m=>m.text===legacyText).map(m=>m.id).sort(),[steady,replacement,later].sort());
 });
 
 test("跨机摘要等待原主机验收，迟到确认只能对应原提交",async t=>{
@@ -657,7 +747,7 @@ test("跨机摘要等待原主机验收，迟到确认只能对应原提交",asy
   const worker=new RemoteFlowWorker(join(dir,"worker.json"));
   const local=native(dir), peer=native(dir);
   const remoteApi={...peer.api,hosts:{list:async()=>({self:{serverId:"peer"},hosts:[]})}} as unknown as PaseoApi;
-  origin.attach(local.api);
+  origin.attach(withPeer(local.api,"local",remoteApi,"peer"));
   t.after(async()=>{origin.dispose();worker.flow.dispose();await rm(dir,{recursive:true,force:true});});
   const author:WorkNode={...work("author","next"),deliverables:[],remote:{hostId:"peer",mode:"existing"}};
   const saved=origin.save(graph(author,work("next")));
@@ -1005,7 +1095,10 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   await runtime.chat(id,"A","agent","请核对参数","A","B");await runtime.tick();
   const question = runtime.store.run(id).messages.find(message => message.text === "请核对参数")!;
   assert.equal(question.target,"B");
-  assert(mock.sent.some(m=>m.id===b&&m.text.includes("请核对参数")&&m.text.includes("#"+question.seq)));
+  const sends=mock.attempts.filter(m=>m.id===b&&m.text==="请核对参数");
+  assert.equal(sends.length,1);
+  assert.equal(sends[0].sourceAgentId,a);
+  assert.equal(flowChatPage(runtime.store.run(id),"B",0).replyTo,question.seq);
   assert(!mock.sent.some(m=>m.id===main&&m.text.includes("请核对参数")));
   runtime.onTurn(a,"turn1",true);runtime.onTurn(a,"turn1",true);assert.equal(runtime.badges().find(x=>x.agent===a)?.round,1);
   await runtime.report(b,1,"B 完成",false,[],[],receipt);

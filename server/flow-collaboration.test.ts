@@ -3,9 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoAgentSendOptions, PaseoApi } from "@getpaseo/client";
 import type { Drawing, FlowNode, WorkNode } from "../shared/flow";
-import { append, makeRun } from "./flow-engine";
+import { append, enter, makeRun } from "./flow-engine";
+import { flowChatPage } from "./flow-plugin";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 
@@ -21,11 +22,19 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
   const store=new FlowStore(path);
   append(seed,"user","维护者","测试聊天频道旧消息");
   store.change(db=>db.runs.push(seed));
-  const sent:{agent:string;text:string;messageId?:string}[]=[];
+  type Send=PaseoAgentSendOptions & {agent:string;text:string};
+  const sent:Send[]=[], attempts:Send[]=[];
+  const failing=new Set<string>();
   const archived=new Set<string>();
-  const api={workspaces:{ref:()=>({directory,refresh:async()=>({directory})})},agents:{ref:(agent:string)=>({
+  const api={hosts:{list:async()=>({self:{serverId:"local"},hosts:[]})},
+    workspaces:{ref:()=>({directory,refresh:async()=>({directory})})},agents:{ref:(agent:string)=>({
     refresh:async()=>({agent:{id:agent,status:"idle",archivedAt:archived.has(agent)?"2026-01-01":null}}),
-    send:async(text:string,options:{messageId?:string})=>{sent.push({agent,text,messageId:options.messageId});}
+    send:async(text:string,options:PaseoAgentSendOptions)=>{
+      const message={...options,agent,text};
+      attempts.push(message);
+      if(failing.has(agent))throw Error("测试模拟临时发送失败");
+      sent.push(message);
+    }
   })}} as unknown as PaseoApi;
   let runtime=new FlowRuntime(store,0);
   runtime.attach(api);
@@ -35,7 +44,7 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
   function reopen(){
     runtime.dispose();runtime=new FlowRuntime(new FlowStore(path),0);runtime.attach(api);return runtime;
   }
-  return {runtime,run,id,seed:seed.id,sent,reopen,archived,directory};
+  return {runtime,run,id,seed:seed.id,sent,attempts,failing,reopen,archived,directory};
 }
 
 test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存档可定向点名及答问",async t=>{
@@ -54,7 +63,8 @@ test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存
   await rt.chat(f.seed,"维护者","user","普通发言",null);
   assert.equal(f.sent.length,count);
   await rt.chat(f.seed,"A","agent","@全员 请核对","A");
-  assert.match(f.sent.at(-1)!.text,/Agent 触发/);
+  assert.equal(f.sent.at(-1)!.text,"@全员 请核对");
+  assert.equal(f.sent.at(-1)!.sourceAgentId,aId);
   assert.deepEqual(f.sent.slice(count).map(message=>message.agent),[cId]);
   rt.setBroadcastPermission(f.seed,"A",false);
   await assert.rejects(rt.chat(f.seed,"A","agent","@全员 我的技术意见","A"),/权限/);
@@ -79,8 +89,12 @@ test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存
   const ask=f.run().messages.at(-1)!.seq;
   const answerPrompt=f.sent.at(-1)!;
   assert.equal(answerPrompt.agent,aId);
-  assert.match(answerPrompt.text,/用户触发/);assert.match(answerPrompt.text,/保留现有数据库/);
-  assert.doesNotMatch(answerPrompt.text,/若可行就改数据库/);
+  assert.equal(answerPrompt.text,"你是怎么理解的？");
+  assert.equal(answerPrompt.sourceAgentId,undefined);
+  assert.equal(answerPrompt.sourceAgentServerId,undefined);
+  const page=flowChatPage(f.run(),"A",0);
+  assert.equal(page.replyTo,ask);
+  assert.equal(page.decisions.find(d=>d.id===claim.id)?.text,"保留现有数据库");
   assert.equal(await rt.report(aId,1,"只改播放表现",false,[],[],[],[],ask),"answered");
   assert.equal(await rt.report(aId,1,"重试",false,[],[],[],[],ask),"answered");
   assert.equal(f.run().messages.filter(m=>m.replyTo===ask).length,1);
@@ -89,9 +103,58 @@ test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存
   rt.editDecision(f.seed,"delete",claim.id,undefined,"保留现有数据库");
   const reopened=f.reopen();
   await reopened.chat(f.seed,"维护者","user","@A 再复查",null);
-  assert.doesNotMatch(f.sent.at(-1)!.text,/保留现有数据库/);
+  assert.equal(f.sent.at(-1)!.text,"@A 再复查");
+  assert(!flowChatPage(f.run(),"A",0).decisions.some(d=>d.id===claim.id));
   await reopened.report(aId,1,"重复理解",false,[],[],[],[{text:claim.text,sourceSeq:source}],f.run().messages.at(-1)!.seq);
   assert.equal(f.run().decisions!.length,1);
+});
+
+test("@全员逐个发送原文给当时未归档的会话，重启只补送失败的原收件人",async t=>{
+  const entries=["writer","done","waiting","blocked","retry","replaced","archived"];
+  const f=await fixture(t,[...entries,"later"].map(name=>agentNode(name)),entries);
+  const rt=f.runtime;
+  await rt.tick();
+  await rt.report(f.id("done"),1,"已交付",false);
+  await rt.confirmSubmission(f.seed,"done",1,f.run().states.done.pendingSubmission!.id);
+  await rt.wait(f.id("waiting"),1,"请确定方向");
+  await rt.report(f.id("blocked"),1,"缺少依赖",true);
+  f.archived.add(f.id("archived"));
+
+  const original=f.id("replaced"), retry=f.id("retry"), writer=f.id("writer");
+  f.failing.add(original);
+  f.failing.add(retry);
+  const body="@全员 请复核  A → B\n保留第二行和  空格";
+  await rt.chat(f.seed,"同名成员","agent",body,"writer");
+  const named=["done","waiting","blocked"].map(f.id);
+  const first=f.sent.filter(message=>message.text===body);
+  assert.deepEqual(first.map(m=>m.agent).sort(),named.sort());
+  assert(first.every(m=>m.sourceAgentId===writer && m.activeTurnBehavior==="steer" && !!m.messageId));
+  const failed=f.attempts.find(m=>m.text===body && m.agent===retry)!;
+  assert(failed.messageId);
+  assert(f.attempts.some(m=>m.text===body && m.agent===original));
+  assert.equal(f.run().states.waiting.phase,"waiting");
+  assert.equal(f.run().states.blocked.phase,"blocked");
+  assert.equal(f.run().states.done.phase,"done");
+
+  rt.store.update(f.seed,run=>{
+    run.states.replaced.agentId="replacement-session";
+    run.states.replaced.visit++;
+    enter(run,"later",null);
+  });
+  f.failing.clear();
+  const reopened=f.reopen();
+  await reopened.tick();
+  await reopened.tick();
+  assert(f.id("later"));
+  const final=f.sent.filter(m=>m.text===body);
+  assert.deepEqual(final.map(m=>m.agent).sort(),[...named,retry].sort());
+  assert.equal(final.find(m=>m.agent===retry)?.messageId,failed.messageId);
+
+  const instruction="由维护者广播的一句原话";
+  await reopened.chat(f.seed,"维护者","user",instruction,null,"@all");
+  const userSends=f.sent.filter(m=>m.text===instruction);
+  assert.deepEqual(userSends.map(m=>m.agent).sort(),[...named,retry,writer,f.id("replaced"),f.id("later")].sort());
+  assert(userSends.every(m=>m.sourceAgentId===undefined && m.sourceAgentServerId===undefined));
 });
 
 test("主观等待、待验提交和客观阻断各自独立；重开后只能确认同一次提交",async t=>{
