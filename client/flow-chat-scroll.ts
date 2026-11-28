@@ -1,11 +1,21 @@
 export const recentChatLimit = 60;
 const bottomTolerance = 2;
 
+export function findChatReference(messages: readonly {seq:number}[], input: string) {
+  const match = /^#?([0-9]+)$/.exec(input.trim());
+  const seq = match ? Number(match[1]) : 0;
+  if (!Number.isSafeInteger(seq) || seq < 1) return {error:"请输入正整数消息序号，例如 #123。"} as const;
+  const index = messages.findIndex(message => message.seq === seq);
+  if (index < 0) return {error:`本次群聊里没有 #${seq}。`} as const;
+  return {seq, index} as const;
+}
+
 export class ChatScrollPosition {
   private viewport = 0;
   private content = 0;
   private offset = 0;
   private following = true;
+  private readingReference = false;
   private recentStart: number | null = null;
   private beforePrepend: number | null = null;
 
@@ -24,7 +34,7 @@ export class ChatScrollPosition {
   scrolled(offset: number, viewport: number, content: number) {
     const previous = this.offset;
     this.offset = Math.max(0, offset);
-    if (this.beforePrepend !== null || !viewport || !content) return;
+    if (this.readingReference || this.beforePrepend !== null || !viewport || !content) return;
     if (content - viewport - offset <= bottomTolerance) {
       this.following = true;
     } else if (this.offset < previous) {
@@ -34,6 +44,7 @@ export class ChatScrollPosition {
   }
 
   latest() {
+    this.readingReference = false;
     this.following = true;
     this.beforePrepend = null;
     return this.canFollow();
@@ -43,6 +54,12 @@ export class ChatScrollPosition {
     this.following = false;
     this.beforePrepend = null;
     this.offset = 0;
+  }
+
+  readFromMessage(index: number) {
+    this.readFromTop();
+    this.recentStart = index;
+    this.readingReference = true;
   }
 
   beginPrepend() {

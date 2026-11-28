@@ -35,13 +35,15 @@ export async function snapshotProfiles(api:PaseoApi,nodes:WorkNode[],directories
     if(!cwd)throw Error("找不到「"+node.name+"」的 Workspace 目录");
     const model=p.model || await defaultModel(api,p.provider,cwd);
     const options=p.featureValues || p.options ? {...p.featureValues,...p.options}:undefined;
-    result.set(key,{...summary(p),workspaceId:node.workspaceId,model,options});
+    const systemPrompt = typeof p.systemPrompt === "string" ? p.systemPrompt : undefined;
+    result.set(key,{...summary(p),workspaceId:node.workspaceId,model,options,systemPrompt});
   }
   return [...result.values()];
 }
 export async function launchConfig(api:PaseoApi,profiles:LaunchProfile[]|undefined,node:WorkNode,cwd:string):Promise<PaseoAgentConfig> {
   const p=findLaunchProfile(profiles,node);
-  if(p)return {provider:p.provider+"/"+p.model,modeId:p.modeId,thinkingOptionId:p.thinkingOptionId,options:p.options};
+  if(p)return {provider:p.provider+"/"+p.model,modeId:p.modeId,thinkingOptionId:p.thinkingOptionId,options:p.options,
+    ...(p.systemPrompt !== undefined && {systemPrompt:p.systemPrompt})};
   // Runs saved by the old editor must still be able to hand off to their next node.
   if(!node.profileId && node.provider){
     const provider=node.provider;

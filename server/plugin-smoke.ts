@@ -11,12 +11,14 @@ import { projectModeRpc } from "../shared/project-mode";
 import { projectIconRpc } from "../shared/project-icon";
 import { monitorRpc } from "../shared/monitor";
 
-const client=new DaemonClient({url:process.env.PASEO_URL||"ws://127.0.0.1:6767/ws",clientId:"flow-smoke",clientType:"cli",appVersion:"0.16.1",
+const client=new DaemonClient({url:process.env.PASEO_URL||"ws://127.0.0.1:6767/ws",clientId:"flow-smoke",clientType:"cli",
   localCredential:async()=>(await readFile(join(process.env.PASEO_HOME||join(homedir(),".paseo"),"local-credential"),"utf8")).trim(),reconnect:{enabled:false},connectTimeoutMs:10000});
 const pluginId="paseo-flow";
 const rpc=(name:string,input:Record<string,unknown>)=>client.invokePluginRpc(pluginId,name,input);
 try{
   await client.connect();
+  const daemonVersion=client.getLastServerInfoMessage()?.version;
+  assert(daemonVersion,"Paseo 未返回运行中的 daemon 版本");
   const installed=await client.listPlugins();
   assert.equal(installed.find(p=>p.id===pluginId)?.status,"running");
   const bundle=(await client.getPluginCatalog()).find(p=>p.id===pluginId)?.clientBundle;
@@ -78,7 +80,7 @@ try{
   const host=process.platform==="win32"?monitorRpc.output.parse(await rpc(monitorRpc.name,{})).host:null;
   if(host)assert(host.memoryTotal>0 && host.processCount>0 && host.sampledAt>Date.now()-60000);
   const absent=await client.fetchAgent(randomUUID()).catch((e:Error)=>String(e.message));
-  console.log(JSON.stringify({plugin:"running",clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
+  console.log(JSON.stringify({plugin:"running",daemonVersion,clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
     projectIconsChecked:iconSamples.length,nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
     libraryFlows:library.drawings.length,activeRuns:library.runs.filter(r=>r.status==="active").length,
     task:state&&{name:task!.node,visit:state.visit,receipts:state.receipts.length,snapshots:state.artifacts.length,commits:state.commits.map(v=>[v.visit,v.hash.slice(0,10)])},

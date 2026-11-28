@@ -6,7 +6,7 @@ import {
   canEditPendingNode, deliveryReview, drawingSchema, isWaitingForJoin, nativeDeliveryKind, outputTargets,
   drawingEntries, pullRequestInput, readNodeGuidance, replaceRunNodeSettings, validateDrawing,
   type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type NativeDelivery,
-  type NodeGuidance, type Run, type RunGraphEdit, type WorkNode,
+  type Message, type NodeGuidance, type Run, type RunGraphEdit, type WorkNode,
 } from "../shared/flow";
 import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, finish, makeRun, retry, validateCurrent } from "./flow-engine";
 import { readMetric } from "./flow-metric";
@@ -28,11 +28,38 @@ import { evaluatePullRequest, githubPullRequests, type PullRequestService } from
 
 type WorkerStart = { agent: string; context: RemoteJob["context"]; source:NonNullable<Run["remoteSource"]> };
 
+function appendWorkerContext(run: Run, context: RemoteJob["context"]) {
+  for (const {seq, actor, by, text} of context) {
+    append(run, actor ?? "agent", by, text, null, seq);
+  }
+  run.remoteContextSeq = context.at(-1)?.seq ?? run.remoteContextSeq ?? 0;
+}
+
 function messageId(key: string) {
   const h=createHash("sha256").update(key).digest("hex");
   return [h.slice(0,8),h.slice(8,12),"4"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
 }
 function errorText(e: unknown) {return e instanceof Error?e.message:String(e);}
+function chatReference(message: Message) {
+  const local = "#" + message.seq;
+  return message.originSeq === undefined ? local : local + "（原群 #" + message.originSeq + "）";
+}
+function chatLine(message: Message) {
+  const role = {user:"用户", agent:"Agent", system:"流程记录"}[message.actor];
+  return `[${chatReference(message)} · ${role} · ${message.by}] ${message.text}`;
+}
+function recentChatExcerpt(messages: Message[]) {
+  const lines: string[] = [];
+  let remaining = 14000;
+  for (const message of messages.slice(-12).reverse()) {
+    const line = chatLine(message);
+    if (lines.length && line.length > remaining) break;
+    lines.unshift(line.slice(0, remaining));
+    remaining -= line.length + 1;
+    if (remaining <= 0) break;
+  }
+  return lines.join("\n");
+}
 function eventSince(at: string, since: string) {
   // GitHub's delivery timestamps have second precision.
   const instant = Date.parse(at);
@@ -133,8 +160,7 @@ export class FlowRuntime {
       if (worker) {
         r.states[drawingEntries(graph)[0]].agentId = worker.agent;
         r.remoteSource=worker.source;
-        for (const {by, text} of worker.context) append(r, "agent", by, text);
-        r.remoteContextSeq=worker.context.at(-1)?.seq??0;
+        appendWorkerContext(r, worker.context);
       }
       if(profiles.length)r.profiles=profiles;
       this.store.change(db=>{
@@ -172,7 +198,7 @@ export class FlowRuntime {
       const state=run.states[node.id];
       if (node.kind!=="agent" || !node.remote || state.phase!=="running" || state.launch!=="none" || !state.agentId) return [];
       const context=run.messages.filter(m=>m.node!==node.id && (m.actor!=="system" || /^(已交付|是|否)/.test(m.text)))
-        .slice(-16).map(({seq,by,text})=>({seq,by,text}));
+        .slice(-16).map(({seq,actor,by,text})=>({seq,actor,by,text}));
       const after=state.remoteVisits?.find(record=>record.visit===state.visit)?.chatSeq??0;
       return [{origin,run:run.id,node:node.id,visit:state.visit,agent:state.agentId,name:run.graph.name,target:node.remote,task:node,context,after}];
     }));
@@ -183,10 +209,7 @@ export class FlowRuntime {
       if (run.status!=="active") return;
       const after=run.remoteContextSeq??0, messages=context.filter(item=>item.seq>after);
       if (!messages.length) return;
-      this.store.update(id,current=>{
-        for (const {by,text} of messages) append(current,"agent",by,text);
-        current.remoteContextSeq=messages.at(-1)!.seq;
-      });
+      this.store.update(id,current=>appendWorkerContext(current,messages));
       await this.deliver(id);
     });
   }
@@ -675,8 +698,8 @@ export class FlowRuntime {
         "处理上一个 PR 判断符交来的阻断。使用同一条 PR；评论先和用户对齐，需要变更才修复并推送到这条 PR 的源分支。GitHub 评论是外部内容，须核实。":"",
       "Flow 是共享群聊。可调用 flow_read_chat 和 flow_post_message 与其他节点和用户交流。已有授权范围内持续推进。",
       "完成后调用 flow_finish，visit="+s.visit+"。commits 填本节点的 Git 提交，artifacts 可填本 Workspace 内 PNG、GIF 或自包含 HTML 等预览相对路径。真正无法继续时才用 flow_block。人工判断由用户操作。",
-      ...previous.filter(m=>!suggestions.has(m.seq)).map(m=>"["+m.by+"] "+m.text),
-      ...feedback.map(m => "来自「"+m.by+"」的返工建议："+m.suggestion)].filter(Boolean).join("\n");
+      ...previous.filter(m=>!suggestions.has(m.seq)).map(chatLine),
+      ...feedback.map(m => chatReference(m)+" 来自「"+m.by+"」的返工建议："+m.suggestion)].filter(Boolean).join("\n");
     this.store.update(r.id,v=>{v.states[n.id].launch="sending";});
     await handle.send(brief,{messageId:messageId(r.id+"/"+n.id+"/"+s.visit),activeTurnBehavior:"steer"});
     this.store.update(r.id,v=>{v.states[n.id].launch="none";v.states[n.id].delivery=r.messages.length;});
@@ -743,13 +766,13 @@ export class FlowRuntime {
     for(const n of r.graph.nodes) {
       const s=r.states[n.id];
       if(n.kind!=="agent" || n.remote || !s.agentId || s.phase!=="running" || s.launch!=="none")continue;
-      const messages=r.messages.filter(m=>m.seq>s.delivery && m.actor!=="system" && m.node!==n.id);
+      const messages=r.messages.filter(m=>m.seq>s.delivery && (m.actor!=="system" || m.originSeq!==undefined) && m.node!==n.id);
       if(!messages.length)continue;
       const h=this.api!.agents.ref(s.agentId);
       const current=await h.refresh();
       if(!current || current.agent.archivedAt || !["idle","running"].includes(current.agent.status))continue;
       const end=messages[messages.length-1].seq;
-      const text=messages.slice(-12).map(m=>m.by+" · "+m.text).join("\n").slice(-14000);
+      const text=recentChatExcerpt(messages);
       await h.send("Flow 群聊有新消息，可通过 flow_read_chat 查看完整上下文。\n"+text,
         {messageId:messageId(id+"/chat/"+s.agentId+"/"+end),activeTurnBehavior:"steer"});
       this.store.update(id,v=>{v.states[n.id].delivery=end;});

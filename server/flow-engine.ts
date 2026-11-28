@@ -8,9 +8,9 @@ import {
   type Attachment, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type Run, type RunGraphEdit, type RunSummary,
 } from "../shared/flow";
 
-export function append(run: Run, actor: Message["actor"], by: string, text: string, node: string | null = null) {
+export function append(run: Run, actor: Message["actor"], by: string, text: string, node: string | null = null, originSeq?: number) {
   const visit = node ? run.states[node]?.visit : undefined;
-  run.messages.push({ seq: run.messages.length + 1, at: new Date().toISOString(), actor, by, text, node, ...(visit && {visit}) });
+  run.messages.push({ seq: run.messages.length + 1, at: new Date().toISOString(), actor, by, text, node, ...(visit && {visit}), ...(originSeq !== undefined && {originSeq}) });
 }
 
 export function flowIndex(db: Database, project?: string, version:1|2=2) {

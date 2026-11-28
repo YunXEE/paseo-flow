@@ -37,7 +37,8 @@ export type Receipt = z.infer<typeof receiptSchema>;
 const profileChoiceSchema = z.object({ id:z.string(), name:z.string(), provider:z.string(), model:z.string().optional(),
   modeId:z.string().optional(), thinkingOptionId:z.string().optional() });
 export type ProfileChoice = z.infer<typeof profileChoiceSchema>;
-const launchProfileSchema = profileChoiceSchema.extend({ workspaceId:z.string().optional(), model:z.string(), options:z.record(z.string(),z.unknown()).optional() });
+const publicLaunchProfileSchema = profileChoiceSchema.extend({ workspaceId:z.string().optional(), model:z.string(), options:z.record(z.string(),z.unknown()).optional() });
+const launchProfileSchema = publicLaunchProfileSchema.extend({ systemPrompt:z.string().optional() });
 export type LaunchProfile = z.infer<typeof launchProfileSchema>;
 export const maxGuidanceItems = 64;
 export const guidanceValueLimits = {text:4000, skill:240} as const;
@@ -168,7 +169,8 @@ export type RunGraphEdit = z.infer<typeof runGraphEditSchema>;
 export const drawingSchema = z.object({ id, project: id.optional(), name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),
   entry: id.nullable(), entries:id.array().max(maxFlowNodes).optional(), nodes: z.array(nodeSchema.transform(normalizeNodeGuidance)).max(maxFlowNodes) });
 export type Drawing = z.infer<typeof drawingSchema>;
-const messageSchema = z.object({ seq: z.number().int(), at: z.string(), by: z.string(), actor: z.enum(["user", "agent", "system"]), text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional(), suggestion:z.string().optional(),
+export const messageActorSchema = z.enum(["user", "agent", "system"]);
+const messageSchema = z.object({ seq: z.number().int(), originSeq: z.number().int().positive().optional(), at: z.string(), by: z.string(), actor: messageActorSchema, text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional(), suggestion:z.string().optional(),
   pendingTimelineAgent:z.string().optional() });
 export type Message = z.infer<typeof messageSchema>;
 export const nativeDeliveryKind = "flow-node-delivery";
@@ -263,7 +265,11 @@ export const clearFlowCache = defineRpc({name:"flow.clear-cache",input:z.object(
   templates:z.number().int().nonnegative(),runs:z.number().int().nonnegative(),previewsCleared:z.boolean(),
 })});
 export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id, revision:z.number().int(), request:id }), output:z.object({ id }) });
-export const getRun = defineRpc({ name:"flow.run", input:z.object({ run:id }), output:runSchema });
+const publicProfilesSchema = z.array(publicLaunchProfileSchema).optional();
+export const getRun = defineRpc({ name:"flow.run", input:z.object({ run:id }), output:runSchema.extend({ profiles:publicProfilesSchema }) });
+export function publicRun(run: Run) {
+  return { ...run, profiles:publicProfilesSchema.parse(run.profiles) };
+}
 export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSchema.extend({run:id,node:nodeSchema}).strict(), output:z.object({node:id}) });
 export const applyRunGraph = defineRpc({ name:"flow.apply-graph", input:runGraphEditSchema.extend({run:id}), output:z.object({run:id}) });
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});

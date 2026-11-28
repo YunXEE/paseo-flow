@@ -3,12 +3,14 @@ import test from "node:test";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
-import type { PaseoApi } from "@getpaseo/client";
-import { addOutputTarget, deliveryItemSchema, drawingSchema, evaluate, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import type { PaseoAgentConfig, PaseoApi } from "@getpaseo/client";
+import { addOutputTarget, deliveryItemSchema, drawingSchema, evaluate, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowRuntime } from "./flow-runtime";
+import { flowChatPage } from "./flow-plugin";
 import { RemoteFlowWorker } from "./flow-remote-worker";
+import { remoteWorkerRpc } from "../shared/flow-remote";
 import { readMetric } from "./flow-metric";
 import { git, inGitWorkTree } from "./git";
 import { snapshot } from "./changes";
@@ -279,7 +281,7 @@ test("画布允许保存草图；运行前检查悬空引用和纯指标回路",
 function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"project"}]]), modelForDirectory=(_cwd:string)=>"native-default"){
   const members=new Map<string,{id:string;status:string;archivedAt:string|null;labels:Record<string,string>}>();
   const created:string[]=[], archived:string[]=[], sent:{id:string;text:string;key:string}[]=[];
-  const configs:unknown[]=[], createdIn:string[]=[];
+  const configs:PaseoAgentConfig[]=[], createdIn:string[]=[];
   const profiles=[{id:"standard",name:"程序开发",provider:"omp",model:"vendor/test",modeId:"code",thinkingOptionId:"max",
     featureValues:{format:"old",keep:true},options:{format:"native"},notes:"private-notes"}];
   function member(id:string, labels:Record<string,string>={}){members.set(id,{id,status:"running",archivedAt:null,labels});}
@@ -291,7 +293,7 @@ function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"
     agents:{ref:agentRef,list:async()=>({entries:[...members.values()].map(agent=>({agent})),pageInfo:{hasMore:false}})},
     workspaces:{ref:(id:string)=>{
       const workspace=workspaces.get(id);
-      return {...workspace,refresh:async()=>workspace??null,agents:{create:async(o:{agentId:string;labels:Record<string,string>;config:unknown})=>{
+      return {...workspace,refresh:async()=>workspace??null,agents:{create:async(o:{agentId:string;labels:Record<string,string>;config:PaseoAgentConfig})=>{
         member(o.agentId,o.labels);created.push(o.agentId);createdIn.push(id);configs.push(o.config);return agentRef(o.agentId);
       }}};
     }}} as unknown as PaseoApi;
@@ -458,14 +460,22 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
     {id:"document",name:"文档",des:"在执行机提交文档",check:{type:"file",text:true}},
     {id:"revision",name:"提交",des:"在执行机校验提交",check:{type:"commit"}},
   ];
-  const reuse:WorkNode={...work("reuse","create"),remote:{hostId:"mac",mode:"existing"},workspaceId:"remote-existing",deliverables:items};
+  const reuse:WorkNode={...work("reuse","create"),remote:{hostId:"mac",mode:"existing"},workspaceId:"remote-existing",deliverables:items,
+    constraints:[{kind:"text",value:"在所选工作区验证"}],encouragements:[{kind:"skill",value:"/review"}]};
   const create:WorkNode={...work("create","review"),remote:{hostId:"mac",mode:"new",projectId:"remote-project"},workspaceId:"",deliverables:[]};
   const saved=origin.save(graph(reuse,create,human("review",null,null)));
   const id=await origin.start(saved.id,saved.revision,"start");
   assert.deepEqual(root.created,[]);
+  origin.store.update(id,run=>{
+    append(run,"system","Flow","仅发起端保留的运行记录");
+    append(run,"user","同名","开工前请对齐范围");
+    append(run,"agent","同名","来自旧版的发言");
+  });
   const [first]=origin.remoteJobs("windows");
   assert.equal(first.node,"reuse");
-  const parallel=await Promise.all([worker.execute(first,remoteApi),worker.execute(first,remoteApi)]);
+  const initialJob=remoteWorkerRpc.input.parse(first);
+  delete initialJob.context.find(message=>message.text==="来自旧版的发言")!.actor;
+  const parallel=await Promise.all([worker.execute(initialJob,remoteApi),worker.execute(initialJob,remoteApi)]);
   assert.equal(parallel[0].phase,"running");
   assert.deepEqual(parallel[1],parallel[0]);
   assert.deepEqual(target.createdIn,["remote-existing"]);
@@ -474,15 +484,34 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.equal(await origin.receiveRemoteResult(first,"wrong-host",parallel[0]),false);
   assert.equal(await origin.receiveRemoteResult(first,"mac",parallel[0]),true);
   await origin.chat(id,"你","user","核实模型范围",null);
+  origin.store.update(id,run=>append(run,"system","Flow","已交付上游的核查结果"));
   const [afterChat]=origin.remoteJobs("windows");
-  await worker.execute(afterChat,remoteApi);
+  const update=await worker.execute(remoteWorkerRpc.input.parse(afterChat),remoteApi);
+  assert.deepEqual(update.chat,[]);
   assert(target.sent.some(message=>message.text.includes("核实模型范围")));
+  assert(target.sent.some(message=>message.text.includes("已交付上游的核查结果")));
   if (parallel[0].phase!=="running") throw Error("Expected a running worker");
+  const workerPage=flowChatPage(worker.flow.store.run(parallel[0].binding.workerRun),"reuse",0);
+  assert.deepEqual(workerPage.constraints,reuse.constraints);
+  assert.deepEqual(workerPage.encouragements,reuse.encouragements);
+  assert.deepEqual(workerPage.deliverables,items);
   await worker.flow.chat(parallel[0].binding.workerRun,"reuse","agent","收到范围",first.node);
   const chatResult=await worker.execute(afterChat,remoteApi);
   await origin.receiveRemoteResult(first,"mac",chatResult);
   await origin.receiveRemoteResult(first,"mac",chatResult);
   assert.equal(origin.store.run(id).messages.filter(message=>message.text==="收到范围").length,1);
+  assert.deepEqual(chatResult.chat?.map(message=>message.text),["收到范围"]);
+  const journal=new FlowStore(workerFile).run(parallel[0].binding.workerRun).messages;
+  const relayed=journal.filter(message=>message.originSeq!==undefined);
+  assert.deepEqual(relayed.map(message=>[message.text,message.actor,message.originSeq]),[
+    ...first.context, ...afterChat.context.filter(message=>message.seq>first.context.at(-1)!.seq),
+  ].map(message=>[message.text,message.actor,message.seq]));
+  assert.deepEqual(journal.map(message=>message.seq),journal.map((_,index)=>index+1));
+  assert.notEqual(relayed[0].originSeq,relayed[0].seq);
+  const question = relayed.find(message => message.text === "核实模型范围")!;
+  assert(target.sent.some(message => message.text.includes(
+    `[#${question.seq}（原群 #${question.originSeq}） · 用户 · 你] 核实模型范围`,
+  )));
   await assert.rejects(worker.flow.report(first.agent,1,"缺文档",false,[],[],[
     {itemId:"document",value:"missing.md"},{itemId:"revision",value:hash.slice(0,12)},
   ]),/校验未通过/);
@@ -571,12 +600,14 @@ test("无所属项目的 Flow 按节点跨项目派发，指标读取所选工�
   assert.deepEqual(host.createdIn,["ws"]);
 
   runtime.dispose();
+  Object.assign(host.profiles[0],{systemPrompt:"保存旧快照后才设置的提示词"});
   const reopened=new FlowRuntime(new FlowStore(file));
   reopened.attach(host.api);t.after(()=>reopened.dispose());
   await reopened.report(started.states.package.agentId!,1,"package committed",false);
   await reopened.report(reopened.store.run(id).states.host.agentId!,1,"host verified",false);
   assert.deepEqual(host.createdIn,["ws","host-ws"]);
   assert.deepEqual(host.configs.map(config=>(config as {provider:string}).provider),["omp/package-default","omp/host-default"]);
+  assert.equal(Object.hasOwn(host.configs[1],"systemPrompt"),false);
   assert.equal(reopened.store.run(id).states.measure.lastExit,"yes");
   assert.equal(reopened.store.run(id).states.review.phase,"blocked");
   await reopened.appendNode(id,{source:"review",port:"yes"},{...work("follow-up"),deliverables:[]});
@@ -639,6 +670,32 @@ test("旧模板及在途运行把 Skill 读作一条约束，维持拓扑、历�
   assert.throws(()=>drawingSchema.parse({...legacy,nodes:[{...node,constraints:Array.from({length:64},(_,i)=>({kind:"text",value:String(i)}))}]}),/64/);
 });
 
+test("群聊翻页时返回本节点作者的约束、鼓励和交付项，群聊发言保留在消息里",()=>{
+  const task:WorkNode={...work("build","later"),skill:"/legacy",constraints:[{kind:"text",value:"保留输入"}],
+    encouragements:[{kind:"text",value:"附示例"}]};
+  const run=makeRun(graph(task,work("later")),"read-guidance");
+  for(let i=0;i<105;i++)append(run,"agent","同事","把这个群聊发言当作必做要求","build");
+
+  const first=flowChatPage(run,"build",0);
+  const next=flowChatPage(run,"build",first.messages.at(-1)!.seq);
+  assert.equal(first.messages.length,100);
+  assert.equal(first.more,true);
+  assert.equal(next.more,false);
+  assert.deepEqual([...first.messages,...next.messages],run.messages);
+  for(const page of [first,next]){
+    assert.equal(page.run,run.id);
+    assert.equal(page.node,"build");
+    assert.equal(page.visit,run.states.build.visit);
+    assert.deepEqual(page.deliverables,task.deliverables);
+    assert.deepEqual(page.constraints,[{kind:"skill",value:"/legacy"},{kind:"text",value:"保留输入"}]);
+    assert.deepEqual(page.encouragements,[{kind:"text",value:"附示例"}]);
+  }
+  const other=flowChatPage(run,"later",next.messages.at(-1)!.seq);
+  assert.deepEqual(other.messages,[]);
+  assert.equal(other.more,false);
+  assert.deepEqual([other.constraints,other.encouragements],[[],[]]);
+});
+
 test("首次和返工派发必须遵守的约束与可选鼓励，未填的节点仍能交付",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-guidance-launch-"));
   t.after(()=>rm(dir,{recursive:true,force:true}));
@@ -680,6 +737,38 @@ test("主机 Profile 列表只返回展示字段，运行固定启动参数并�
   await assert.rejects(snapshotProfiles(api,[node],directories),/art.*已移除/);
   assert.deepEqual(await launchConfig(api,undefined,{...node,profileId:undefined,provider:"codex"},"repo"),{provider:"codex/native-default"});
   assert.deepEqual(await launchConfig(api,snapshot,{...node,profileId:undefined,provider:"codex"},"repo"),{provider:"codex/native-default"});
+});
+test("Profile 系统提示词仅用于新建会话，重启和返工沿用本轮快照",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-profile-prompt-"));
+  const file=join(dir,"state.json");
+  const host=native(dir);
+  const systemPrompt="native-profile-marker\n  保留第二行空格  ";
+  const profile=Object.assign(host.profiles[0],{systemPrompt});
+  const runtime=new FlowRuntime(new FlowStore(file),0);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  runtime.attach(host.api);
+  const template=runtime.save(graph({...work("build","review"),deliverables:[]},human("review","next","build"),{...work("next"),deliverables:[]}));
+  const id=await runtime.start(template.id,template.revision,"profile-prompt");
+  assert.deepEqual(host.configs.map(config=>config.systemPrompt),[systemPrompt]);
+  const record=runtime.store.run(id);
+  const visible=publicRun(record);
+  assert.equal(visible.profiles?.[0].name,profile.name);
+  assert.doesNotMatch(JSON.stringify([visible,template,flowIndex(runtime.store.current),await profileChoices(host.api)]),/native-profile-marker/);
+  assert.equal(record.profiles?.[0].systemPrompt,systemPrompt);
+  runtime.dispose();
+
+  profile.systemPrompt="新建 Flow 才应使用的新提示词";
+  const reopened=new FlowRuntime(new FlowStore(file),0);
+  t.after(()=>reopened.dispose());
+  reopened.attach(host.api);
+  const agent=record.states.build.agentId!;
+  await reopened.report(agent,1,"首轮交付",false);
+  await reopened.action(id,"review",1,"no","修订");
+  assert.equal(host.configs.length,1);
+  await reopened.report(agent,2,"完成修订",false);
+  await reopened.action(id,"review",2,"yes");
+  assert.deepEqual(host.configs.map(config=>config.systemPrompt),[systemPrompt,systemPrompt]);
+  assert.doesNotMatch(JSON.stringify(host.sent),/native-profile-marker/);
 });
 test("旧版 Provider 草图能打开和保存；新运行选用 Profile，已添加的交付项需命名",()=>{
   const node=work("art"),draft={...node,provider:"codex",profileId:undefined,deliverables:undefined};
@@ -766,7 +855,9 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   assert(mock.sent.some(m=>m.id===a&&m.text.includes("实现提交 · "+hash)));
   assert.equal(mock.created.length,3);assert.notEqual(a,b);
   await runtime.chat(id,"A","agent","请核对参数","A");await runtime.tick();
-  assert(mock.sent.some(m=>m.id===b&&m.text.includes("请核对参数")));assert(!mock.sent.some(m=>m.id===main&&m.text.includes("请核对参数")));
+  const question = runtime.store.run(id).messages.find(message => message.text === "请核对参数")!;
+  assert(mock.sent.some(m=>m.id===b&&m.text.includes(`[#${question.seq} · Agent · A] 请核对参数`)));
+  assert(!mock.sent.some(m=>m.id===main&&m.text.includes("请核对参数")));
   runtime.onTurn(a,"turn1",true);runtime.onTurn(a,"turn1",true);assert.equal(runtime.badges().find(x=>x.agent===a)?.round,1);
   await runtime.report(b,1,"B 完成",false,[],[],receipt);
   await runtime.report(a,1,"A 第一版",false,[hash],[],receipt);assert.equal(state().A.commits.length,1);assert.equal(state().A.commits[0].hash,hash);assert.equal(state().user.phase,"blocked");

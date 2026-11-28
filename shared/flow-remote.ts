@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { artifactSchema, nodeSchema, receiptSchema, remotePlacementSchema } from "./flow";
+import { artifactSchema, messageActorSchema, nodeSchema, receiptSchema, remotePlacementSchema } from "./flow";
 
 const reference = z.string().min(1).max(160);
 const jobIdentity = z.object({
@@ -15,7 +15,7 @@ const job = jobIdentity.extend({
   name: z.string().min(1).max(100),
   target: remotePlacementSchema,
   task: nodeSchema,
-  context: z.array(chatMessage).max(16),
+  context: z.array(chatMessage.extend({actor:messageActorSchema.optional()})).max(16),
   after: z.number().int().nonnegative(),
 });
 const binding = z.object({ workerRun: reference, workspaceId: reference });

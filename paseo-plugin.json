@@ -2,6 +2,6 @@
   "id": "paseo-flow",
   "name": "CoCo工作台",
   "description": "绘制 Flow、安排节点 Agent、群聊与判断。审阅 Git 更改，查看主机性能。",
-  "requirements": { "paseo": ">=0.16.1 <0.18.0" },
+  "requirements": { "paseo": ">=0.16.1 <0.19.0" },
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund"]]
 }

@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, TextInput, View } from "react-native";
 import type { Message } from "../shared/flow";
-import { ChatScrollPosition, recentChatLimit } from "./flow-chat-scroll";
+import { ChatScrollPosition, findChatReference, recentChatLimit } from "./flow-chat-scroll";
 import { chatAuthorColors, formatChatTime } from "./flow-history";
 import { statusPalette } from "./status-colors";
-import { Button, Label, type Colors } from "./flow-ui";
+import { Button, Label, Row, type Colors } from "./flow-ui";
 
 const rowGap = 10;
 
@@ -22,6 +22,9 @@ export function RunChat({c, messages, all, showAll, confirming, header, children
   const scroll = useRef<ScrollView>(null);
   const [position] = useState(() => new ChatScrollPosition());
   const [prefixCount, setPrefixCount] = useState(0);
+  const [query, setQuery] = useState("");
+  const [lookupError, setLookupError] = useState("");
+  const [reference, setReference] = useState<{seq:number; visit:number} | null>(null);
   const first = position.windowStart(messages.length);
   const newest = messages.at(-1)?.seq;
   function scrollTo(y: number | undefined) {
@@ -31,7 +34,28 @@ export function RunChat({c, messages, all, showAll, confirming, header, children
     if (enabled) scroll.current?.scrollToEnd({animated:false});
   }
   function latest() {
+    if (reference) {
+      position.resetWindow(messages.length);
+      showAll(false);
+      setPrefixCount(0);
+      setReference(null);
+      setQuery("");
+      setLookupError("");
+    }
     follow(position.latest());
+  }
+  function locate() {
+    const result = findChatReference(messages, query);
+    if (result.error !== undefined) {
+      setLookupError(result.error);
+      return;
+    }
+    position.readFromMessage(result.index);
+    setPrefixCount(0);
+    showAll(false);
+    setLookupError("");
+    // A fresh scroll view starts at the referenced row, even on a repeat search after scrolling away.
+    setReference(previous => ({seq:result.seq, visit:(previous?.visit ?? 0) + 1}));
   }
   function toggleHistory() {
     if (all) {
@@ -66,25 +90,41 @@ export function RunChat({c, messages, all, showAll, confirming, header, children
   }, [today]);
   function row(m: Message) {
     const system = m.actor === "system";
-    return <View key={m.seq} style={{padding:7, borderRadius:5, backgroundColor:system ? c.surface0 : c.surface1, gap:3}}>
-      <Label c={c} muted><Text testID="flow-chat-author" style={{color:colorFor(m) ?? c.foregroundMuted}}>{system ? "流程 · " : ""}{m.by}</Text>
+    const selected = reference?.seq === m.seq;
+    return <View key={m.seq} style={{padding:7, borderRadius:5, backgroundColor:selected ? c.surface2 : system ? c.surface0 : c.surface1, gap:3,
+      ...(selected ? {borderLeftWidth:3, borderLeftColor:c.accent} : {})}}>
+      <Label c={c} muted><Text selectable style={{color:selected ? c.accent : c.foregroundMuted}}>#{m.seq}</Text>{"　"}
+        <Text testID="flow-chat-author" style={{color:colorFor(m) ?? c.foregroundMuted}}>{system ? "流程 · " : ""}{m.by}</Text>
         {"　"}<Text testID="flow-chat-time">{formatChatTime(m.at, today)}</Text></Label>
       <Text selectable style={{color:system ? c.foregroundMuted : c.foreground, fontSize:13}}>{m.text}</Text>
     </View>;
   }
-  return <ScrollView ref={scroll} testID="flow-chat-scroll" style={{flex:1, minHeight:0}} keyboardShouldPersistTaps="handled"
-    contentContainerStyle={{padding:12, gap:rowGap}} scrollEventThrottle={16}
-    onLayout={event => follow(position.viewportChanged(event.nativeEvent.layout.height))}
-    onContentSizeChange={(_, height) => follow(position.contentChanged(height))}
-    onScroll={({nativeEvent:{contentOffset, layoutMeasurement, contentSize}}) =>
-      position.scrolled(contentOffset.y, layoutMeasurement.height, contentSize.height)}>
-    {header}
-    {(all ? messages.length > recentChatLimit : first > 0) && <Button c={c} title={all ? "仅看最近消息" : "展开全部消息"} onPress={toggleHistory}/>}
-    {all && prefixCount > 0 && <View style={{gap:rowGap}}
-      onLayout={event => scrollTo(position.prepended(event.nativeEvent.layout.height + rowGap))}>
-      {messages.slice(0, prefixCount).map(row)}
-    </View>}
-    {messages.slice(all ? prefixCount : first).map(row)}
-    {children(latest)}
-  </ScrollView>;
+  return <View style={{flex:1, minHeight:0}}>
+    <View style={{paddingHorizontal:10, paddingVertical:5, gap:4, borderBottomWidth:1, borderColor:c.border}}>
+      <Row>
+        <TextInput accessibilityLabel="群聊消息序号" value={query} onChangeText={text => {setQuery(text); setLookupError("");}}
+          placeholder="消息序号 #123" placeholderTextColor={c.foregroundMuted} returnKeyType="search" onSubmitEditing={locate}
+          style={{width:110, maxWidth:"100%", color:c.foreground, backgroundColor:c.surface0, borderColor:c.border,
+            borderWidth:1, borderRadius:6, paddingHorizontal:8, paddingVertical:6, fontSize:13}}/>
+        <Button c={c} title="定位" onPress={locate}/>
+        {reference && <Button c={c} title="返回最新" onPress={latest}/>}
+      </Row>
+      {!!lookupError && <Text accessibilityRole="alert" style={{color:c.statusDanger,fontSize:12}}>{lookupError}</Text>}
+    </View>
+    <ScrollView key={reference?.visit ?? 0} ref={scroll} testID="flow-chat-scroll" style={{flex:1, minHeight:0}} keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{padding:12, gap:rowGap}} scrollEventThrottle={16}
+      onLayout={event => follow(position.viewportChanged(event.nativeEvent.layout.height))}
+      onContentSizeChange={(_, height) => follow(position.contentChanged(height))}
+      onScroll={({nativeEvent:{contentOffset, layoutMeasurement, contentSize}}) =>
+        position.scrolled(contentOffset.y, layoutMeasurement.height, contentSize.height)}>
+      {header}
+      {(all ? messages.length > recentChatLimit || prefixCount > 0 : first > 0) && <Button c={c} title={all ? "仅看最近消息" : "展开全部消息"} onPress={toggleHistory}/>}
+      {all && prefixCount > 0 && <View style={{gap:rowGap}}
+        onLayout={event => scrollTo(position.prepended(event.nativeEvent.layout.height + rowGap))}>
+        {messages.slice(0, prefixCount).map(row)}
+      </View>}
+      {messages.slice(all ? prefixCount : first).map(row)}
+      {children(latest)}
+    </ScrollView>
+  </View>;
 }

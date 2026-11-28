@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import type { AgentRef, WorkspaceRef } from "@getpaseo/plugin/client";
 import type { Execution, Message } from "../shared/flow";
 import { chatAuthorColors, formatChatTime, nodeHistory } from "./flow-history";
-import { ChatScrollPosition } from "./flow-chat-scroll";
+import { ChatScrollPosition, findChatReference } from "./flow-chat-scroll";
 import { currentTaskRequest, openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, requestsCurrentVisit, sidebarAgent, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
 import { deliveryIsVisible, observeRunVisibility } from "./flow-delivery-visibility";
 import { hostRpcSources } from "./host-rpc";
@@ -86,6 +86,47 @@ test("回到群聊底部后第 77 条只追加，已有首行保留，切换最�
   chat.resetWindow(messages.length);
   assert.deepEqual(messages.slice(chat.windowStart(messages.length)), messages.slice(-60));
   assert.equal(new ChatScrollPosition().windowStart(messages.length), messages.length - 60);
+});
+
+test("消息序号按本次群聊的实际记录匹配，可定位在最近六十条之外或重复定位同一条", () => {
+  const messages = Array.from({length:193}, (_, i) => ({seq:i + (i < 50 ? 1 : 2)}));
+  for (const input of ["42", " #42 ", "#0042"]) {
+    assert.deepEqual(findChatReference(messages, input), {seq:42, index:41});
+  }
+  assert.deepEqual(findChatReference(messages, "#123"), {seq:123, index:121});
+  for (const invalid of ["", "#", "#0", "1.5", "0x2a", "42号", "1e2", "9007199254740993"]) {
+    assert.match(findChatReference(messages, invalid).error ?? "", /正整数/);
+  }
+  for (const missing of ["#51", "#500"]) assert.match(findChatReference(messages, missing).error ?? "", /没有/);
+  assert.match(findChatReference([], "#1").error ?? "", /没有/);
+});
+
+test("回查后从指定消息开始，最新消息及重新布局保留此位置，展开前文后可恢复跟随", () => {
+  const chat = new ChatScrollPosition();
+  assert.equal(chat.windowStart(193), 133);
+  chat.viewportChanged(300);
+  chat.contentChanged(5600);
+  chat.scrolled(5300, 300, 5600);
+  chat.readFromMessage(41);
+  assert.equal(chat.windowStart(193), 41);
+  chat.scrolled(0, 300, 200);
+  assert.equal(chat.contentChanged(350), false);
+  assert.equal(chat.viewportChanged(320), false);
+  assert.equal(chat.windowStart(194), 41);
+  chat.scrolled(25, 320, 350);
+  chat.beginPrepend();
+  assert.equal(chat.prepended(700), 725);
+  assert.equal(chat.canFollow(), false);
+  chat.readFromMessage(41);
+  assert.equal(chat.windowStart(194), 41);
+  chat.readFromMessage(193);
+  assert.equal(chat.windowStart(194), 193);
+  chat.scrolled(0, 320, 100);
+  assert.equal(chat.contentChanged(110), false);
+  chat.resetWindow(195);
+  assert.equal(chat.latest(), true);
+  assert.equal(chat.windowStart(195), 135);
+  assert.equal(chat.contentChanged(500), true);
 });
 
 test("群聊时间以本地的日期和年份决定是否显示日期，始终显示 24 小时和分钟", () => {

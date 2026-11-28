@@ -12,6 +12,8 @@ Agent 节点选择自己的执行工作区，指标节点选择 JSON 文件所�
 
 在 Agent 节点的「执行主机」选择另一台已连接的 Paseo 主机，再配置「执行工作区」和 Agent Profile。选「沿用工作区」时指定已有工作区。选「运行时新建工作区」时选目标主机上的项目，Flow 到达该节点后会在项目的现有检出目录下新建 Paseo 工作区。两台主机需运行同版本的 CoCo 工作台。保持 Paseo 客户端连接两台主机以派发和接收交付，连接恢复后会继续处理同一轮节点。
 
+Paseo 0.18 支持给 Agent Profile 设置系统提示词。Flow 在执行主机上记录本次启动采用的 Profile 配置，新建节点会话时应用其中的提示词。已有会话返工时沿用原会话。
+
 文件、Git 提交与命令校验在执行主机运行。原 Flow 收到交付后继续下一节点，人工判断仍在原运行处理。工作区选择和交付校验均可在没有 `COCO.json` 的项目中使用。
 
 点「框选」后从空白处拖出选框，桌面也可按住 Shift 拖动空白处。拖动选中组内任一节点可整体移动。点「复制」「粘贴」，或聚焦画布后按 Ctrl/Cmd+C 和 Ctrl/Cmd+V，可复制单个或多个节点。粘贴会保留组内连线，复制的工作树节点需要填写各自的新分支名。
@@ -87,6 +89,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 - 运行图上的 Agent 卡片用左侧色条标记执行状态。蓝色表示进行中，琥珀色表示阻断，绿色表示已完成。已交付的出口、该出口的每条连线和中点箭头一起变绿。判断节点用绿色标出实际走过的最近一次分支。
 - 「我判断」把是／否交给用户。量化判断读取节点所选工作区内的 JSON 结果文件，支持同维单位换算、上下限和增减百分比。配置错误或证据缺失保留阻断原因，其他分支继续。百分比示例：基线 16 ms，当前 10 ms，降低 37.5%。当前 10 s 时走否分支。
 - 在运行记录打开群聊。节点通过 flow_post_message、flow_read_chat 协作，普通问题可边问边做。节点通过 flow_finish 交付，flow_block 报告实际阻断。用户判断和归档由工作台交互驱动。
+- 群聊里的每条消息都有编号。输入 `#123` 可以回看该条消息和前后文。节点收到的近期群消息带编号和发言来源，`flow_read_chat` 还会返回作者给本节点填写的约束、鼓励和交付项。跨主机节点收到转发消息时可用「原群」编号回到发起主机核对。
 - 节点交付可附 commits 和 artifacts。提交按工作目录解析为完整 Git 哈希。PNG、GIF、JPEG、WebP 或自包含 HTML 以交付时的内容保存，可以对照多轮候选并在群聊给出反馈。HTML 在桌面与网页版的隔离预览区打开。
 - Agent 交付后会立即驱动后继，侧栏显示「待查看」。打开该轮交付记录后显示「已完成」。人工、指标或 Webhook 判断通过时，可自动归档本次通向判断节点且已经看过的上游交付。尚未看的显示「待归档」。看过该轮交付后，点归档按钮即可。人工判断点「是」直接通过，点「否」时填写的修改建议会送到返工节点。
 - 执行路径走完显示「待你结束」。手动结束也会保留未看的会话，可在工作台的「待结束与待归档」打开记录。运行图、群聊和交付物均可回看。
@@ -108,19 +111,19 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 
 ## 安装到其他主机
 
-CoCoWorkbench `1.1.0` 的 Paseo 兼容范围为 `>=0.16.1 <0.18.0`，覆盖 `0.17.x` 的补丁更新，对应 Git 标签 `v1.1.0`。确保运行 Paseo 的账号能用 Git 读取这个私有仓库，且能运行 npm。用 GitHub CLI 登录的主机可通过 `gh auth setup-git` 让 Git 使用该账号。
+CoCoWorkbench `1.2.0` 的 Paseo 兼容范围为 `>=0.16.1 <0.19.0`，对应 Git 标签 `v1.2.0`。多台主机安装同一个标签即可取得相同的客户端界面和主机接口。确保运行 Paseo 的账号能用 Git 读取这个私有仓库，且能运行 npm。用 GitHub CLI 登录的主机可通过 `gh auth setup-git` 让 Git 使用该账号。
 
 首次安装时，在目标主机的终端执行以下命令。Paseo 会从 GitHub 拉取源码，按照锁文件安装运行依赖并加载插件。
 
 ```sh
-paseo plugin install git:YunXEE/CoCoWorkbench --ref main
+paseo plugin install git:YunXEE/CoCoWorkbench --ref v1.2.0
 paseo plugin ls paseo-flow --json
 ```
 
 看到 `"status": "running"` 后，在 Paseo 的侧栏视图中选择「CoCo工作台」。每台通过 Git 安装的主机分别执行下面的命令更新。同一客户端连接多台主机时，侧栏会使用其中一台提供的界面代码，保持版本一致可让它读取各台主机的项目图标和工作区配置。
 
 ```sh
-paseo plugin update paseo-flow --ref main
+paseo plugin update paseo-flow --ref v1.2.0
 ```
 
 各台主机分别保存自己的模板、运行记录和项目设置。首页会标出未连接的主机，其余主机的记录仍可打开。「主机性能」查看标题栏当前选中的主机，性能采样目前支持 Windows。
@@ -138,14 +141,14 @@ paseo plugin reload paseo-flow
 
 ### 离线安装
 
-维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `coco-workbench-1.1.0.tgz`。
+维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `coco-workbench-1.2.0.tgz`。
 
 把安装包放入 Mac 的「下载」目录，在终端执行以下命令。
 
 ```sh
 plugin_dir="$HOME/GitProjects/paseo-plugins/CoCoWorkbench"
 mkdir -p "$plugin_dir"
-tar -xzf "$HOME/Downloads/coco-workbench-1.1.0.tgz" -C "$plugin_dir" --strip-components=1
+tar -xzf "$HOME/Downloads/coco-workbench-1.2.0.tgz" -C "$plugin_dir" --strip-components=1
 paseo plugin install "$plugin_dir"
 paseo plugin ls paseo-flow --json
 ```
