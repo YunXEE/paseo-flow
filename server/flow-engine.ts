@@ -133,6 +133,7 @@ export function recoverJoinWaits(run: Run) {
 function activate(s: Execution, n: FlowNode, from: string | null, delivery:number, handoff?: Handoff) {
   delete s.lastExit;
   delete s.retryNote;
+  delete s.requiredAction;
   s.delivery=delivery;
   delete s.pendingSubmission;delete s.replyTo;delete s.lastInteractionAt;delete s.remindedAt;
   if (handoff) s.handoff = handoff;
@@ -322,12 +323,23 @@ export function attachSuccessor(run: Run, at: Attachment, node: FlowNode) {
   }
 }
 
+export function recordBlock(run: Run, node: FlowNode, reason: string, requiredAction?: string) {
+  const state=run.states[node.id];
+  state.phase="blocked";
+  state.launch="none";
+  state.reason=reason;
+  if(requiredAction) state.requiredAction=requiredAction;
+  else delete state.requiredAction;
+  append(run,"system",node.name,"阻断 · "+reason+(requiredAction?"\n需要你处理："+requiredAction:""),node.id);
+}
+
 export function retry(r: Run, n: FlowNode, visit: number, note?: string) {
   const s=r.states[n.id];
   if (r.status!=="active" || s.visit!==visit || s.phase!=="blocked" || n.kind==="human" || n.kind==="webhook" || s.visit===0 || isWaitingForJoin(s)) throw Error("当前节点没有可重试的工作");
   const retryNote=note?.trim();
   if (!retryNote || retryNote.length>4000) throw Error("请填写 1 至 4000 字的重试说明");
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";
+  delete s.requiredAction;
   s.delivery=r.messages.length;delete s.replyTo;delete s.remindedAt;delete s.lastInteractionAt;
   s.retryNote=retryNote;
   append(r,"system","维护者","重试说明 · "+retryNote,n.id);

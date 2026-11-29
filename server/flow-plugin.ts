@@ -1,7 +1,7 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
-import { archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
+import { archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, maintainerRequestText, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
 import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, clearFlowCache, closeRun, deleteFlow, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
@@ -107,12 +107,13 @@ export function contributeFlow(server: PluginServerContext) {
     }});
   const report=z.object({visit:z.number().int().positive(),summary:z.string().trim().min(1).max(8000),deliveries:z.array(submittedItemSchema).max(64).default([]),commits:z.array(z.string().regex(/^[0-9a-f]{7,64}$/i)).max(32).default([]),artifacts:z.array(z.string().min(1).max(512)).max(8).default([])});
   const wait=defineAgentTool({name:"flow_wait",title:"等待维护者答复",
-    description:"Ask one specific question when proceeding requires the maintainer's decision. Pause this node and end the turn until the maintainer replies.",
-    input:z.object({visit:z.number().int().positive(),question:z.string().trim().min(1).max(4000)}),
+    description:"Pause for a maintainer decision. Write one direct question the maintainer can answer, then end the turn.",
+    input:z.object({visit:z.number().int().positive(),question:maintainerRequestText.describe("The one-line question displayed to the maintainer.")}),
     async execute({visit,question},{agent,paseo}){await withAgent(agent.id,paseo).wait(agent.id,visit,question);return {text:"等待维护者答复，请结束本轮。"};}});
-  const block=defineAgentTool({name:"flow_block",title:"报告节点阻断",description:"Report an objective blocker for the current node visit.",
-    input:report,async execute({visit,summary,deliveries,commits,artifacts},{agent,paseo}){
-      await withAgent(agent.id,paseo).report(agent.id,visit,summary,true,commits,artifacts,deliveries);
+  const block=defineAgentTool({name:"flow_block",title:"报告节点阻断",description:"Report an objective blocker. Explain the cause in summary and tell the maintainer what to do before retrying in requiredAction.",
+    input:report.extend({requiredAction:maintainerRequestText.describe("One actionable sentence shown separately to the maintainer.")}),
+    async execute({visit,summary,requiredAction,deliveries,commits,artifacts},{agent,paseo}){
+      await withAgent(agent.id,paseo).report(agent.id,visit,summary,{requiredAction},commits,artifacts,deliveries);
       return {text:"阻断已记录"};
     }});
   const finish=defineAgentTool({name:"flow_finish",title:"提交节点交付或答复",

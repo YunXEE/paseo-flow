@@ -34,6 +34,9 @@ export const deliveryItemSchema = z.object({ id:id.default(newItemId), name:z.st
 export type DeliveryItem = z.infer<typeof deliveryItemSchema>;
 export const submittedItemSchema = z.object({ itemId:id, value:z.string().trim().min(1).max(8000) });
 export type SubmittedItem = z.infer<typeof submittedItemSchema>;
+export const maintainerRequestText = z.string({error:"请用一句话写明需要维护者做什么"})
+  .trim().min(1,"请写明需要维护者做什么").max(4000,"说明最多 4000 字")
+  .regex(/^[^\r\n\u2028\u2029]+$/u,"请将给维护者的说明单独写成一行");
 const decisionText = z.string().trim().min(1).max(2000).regex(/^[^\r\n]+$/, "每条判据请单独写一行");
 export const decisionClaimSchema = z.object({text:decisionText, sourceSeq:z.number().int().positive()}).strict();
 export type DecisionClaim = z.infer<typeof decisionClaimSchema>;
@@ -213,7 +216,7 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   closedThrough:z.number().int().nonnegative().optional(),
   pendingSubmission:pendingSubmissionSchema.optional(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
-  reason: z.string(), result: z.string(), retryNote:z.string().optional(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
+  reason: z.string(), requiredAction:maintainerRequestText.optional(), result: z.string(), retryNote:z.string().optional(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
   from: z.string().nullable(), joinWaiting:z.boolean().optional(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
   review:deliveryReviewSchema.optional(), sessionStartVisit:z.number().int().positive().optional(), handoff:handoffSchema.optional(),
   workspaceId:z.string().min(1).optional(),

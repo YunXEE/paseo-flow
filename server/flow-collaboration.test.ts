@@ -117,7 +117,7 @@ test("@全员逐个发送原文给当时未归档的会话，重启只补送失�
   await rt.report(f.id("done"),1,"已交付",false);
   await rt.confirmSubmission(f.seed,"done",1,f.run().states.done.pendingSubmission!.id);
   await rt.wait(f.id("waiting"),1,"请确定方向");
-  await rt.report(f.id("blocked"),1,"缺少依赖",true);
+  await rt.report(f.id("blocked"),1,"缺少依赖",{requiredAction:"请提供依赖包。"});
   f.archived.add(f.id("archived"));
 
   const original=f.id("replaced"), retry=f.id("retry"), writer=f.id("writer");
@@ -161,8 +161,14 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   const f=await fixture(t,[agentNode("A",["B"]),agentNode("B")]);
   const rt=f.runtime, id=f.seed, a=f.id("A");
   await rt.tick();
-  await rt.wait(a,1,"需要修改已有数据库吗？");
+  const beforeWait=structuredClone(f.run());
+  for(const question of [""," \t ","需要修改数据库吗？\n还要备份吗？"]) {
+    await assert.rejects(rt.wait(a,1,question));
+    assert.deepEqual(f.run(),beforeWait);
+  }
+  await rt.wait(a,1,"  需要修改已有数据库吗？  ");
   assert.equal(f.run().states.A.phase,"waiting");
+  assert.equal(f.run().states.A.reason,"需要修改已有数据库吗？");
   assert.equal(f.run().states.B.visit,0);
   await assert.rejects(rt.chat(id,"A","agent","仍然自行工作","A"),/已收尾/);
   await assert.rejects(rt.report(a,1,"自行结束",false),/交付权/);
@@ -170,6 +176,7 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(f.run().states.A.phase,"waiting");
   await rt.chat(id,"维护者","user","保留数据库",null,"A");
   assert.equal(f.run().states.A.phase,"running");
+  assert.equal(f.run().states.A.reason,"");
   assert.equal(await rt.report(a,1,"仅摘要提交",false),"pending");
   const firstId=f.run().states.A.pendingSubmission!.id!;
   await rt.chat(id,"维护者","user","再补充实际结果",null,"A");
@@ -182,7 +189,21 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(f.run().states.B.visit,1);
   await assert.rejects(reopened.confirmSubmission(id,"A",1,secondId));
   const b=f.id("B");
-  await reopened.report(b,1,"编译器损坏",true);
+  const beforeBlock=structuredClone(f.run());
+  // An existing session can still supply the old tool input without a separate action.
+  // @ts-expect-error Deliberately omit the required field to exercise runtime validation.
+  await assert.rejects(reopened.report(b,1,"编译器损坏",{}));
+  for(const requiredAction of ["","  ","请恢复编译器。\r\n然后提供目录。"]) {
+    await assert.rejects(reopened.report(b,1,"编译器损坏",{requiredAction}));
+    assert.deepEqual(f.run(),beforeBlock);
+  }
+  const reason="编译器损坏。\n构建进程已退出。";
+  const requiredAction="请提供可用的编译器路径。";
+  await reopened.report(b,1,reason,{requiredAction:"  "+requiredAction+"  "});
+  const stored=new FlowStore(join(f.directory,"state.json")).run(id);
+  assert.equal(stored.states.B.reason,reason);
+  assert.equal(stored.states.B.requiredAction,requiredAction);
+  assert.equal(stored.messages.at(-1)?.text,"阻断 · "+reason+"\n需要你处理："+requiredAction);
   await assert.rejects(reopened.chat(id,"B","agent","自行唤醒 A","B","A"),/已收尾/);
   await reopened.chat(id,"维护者","user","解释失败位置",null,"B");
   assert.equal(f.run().states.B.phase,"blocked");

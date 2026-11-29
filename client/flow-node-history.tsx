@@ -14,15 +14,29 @@ function webLink(value:string){
   const target=value.match(/^\[[^\]]*\]\((.+)\)$/s)?.[1]??value;
   try{const url=new URL(target);return url.protocol==="http:"||url.protocol==="https:"?url.href:null;}catch{return null;}
 }
-function Events({c,events}:{c:Colors;events:Message[]}) {
+function shownEventText(message:Message, request?:Execution) {
+  if (request?.phase==="blocked"&&message.actor==="system") {
+    const cause="阻断 · "+request.reason;
+    if (request.requiredAction&&message.text===cause+"\n需要你处理："+request.requiredAction) {
+      return request.reason===request.requiredAction?"节点已阻断":cause;
+    }
+    if (!request.requiredAction&&message.text===cause) return "节点已阻断";
+  }
+  if (request?.phase==="waiting"&&(
+    (message.actor==="agent"&&message.text==="等维护者答复 · "+request.reason)||
+    (message.actor==="system"&&message.text==="等待维护者 · "+request.reason)
+  )) return "已请求维护者答复";
+  return message.text;
+}
+function Events({c,events,request}:{c:Colors;events:Message[];request?:Execution}) {
   return <>{events.map(m=><View key={m.seq} style={{gap:3}}>
     <Label c={c} muted>{m.by} · {new Date(m.at).toLocaleString()}</Label>
-    <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:19}}>{m.text}</Text>
+    <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:19}}>{shownEventText(m,request)}</Text>
   </View>)}</>;
 }
 
 interface HistoryProps {
-  c:Colors;host:string;run:Run;node:FlowNode;active:boolean;readingVisit?:number;
+  c:Colors;host:string;run:Run;node:FlowNode;active:boolean;requestShown?:boolean;readingVisit?:number;
   onReadVisit:(visit?:number)=>void;renderCommit:(commit:RecordedCommit)=>ReactNode;
 }
 export function SubmissionEvidence({c,run,node,record,renderCommit}:Pick<HistoryProps,"c"|"run"|"node"|"renderCommit"> & {
@@ -57,7 +71,7 @@ export function SubmissionEvidence({c,run,node,record,renderCommit}:Pick<History
       {!!error&&<Text style={{color:c.statusDanger}}>{error}</Text>}
   </>;
 }
-function VisitRecord({c,host,run,node,record,current,active,readingVisit,onReadVisit,renderCommit}:HistoryProps & {record:Visit;current:boolean}) {
+function VisitRecord({c,host,run,node,record,current,active,requestShown,readingVisit,onReadVisit,renderCommit}:HistoryProps & {record:Visit;current:boolean}) {
   const [open,setOpen]=useState<boolean>();
   const expanded=open??(readingVisit!==undefined?readingVisit===record.visit:current), state=run.states[node.id];
   const latest=deliveryReview(run,node.id);
@@ -73,11 +87,11 @@ function VisitRecord({c,host,run,node,record,current,active,readingVisit,onReadV
       <Label c={c}>第 {record.visit} 次</Label>
     </Pressable>
     {expanded&&<>
-      {current&&!!state.reason&&state.phase!=="waiting"&&<Text selectable style={{color:c.statusWarning,fontSize:13}}>{state.reason}</Text>}
+      {current&&!requestShown&&!!state.reason&&state.phase!=="waiting"&&<Text selectable style={{color:c.statusWarning,fontSize:13}}>{state.reason}</Text>}
       {review&&<DeliveryRecord c={c} host={host} run={run.id} node={node.id} review={review} active={active} selected={readingVisit===record.visit}
         onSelect={()=>onReadVisit(record.visit)} summary={delivery?.text||state.result||"第 "+record.visit+" 次交付已完成。"}
         author={delivery&&delivery.by+" · "+new Date(delivery.at).toLocaleString()}/>}
-      <Events c={c} events={delivery?record.events.filter(m=>m!==delivery):record.events}/>
+      <Events c={c} events={delivery?record.events.filter(m=>m!==delivery):record.events} request={current&&requestShown?state:undefined}/>
       {current&&!review&&!!state.result&&!record.events.some(m=>m.actor==="system"&&m.text.endsWith(" · "+state.result))&&
         <Text selectable style={{color:c.foreground,fontSize:13}}>{state.result}</Text>}
       <SubmissionEvidence c={c} run={run} node={node} record={record} renderCommit={renderCommit}/>

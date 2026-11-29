@@ -515,9 +515,10 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert(waitRun);
   worker.flow.store.update(waitRun,r=>{delete r.remoteSource;});
   await worker.execute(first,remoteApi);
-  await worker.flow.wait(first.agent,1,"请决定模型范围");
-  await origin.receiveRemoteResult(first,"mac",await worker.execute(first,remoteApi));
+  await worker.flow.wait(first.agent,1,"  请决定模型范围  ");
+  await origin.receiveRemoteResult(first,"mac",remoteWorkerRpc.output.parse(await worker.execute(first,remoteApi)));
   assert.equal(origin.store.run(id).states.reuse.phase,"waiting");
+  assert.equal(origin.store.run(id).states.reuse.reason,"请决定模型范围");
   await origin.chat(id,"你","user","普通群聊没有收件人",null);
   await origin.chat(id,"你","user","核实模型范围",null,"reuse");
   origin.store.update(id,run=>append(run,"system","Flow","已交付上游的核查结果"));
@@ -758,10 +759,18 @@ test("跨机阻断重试把本轮维护者说明放进远端首份简报",async 
   await origin.receiveRemoteResult(job,"peer",await worker.execute(job,remoteApi));
   let previousNote="";
   for(const note of ["先读取维护者修订的源文件。\n保留现有数据库结构。","这次使用新上传的回执继续检查。"]){
-    await worker.flow.report(job.agent,1,"执行端缺少输入",true);
-    await origin.receiveRemoteResult(job,"peer",await worker.execute(job,remoteApi));
-    assert.equal(origin.store.run(id).states.inspect.phase,"blocked");
+    const requiredAction="请补充第 "+job.visit+" 轮的源文件。";
+    await worker.flow.report(job.agent,1,"执行端缺少输入",{requiredAction});
+    const blocked=remoteWorkerRpc.output.parse(await worker.execute(job,remoteApi));
+    assert(blocked.phase==="blocked");
+    assert.equal(blocked.requiredAction,requiredAction);
+    await origin.receiveRemoteResult(job,"peer",blocked);
+    const run=origin.store.run(id);
+    assert.equal(run.states.inspect.phase,"blocked");
+    assert.equal(run.states.inspect.requiredAction,requiredAction);
+    assert(run.messages.some(m=>m.node==="inspect" && m.visit===job.visit && m.text==="阻断 · 执行端缺少输入\n需要你处理："+requiredAction));
     await origin.action(id,"inspect",job.visit,"retry",note);
+    assert.equal(origin.store.run(id).states.inspect.requiredAction,undefined);
     const retry=nextJob();
     assert.equal(retry.visit,job.visit+1);
     assert.equal(retry.retryNote,note);
@@ -773,6 +782,7 @@ test("跨机阻断重试把本轮维护者说明放进远端首份简报",async 
     assert.equal(sends.length,1);
     assert(sends[0].text.includes(task.prompt));
     assert(sends[0].text.includes(note));
+    assert(!sends[0].text.includes(requiredAction));
     if(previousNote)assert(!sends[0].text.includes(previousNote));
     previousNote=note;
     job=retry;
@@ -1147,7 +1157,7 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   runtime.dispose();runtime=new FlowRuntime(new FlowStore(file));runtime.attach(mock.api);
   await runtime.action(id,"user",1,"no","把第一版的提交补充完整");assert.equal(state().A.agentId,a);assert.equal(state().A.visit,2);
   await assert.rejects(runtime.report(a,1,"旧交付",false));
-  await runtime.report(a,2,"缺素材",true);
+  await runtime.report(a,2,"缺素材",{requiredAction:"请补充缺少的素材。"});
   const beforeRetry=structuredClone(runtime.store.run(id));
   const sendsBefore=mock.sent.length;
   for(const invalid of [undefined,""," \n\t ","字".repeat(4001)]) {

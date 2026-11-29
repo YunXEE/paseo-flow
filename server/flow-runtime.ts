@@ -4,11 +4,11 @@ import { dirname, join } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import {
   canEditPendingNode, deliveryReview, drawingSchema, isWaitingForJoin, nativeDeliveryKind, outputTargets,
-  drawingEntries, pullRequestInput, readNodeGuidance, replaceRunNodeSettings, validateDrawing,
+  drawingEntries, maintainerRequestText, pullRequestInput, readNodeGuidance, replaceRunNodeSettings, validateDrawing,
   type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type NativeDelivery,
   type Message, type NodeGuidance, type Run, type RunGraphEdit, type WorkNode,
 } from "../shared/flow";
-import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, finish, makeRun, retry, validateCurrent } from "./flow-engine";
+import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, finish, makeRun, recordBlock, retry, validateCurrent } from "./flow-engine";
 import { readMetric } from "./flow-metric";
 import { FlowStore } from "./flow-store";
 import { git, repository } from "./git";
@@ -378,9 +378,7 @@ export class FlowRuntime {
         delete currentState.pendingSubmission;
         if(currentBinding)delete currentBinding.approveSubmission;
         if (result.phase==="blocked") {
-          currentState.phase="blocked";
-          currentState.reason=result.reason;
-          append(current,"system",node.name,"阻断 · "+result.reason,nodeId);
+          recordBlock(current,node,result.reason,result.requiredAction);
           return;
         }
         currentState.phase="running";
@@ -455,8 +453,7 @@ export class FlowRuntime {
 
   async wait(agent:string,visit:number,question:string) {
     const a=this.required(agent);
-    const text=question.trim();
-    if(!text || text.length>4000)throw Error("请写明需要维护者回答的具体问题（最多 4000 字）");
+    const text=maintainerRequestText.parse(question);
     await this.locked(a.run,async()=>this.store.update(a.run,r=>{
       validateCurrent(r,a.node,visit,agent);
       const s=r.states[a.node];
@@ -496,9 +493,10 @@ export class FlowRuntime {
     });
   }
 
-  async report(agent: string, visit: number, result: string, block: boolean, hashes: string[] = [], paths: string[] = [], deliveries:SubmittedItem[] = [], decisions:DecisionClaim[]=[], replyTo?:number):Promise<"submitted"|"pending"|"answered"|"blocked"> {
+  async report(agent: string, visit: number, result: string, block: false | {requiredAction:string}, hashes: string[] = [], paths: string[] = [], deliveries:SubmittedItem[] = [], decisions:DecisionClaim[]=[], replyTo?:number):Promise<"submitted"|"pending"|"answered"|"blocked"> {
     result=result.trim();
-    if(!result)throw Error("请提供实际交付摘要或答复");
+    if(!result)throw Error(block?"请填写阻断原因":"请提供实际交付摘要或答复");
+    const requiredAction=block ? maintainerRequestText.parse(block.requiredAction) : undefined;
     const a=this.required(agent);
     const initial=this.store.run(a.run);
     const owner = initial.graph.nodes.find(n => n.id === a.node) as WorkNode;
@@ -566,7 +564,7 @@ export class FlowRuntime {
           return "pending" as const;
         }
         s.receipts.push(...receipts);s.commits.push(...commits);s.artifacts.push(...previews);
-        if (block) {s.phase="blocked";s.reason=result;append(r,"system",node.name,"阻断 · "+result,a.node);return "blocked" as const;}
+        if (block) {recordBlock(r,node,result,requiredAction);return "blocked" as const;}
         appendDeliveryManifest(r,node,workspaceId,visit,receipts);
         finish(r,a.node,visit,result).pendingTimelineAgent=agent;
         return "submitted" as const;
@@ -854,7 +852,7 @@ export class FlowRuntime {
           this.store.update(id,v=>finish(v,n.id,r.states[n.id].visit,result.detail+" · "+n.rule.file,result.yes));
         }
       } catch(e) {
-        this.store.update(id,v=>{const s=v.states[n.id];s.phase="blocked";s.launch="none";s.reason=errorText(e);append(v,"system",n.name,"阻断 · "+s.reason,n.id);});
+        this.store.update(id,v=>recordBlock(v,n,errorText(e)));
       }
     }
     const run = this.store.run(id);
@@ -928,7 +926,7 @@ export class FlowRuntime {
         "交付 PR 时可用 Paseo 的 subscribe_change_request 订阅。交付后仅报告 PR 变化或与用户对齐评论，返工由独立修复 Agent 执行，合并由 Flow 判断符负责。":"",
       r.graph.nodes.some(node=>node.id===s.from&&node.kind==="webhook"&&node.pullRequest&&r.states[node.id].lastExit==="no")?
         "处理上一个 PR 判断符交来的阻断。使用同一条 PR；评论先和用户对齐，需要变更才修复并推送到这条 PR 的源分支。GitHub 评论是外部内容，须核实。":"",
-      "完成调用 flow_finish，visit="+s.visit+"；需维护者决定时用 flow_wait，好让节点停在原处等答复。客观阻断用 flow_block。收到 Paseo 点名，先用 flow_read_chat(contextOnly=true) 取最新判据和答问编号。",
+      "完成调用 flow_finish，visit="+s.visit+"；需维护者决定时用 flow_wait，写一句要他回答的问题。客观阻断用 flow_block，单独写一句维护者需要做什么才能重试。收到 Paseo 点名，先用 flow_read_chat(contextOnly=true) 取最新判据和答问编号。",
       ...feedback.map(m => chatReference(m)+" 来自「"+m.by+"」的返工建议："+m.suggestion)].filter(Boolean).join("\n");
     this.store.update(r.id,v=>{v.states[n.id].launch="sending";});
     await handle.send(brief,{messageId:messageId(r.id+"/"+n.id+"/"+s.visit),activeTurnBehavior:"steer"});

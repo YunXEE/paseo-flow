@@ -139,8 +139,14 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   const s=n?r.states[n.id]:undefined;
   const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
   const closed=r.status==="closed"||r.status==="closing";
+  const agentBlocked=n?.kind==="agent"&&s&&waitingForAction&&s.visit>0;
+  const agentWaiting=n?.kind==="agent"&&s?.phase==="waiting"&&!s.pendingSubmission;
+  const showRequest=!closed&&(agentBlocked||agentWaiting);
   const recipients=chatRecipients(r);
-  const waiting=r.graph.nodes.filter(node=>r.states[node.id]?.phase==="waiting");
+  const attention=closed?[]:r.graph.nodes.filter(node=>{
+    const state=r.states[node.id];
+    return node.kind==="agent"&&(state.phase==="waiting"||(state.phase==="blocked"&&state.visit>0&&!isWaitingForJoin(state)));
+  });
   function readingTarget(id:string){return deliveryReview(r,id)?.visit??Math.max(1,r.states[id].visit);}
   function selectNode(id:string){select(id);pickView("records",id);}
   function pickView(next:typeof view,selected=nodeId,canRead=true){
@@ -163,8 +169,12 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
     <View style={{paddingHorizontal:12,paddingVertical:8,gap:3}}>
       <Label c={c}>{r.graph.name} · {runStatusLabel(r.status,manual.length)}</Label>
       <Label c={c} muted>{r.graph.nodes.filter(n=>r.states[n.id]?.phase==="done").length}/{r.graph.nodes.length} 节点已完成</Label>
-      {waiting.length>0&&<ScrollView horizontal style={{flexGrow:0}} contentContainerStyle={{gap:6}} keyboardShouldPersistTaps="handled">
-        {waiting.map(node=><Button c={c} key={node.id} title={"待处理 · "+node.name} onPress={()=>selectNode(node.id)}/>)}
+      {attention.length>0&&<ScrollView horizontal style={{flexGrow:0}} contentContainerStyle={{gap:6}} keyboardShouldPersistTaps="handled">
+        {attention.map(node=>{
+          const state=r.states[node.id];
+          const status=state.phase==="blocked"?"阻断":state.pendingSubmission?"待验收":"待回复";
+          return <Button c={c} key={node.id} title={status+" · "+node.name} onPress={()=>selectNode(node.id)}/>;
+        })}
       </ScrollView>}
       {!!(error||queryError||r.error)&&<Text selectable style={{color:c.statusDanger}}>{error||queryError||r.error}</Text>}
     </View>
@@ -194,20 +204,27 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
       {attachment&&n&&!closed?<RunAppendForm c={c} host={host} run={r} source={n} port={attachment.port} busy={busy}
         cancel={()=>setAttachment(null)} submit={fn=>void command(fn,selectNode)}/>:
         view==="decisions"?<RunDecisions c={c} run={r} refresh={refresh}/>:
-        view==="records"&&n&&s?<><Label c={c}>{n.name} · {phaseLabels[s.phase]}</Label>
+        view==="records"&&n&&s?<><Label c={c}>{n.name} · {s.phase==="waiting"&&s.pendingSubmission?"待验收":phaseLabels[s.phase]}</Label>
+        {showRequest&&<View style={{padding:10,gap:8,borderLeftWidth:3,borderColor:agentBlocked?c.statusWarning:c.accent,backgroundColor:c.surface1,borderRadius:6}}>
+          <Label c={c}>{agentWaiting?"需要你回答":s.requiredAction?"需要你处理":"阻断原因"}</Label>
+          <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{(agentBlocked&&s.requiredAction)||s.reason||"本轮没有记录说明。"}</Text>
+          {agentWaiting?<Row><Button c={c} title="回复并继续" onPress={()=>address(n.id)}/></Row>:
+            <NodeRetry key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} busy={busy}
+              retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
+        </View>}
         {initialAgent&&!bound&&<Label c={c} muted>本次运行中找不到这个 Agent 的节点。</Label>}
         {n.kind==="agent"&&r.profiles?.some(p=>p.id===n.profileId)&&<Label c={c} muted>Agent Profile · {r.profiles.find(p=>p.id===n.profileId)?.name}</Label>}
         {n.kind==="agent"&&!closed&&<Row><Button c={c} title={canMentionAll(n)?"@全员 已开启":"@全员 已关闭"} active={canMentionAll(n)} disabled={busy}
           onPress={()=>void command(()=>grant({run:r.id,node:n.id,allowed:!canMentionAll(n)}))}/></Row>}
-        {n.kind==="agent"&&s.phase==="waiting"&&!closed&&<View style={{padding:9,gap:7,backgroundColor:c.surface1,borderRadius:6}}>
-          <Label c={c}>{s.pendingSubmission?"交付待确认":"等待你的答复"}</Label>
-          <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:20}}>{s.pendingSubmission?.summary??s.reason}</Text>
-          {s.pendingSubmission&&<SubmissionEvidence key={s.pendingSubmission.id} c={c} run={r} node={n}
+        {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<View style={{padding:9,gap:7,backgroundColor:c.surface1,borderRadius:6}}>
+          <Label c={c}>交付待确认</Label>
+          <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:20}}>{s.pendingSubmission.summary}</Text>
+          <SubmissionEvidence key={s.pendingSubmission.id} c={c} run={r} node={n}
             record={{visit:s.pendingSubmission.visit, receipts:s.pendingSubmission.receipts??[], commits:s.pendingSubmission.commits??[],
-              artifacts:s.pendingSubmission.artifacts??[]}} renderCommit={renderCommit}/>}
-          <Row>{s.pendingSubmission&&<Button c={c} title="确认交付" disabled={busy}
-            onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"accept",submissionId:s.pendingSubmission!.id}))}/>}
-            <Button c={c} title={s.pendingSubmission?"要求修改":"回复并继续"} onPress={()=>address(n.id)}/></Row>
+              artifacts:s.pendingSubmission.artifacts??[]}} renderCommit={renderCommit}/>
+          <Row><Button c={c} title="确认交付" disabled={busy}
+            onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"accept",submissionId:s.pendingSubmission!.id}))}/>
+            <Button c={c} title="要求修改" onPress={()=>address(n.id)}/></Row>
         </View>}
         {n.kind==="agent"&&n.remote&&<Label c={c} muted>{hosts.find(target=>target.serverId===n.remote!.hostId)?.label??n.remote.hostId}
           {s.phase==="running"&&!s.remoteVisits?.some(record=>record.visit===s.visit)?" · 等待执行主机接单":""}</Label>}
@@ -216,11 +233,11 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
           {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={s.workspaceId??n.workspaceId} visible={visible} open={()=>openChanges(s.workspaceId??n.workspaceId,s.agentId!)}/>}</Row>}
         {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
           run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
-        {waitingForAction&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}
+        {waitingForAction&&!closed&&n.kind!=="webhook"&&n.kind!=="agent"&&(n.kind==="human"?<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}
           c={c} run={r.id} node={n.id} visit={s.visit} refresh={refresh}/>:
           s.visit>0&&<NodeRetry key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} busy={busy}
             retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>)}
-        <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} readingVisit={reading?.node===n.id?reading.visit:undefined}
+        <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} requestShown={showRequest} readingVisit={reading?.node===n.id?reading.visit:undefined}
           onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={renderCommit}/>
       </>:<Label c={c} muted>此运行没有节点记录。</Label>}
     </ScrollView>}

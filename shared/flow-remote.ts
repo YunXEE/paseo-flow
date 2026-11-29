@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { artifactSchema, chatTargetSchema, decisionSchema, messageActorSchema, nodeSchema, pendingSubmissionSchema, receiptSchema, remotePlacementSchema } from "./flow";
+import { artifactSchema, chatTargetSchema, decisionSchema, maintainerRequestText, messageActorSchema, nodeSchema, pendingSubmissionSchema, receiptSchema, remotePlacementSchema } from "./flow";
 
 const reference = z.string().min(1).max(160);
 const jobIdentity = z.object({
@@ -39,7 +39,7 @@ const progress={chat, contextSeq:seq.optional(), resultSeq:seq.optional(), reply
   decisions:z.array(decisionSchema).optional(), archived:z.boolean().optional()};
 const result = z.discriminatedUnion("phase", [
   z.object({ phase: z.literal("running"), binding, turns: z.array(z.string()),...progress }),
-  z.object({ phase: z.literal("blocked"), binding: binding.optional(), reason: z.string().min(1),...progress }),
+  z.object({ phase: z.literal("blocked"), binding: binding.optional(), reason: z.string().min(1),requiredAction:maintainerRequestText.optional(),...progress }),
   z.object({ phase: z.literal("waiting"), binding, reason:z.string().min(1), turns:z.array(z.string()),
     pendingSubmission:pendingSubmissionSchema.optional(),...progress }),
   z.object({

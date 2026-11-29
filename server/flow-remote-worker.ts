@@ -100,7 +100,7 @@ export class RemoteFlowWorker {
     };
     if (state.phase==="waiting") return {phase:"waiting",binding,turns:state.turns,reason:state.reason,
       pendingSubmission:state.pendingSubmission && {...state.pendingSubmission,visit:job.visit},...progress};
-    if (state.phase==="blocked") return {phase:"blocked",binding,reason:state.reason,...progress};
+    if (state.phase==="blocked") return {phase:"blocked",binding,reason:state.reason,requiredAction:state.requiredAction,...progress};
     return {phase:"running",binding,turns:state.turns,...progress};
   }
 
