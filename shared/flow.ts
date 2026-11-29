@@ -213,7 +213,7 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   closedThrough:z.number().int().nonnegative().optional(),
   pendingSubmission:pendingSubmissionSchema.optional(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
-  reason: z.string(), result: z.string(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
+  reason: z.string(), result: z.string(), retryNote:z.string().optional(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
   from: z.string().nullable(), joinWaiting:z.boolean().optional(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
   review:deliveryReviewSchema.optional(), sessionStartVisit:z.number().int().positive().optional(), handoff:handoffSchema.optional(),
   workspaceId:z.string().min(1).optional(),
@@ -315,7 +315,8 @@ export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSch
 export const applyRunGraph = defineRpc({ name:"flow.apply-graph", input:runGraphEditSchema.extend({run:id}), output:z.object({run:id}) });
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
 export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
-  action:z.enum(["yes","no","retry","accept"]), submissionId:id.optional(), suggestion:z.string().trim().max(4000).optional() }), output:z.boolean() });
+  action:z.enum(["yes","no","retry","accept"]), submissionId:id.optional(), suggestion:z.string().trim().max(4000).optional() })
+  .refine(i=>i.action!=="retry" || !!i.suggestion,{message:"请填写重试说明",path:["suggestion"]}), output:z.boolean() });
 const reviewRequest = z.object({run:id,node:id,visit:z.number().int().positive()}).strict();
 export const markDeliveryViewed = defineRpc({name:"flow.delivery-viewed", input:reviewRequest, output:z.boolean()});
 export const archiveDelivery = defineRpc({name:"flow.delivery-archive", input:reviewRequest, output:z.boolean()});

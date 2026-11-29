@@ -14,7 +14,7 @@ const css = await readFile(new URL("style.css", import.meta.url), "utf8");
 const script = bundle.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
 const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>侧栏调样 · Flow工作台</title><style>${css}</style></head>
+<title>侧栏调样 · Flow</title><style>${css}</style></head>
 <body><div id="root"></div><script>${script}</script></body></html>`;
 const out = new URL("../.artifacts/sidebar-preview.html", import.meta.url);
 await mkdir(new URL(".", out), { recursive: true });

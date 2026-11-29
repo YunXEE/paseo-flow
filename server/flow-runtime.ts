@@ -168,7 +168,9 @@ export class FlowRuntime {
       const {project: _legacyProject,...graph}=d;
       const r=makeRun(graph,key);
       if (worker) {
-        r.states[drawingEntries(graph)[0]].agentId = worker.agent;
+        const state=r.states[drawingEntries(graph)[0]];
+        state.agentId=worker.agent;
+        if (worker.job.retryNote) state.retryNote=worker.job.retryNote;
         r.remoteSource=worker.source;
         updateWorkerDecisions(r,worker.job);
       }
@@ -228,7 +230,7 @@ export class FlowRuntime {
       const sessions=new Map(chatMembers(run).map(m=>[m.id,m.agent]));
       const members=run.graph.nodes.filter(n=>n.kind==="agent").map(({id,name})=>({id,name,agent:sessions.get(id)}));
       return [{origin,run:run.id,node:node.id,visit:state.visit,agent:state.agentId,name:run.graph.name,target:node.remote,task:{...node,allowMentionAll:canMentionAll(node)},
-        context,nativeDelivered,contextThrough:run.messages.at(-1)?.seq??0,after:binding?.chatSeq??0,
+        retryNote:state.retryNote,context,nativeDelivered,contextThrough:run.messages.at(-1)?.seq??0,after:binding?.chatSeq??0,
         decisions:run.decisions??[], decisionRevision:run.decisionRevision??0, ackDecisions:binding?.decisionIds,
         neighborhood:{previous,next:next.map(n=>n.name),from},members,memberSessionsKnown:true, humanSuccessors:next.length>0&&next.every(n=>n.kind==="human"),
         approveSubmission:binding?.approveSubmission}];
@@ -317,7 +319,7 @@ export class FlowRuntime {
         const automatic=!!node.deliverables?.length && node.deliverables.every(item=>item.check);
         if(!automatic && !hasHumanGate(run,node) && (!result.confirmedSubmission ||
           result.confirmedSubmission!==binding?.approveSubmission || result.confirmedSubmission!==state.pendingSubmission?.id)){
-          const reason="执行主机缺少本次提交的维护者验收回执。请核对两台主机的 Flow工作台 版本和待验提交。";
+          const reason="执行主机缺少本次提交的维护者验收回执。请核对两台主机的 Flow 插件版本和待验提交。";
           if(state.reason!==reason)this.store.update(id,current=>{
             current.states[nodeId].reason=reason;
             append(current,"system",node.name,reason,nodeId);
@@ -578,7 +580,7 @@ export class FlowRuntime {
       this.store.update(id,r=>{
         const n=r.graph.nodes.find(n=>n.id===node);
         if(!n)throw Error("节点已不存在");
-        if(action==="retry")retry(r,n,visit);
+        if(action==="retry")retry(r,n,visit,suggestion);
         else {
           if(n.kind!=="human")throw Error("只有人工判断可手动选择分支");
           const text = suggestion?.trim();
@@ -917,7 +919,8 @@ export class FlowRuntime {
     const {constraints, encouragements} = readNodeGuidance(n);
     const workspace=s.workspaceId??n.workspaceId;
     const workspaceRule="在绑定工作区 "+workspace+" 执行。"+(n.worktree?"本节点使用已配置的工作树 "+n.worktree.branchName+"。":"新增分支或工作树前请用 flow_wait 取得维护者授权。");
-    const brief=["流程触发 · Flow「"+r.graph.name+"」 / "+n.name+" / 第 "+s.visit+" 次进入。",n.prompt,workspaceRule,flowContext(this.store.run(r.id),n),
+    const brief=["流程触发 · Flow「"+r.graph.name+"」 / "+n.name+" / 第 "+s.visit+" 次进入。",n.prompt,
+      s.retryNote && "维护者给本轮的重试说明：\n"+s.retryNote,workspaceRule,flowContext(this.store.run(r.id),n),
       guidanceSection("约束（必须遵守）", constraints),
       guidanceSection("鼓励（可按需采纳）", encouragements),
       items.length?"本轮必交内容：按每项 name、des 提供实际结果或链接。flow_finish 的 deliveries 用 itemId 对应 id，value 填交付值。定义中如有 check，工作台会自动执行校验。\n"+items.join("\n"):"",

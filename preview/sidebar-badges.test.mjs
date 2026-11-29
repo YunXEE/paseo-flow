@@ -59,7 +59,7 @@ test("the sidebar header offers separate plugin settings and display preference 
     style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [], onPluginSettings() {},
   })));
   const gear = document.querySelector('[data-testid="coco-plugin-settings"]');
-  assert.equal(gear.getAttribute("aria-label"), "Flow工作台插件设置");
+  assert.equal(gear.getAttribute("aria-label"), "Flow 插件设置");
   assert.equal(gear.querySelector("svg").getAttribute("data-icon"), "Settings");
   assert.equal(gear.nextElementSibling.getAttribute("data-testid"), "coco-display-trigger");
 });

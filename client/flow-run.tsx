@@ -22,6 +22,17 @@ import { Button, Field, Label, Row, phaseLabels, runStatusLabel, type Colors } f
 import { hostRpcSources } from "./host-rpc";
 
 type Commit={hash:string;cwd:string;workspaceId:string};
+function NodeRetry({c,busy,retry}:{c:Colors;busy:boolean;retry:(note:string)=>void}) {
+  const [note,setNote]=useState<string|null>(null);
+  if(note===null)return <Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>setNote("")}/></Row>;
+  const suggestion=note.trim();
+  return <View style={{gap:7}}>
+    <Field c={c} title="重试说明（必填）" hint="告诉节点这次应如何继续" multi maxLength={4000} value={note} onChange={setNote}/>
+    <Row><Button c={c} title="确认重试" disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
+      <Button c={c} title="取消" disabled={busy} onPress={()=>setNote(null)}/></Row>
+  </View>;
+}
+
 function HumanDecision({c,run,node,visit,refresh}:{c:Colors;run:string;node:string;visit:number;refresh:()=>Promise<unknown>}) {
   const act=useRpc(humanAction),sending=useRef(false);
   const [rework,setRework]=useState(false),[suggestion,write]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -207,7 +218,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
           run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
         {waitingForAction&&!closed&&n.kind!=="webhook"&&(n.kind==="human"?<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}
           c={c} run={r.id} node={n.id} visit={s.visit} refresh={refresh}/>:
-          s.visit>0&&<Row><Button c={c} title="重试本节点" disabled={busy} onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry"}))}/></Row>)}
+          s.visit>0&&<NodeRetry key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} busy={busy}
+            retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>)}
         <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} readingVisit={reading?.node===n.id?reading.visit:undefined}
           onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={renderCommit}/>
       </>:<Label c={c} muted>此运行没有节点记录。</Label>}

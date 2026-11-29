@@ -741,6 +741,44 @@ test("远端广播入群前有成员换届，只投递给两次名单中相同�
   assert.deepEqual(local.attempts.filter(m=>m.text===legacyText).map(m=>m.id).sort(),[steady,replacement,later].sort());
 });
 
+test("跨机阻断重试把本轮维护者说明放进远端首份简报",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-remote-retry-"));
+  const origin=new FlowRuntime(new FlowStore(join(dir,"origin.json")));
+  const worker=new RemoteFlowWorker(join(dir,"worker.json"));
+  const local=native(dir), peer=native(dir);
+  const remoteApi={...peer.api,hosts:{list:async()=>({self:{serverId:"peer"},hosts:[]})}} as unknown as PaseoApi;
+  origin.attach(withPeer(local.api,"local",remoteApi,"peer"));
+  t.after(async()=>{origin.dispose();worker.flow.dispose();await rm(dir,{recursive:true,force:true});});
+  const task:WorkNode={...work("inspect"),prompt:"核对正式数据",remote:{hostId:"peer",mode:"existing"}};
+  const saved=origin.save(graph(task));
+  const id=await origin.start(saved.id,saved.revision,"remote-retry");
+  const nextJob=()=>remoteWorkerRpc.input.parse(origin.remoteJobs("local")[0]);
+  let job=nextJob();
+  assert.equal(job.retryNote,undefined);
+  await origin.receiveRemoteResult(job,"peer",await worker.execute(job,remoteApi));
+  let previousNote="";
+  for(const note of ["先读取维护者修订的源文件。\n保留现有数据库结构。","这次使用新上传的回执继续检查。"]){
+    await worker.flow.report(job.agent,1,"执行端缺少输入",true);
+    await origin.receiveRemoteResult(job,"peer",await worker.execute(job,remoteApi));
+    assert.equal(origin.store.run(id).states.inspect.phase,"blocked");
+    await origin.action(id,"inspect",job.visit,"retry",note);
+    const retry=nextJob();
+    assert.equal(retry.visit,job.visit+1);
+    assert.equal(retry.retryNote,note);
+    assert(retry.task.kind==="agent");
+    assert.equal(retry.task.prompt,task.prompt);
+    await origin.receiveRemoteResult(retry,"peer",await worker.execute(retry,remoteApi));
+    await worker.execute(retry,remoteApi);
+    const sends=peer.attempts.filter(message=>message.id===retry.agent);
+    assert.equal(sends.length,1);
+    assert(sends[0].text.includes(task.prompt));
+    assert(sends[0].text.includes(note));
+    if(previousNote)assert(!sends[0].text.includes(previousNote));
+    previousNote=note;
+    job=retry;
+  }
+});
+
 test("跨机摘要等待原主机验收，迟到确认只能对应原提交",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-remote-review-"));
   const origin=new FlowRuntime(new FlowStore(join(dir,"origin.json")));
@@ -1109,10 +1147,24 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   runtime.dispose();runtime=new FlowRuntime(new FlowStore(file));runtime.attach(mock.api);
   await runtime.action(id,"user",1,"no","把第一版的提交补充完整");assert.equal(state().A.agentId,a);assert.equal(state().A.visit,2);
   await assert.rejects(runtime.report(a,1,"旧交付",false));
-  await runtime.report(a,2,"缺素材",true);await runtime.action(id,"A",2,"retry");assert.equal(state().A.visit,3);
+  await runtime.report(a,2,"缺素材",true);
+  const beforeRetry=structuredClone(runtime.store.run(id));
+  const sendsBefore=mock.sent.length;
+  for(const invalid of [undefined,""," \n\t ","字".repeat(4001)]) {
+    await assert.rejects(runtime.action(id,"A",2,"retry",invalid),/重试说明/);
+    assert.deepEqual(runtime.store.run(id),beforeRetry);
+    assert.equal(mock.sent.length,sendsBefore);
+  }
+  const retryNote="请使用刚补齐的素材。\n逐项核对原方案。";
+  await runtime.action(id,"A",2,"retry","  "+retryNote+"  ");
+  await assert.rejects(runtime.action(id,"A",2,"retry","重复提交"),/可重试/);
+  assert.equal(state().A.visit,3);
+  const retryRecords=new FlowStore(file).run(id).messages.filter(m=>m.node==="A"&&m.visit===3&&m.text.includes(retryNote));
+  assert.equal(retryRecords.length,1);assert.equal(retryRecords[0].by,"维护者");
+  assert.deepEqual(mock.sent.slice(sendsBefore).filter(m=>m.text.includes(retryNote)).map(m=>m.id),[a]);
   await runtime.report(a,3,"A 完成",false,[],[],receipt);await runtime.action(id,"user",2,"yes");
   assert.equal(state().metric.phase,"blocked");await writeFile(join(repo,"metrics.json"),JSON.stringify({baseline:{value:16,unit:"ms"},current:{value:10,unit:"ms"}}));
-  await runtime.action(id,"metric",1,"retry");assert.equal(runtime.store.run(id).status,"ready");
+  await runtime.action(id,"metric",1,"retry","指标文件已补齐，请重新读取。");assert.equal(runtime.store.run(id).status,"ready");
   mock.member("child",{"paseo.parent-agent-id":a});mock.member("grandchild",{"paseo.parent-agent-id":"child"});mock.member("unrelated");
   await runtime.close(id);await runtime.close(id);
   assert.equal(runtime.store.run(id).status,"closed");assert.deepEqual(mock.archived,[]);

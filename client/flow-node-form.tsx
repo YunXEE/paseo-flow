@@ -92,7 +92,7 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
     queryFn:()=>remoteRpc!(catalogRpc,{}),staleTime:15000,retry:false});
   const projects=useQuery({queryKey:["flow-remote-projects",remote?.hostId],enabled:target?.status==="online"&&remote?.mode==="new",
     queryFn:async()=>(await getPaseoClient(remote!.hostId).projects.list()).projects,staleTime:15000,retry:false});
-  const profiles=remote?{choices:remoteProfiles.data??[],loading:remoteProfiles.isFetching,error:remoteRpc?remoteProfiles.error?.message:"请连接运行 Flow工作台的执行主机。",
+  const profiles=remote?{choices:remoteProfiles.data??[],loading:remoteProfiles.isFetching,error:remoteRpc?remoteProfiles.error?.message:"请连接运行 Flow 插件的执行主机。",
     refresh:()=>{if(remoteRpc) void remoteProfiles.refetch();}}:localProfiles;
   const workspaces=remote?remoteWorkspaces.data??[]:localWorkspaces;
   const hostName=remote?target?.label??remote.hostId:hosts.find(host=>host.serverId===hostId)?.label??"当前主机";

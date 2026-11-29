@@ -290,7 +290,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
         // A remote host can have native workspaces even when its plugin is absent or still loading.
         const api=getPaseoClient(p.w.hostId);
         const members=await listWorkspaceAgents(options=>api.agents.list(options),p.w.id);
-        if(members.some(a=>a.flowRun))throw Error("请先连接此主机的 Flow工作台，以便核对 Flow 交付。");
+        if(members.some(a=>a.flowRun))throw Error("请先连接此主机的 Flow 插件，以便核对交付。");
         const result=await handle().archive();
         if(result.error)throw Error(result.error);
       },
@@ -341,7 +341,7 @@ function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>;
     // The native agent is already known. Only the extra Flow panel needs commands from its owning host.
     void openSidebarConversation(p.navigation, owner ?? p.client, p.w, p.reference, owner ? run : undefined, view, p.active.current, delivery, p.compact,
       owner ? id => { void cache.prefetchQuery(flowRoomQuery(p.w.hostId, id, () => owner.rpc(getRun, { run: id }))); } : undefined)
-      .then(() => { if (run && !p.owner) setErrorText("主机上的 Flow工作台连接后可查看 Flow 面板。"); })
+      .then(() => { if (run && !p.owner) setErrorText("连接主机上的 Flow 插件后即可查看任务面板。"); })
       .catch(e => setErrorText(e instanceof Error ? e.message : String(e)));
   }
   return <><SidebarAgent name={b?.node || agent.title || agent.id} tag={b?.tag} round={b?.round} last={p.last}

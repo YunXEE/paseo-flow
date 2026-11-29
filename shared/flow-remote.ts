@@ -16,6 +16,7 @@ const job = jobIdentity.extend({
   name: z.string().min(1).max(100),
   target: remotePlacementSchema,
   task: nodeSchema,
+  retryNote: z.string().min(1).max(4000).optional(),
   context: z.array(chatMessage.extend({
     actor:messageActorSchema.optional(),
     // Older workers only relay 'target'. An origin dispatching through Paseo sends 'nativeTarget' instead.

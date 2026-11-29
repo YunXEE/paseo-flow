@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { applyRunGraph,badgesRpc,catalogRpc,getRun,listFlows,mergeFlowPullRequest,profilesRpc,setBroadcastPermission,updateDecision } from "../shared/flow";
+import { applyRunGraph,badgesRpc,catalogRpc,getRun,humanAction,listFlows,mergeFlowPullRequest,profilesRpc,setBroadcastPermission,updateDecision } from "../shared/flow";
 import { changesRpc,gitAvailableRpc,historyRpc,sidebarRpc } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
 import { projectIconRpc } from "../shared/project-icon";
@@ -22,7 +22,8 @@ try{
   const installed=await client.listPlugins();
   const installation=installed.find(p=>p.id===pluginId);
   assert.equal(installation?.status,"running");
-  assert.equal(installation?.name,"Flow工作台");
+  assert.equal(installation?.name,"Flow");
+  assert.equal(installation?.icon,"assets/icon.png");
   const bundle=(await client.getPluginCatalog()).find(p=>p.id===pluginId)?.clientBundle;
   assert(bundle&&bundle.length>100);
   assert(bundle.includes("sidebar-style") && !bundle.includes("sidebar-preview.html"), "侧栏调样应从设置打开");
@@ -30,6 +31,7 @@ try{
   assert(bundle.includes("flow-library") && bundle.includes("agent-flow-task") && bundle.includes("workspace-deck-entry-"));
   assert(bundle.includes("flow-run-expand") && bundle.includes("flow-run-fullscreen"));
   assert(bundle.includes(updateDecision.name) && bundle.includes(setBroadcastPermission.name));
+  await assert.rejects(rpc(humanAction.name,{run:randomUUID(),node:"probe",visit:1,action:"retry",suggestion:"  "}),/请填写重试说明/);
   await assert.rejects(rpc(updateDecision.name,{run:randomUUID(),action:"add",text:"检查入口"}),/找不到这次运行/);
   assert(bundle.includes(mergeFlowPullRequest.name) && !bundle.includes("flow.local-webhook"));
   await assert.rejects(rpc(mergeFlowPullRequest.name,{run:randomUUID(),node:"pr",visit:1}),/找不到这次运行/);
