@@ -98,6 +98,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 - **Flow** 侧栏右上角的「显示偏好」管理分组、排序、标题、行内信息、主机与项目筛选及后台工作区。首次打开按项目和创建时间排列。修改记在本设备。每个分组默认列出全部符合筛选条件的工作区，行间隔为 10 px。项目可手动展开、折叠和拖动排序。点项目旁的加号或空项目下的「新建 workspace」会进入 Paseo 的创建页。选择手动排序后，可在项目内拖动工作区，或从工作区菜单上移、下移。
 - 在「分组」选择「状态」可查看运行中和已完成等分组。点工作区标题进入原生视图，并展开它的子会话。标题在展开后仍可点。左侧箭头只展开或收起列表，主区域停在当前页。空工作区直接进入 Paseo 的「新建标签页」。点子会话立即打开对话，同一工作区的 Flow 会话共用右侧「Flow 任务」页签，切换会话时更新页签内容。图下按次列出节点的交付、快照和 Git 提交。点子会话的 Flow 名打开群聊，再点工作区标题可回到原生视图。
 - 在 Flow 侧栏下，接入的 Project 使用精简的桌面 Explorer 页签，并隐藏右侧内置「文件」。右侧根据项目模式显示「分类更改」或 Paseo 原生「更改」。
+- 在「按项目分组」视图中，桌面悬停项目行后点击「⋮」，触屏可直接点「⋮」。选择「移除项目」后，确认框会列出项目和主机。确认会从这些主机的 Paseo 中移除项目及工作区记录，磁盘文件会保留。
 - 「显示」可以选择分支、项目、主机、拉取请求、检查和服务。行末可显示差异统计或最近活动。开启提交聚合后，差异统计会显示对应工作区或节点的提交。桌面悬停可直接归档或打开更多操作菜单，触屏可从菜单归档。
 - 节点的任务说明和每项交付说明会随文字、换行及属性栏宽度自动调整高度。
 
@@ -113,7 +114,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 
 ## 安装到其他主机
 
-Flow 当前本地开发版本为 `1.3.4`。跨主机协作时，在发起主机和执行主机使用同一版本。通过 Git 安装时，`<ref>` 填仓库中已发布的引用；本地目录可以直接热重载。运行 Paseo 的账号需要能用 Git 读取私有仓库并运行 npm。
+Flow 当前本地开发版本为 `1.3.5`。跨主机协作时，在发起主机和执行主机使用同一版本。通过 Git 安装时，`<ref>` 填仓库中已发布的引用；本地目录可以直接热重载。运行 Paseo 的账号需要能用 Git 读取私有仓库并运行 npm。
 
 首次安装时，在目标主机的终端执行以下命令。Paseo 会从 GitHub 拉取源码，按照锁文件安装运行依赖并加载插件。
 
@@ -143,14 +144,14 @@ paseo plugin reload paseo-flow
 
 ### 离线安装
 
-维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `flow-workbench-1.3.4.tgz`。
+维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `flow-workbench-1.3.5.tgz`。
 
 把安装包放入 Mac 的「下载」目录，在终端执行以下命令。
 
 ```sh
 plugin_dir="$HOME/GitProjects/paseo-plugins/CoCoWorkbench"
 mkdir -p "$plugin_dir"
-tar -xzf "$HOME/Downloads/flow-workbench-1.3.4.tgz" -C "$plugin_dir" --strip-components=1
+tar -xzf "$HOME/Downloads/flow-workbench-1.3.5.tgz" -C "$plugin_dir" --strip-components=1
 paseo plugin install "$plugin_dir"
 paseo plugin ls paseo-flow --json
 ```

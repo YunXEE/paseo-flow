@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Image, Platform, Pressable, Text, View } from "react-native";
 import { projectColor, projectTileSize } from "./sidebar-project-tile";
 import { SidebarGroup, useSidebarLook } from "./sidebar-rows";
+import { ProjectMenu, type OpenProjectMenu, type ProjectMenuActions, type ProjectMenuSelection } from "./sidebar-project-menu";
 import { statusLabels, SidebarRowStatusMark } from "./sidebar-status";
 import { projectStatusPriority, reorder, toggleKey, type DirectoryRow, type DirectorySection, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 
@@ -16,17 +17,38 @@ export function ProjectImage({ name, identity, image, size = projectTileSize }: 
   </View>;
 }
 
-function ProjectSection({ section, collapsed, icon, onToggle, onNew, children }: {
-  section: DirectorySection; collapsed: boolean; icon: ReactNode; onToggle(): void; onNew?: () => void; children: ReactNode;
+function ProjectSection({ section, collapsed, icon, onToggle, onNew, actions, onOpenMenu, children }: {
+  section: DirectorySection; collapsed: boolean; icon: ReactNode; onToggle(): void; onNew?: () => void;
+  actions?: ProjectMenuActions; onOpenMenu: OpenProjectMenu; children: ReactNode;
 }) {
-  const { c, style, Icon, touch, statusColors } = useSidebarLook();
+  const { c, style, Icon, touch, compact, statusColors } = useSidebarLook();
   const [hover, setHover] = useState(false), [focused, setFocused] = useState(false);
+  const header = useRef<View>(null), trigger = useRef<View>(null);
   const name = section.project!.name;
+  const open = useCallback((at?: ProjectMenuSelection["anchor"]) => {
+    if (!actions) return;
+    const show = (anchor: ProjectMenuSelection["anchor"]) => onOpenMenu({ name, actions, anchor, trigger });
+    if (at) show(at);
+    else trigger.current?.measureInWindow((x, y, width, height) => show({ x: x + width, top: y, bottom: y + height, align: "end" }));
+  }, [actions, name, onOpenMenu]);
+  useEffect(() => {
+    if (Platform.OS !== "web" || !actions) return;
+    const row = header.current as unknown as HTMLElement | null;
+    if (!row) return;
+    const context = (event: MouseEvent) => {
+      event.preventDefault();
+      open(event.clientX || event.clientY ? { x: event.clientX, top: event.clientY, bottom: event.clientY, align: "start" } : undefined);
+    };
+    row.addEventListener("contextmenu", context);
+    return () => row.removeEventListener("contextmenu", context);
+  }, [actions, open]);
   const signal = collapsed && projectStatusPriority.find(s => section.rows.some(r => r.status === s));
+  const showActions = hover || focused || touch || compact;
   return <View testID="coco-project-section" style={{ marginTop: 3 }}>
-    <View testID="coco-project-header" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}
+    <View ref={header} testID="coco-project-header" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}
       style={{ minHeight: 40, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, gap: 4 }}>
       <Pressable accessibilityRole="button" accessibilityLabel={name + " 项目"} accessibilityState={{ expanded: !collapsed }} onPress={onToggle}
+        onLongPress={Platform.OS !== "web" && actions ? () => open() : undefined}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 }}>
         <View style={{ width: projectTileSize, height: projectTileSize, alignItems: "center", justifyContent: "center" }}>
@@ -38,8 +60,13 @@ function ProjectSection({ section, collapsed, icon, onToggle, onNew, children }:
         <Text numberOfLines={1} ellipsizeMode="tail" style={{ flex: 1, color: c.foregroundMuted, fontSize: style.fontSize }}>{name}</Text>
       </Pressable>
       {onNew && <Pressable accessibilityRole="button" accessibilityLabel={name + " 新建工作区"} onPress={onNew}
-        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={{ padding: 5, opacity: hover || focused || touch ? 1 : 0 }}>
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={{ padding: 5, opacity: showActions ? 1 : 0 }}>
         <Icon name="Plus" size={15} color={c.foregroundMuted}/>
+      </Pressable>}
+      {actions && <Pressable ref={trigger} testID="coco-project-menu-trigger" accessibilityRole="button" accessibilityLabel={name + " 项目操作"}
+        aria-haspopup="menu" onPress={() => open()} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        style={{ padding: 5, opacity: showActions ? 1 : 0 }}>
+        <Icon name="EllipsisVertical" size={15} color={c.foregroundMuted}/>
       </Pressable>}
     </View>
     {!collapsed && children}
@@ -69,9 +96,11 @@ type DirectoryProps = {
   renderRow: (row: DirectoryRow, inProject: boolean, moves?: MoveActions) => ReactNode;
   renderIcon: (project: SidebarProject) => ReactNode;
   onCreate: (project: SidebarProject) => (() => void) | undefined;
+  projectActions?: (project: SidebarProject) => ProjectMenuActions | undefined;
 };
 
 export function SidebarDirectory(props: DirectoryProps) {
+  const [menu, setMenu] = useState<ProjectMenuSelection | null>(null);
   const pinned = useRef<DirectoryProps | null>(null);
   const latest = useRef(props);
   latest.current = props;
@@ -111,11 +140,12 @@ export function SidebarDirectory(props: DirectoryProps) {
   }, [release]);
   return <View testID="coco-sidebar-directory" onPointerDown={e => { if (e.nativeEvent.button === 0 && e.nativeEvent.isPrimary !== false) hold(); }}
     onTouchStart={Platform.OS !== "web" ? hold : undefined} onTouchEnd={release} onTouchCancel={release}>
-    <DirectoryContents {...(pinned.current ?? props)}/>
+    <DirectoryContents {...(pinned.current ?? props)} onOpenMenu={setMenu}/>
+    {menu && <ProjectMenu selection={menu} onClose={() => setMenu(null)}/>}
   </View>;
 }
 
-function DirectoryContents({ sections, onDisplay, renderRow, renderIcon, onCreate }: DirectoryProps) {
+function DirectoryContents({ sections, onDisplay, renderRow, renderIcon, onCreate, projectActions, onOpenMenu }: DirectoryProps & { onOpenMenu: OpenProjectMenu }) {
   const { display, c, Icon } = useSidebarLook();
   if (!sections.length) return <View style={{ padding: 12, gap: 6 }}>
     <Text style={{ color: c.foregroundMuted }}>{display.hostFilters.length || display.projectFilters.length ? "没有匹配的工作区" : "暂无工作区"}</Text>
@@ -143,7 +173,8 @@ function DirectoryContents({ sections, onDisplay, renderRow, renderIcon, onCreat
       const next = reorder(keys, from, to, display.projectOrder);
       if (next !== keys) onDisplay({ projectOrder: next });
     }}><ProjectSection section={group} collapsed={display.collapsedProjects.includes(group.key)} icon={renderIcon(group.project)}
-      onToggle={() => onDisplay({ collapsedProjects: toggleKey(display.collapsedProjects, group.key) })} onNew={create}>
+      onToggle={() => onDisplay({ collapsedProjects: toggleKey(display.collapsedProjects, group.key) })} onNew={create}
+      actions={projectActions?.(group.project)} onOpenMenu={onOpenMenu}>
       {group.rows.length ? nodes : create && <Pressable accessibilityRole="button" accessibilityLabel="新建 workspace" onPress={create}
         style={{ minHeight: 34, paddingLeft: 11, flexDirection: "row", alignItems: "center", gap: 10 }}>
         <Icon name="Plus" size={13} color={c.foregroundMuted}/>

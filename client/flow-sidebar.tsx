@@ -24,6 +24,8 @@ import { detectedHostKind, useHostAppearances, type HostBadge } from "./host-app
 import { projectCatalog, sidebarSections, workspaceOrder, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 import { ProjectImage, SidebarDirectory, type MoveActions } from "./sidebar-directory";
 import { readPlacementArtwork, selectProjectArtwork } from "./sidebar-project-icons";
+import { useSidebarProjectOpenActions } from "./sidebar-project-open";
+import { removeSidebarProject } from "./sidebar-project-remove";
 import { hostRpcSources } from "./host-rpc";
 import { listWorkspaceAgents, showAgentInSidebar, sidebarAgentState, sidebarFlowState } from "./agents";
 import { sidebarAgentInput } from "./sidebar-agent-input";
@@ -149,6 +151,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     })));
   }, [byProject, ordered]);
   const sections = useMemo(() => sidebarSections(projects, rows, display), [projects, rows, display]);
+  const openProjectActions = useSidebarProjectOpenActions();
   const target = (project: SidebarProject) => {
     const available = project.placements.filter(x => online.has(x.hostId));
     const chosen = available.find(x => x.hostId === currentHost) || available.find(x => x.hostId === host) || available[0];
@@ -185,6 +188,21 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     {(preferences.busy && !preferences.error) || styleSettings.status === "loading" ? <Text style={{ padding: 12, color: c.foregroundMuted }}>正在读取侧栏偏好…</Text> :
     <SidebarDirectory sections={sections} onDisplay={onDisplay}
       renderIcon={renderIcon}
+      projectActions={project => {
+        // Each section already contains exactly the placements included by the host filter.
+        const targets = project.placements.map(placement => {
+          const ref = refs.get(placement.key)!;
+          return { hostId: ref.hostId, projectId: ref.id, label: hostInfo.get(ref.hostId)?.label || ref.hostId };
+        });
+        return {
+          ...openProjectActions(localHost => {
+            const local = targets.find(t => t.hostId === localHost);
+            return local ? directories[localHost]?.projects[local.projectId]?.projectRootPath ?? "" : "";
+          }),
+          scope: targets.map(t => t.label).join("、"),
+          remove: () => removeSidebarProject(targets),
+        };
+      }}
       onCreate={project => { const ref = target(project); return ref ? () => { tileIntent.current = null; p.navigation.openProject(ref); } : undefined; }}
       renderRow={(row, inProject, moves) => {
         const w = workspaces.get(row.key)!;

@@ -5,6 +5,7 @@ import type { PluginClientContext, ProjectRef } from "@getpaseo/plugin/client";
 import { hostRpcSources } from "./host-rpc";
 import { readPlacementArtwork, selectProjectArtwork } from "./sidebar-project-icons";
 import { hostForeground } from "./host-appearance";
+import { removeSidebarProject } from "./sidebar-project-remove";
 
 const placements = [
   { key: "win/u", hostId: "win", name: "Umbra", identity: "remote:u" },
@@ -12,6 +13,35 @@ const placements = [
   { key: "win/e", hostId: "win", name: "Empty" },
 ];
 const projects = projectCatalog(placements);
+test("project removal uses every confirmed host's own client and never expands the target list", async () => {
+  const targets = [
+    { hostId: "win", projectId: "win-project", label: "Windows" },
+    { hostId: "mac", projectId: "mac-project", label: "Mac" },
+  ];
+  const calls: string[] = [];
+  const getClient = (hostId: string) => ({
+    isConnected: true,
+    getLastServerInfoMessage: () => ({ serverId: hostId, features: { projectRemove: true } }),
+    async removeProject(id: string) { calls.push(hostId + "/" + id); },
+  });
+  await removeSidebarProject([targets[0], targets[1], targets[1]], getClient);
+  assert.deepEqual(calls, ["win/win-project", "mac/mac-project"]);
+  calls.length = 0;
+  await removeSidebarProject([targets[1]], getClient);
+  assert.deepEqual(calls, ["mac/mac-project"]);
+
+  for (const mac of [null, { ...getClient("mac"), isConnected: false }, getClient("win"), {
+    ...getClient("mac"), getLastServerInfoMessage: () => ({ serverId: "mac", features: { projectRemove: false } }),
+  }]) {
+    calls.length = 0;
+    await assert.rejects(removeSidebarProject(targets, id => id === "mac" ? mac : getClient(id)), /Mac/);
+    assert.deepEqual(calls, []);
+  }
+  await assert.rejects(removeSidebarProject(targets, id => id === "mac" ? {
+    ...getClient(id), async removeProject() { throw Error("permission denied"); },
+  } : getClient(id)), /已移除：Windows。.*未确认移除：Mac（permission denied）/);
+  assert.deepEqual(calls, ["win/win-project"]);
+});
 const day = (n: number) => new Date(2026, 10, n).toISOString();
 test("host badges follow the configured identity in each theme and use muted text for unset or unknown colors", () => {
   assert.equal(hostForeground({color:"pink"}, true, "muted"), "#d87da3");

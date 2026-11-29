@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Archive, Captions, Check, ChevronDown, ChevronRight, ChevronLeft, CircleAlert, CircleCheck, CircleDashed, CircleDot,
   CircleX, Clock, Diff, EllipsisVertical, EyeOff, Circle, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Plus, Server, Settings, Settings2, Type,
-  Cloud, Computer, Container, Cpu, Laptop, Monitor, PcCase, Terminal } from "lucide-react";
+  Cloud, Computer, Container, Cpu, ExternalLink, Laptop, Monitor, PcCase, Terminal, Trash2 } from "lucide-react";
 import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import { SidebarAgent, SidebarFrame, SidebarWorkspace } from "../client/sidebar-rows";
 import { ProjectImage, SidebarDirectory } from "../client/sidebar-directory";
@@ -42,11 +42,10 @@ const placements = [...new Map(samples.map(w => {
   const hostId = w.host || "Laptop", key = hostId + "/" + w.project;
   return [key, { key, hostId, name:w.project, identity:w.identity }] as const;
 })).values(), { key:"Laptop/Tidewind", name:"Tidewind", hostId:"Laptop", identity:"tidewind" }];
-const projects = projectCatalog(placements);
 const renderProjectIcon = (p: SidebarProject, size?: number) => <ProjectImage name={p.name} identity={p.placements[0].identity!} image={p.name === "Umbra" ? umbraIcon : null} size={size}/>;
 const icons = { Archive, Captions, Check, ChevronDown, ChevronRight, ChevronLeft, CircleAlert, CircleCheck, CircleDashed, CircleDot,
   CircleX, Clock, Diff, EllipsisVertical, EyeOff, Circle, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Plus, Server, Settings, Settings2, Type,
-  Cloud, Computer, Container, Cpu, Laptop, Monitor, PcCase, Terminal };
+  Cloud, Computer, Container, Cpu, ExternalLink, Laptop, Monitor, PcCase, Terminal, Trash2 };
 const PreviewIcon: SidebarIcon = ({name, size, color}) => {
   const Glyph = icons[name || "Circle"];
   return <Glyph size={size} color={color} aria-hidden="true"/>;
@@ -81,6 +80,8 @@ function App() {
   const [expanded, setExpanded] = useState<string[]>(["【玩法开发】"]);
   const [selected, select] = useState<string>(samples[0].name), [agent, selectAgent] = useState("");
   const [names, setNames] = useState<Record<string, string>>({}), [pinned, setPinned] = useState<string[]>([]), [archived, setArchived] = useState<string[]>([]);
+  const [removedPlacements, setRemovedPlacements] = useState<string[]>([]);
+  const projects = projectCatalog(placements.filter(p => !removedPlacements.includes(p.key)));
   const [message, setMessage] = useState(""), [feedback, setFeedback] = useState("");
   const form = useRef<HTMLElement>(null), stage = useRef<HTMLElement>(null);
   const [actualWidth, setActualWidth] = useState(width);
@@ -130,6 +131,12 @@ function App() {
                 onSettings={()=>{form.current?.scrollIntoView({block:"nearest"}); form.current?.focus();}}>
                 <SidebarDirectory sections={sections} onDisplay={changeDisplay}
                   renderIcon={renderProjectIcon}
+                  projectActions={project => ({
+                    scope: project.placements.map(p => p.hostId).join("、"),
+                    openInNewWindow: () => setMessage("示例导航 · " + project.name + " · 新窗口"),
+                    openInFileManager: () => setMessage("示例导航 · " + project.name + " · 文件夹"),
+                    remove: async () => setRemovedPlacements(old => [...old, ...project.placements.map(p => p.key)]),
+                  })}
                   onCreate={p => () => setMessage("示例导航 · " + p.name + " · 新建工作区")}
                   renderRow={(row, inProject, moves) => {
                       const w = samples.find(s => s.name === row.key)!;

@@ -14,7 +14,7 @@ import { formatRowTime, type SidebarDisplay } from "./sidebar-display";
 
 type Colors = PluginTheme["colors"];
 const appearance = createContext<{
-  c: Colors; style: SidebarStyle; Icon: SidebarIcon; touch: boolean; statusColors: ReturnType<typeof statusPalette>; display: SidebarDisplay;
+  c: Colors; style: SidebarStyle; Icon: SidebarIcon; touch: boolean; compact: boolean; statusColors: ReturnType<typeof statusPalette>; display: SidebarDisplay;
 } | null>(null);
 export function useSidebarLook() { return useContext(appearance)!; }
 
@@ -42,8 +42,8 @@ export function SidebarFrame({ colors, style, Icon, onWorkbench, onSettings, onP
     sync(); media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, []);
-  const look = useMemo(() => ({ c, style, Icon, touch, statusColors: statusPalette(colors), display: control.display }),
-    [c, style, Icon, touch, colors, control.display]);
+  const look = useMemo(() => ({ c, style, Icon, touch, compact, statusColors: statusPalette(colors), display: control.display }),
+    [c, style, Icon, touch, compact, colors, control.display]);
   return <appearance.Provider value={look}>
     <View testID="coco-sidebar-frame" style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: c.surface0 }}>
       {Platform.OS === "web" && <style>{sidebarWebStyles}</style>}

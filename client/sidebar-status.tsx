@@ -12,7 +12,7 @@ export const groupIcons = {
   needs_input: "CircleAlert", failed: "CircleX", attention: "CircleCheck", running: "CircleDot", done: "CircleCheck",
 } as const satisfies Record<WorkspaceIndicator, string>;
 export type SidebarIconName = typeof groupIcons[WorkspaceIndicator] | "ChevronDown" | "ChevronRight" | "ChevronLeft"
-  | "EllipsisVertical" | "Archive" | "Circle" | "GitBranch" | "Folder" | HostGlyph | "Globe" | "Settings" | "Settings2"
+  | "EllipsisVertical" | "Archive" | "Trash2" | "ExternalLink" | "Circle" | "GitBranch" | "Folder" | HostGlyph | "Globe" | "Settings" | "Settings2"
   | "Type" | "CircleDashed" | "Check" | "Plus" | "Pin" | "Captions" | "EyeOff" | "Diff" | "Clock" | "GitPullRequest" | "GitMerge";
 export type SidebarIcon = JSXElementConstructor<{
   name?: SidebarIconName;

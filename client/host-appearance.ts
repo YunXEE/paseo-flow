@@ -36,21 +36,33 @@ export function hostForeground(appearance: HostAppearance | undefined, dark: boo
 
 // Paseo 0.16.2's public useHosts() omits device appearance and suppresses
 // appearance-only updates. Observe its backing host list once per surface.
+export interface SidebarHostClient {
+  readonly isConnected: boolean;
+  getLastServerInfoMessage(): {
+    serverId: string;
+    machineKind?: string | null;
+    features?: { projectRemove?: boolean };
+  } | null;
+  removeProject(projectId: string): Promise<unknown>;
+}
 interface HostRegistry {
   getHosts(): readonly HostProfile[];
   subscribeHostList(listener: () => void): () => void;
-  getClient?(serverId: string): { getLastServerInfoMessage?(): { machineKind?: string | null } | null } | null;
+  getClient?(serverId: string): SidebarHostClient | null;
 }
-function registry() {
-  const source = (globalThis as { __paseoHostRuntimeStore?: Partial<HostRegistry> }).__paseoHostRuntimeStore;
-  if (typeof source?.getHosts === "function" && typeof source.subscribeHostList === "function") return source as HostRegistry;
+function registry(): Partial<HostRegistry> | undefined {
+  return (globalThis as { __paseoHostRuntimeStore?: Partial<HostRegistry> }).__paseoHostRuntimeStore;
 }
 const empty: readonly HostProfile[] = [];
-const getProfiles = () => registry()?.getHosts() ?? empty;
-const subscribe = (listener: () => void) => registry()?.subscribeHostList(listener) ?? (() => {});
+const getProfiles = () => registry()?.getHosts?.() ?? empty;
+const subscribe = (listener: () => void) => registry()?.subscribeHostList?.(listener) ?? (() => {});
+
+export function getSidebarHostClient(serverId: string) {
+  return registry()?.getClient?.(serverId) ?? null;
+}
 
 export function detectedHostKind(serverId: string) {
-  return registry()?.getClient?.(serverId)?.getLastServerInfoMessage?.()?.machineKind;
+  return getSidebarHostClient(serverId)?.getLastServerInfoMessage?.()?.machineKind;
 }
 
 export function useHostAppearances() {
