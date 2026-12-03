@@ -5,7 +5,7 @@ import {drawingEntries, freeOutputs, maxFlowNodes, type Attachment, type Run} fr
 import {deliveredOutputs} from "../shared/flow-topology";
 import { fitCamera, nodeHeight, nodeWidth, portAt, routedLinks, toScreen } from "./flow-geometry";
 import { FlowSurface, runOutletColor, outletName } from "./flow-surface";
-import { Button, Label, Row, phaseLabels, type Colors } from "./flow-ui";
+import { Button, Label, Row, nodePhaseLabel, type Colors } from "./flow-ui";
 
 export function RunDiagram({c,run,nodeId,select,onAppend,onExpand}:{c:Colors;run:Run;nodeId:string;select:(id:string)=>void;onAppend:(at:Attachment)=>void;onExpand:()=>void}) {
   const graph=run.graph, [size,resize]=useState({width:0,height:0});
@@ -37,7 +37,7 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand}:{c:Colors;run
         {graph.nodes.map(n=>{
           const p=toScreen(n,camera),w=nodeWidth*camera.zoom,h=nodeHeight(n)*camera.zoom;
           if(p.x+w<0||p.y+h<0||p.x>size.width||p.y>size.height)return null;
-          return <Pressable key={n.id} accessibilityRole="button" accessibilityLabel={"查看节点 "+n.name} accessibilityHint={phaseLabels[run.states[n.id].phase]}
+          return <Pressable key={n.id} accessibilityRole="button" accessibilityLabel={"查看节点 "+n.name} accessibilityHint={nodePhaseLabel(run.states[n.id])}
             accessibilityState={{selected:n.id===nodeId}} onPress={()=>select(n.id)}
             style={{position:"absolute",left:p.x,top:p.y,width:w,height:h}}/>;
         })}
@@ -54,7 +54,7 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand}:{c:Colors;run
       {picking&&<ScrollView style={{position:"absolute",top:0,bottom:0,left:0,right:0,backgroundColor:c.surface1}}
         contentContainerStyle={{padding:6,gap:3}}>{graph.nodes.map(n=><Pressable key={n.id} accessibilityRole="button"
           onPress={()=>{select(n.id);pick(false);}} style={{paddingVertical:5,paddingHorizontal:8}}>
-          <Text style={{color:n.id===nodeId?c.accent:c.foreground}}>{n.name} · {phaseLabels[run.states[n.id].phase]}</Text>
+          <Text style={{color:n.id===nodeId?c.accent:c.foreground}}>{n.name} · {nodePhaseLabel(run.states[n.id])}</Text>
         </Pressable>)}</ScrollView>}
     </View>
   </View>;

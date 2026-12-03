@@ -1,5 +1,6 @@
 import { Platform, Pressable, Text, TextInput, View, type TextInputProps } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
+import type { Execution } from "../shared/flow";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { fitDescriptionInput } from "./web";
 
@@ -34,7 +35,11 @@ function DescriptionInput(props:TextInputProps) {
     onContentSizeChange={Platform.OS==="web"?undefined:event=>setNativeHeight(Math.ceil(event.nativeEvent.contentSize.height)+2)}
     style={[props.style,{lineHeight:20,flexShrink:0},nativeHeight!==undefined&&{height:nativeHeight}]}/>;
 }
-export const phaseLabels={pending:"未开始",running:"进行中",waiting:"待维护者答复",blocked:"阻断",done:"已完成"} as const;
+const phaseLabels={pending:"未开始",running:"进行中",waiting:"待维护者答复",blocked:"阻断",done:"已完成"} as const;
+export function nodePhaseLabel(state: Execution) {
+  if (state.phase==="running" && state.launch!=="none") return "派发中";
+  return phaseLabels[state.phase];
+}
 export const webhookSourceNames = { github: "GitHub 事件", custom: "自定义" } as const;
 export const runLabels={active:"进行中",ready:"待你结束",closing:"正在结束",closed:"已结束"} as const;
 export function runStatusLabel(status:keyof typeof runLabels,pendingArchive=0) {

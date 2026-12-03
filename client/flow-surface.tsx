@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { Text, View } from "react-native";
 import {freeOutputs, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
-import { phaseLabels, webhookSourceNames, type Colors } from "./flow-ui";
+import { nodePhaseLabel, webhookSourceNames, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { arrowAtMidpoint, nodeHeight, nodeWidth, outputPorts, portAt, sameLink, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
 
@@ -41,13 +41,14 @@ function Wire({points,tone,weight,preview=false}:{points:Point[];tone:string;wei
       borderRightWidth:2,borderTopWidth:2,borderColor:tone,transform:[{rotate:(45+Math.atan2(arrow.dy,arrow.dx)*180/Math.PI)+"deg"}]}}/>}
   </>;
 }
-function Tile({n,c,v,selected,entry,hover,phase,phaseColors,canAppend,delivered}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
-  phase?:Execution["phase"];phaseColors:Record<Execution["phase"],string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>}){
+function Tile({n,c,v,selected,entry,hover,state,phaseColors,canAppend,delivered}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
+  state?:Execution;phaseColors:Record<Execution["phase"],string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>}){
+  const phase=state?.phase;
   const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
   const color=hover||selected?c.accent:c.border;
   const tone=phase ? phaseColors[phase] : c.foregroundMuted;
   const kind = n.kind === "webhook" ? n.pullRequest ? "GitHub PR" : n.source ? webhookSourceNames[n.source.kind] : "Webhook" : kindName[n.kind];
-  const caption=[n.kind==="agent" ? null : kind, phase ? phaseLabels[phase] : null].filter(Boolean).join(" · ");
+  const caption=[n.kind==="agent" ? null : kind, state ? nodePhaseLabel(state) : null].filter(Boolean).join(" · ");
   const line=selected||hover?2:1, diamond=h/Math.SQRT2;
   return <>
     {n.kind==="agent"?<View style={{position:absolute,left:x,top:y,width:w,height:h,backgroundColor:c.surface1,
@@ -87,6 +88,6 @@ export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,
     {nodes.map(n=>{const p=toScreen(n,camera);
       if(p.x+nodeWidth*camera.zoom < -20||p.y+nodeHeight(n)*camera.zoom < -20||p.x>size.width+20||p.y>size.height+20)return null;
       return <Tile key={n.id} n={n} c={c} v={camera} selected={selected.has(n.id)}
-        entry={entry.includes(n.id)} hover={target===n.id} phase={states?.[n.id]?.phase} phaseColors={phaseColors} canAppend={canAppend} delivered={delivered}/>;})}
+        entry={entry.includes(n.id)} hover={target===n.id} state={states?.[n.id]} phaseColors={phaseColors} canAppend={canAppend} delivered={delivered}/>;})}
   </View>;
 }

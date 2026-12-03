@@ -306,7 +306,8 @@ export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSch
 export const applyRunGraph = defineRpc({ name:"flow.apply-graph", input:runGraphEditSchema.extend({run:id}), output:z.object({run:id}) });
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
 export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
-  action:z.enum(["yes","no","retry","accept"]), submissionId:id.optional(), suggestion:z.string().trim().max(4000).optional() })
+  action:z.enum(["yes","no","retry","accept"]), submissionId:id.optional(), suggestion:z.string().trim().max(4000).optional(),
+  waitForDispatch:z.boolean().optional() })
   .refine(i=>i.action!=="retry" || !!i.suggestion,{message:"请填写重试说明",path:["suggestion"]}), output:z.boolean() });
 const reviewRequest = z.object({run:id,node:id,visit:z.number().int().positive()}).strict();
 export const markDeliveryViewed = defineRpc({name:"flow.delivery-viewed", input:reviewRequest, output:z.boolean()});

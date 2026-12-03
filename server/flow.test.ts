@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "@getpaseo/client";
-import { addOutputTarget, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { addOutputTarget, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, enter, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { migrateRetiredDecisions } from "../shared/flow-legacy";
@@ -991,6 +991,56 @@ test("群聊翻页时返回本节点作者的约束、鼓励和交付项，群�
   assert.deepEqual(other.messages,[]);
   assert.equal(other.more,false);
   assert.deepEqual([other.constraints,other.encouragements],[[],[]]);
+});
+
+test("人工判断落盘即回执，慢派发、重复点击和启动中断都保留同一轮交接",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-decision-ack-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,"state.json"), checkpoint=join(dir,"checkpoint.json");
+  const runtime=new FlowRuntime(new FlowStore(file),0), host=native(dir);
+  runtime.attach(host.api);t.after(()=>runtime.dispose());
+  const gate={...human("review",null,"first"),parallel:{no:["second","third"]}};
+  const drawing=runtime.save(graph(gate,work("first"),work("second"),work("third")));
+  const id=await runtime.start(drawing.id,drawing.revision,"decision");
+  let release!:()=>void, sending!:()=>void;
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const entered=new Promise<void>(resolve=>{sending=resolve;});
+  const agentRef=host.api.agents.ref.bind(host.api.agents);
+  host.api.agents.ref=agent=>{
+    const ref=agentRef(agent), send=ref.send.bind(ref);
+    ref.send=async(...args)=>{
+      if(agent===runtime.store.run(id).states.second.agentId) throw Error("执行主机离线");
+      const result=await send(...args);
+      // The native send succeeded, but the plugin hasn't recorded its acknowledgement.
+      if(agent===runtime.store.run(id).states.first.agentId){sending();await held;}
+      return result;
+    };
+    return ref;
+  };
+  let acknowledged=false;
+  const decision=runtime.action(id,"review",1,"no","重新核对",false).then(()=>{acknowledged=true;});
+  try {
+    await entered;await new Promise<void>(resolve=>setImmediate(resolve));
+    assert(acknowledged,"慢后继仍在派发时应已收到判断回执");
+    await copyFile(file,checkpoint);
+    const saved=new FlowStore(checkpoint).run(id);
+    assert.equal(saved.states.review.lastExit,"no");
+    assert.deepEqual([saved.states.first.launch,saved.states.second.launch,saved.states.third.launch],["sending","needed","needed"]);
+    assert.equal(saved.messages.filter(m=>m.suggestion==="重新核对").length,1);
+  } finally {release();await decision;await runtime.tick();}
+  await assert.rejects(runtime.action(id,"review",1,"yes",undefined,false),/已经交接/);
+  const check=(r:Run)=>{
+    assert.equal(r.states.first.launch,"none");assert.equal(r.states.third.launch,"none");
+    assert.equal(r.states.second.phase,"blocked");assert.match(r.states.second.reason,/执行主机离线/);
+    assert.deepEqual([r.states.first.visit,r.states.second.visit,r.states.third.visit],[1,1,1]);
+    assert.equal(r.messages.filter(m=>m.suggestion==="重新核对").length,1);
+    assert.equal(new Set(host.created).size,3);assert.equal(host.created.length,3);
+    assert.equal(host.sent.length,2);assert(host.sent.every(m=>m.text.includes("重新核对")));
+  };
+  check(runtime.store.run(id));runtime.dispose();
+  const reopened=new FlowRuntime(new FlowStore(checkpoint),0);reopened.attach(host.api);t.after(()=>reopened.dispose());
+  await reopened.tick();await reopened.tick();
+  check(reopened.store.run(id));
 });
 
 test("首次和返工派发必须遵守的约束与可选鼓励，未填的节点仍能交付",async t=>{

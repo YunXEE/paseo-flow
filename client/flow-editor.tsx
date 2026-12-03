@@ -5,7 +5,7 @@ import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
 import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
-import { Button, Field, Label, Row, key, phaseLabels, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Button, Field, Label, Row, key, nodePhaseLabel, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { createDraftNode, WorkFields, type ProfileList } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
@@ -129,7 +129,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const inspector=<ScrollView key={n?.id??(edge?"edge":"flow")} testID="flow-inspector-scroll" keyboardShouldPersistTaps="handled" style={{flex:1,minHeight:0}} contentContainerStyle={{padding:16,gap:14}}>
     {n&&settingsLocked?<>
       <Text style={{color:c.foreground,fontSize:17,fontWeight:"600"}}>{n.name}</Text>
-      {runEdit?.run.states[n.id]&&<Label c={c} muted>{phaseLabels[runEdit.run.states[n.id].phase]}</Label>}
+      {runEdit?.run.states[n.id]&&<Label c={c} muted>{nodePhaseLabel(runEdit.run.states[n.id])}</Label>}
       {n.kind==="agent"&&!!n.prompt&&<Label c={c}>{n.prompt}</Label>}
       {n.kind==="agent"&&<GuidanceFields c={c} node={n} hostId={host}/>}
       {allLinks.filter(e=>e.target===n.id).length>1&&<Label c={c} muted>多个前驱到达时 · {n.join==="all"?"等待汇合":"分别启动"}</Label>}

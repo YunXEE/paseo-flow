@@ -19,7 +19,7 @@ import { useProjectMode } from "./project-mode";
 import { useFlowWorkspaces } from "./flow-workspaces";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery } from "./flow-room-query";
-import { Button, Field, Label, Row, phaseLabels, runStatusLabel, type Colors } from "./flow-ui";
+import { Button, Field, Label, Row, nodePhaseLabel, runStatusLabel, type Colors } from "./flow-ui";
 import { hostRpcSources } from "./host-rpc";
 
 type Commit={hash:string;cwd:string;workspaceId:string};
@@ -41,7 +41,7 @@ function HumanDecision({c,run,node,visit,refresh}:{c:Colors;run:string;node:stri
     if(sending.current||(action==="no"&&!suggestion.trim()))return;
     sending.current=true;setBusy(true);setError("");
     try {
-      const ok=await act({run,node,visit,action,...(action==="no"?{suggestion:suggestion.trim()}:{})});
+      const ok=await act({run,node,visit,action,waitForDispatch:false,...(action==="no"?{suggestion:suggestion.trim()}:{})});
       await refresh();
       if(!ok)throw Error("本轮判断已处理，请查看最新记录。");
     } catch(e){setError(e instanceof Error?e.message:String(e));}
@@ -101,20 +101,24 @@ interface Props {
 export function RunRoom(props:Props) {
   const get=useRpc(getRun);
   const {ref,visible}=useFlowVisibility();
+  const dispatchRefreshUntil=useRef(0);
   const q=useQuery({...flowRoomQuery(props.host,props.runId,()=>get({run:props.runId})),
     enabled:visible, notifyOnChangeProps:visible?undefined:[],
     refetchInterval:visible?q=>{
       const run=q.state.data;
+      if(run?.status==="active" && Date.now()<dispatchRefreshUntil.current &&
+        Object.values(run.states).some(s=>s.phase==="running" && s.launch!=="none")) return 350;
       return run?.status==="closed"&&!chatRecipients(run).length&&!run.graph.nodes.some(n=>{const archive=deliveryReview(run,n.id)?.archive;return archive==="manual"||archive==="queued";})?false:2000;
     }:false,retry:false});
   return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,minHeight:0}}>
     {q.data ? <RunView key={JSON.stringify([props.host,props.runId])} {...props} run={q.data} visible={visible}
-      queryError={q.error?.message} refresh={()=>q.refetch()}/> : <Label c={props.c} muted>{q.error?.message||"读取运行记录…"}</Label>}
+      queryError={q.error?.message} refresh={()=>q.refetch()}
+      refreshDecision={()=>{dispatchRefreshUntil.current=Date.now()+2000;return q.refetch();}}/> : <Label c={props.c} muted>{q.error?.message||"读取运行记录…"}</Label>}
   </View>;
 }
 
-function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,openAgent,openChanges,queryError,refresh,visible}:Props & {
-  run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>;
+function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,openAgent,openChanges,queryError,refresh,refreshDecision,visible}:Props & {
+  run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>; refreshDecision:()=>Promise<unknown>;
 }) {
   const act=useRpc(humanAction),post=useRpc(sendChat),close=useRpc(closeRun),grant=useRpc(setBroadcastPermission);
   const hosts=useHosts();
@@ -205,7 +209,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
       {attachment&&n&&!closed?<RunAppendForm c={c} host={host} run={r} source={n} port={attachment.port} busy={busy}
         cancel={()=>setAttachment(null)} submit={fn=>void command(fn,selectNode)}/>:
         view==="decisions"?<RunDecisions c={c} run={r} refresh={refresh}/>:
-        view==="records"&&n&&s?<><Label c={c}>{n.name} · {s.phase==="waiting"&&s.pendingSubmission?"待验收":phaseLabels[s.phase]}</Label>
+        view==="records"&&n&&s?<><Label c={c}>{n.name} · {s.phase==="waiting"&&s.pendingSubmission?"待验收":nodePhaseLabel(s)}</Label>
         {showRequest&&<View style={{padding:10,gap:8,borderLeftWidth:3,borderColor:agentBlocked?c.statusWarning:c.accent,backgroundColor:c.surface1,borderRadius:6}}>
           <Label c={c}>{agentWaiting?"需要你回答":s.requiredAction?"需要你处理":"阻断原因"}</Label>
           <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{(agentBlocked&&s.requiredAction)||s.reason||"本轮没有记录说明。"}</Text>
@@ -230,12 +234,12 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
         {n.kind==="agent"&&n.remote&&<Label c={c} muted>{hosts.find(target=>target.serverId===n.remote!.hostId)?.label??n.remote.hostId}
           {s.phase==="running"&&!s.remoteVisits?.some(record=>record.visit===s.visit)?" · 等待执行主机接单":""}</Label>}
         {n.kind==="agent"&&s.agentId&&(!n.remote||s.remoteVisits?.some(record=>record.visit===s.visit))&&<Row>
-          <Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} onPress={()=>openAgent(s.agentId!,n.remote?.hostId)}/>
+          <Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} disabled={s.launch!=="none"} onPress={()=>openAgent(s.agentId!,n.remote?.hostId)}/>
           {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={s.workspaceId??n.workspaceId} visible={visible} open={()=>openChanges(s.workspaceId??n.workspaceId,s.agentId!)}/>}</Row>}
         {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
           run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
         {waitingForAction&&!closed&&n.kind==="human"&&<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}
-          c={c} run={r.id} node={n.id} visit={s.visit} refresh={refresh}/>}
+          c={c} run={r.id} node={n.id} visit={s.visit} refresh={refreshDecision}/>}
         <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} requestShown={showRequest} readingVisit={reading?.node===n.id?reading.visit:undefined}
           onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={renderCommit}/>
       </>:<Label c={c} muted>此运行没有节点记录。</Label>}

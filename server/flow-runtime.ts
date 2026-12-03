@@ -572,7 +572,7 @@ export class FlowRuntime {
       return outcome;
     }));
   }
-  async action(id: string, node: string, visit: number, action: "yes"|"no"|"retry", suggestion?: string) {
+  async action(id: string, node: string, visit: number, action: "yes"|"no"|"retry", suggestion?: string, waitForDispatch = true) {
     await this.locked(id,async()=>{
       this.store.update(id,r=>{
         const n=r.graph.nodes.find(n=>n.id===node);
@@ -586,7 +586,9 @@ export class FlowRuntime {
           finish(r,node,visit,summary,action==="yes",action==="no" ? text : undefined);
         }
       });
-      await this.pump(id);
+      // finish persisted the chosen exit, successor visits and their pending work together.
+      if (action !== "retry" && !waitForDispatch) this.schedulePump(id);
+      else await this.pump(id);
     });
   }
   private webhookGate(target: {run:string;node:string;visit:number}) {
@@ -617,7 +619,7 @@ export class FlowRuntime {
       if (evidence.result === "pending") return {url, detail, result:"ignored" as const};
       const yes = evidence.result === "success";
       this.store.update(id, r => finish(r, node, visit, detail, yes));
-      this.resumeAfterWebhook(id);
+      this.schedulePump(id);
       return {url, detail, result:yes ? "yes" as const : "no" as const};
     });
   }
@@ -650,11 +652,11 @@ export class FlowRuntime {
           (draft.webhookReceipts ??= []).push({path, delivery:delivery.id, fingerprint:delivery.fingerprint});
           for (const {node,visit,reply} of waiting) finish(draft, node, visit, reply!.detail, reply!.result === "yes");
         });
-        this.resumeAfterWebhook(r.id);
+        this.schedulePump(r.id);
       });
     }));
   }
-  private resumeAfterWebhook(id: string) {
+  private schedulePump(id: string) {
     if (this.api) void this.locked(id, () => this.pump(id)).catch(e => console.error("Flow", id, errorText(e)));
   }
   async mergePullRequest(id:string, nodeId:string, visit:number) {
