@@ -107,14 +107,13 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 | 入口 | 使用方式 |
 |---|---|
 | 分类更改 | 在当前 Workspace、Agent 或仓库查看代码、二进制资产、LFS、未推送提交与文件历史。从节点打开交付的哈希能查看确切版本。原有 Workspace 归属筛选仍沿用会话标题和提交标题的匹配规则。 |
-| 主机性能 | 打开后显示 Windows 主机 CPU、内存、GPU 与主要进程组。离开后停止轮询，采集器会在空闲后退出。 |
 | 图定义 JSON | 从画布复制定义到项目仓库，或将已有定义读入当前画布。项目规范和节点 Skill 可继续跟随代码库。 |
 
 插件运行 ID 沿用 `paseo-flow`。Flow 运行与草图保存在相应主机 Paseo home 的 `flow-workbench` 目录。本项目独立安装开发依赖、构建和维护。
 
 ## 安装到其他主机
 
-Flow 当前本地开发版本为 `1.3.5`。跨主机协作时，在发起主机和执行主机使用同一版本。通过 Git 安装时，`<ref>` 填仓库中已发布的引用；本地目录可以直接热重载。运行 Paseo 的账号需要能用 Git 读取私有仓库并运行 npm。
+跨主机协作时，在发起主机和执行主机安装同一版本。从 Git 安装需要仓库读取权限和 npm。将 `<ref>` 换成已发布的 Git 标签，例如版本号前加 `v`。
 
 首次安装时，在目标主机的终端执行以下命令。Paseo 会从 GitHub 拉取源码，按照锁文件安装运行依赖并加载插件。
 
@@ -129,7 +128,14 @@ paseo plugin ls paseo-flow --json
 paseo plugin update paseo-flow --ref <ref>
 ```
 
-各台主机分别保存自己的模板、运行记录和项目设置。首页会标出未连接的主机，其余主机的记录仍可打开。「主机性能」查看标题栏当前选中的主机，性能采样目前支持 Windows。
+同一版本发布到 npm 后，也可以直接安装 npm 包。将 `<version>` 换成对应标签去掉 `v` 后的版本号。在一台主机上选择一种来源即可，两种来源都使用插件 ID `paseo-flow`。
+
+```sh
+paseo plugin install npm:flow-workbench@<version>
+paseo plugin ls paseo-flow --json
+```
+
+各台主机分别保存模板、运行记录和项目设置。在同一个工作台首页选择要打开的模板或运行。详情页的「返回工作台」回到这个首页。
 
 ### 用 Git 更新开发目录
 
@@ -142,16 +148,18 @@ git pull --ff-only
 paseo plugin reload paseo-flow
 ```
 
-### 离线安装
+### 发布安装包与离线安装
 
-维护者在装好开发依赖的仓库中执行 `npm pack --ignore-scripts`，即可生成包含运行依赖的 `flow-workbench-1.3.5.tgz`。
+在与 Git 标签对应的检出目录安装开发依赖，执行 `npm run pack:release`。产物位于 `.artifacts/release/flow-workbench-<version>.tgz`，包含插件和锁定的运行依赖，可用于离线安装。Git 源保留依赖准备命令，npm 包和离线包使用随包提供的依赖。
+
+双端发布时，将同一个 `.tgz` 附到对应标签的 GitHub Release，并对这个文件执行 `npm publish <安装包路径>`。公开 npm 包的内容对所有人可见。npm 发布账号需要拥有该包的发布权限。
 
 把安装包放入 Mac 的「下载」目录，在终端执行以下命令。
 
 ```sh
 plugin_dir="$HOME/GitProjects/paseo-plugins/CoCoWorkbench"
 mkdir -p "$plugin_dir"
-tar -xzf "$HOME/Downloads/flow-workbench-1.3.5.tgz" -C "$plugin_dir" --strip-components=1
+tar -xzf "$HOME/Downloads/flow-workbench-<version>.tgz" -C "$plugin_dir" --strip-components=1
 paseo plugin install "$plugin_dir"
 paseo plugin ls paseo-flow --json
 ```
@@ -179,6 +187,6 @@ paseo plugin ls paseo-flow --json
 
 ## 本地验证
 
-安装开发依赖后运行 `npm run typecheck` 和 `npm test`。在目标 Paseo 版本上安装或热重载插件后，运行 `npm run smoke`，可核对 Flow 列表、Git 文件历史和 Windows 主机采样。测试中的会话与人工判断使用隔离夹具。
+安装开发依赖后运行 `npm run typecheck` 和 `npm test`。在目标 Paseo 版本上安装或热重载插件后，运行 `npm run smoke`，可核对工作台、在途运行和 Git 文件历史。测试中的会话与人工判断使用隔离夹具。
 
 确认过的改动在推送前增加补丁版本，例如 `1.0.1 → 1.0.2`。随 Paseo 更新做兼容适配时，增加次版本并将补丁版本归零，例如 `1.0.2 → 1.1.0`，同时更新 `paseo-plugin.json` 的宿主兼容范围。兼容上限使用下一个 Paseo 次版本的排他边界，例如适配 `0.17.x` 时使用 `<0.18.0`，让同一系列的补丁版本自动落在范围内。同步更新 `package.json` 和 `package-lock.json`，验证后为版本提交打对应的 `v<版本>` 标签。

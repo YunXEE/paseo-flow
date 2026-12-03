@@ -9,7 +9,6 @@ import { applyRunGraph,badgesRpc,catalogRpc,getRun,humanAction,listFlows,mergeFl
 import { changesRpc,gitAvailableRpc,historyRpc,sidebarRpc } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
 import { projectIconRpc } from "../shared/project-icon";
-import { monitorRpc } from "../shared/monitor";
 
 const client=new DaemonClient({url:process.env.PASEO_URL||"ws://127.0.0.1:6767/ws",clientId:"flow-smoke",clientType:"cli",
   localCredential:async()=>(await readFile(join(process.env.PASEO_HOME||join(homedir(),".paseo"),"local-credential"),"utf8")).trim(),reconnect:{enabled:false},connectTimeoutMs:10000});
@@ -89,12 +88,10 @@ try{
     const sidebar=sidebarRpc.output.parse(await rpc(sidebarRpc.name,{items:[{id:workspaceId,name:"",cwd}]}));
     assert.equal(sidebar.items.length,0);
   }
-  const host=process.platform==="win32"?monitorRpc.output.parse(await rpc(monitorRpc.name,{})).host:null;
-  if(host)assert(host.memoryTotal>0 && host.processCount>0 && host.sampledAt>Date.now()-60000);
   const absent=await client.fetchAgent(randomUUID()).catch((e:Error)=>String(e.message));
   console.log(JSON.stringify({plugin:"running",daemonVersion,clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
     projectIconsChecked:iconSamples.length,nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
     libraryFlows:library.drawings.length,activeRuns:liveRuns.length,liveRuns,
     task:state&&{name:task!.node,visit:state.visit,receipts:state.receipts.length,snapshots:state.artifacts.length,commits:state.commits.map(v=>[v.visit,v.hash.slice(0,10)])},
-    diffMode:mode.aggregateCommits?"aggregate":"native",gitHead,commitFiles,host:host&&{name:host.hostname,cpu:host.cpu,gpus:host.gpus.length,processCount:host.processCount,memoryTotal:host.memoryTotal},absentAgentResponse:absent===null?"null":typeof absent==="string"?absent:"record"},null,2));
+    diffMode:mode.aggregateCommits?"aggregate":"native",gitHead,commitFiles,absentAgentResponse:absent===null?"null":typeof absent==="string"?absent:"record"},null,2));
 }finally{await client.close();}

@@ -1,7 +1,8 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AgentChangesPanel, WorkspaceChangesPanel } from "./client/panel";
 import { contributeAgentPills } from "./client/pill";
-import { Workbench, WorkbenchScreen } from "./client/flow-workbench";
+import { WorkbenchScreen } from "./client/flow-workbench";
+import { FlowLibrary } from "./client/flow-library";
 import { TaskPanel } from "./client/flow-task-panel";
 import { taskPanelId, workspaceChangesPanelId } from "./client/flow-task-layout";
 import { FlowSidebar } from "./client/flow-sidebar";
@@ -19,7 +20,7 @@ export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({id:"sidebar-style",title:"侧栏样式",icon:"SlidersHorizontal",Component:SidebarSettings});
   client.addSettingsScreen({id:"project-settings",title:"项目设置",icon:"FolderCog",Component:ProjectSettings});
   client.addSettingsScreen({id:"flow-data",title:"Flow 数据",icon:"Database",Component:p=><FlowDataSettings key={p.host.id} {...p}/>});
-  client.addWorkspacePanel({id:"workbench",title:name,icon:"Workflow",locations:["workspace","explorer"],Component:p=><Workbench {...p} client={client} params={{}}/>});
+  client.addWorkspacePanel({id:"workbench",title:name,icon:"Workflow",locations:["workspace","explorer"],Component:p=><FlowLibrary {...p} client={client}/>});
   client.addWorkspacePanel({id:taskPanelId,title:"Flow 任务",icon:"Workflow",locations:["explorer"],Component:p=><TaskPanel {...p} client={client}/>});
   client.addCommandCenterItem({id:"flow",title:"打开 "+name,icon:"Workflow",context:"global",onSelect:({openScreen})=>openScreen({screenId:"flow"})});
   client.addWorkspacePanel({ id: workspaceChangesPanelId, title: "分类更改", icon: "Files", locations: ["explorer"], Component: WorkspaceChangesPanel });

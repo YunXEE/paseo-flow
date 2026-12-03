@@ -2,7 +2,7 @@
   "id": "paseo-flow",
   "name": "Flow",
   "icon": "assets/icon.png",
-  "description": "绘制 Flow、安排节点 Agent、群聊与判断。审阅 Git 更改，查看主机性能。",
+  "description": "绘制和运行跨主机 Flow，安排节点 Agent、查看交付与群聊、审阅 Git 更改。",
   "requirements": { "paseo": ">=0.16.1 <0.19.0" },
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund"]]
 }

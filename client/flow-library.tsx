@@ -2,13 +2,14 @@ import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import type { RpcOutput } from "@getpaseo/plugin";
-import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
+import { useWorkspace, type PluginClientContext, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { deleteFlow, type Drawing, type listFlows, type RunSummary } from "../shared/flow";
 import { useFlowLibraryHosts } from "./flow-library-hosts";
 import { hostForeground, useHostAppearances } from "./host-appearance";
 import { statusPalette } from "./status-colors";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { openLibraryEntry } from "./flow-task-navigation";
+import { useProjectMode } from "./project-mode";
 import { Button, Label, Row, runStatusLabel, type Colors } from "./flow-ui";
 
 type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
@@ -28,7 +29,14 @@ function LibraryRow({ c, title, owner, detail, onOpen, action }: {
   </View>;
 }
 
-export function FlowLibrary({ host, theme, client }: PluginScreenProps & { client: PluginClientContext }) {
+function WorkspaceChanges({host,workspaceId,client,c,visible}:{host:string;workspaceId:string;client:PluginClientContext;c:Colors;visible:boolean}) {
+  const cwd=useWorkspace(workspaceId,w=>w.directory);
+  const mode=useProjectMode(host,cwd??"",workspaceId,visible);
+  if(mode.data?.configError) return <Text style={{color:c.statusWarning}}>{mode.data.configError}</Text>;
+  return mode.data?.aggregateCommits ? <Button c={c} title="分类更改" onPress={()=>client.openPanel("workspace-changes",{workspaceId,location:"explorer"})}/> : null;
+}
+
+export function FlowLibrary({ host, theme, client, workspaceId }: Pick<PluginScreenProps,"host"|"theme"> & {client:PluginClientContext;workspaceId?:string}) {
   const c = theme.colors;
   const {ref, visible} = useFlowVisibility<ScrollView>();
   const sources = useFlowLibraryHosts(host, client, visible);
@@ -82,8 +90,7 @@ export function FlowLibrary({ host, theme, client }: PluginScreenProps & { clien
   }
   return <ScrollView ref={ref} testID="flow-library" style={{flex:1,backgroundColor:c.surface0}} contentContainerStyle={{padding:16,gap:16}}>
     <Row><Button c={c} title="新建 Flow" disabled={!selected.owner} onPress={() => open(selected, { create: "1" })}/>
-      <Button c={c} title={multiple ? "主机性能 · " + selected.label : "主机性能"} disabled={!selected.owner}
-      onPress={() => open(selected, { section: "pulse" })}/></Row>
+      {workspaceId&&<WorkspaceChanges host={host.id} workspaceId={workspaceId} client={client} c={c} visible={visible}/>}</Row>
     {sources.map(s => {
       if (s.error) return <Row key={s.id}><Text selectable style={{color:c.statusDanger}}>{s.label} · {s.error.message}</Text>
         <Button c={c} title={"重新读取 " + s.label} onPress={s.retry}/></Row>;
