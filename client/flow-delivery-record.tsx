@@ -2,8 +2,10 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
+import { Markdown } from "@getpaseo/plugin/client/ui";
 import { archiveDelivery, markDeliveryViewed, type DeliveryReview } from "../shared/flow";
 import { observeVisibleDelivery } from "./flow-delivery-visibility";
+import { deliveryMarkdown } from "./flow-history";
 import { Button, Label, Row, type Colors } from "./flow-ui";
 
 interface Props {
@@ -59,7 +61,7 @@ export function DeliveryRecord({c,host,run,node,review,active,selected,onSelect,
   return <View style={{gap:5}}>
     {author&&<Label c={c} muted>{author}</Label>}
     <View ref={marker} collapsable={false} testID="coco-current-delivery">
-      <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:19}}>{summary}</Text>
+      <Markdown>{deliveryMarkdown(summary)}</Markdown>
     </View>
     <Row><Label c={c} muted>{status}</Label>
       {active&&!viewed&&!archived&&<Button c={c} title="查看本次交付" disabled={busy} onPress={viewDelivery}/>}

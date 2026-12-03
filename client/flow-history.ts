@@ -1,5 +1,10 @@
 import type { Execution, Message } from "../shared/flow";
 
+// The journal stores a status prefix on the first line. Give a heading, list or table its own block.
+export function deliveryMarkdown(text: string) {
+  return text.replace(/^(已交付|提交待验) · /, "$1\n\n");
+}
+
 export function formatChatTime(at: string, today: Date): string {
   const time = new Date(at);
   if (!Number.isFinite(time.getTime())) return "—";

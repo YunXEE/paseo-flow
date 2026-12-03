@@ -1,18 +1,18 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { deliveryReview, type Artifact, type Execution, type FlowNode, type Message, type Run } from "../shared/flow";
 import { DeliveryRecord } from "./flow-delivery-record";
-import { nodeHistory } from "./flow-history";
+import { deliveryMarkdown, nodeHistory } from "./flow-history";
 import { Preview } from "./flow-preview";
 import { Button, Label, Row, type Colors } from "./flow-ui";
 
 type Visit = ReturnType<typeof nodeHistory>["visits"][number];
 export type RecordedCommit=Execution["commits"][number];
 function webLink(value:string){
-  const target=value.match(/^\[[^\]]*\]\((.+)\)$/s)?.[1]??value;
-  try{const url=new URL(target);return url.protocol==="http:"||url.protocol==="https:"?url.href:null;}catch{return null;}
+  if(!/^https?:\/\/\S+$/i.test(value.trim()))return null;
+  try{return new URL(value).href;}catch{return null;}
 }
 function shownEventText(message:Message, request?:Execution) {
   if (request?.phase==="blocked"&&message.actor==="system") {
@@ -31,7 +31,9 @@ function shownEventText(message:Message, request?:Execution) {
 function Events({c,events,request}:{c:Colors;events:Message[];request?:Execution}) {
   return <>{events.map(m=><View key={m.seq} style={{gap:3}}>
     <Label c={c} muted>{m.by} · {new Date(m.at).toLocaleString()}</Label>
-    <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:19}}>{shownEventText(m,request)}</Text>
+    {m.actor==="system" && /^(已交付|提交待验) · /.test(m.text)
+      ? <Markdown>{deliveryMarkdown(m.text)}</Markdown>
+      : <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:19}}>{shownEventText(m,request)}</Text>}
   </View>)}</>;
 }
 
@@ -59,7 +61,8 @@ export function SubmissionEvidence({c,run,node,record,renderCommit}:Pick<History
           {file?<Button c={c} title={file.path} active={preview?.sha===file.sha} onPress={()=>showArtifact(file)}/>:
             url?<Text accessibilityRole="link" selectable style={{color:c.accent,fontSize:13,textDecorationLine:"underline"}}
               onPress={()=>void openExternalUrl(url).catch(e=>fail(String(e)))}>{url}</Text>:
-            <Text selectable style={{color:c.foreground,fontSize:13}}>{r.value}</Text>}
+            item?.check?.type==="file" || item?.check?.type==="commit" ? <Text selectable style={{color:c.foreground,fontSize:13}}>{r.value}</Text> :
+            <Markdown>{r.value}</Markdown>}
         </View>;
       })}
       <Row>{record.artifacts.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} title={"预览 "+a.name}

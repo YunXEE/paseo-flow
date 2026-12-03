@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Markdown } from "@getpaseo/plugin/client/ui";
 import { useRpc, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { getRun, nativeDeliveryKind, nativeDeliveryReview, nativeDeliverySchema, type NativeDelivery } from "../shared/flow";
 import { DeliveryRecord } from "./flow-delivery-record";
+import { deliveryMarkdown } from "./flow-history";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { Label } from "./flow-ui";
 
@@ -26,7 +28,7 @@ function TimelineDelivery({agentId,host,item,theme}: PluginTimelineItemProps<Nat
     <Label c={c} muted>{record.title} · 第 {record.visit} 次交付</Label>
     {review ? <DeliveryRecord key={record.seq} c={c} host={host.id} run={record.run} node={record.node} review={review}
       active={visible} selected onSelect={()=>{}} summary={record.summary}/> :
-      <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:19}}>{record.summary}</Text>}
+      <Markdown>{deliveryMarkdown(record.summary)}</Markdown>}
   </View>;
 }
 

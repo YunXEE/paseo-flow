@@ -2,6 +2,7 @@ import { createElement, useMemo } from "react";
 import { Image, Platform, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
+import { Markdown } from "@getpaseo/plugin/client/ui";
 import { artifactRpc, type Artifact } from "../shared/flow";
 import { remoteArtifactRpc } from "../shared/flow-remote";
 import { hostRpcSources } from "./host-rpc";
@@ -32,6 +33,7 @@ export function Preview({run,a,c,remote}:{run:string;a:Artifact;c:Colors;remote?
     <Label c={c}>{a.name}　·　第 {a.visit} 次交付</Label>
     {q.isLoading&&<Label c={c} muted>正在读取预览…</Label>}{q.error&&<Text style={{color:c.statusDanger}}>{q.error.message}</Text>}
     {q.data&&(a.mime.startsWith("image/")?<Image accessibilityLabel={a.name} resizeMode="contain" source={{uri:"data:"+a.mime+";base64,"+q.data}} style={{width:"100%",height:320}}/>:
+      a.mime==="text/markdown"?<Markdown>{decoded}</Markdown>:
       a.mime.startsWith("text/")&&a.mime!=="text/html"?<Text selectable style={{color:c.foreground,fontSize:13,lineHeight:21}}>{decoded}</Text>:
       html?createElement("iframe",{title:a.name,sandbox:"allow-scripts",referrerPolicy:"no-referrer",srcDoc:html,style:{border:0,width:"100%",height:430,backgroundColor:"white"}}):
       a.mime.startsWith("video/")&&Platform.OS==="web"?createElement("video",{controls:true,preload:"metadata",src:"data:"+a.mime+";base64,"+q.data,style:{width:"100%",maxHeight:430}}):

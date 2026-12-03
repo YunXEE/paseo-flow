@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
+import { Markdown } from "@getpaseo/plugin/client/ui";
 import { canMentionAll, getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, setBroadcastPermission, type Attachment, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
@@ -218,7 +219,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
           onPress={()=>void command(()=>grant({run:r.id,node:n.id,allowed:!canMentionAll(n)}))}/></Row>}
         {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<View style={{padding:9,gap:7,backgroundColor:c.surface1,borderRadius:6}}>
           <Label c={c}>交付待确认</Label>
-          <Text selectable style={{color:c.foreground,fontSize:13,lineHeight:20}}>{s.pendingSubmission.summary}</Text>
+          <Markdown>{s.pendingSubmission.summary}</Markdown>
           <SubmissionEvidence key={s.pendingSubmission.id} c={c} run={r} node={n}
             record={{visit:s.pendingSubmission.visit, receipts:s.pendingSubmission.receipts??[], commits:s.pendingSubmission.commits??[],
               artifacts:s.pendingSubmission.artifacts??[]}} renderCommit={renderCommit}/>
