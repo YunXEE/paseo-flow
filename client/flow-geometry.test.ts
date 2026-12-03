@@ -113,7 +113,7 @@ test("旧图兼容，节点可保存在原点四周，网格吸附按世界坐�
   assert.deepEqual(place({x:-124.4,y:127.8},false),{x:-124,y:128});
 });
 test("四种节点按侧端口中心吸附，已有自由摆放的节点也可作为对齐参照",()=>{
-  for (const kind of ["agent","human","metric","webhook"] as const) {
+  for (const kind of ["agent","human","webhook"] as const) {
     const half=nodeHeight({kind})/2;
     for (const center of [-242,-1,0,59,242]) {
       const point=place({x:111,y:center-half},true,kind);

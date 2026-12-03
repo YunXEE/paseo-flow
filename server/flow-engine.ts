@@ -225,7 +225,7 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
     if (updated.has(node.id) || !sameNodeSettings(runNodeSettings(node), update.before))
       throw Error("「" + node.name + "」的设置已在别处更新，请刷新运行图");
     const replacement = normalizeNodeGuidance(nodeSchema.parse(replaceRunNodeSettings(node,update.after)));
-      validateNodeSettings(replacement, true, {node,cwd:run.cwd});
+      validateNodeSettings(replacement, true, node);
     if (node.join === "all" && replacement.join !== "all" && Object.values(run.states[node.id].arrivals).some(Boolean))
       releaseArrivals.push(node.id);
     nodes.set(node.id, replacement);
@@ -335,7 +335,7 @@ export function recordBlock(run: Run, node: FlowNode, reason: string, requiredAc
 
 export function retry(r: Run, n: FlowNode, visit: number, note?: string) {
   const s=r.states[n.id];
-  if (r.status!=="active" || s.visit!==visit || s.phase!=="blocked" || n.kind==="human" || n.kind==="webhook" || s.visit===0 || isWaitingForJoin(s)) throw Error("当前节点没有可重试的工作");
+  if (r.status!=="active" || s.visit!==visit || s.phase!=="blocked" || n.kind!=="agent" || s.visit===0 || isWaitingForJoin(s)) throw Error("当前节点没有可重试的工作");
   const retryNote=note?.trim();
   if (!retryNote || retryNote.length>4000) throw Error("请填写 1 至 4000 字的重试说明");
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";

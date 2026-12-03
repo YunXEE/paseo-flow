@@ -297,10 +297,9 @@ test("返工前新接入的独立任务仍要交付，等待期间保留已完�
   assert.equal(run.status, "ready");
 });
 
-test("汇合也可落在判断上，齐备后才显示为待判断或产生指标和 Webhook 工作", () => {
+test("汇合也可落在判断上，齐备后才显示为待判断或等待 Webhook 事件", () => {
   const decisions: FlowNode[] = [
     {...human("judge"), join:"all"},
-    {...human("judge"), kind:"metric", join:"all", rule:{mode:"atMost", threshold:10, unit:"ms", file:"metrics.json"}},
     {...human("judge"), kind:"webhook", join:"all", event:"check",source:{kind:"custom",topic:"fixture"}},
   ];
   for (const judge of decisions) {
@@ -317,7 +316,7 @@ test("汇合也可落在判断上，齐备后才显示为待判断或产生指�
     finish(run, "right", 2, "采用", true);
     assert.equal(run.states.judge.visit, 1);
     assert.equal(isWaitingForJoin(run.states.judge), false);
-    assert.equal(run.states.judge.phase, judge.kind === "metric" ? "running" : "blocked");
+    assert.equal(run.states.judge.phase, "blocked");
     assert.equal(Boolean(run.states.judge.webhook), judge.kind === "webhook");
     assert.equal(flowIndex({version:1, drawings:[], runs:[run]}).runs[0].decisions, judge.kind === "human" ? 1 : 0);
     finish(run, "judge", 1, "完成", true);
@@ -365,18 +364,15 @@ test("独立画出的人工回路保留为待启动，之后再接入已交付�
   assert.equal(reopened.status, "ready");
 });
 
-test("拒绝替换旧节点、悬空、自动判断回路以及归档后的修改", () => {
+test("拒绝替换旧节点、悬空引用以及归档后的修改", () => {
   const legacy = {...work("old"), profileId:undefined, provider:"codex"};
   const run = makeRun(drawing(legacy), "validation");
-  const loop = {...human("m"), kind:"metric" as const, workspaceId:"ws",
-    rule:{mode:"atMost" as const, unit:"ms" as const, threshold:10, file:"metrics.json"}};
   const bad: [Partial<Omit<RunGraphEdit, "request">>, RegExp][] = [
     [{nodes:[work("old")]}, /同 ID/],
     [{nodes:[work("new", "old")]}, /本批连线/],
     [{nodes:[{...work("new"), prompt:" "}]}, /任务说明/],
     [{links:[link("old", "yes", "old")]}, /没有所选出口/],
     [{nodes:[work("new")], links:[link("new", "next", "missing")]}, /不存在/],
-    [{nodes:[loop], links:[link("old", "next", "m"), link("m", "yes", "m")]}, /自动判断回路/],
   ];
   const before = structuredClone(run);
   for (const [change, error] of bad) {

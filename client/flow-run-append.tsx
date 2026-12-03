@@ -4,7 +4,7 @@ import {useQuery} from "@tanstack/react-query";
 import {useRpc} from "@getpaseo/plugin/client";
 import {appendRunNode, completedOutput, freeOutputs, nodeSchema, outputTargets, profilesRpc, validateNodeSettings, withOutputTargets, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { useFlowWorkspaces } from "./flow-workspaces";
-import {createDraftNode, MetricFields, WorkFields} from "./flow-node-form";
+import {createDraftNode, WorkFields} from "./flow-node-form";
 import {WebhookFields} from "./flow-webhook-fields";
 import {kindName, nodeKinds, outletName} from "./flow-surface";
 import {Button, Field, Label, Row, type Colors} from "./flow-ui";
@@ -17,7 +17,7 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
   const append=useRpc(appendRunNode), getProfiles=useRpc(profilesRpc);
   const draft=(kind:FlowNode["kind"])=>createDraftNode(kind,{x:0,y:0});
   const [node,setNode]=useState<FlowNode>(()=>draft("agent"));
-  const ws=useFlowWorkspaces(host,node.kind==="agent"||node.kind==="metric");
+  const ws=useFlowWorkspaces(host,node.kind==="agent");
   const profiles=useQuery({queryKey:["flow-native-profiles",host],queryFn:()=>getProfiles({}),enabled:node.kind==="agent",staleTime:15000,retry:false});
   const attached=run.extensions?.some(e=>e.source===source.id&&e.port===port&&e.node===node.id);
   const available=freeOutputs(source).includes(port)||attached;
@@ -38,8 +38,7 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
     <Field c={c} title="节点名" value={node.name} heading maxLength={100} onChange={name=>edit({name})}/>
     {node.kind==="agent"&&<WorkFields c={c} node={node} hostId={host} edit={edit} workspaces={ws.data??[]}
       profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}}/>}
-    {node.kind==="metric"&&<MetricFields c={c} node={node} workspaces={ws.data??[]} edit={edit}/>}
-    {(node.kind==="agent"||node.kind==="metric")&&ws.error&&<Text style={{color:c.statusDanger}}>{ws.error.message}</Text>}
+    {node.kind==="agent"&&ws.error&&<Text style={{color:c.statusDanger}}>{ws.error.message}</Text>}
     {node.kind==="webhook"&&<WebhookFields c={c} node={node} edit={edit}
       nodes={run.graph.nodes.map(n=>n.id===source.id?withOutputTargets(n,port,[...outputTargets(n,port),node.id]):n)}/>}
     {!available&&<Label c={c} muted>这个出口已在另一处接上节点。</Label>}

@@ -9,7 +9,6 @@ import {
   type Message, type NodeGuidance, type Run, type RunGraphEdit, type WorkNode,
 } from "../shared/flow";
 import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, finish, makeRun, recordBlock, retry, validateCurrent } from "./flow-engine";
-import { readMetric } from "./flow-metric";
 import { FlowStore } from "./flow-store";
 import { git, repository } from "./git";
 import { canPreview, captureArtifact } from "./flow-artifacts";
@@ -789,7 +788,7 @@ export class FlowRuntime {
   private async prepareNodes(nodes: FlowNode[], run?: Run): Promise<LaunchProfile[]> {
     const directories=new Map<string,string>();
     for (const node of nodes) {
-      if ((node.kind==="metric" || (node.kind==="agent" && !node.remote)) && node.workspaceId && !directories.has(node.workspaceId)) {
+      if (node.kind==="agent" && !node.remote && node.workspaceId && !directories.has(node.workspaceId)) {
         directories.set(node.workspaceId,(await this.nodeWorkspace(node)).directory);
       }
     }
@@ -841,16 +840,10 @@ export class FlowRuntime {
         r.states[n.id].phase==="blocked" && !isWaitingForJoin(r.states[n.id]) &&
         (this.nextPullRequestRead.get(id+"/"+n.id+"/"+r.states[n.id].visit)??0)<=Date.now());
       if (pendingGate) { await this.checkPullRequest(r,pendingGate); continue; }
-      const n=r.graph.nodes.find(n=>r.states[n.id].phase==="running" && r.states[n.id].launch!=="none");
+      const n=r.graph.nodes.find((n): n is WorkNode => n.kind==="agent" && r.states[n.id].phase==="running" && r.states[n.id].launch!=="none");
       if (!n) break;
       try {
-        if(n.kind==="agent")await this.launch(r,n);
-        else if(n.kind==="metric"){
-          // Runs saved before metric nodes had a workspace already captured their working directory.
-          const directory=n.workspaceId===undefined && r.cwd ? r.cwd : (await this.nodeWorkspace(n)).directory;
-          const result=await readMetric(directory,n.rule);
-          this.store.update(id,v=>finish(v,n.id,r.states[n.id].visit,result.detail+" · "+n.rule.file,result.yes));
-        }
+        await this.launch(r,n);
       } catch(e) {
         this.store.update(id,v=>recordBlock(v,n,errorText(e)));
       }

@@ -6,7 +6,7 @@ import { FlowCanvas } from "./flow-canvas";
 import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
 import { Button, Field, Label, Row, key, phaseLabels, type Colors, type WorkspaceChoice } from "./flow-ui";
-import { createDraftNode, MetricFields, WorkFields, type ProfileList } from "./flow-node-form";
+import { createDraftNode, WorkFields, type ProfileList } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
 import { InspectorDivider } from "./flow-divider";
@@ -144,8 +144,6 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
       </View>
       <Field c={c} title="节点名" heading value={n.name} maxLength={100} onChange={name=>edit({name})}/>
       {n.kind==="agent"&&<WorkFields c={c} node={n} hostId={host} edit={edit} profiles={profiles} workspaces={workspaces}/>}
-      {n.kind==="metric"&&<MetricFields key={n.id} c={c} node={n} workspaces={workspaces} edit={edit}
-        legacyWorkspaceId={savedNode?runEdit?.run.workspaceId:undefined}/>}
       {n.kind==="webhook"&&<WebhookFields c={c} node={n} nodes={g.nodes} edit={edit}/>}
       {runEdit&&mergeSetting}
       <Row><Button c={c} title={advanced?"收起节点设置":"更多节点设置"} active={advanced} onPress={()=>setAdvanced(!advanced)}/></Row>

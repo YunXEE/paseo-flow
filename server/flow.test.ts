@@ -4,14 +4,14 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "@getpaseo/client";
-import { addOutputTarget, deliveryItemSchema, drawingSchema, evaluate, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type Rule, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { addOutputTarget, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, type Drawing, type FlowNode, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, enter, finish, flowIndex, makeRun } from "./flow-engine";
 import { FlowStore } from "./flow-store";
+import { migrateRetiredDecisions } from "../shared/flow-legacy";
 import { FlowRuntime } from "./flow-runtime";
 import { flowChatPage } from "./flow-plugin";
 import { RemoteFlowWorker } from "./flow-remote-worker";
 import { remoteWorkerRpc } from "../shared/flow-remote";
-import { readMetric } from "./flow-metric";
 import { git, inGitWorkTree } from "./git";
 import { snapshot } from "./changes";
 import { requestSchema } from "../shared/changes";
@@ -20,7 +20,6 @@ import { launchConfig, profileChoices, snapshotProfiles } from "./flow-profiles"
 import { collectDeliveries } from "./flow-deliveries";
 import { listComposerSkills, workspaceSkills } from "./flow-skills";
 import { skillsFromCommands } from "../shared/flow-skills";
-const rule:Rule={mode:"decrease",threshold:30,unit:"ms",file:"metrics.json"};
 test("workspace Skill suggestions use the native draft request and keep only provider skills", async () => {
   const config = {provider:"codex", cwd:"/repo/worktree", model:"fixture/model", providerOptions:{localSkills:true}};
   const result = await listComposerSkills({
@@ -59,8 +58,59 @@ test("without a profile the catalog reads the most recent conversation in this w
 const work=(id:string,...next:string[]):WorkNode=>({id,name:id,x:0,y:0,kind:"agent",join:"any",workspaceId:"ws",
   profileId:"standard",deliverables:[{id:"result",name:"实现提交",des:"提交本轮修改",check:{type:"commit"}}],prompt:id,skill:"",next});
 const human=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"human",yes,no});
-const metric=(id:string,yes:string|null,no:string|null)=>({id,name:id,x:0,y:0,kind:"metric" as const,workspaceId:"ws",rule,yes,no});
 const graph=(...nodes:FlowNode[]):Drawing=>({id:"flow",project:"project",name:"示例",revision:0,entry:nodes[0]?.id??null,nodes});
+
+test("旧图可导入为人工判断，新建和追加拒绝量化节点",()=>{
+  const gate={...human("gate","accepted","revise"),join:"all",parallel:{yes:["log"]}};
+  const old={...gate,kind:"metric",workspaceId:"ws",rule:{mode:"atMost",threshold:10,unit:"ms",file:"old.json"}};
+  const input={...graph(),nodes:[old]};
+  assert.equal(nodeSchema.safeParse(old).success,false);
+  assert.equal(drawingSchema.safeParse(input).success,false);
+  assert.equal(runGraphEditSchema.safeParse({request:"append",nodes:[old],links:[],moves:[]}).success,false);
+  assert.deepEqual(migrateRetiredDecisions(input),["gate"]);
+  assert.deepEqual(drawingSchema.parse(input).nodes,[gate]);
+  assert.deepEqual(migrateRetiredDecisions(input),[]);
+});
+
+test("旧运行保留已走分支，在途量化节点等待本人判断，重启不重复交接",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-retired-decision-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const drawing=graph(human("gate","accepted","revise"),human("accepted",null,null),human("revise",null,null));
+  const waiting=makeRun(drawing,"waiting"), failed=makeRun(drawing,"failed"), finished=makeRun(drawing,"finished");
+  Object.assign(waiting.states.gate,{phase:"running",launch:"needed"});
+  Object.assign(failed.states.gate,{reason:"旧文件缺失",requiredAction:"请补齐文件"});
+  finish(finished,"gate",1,"原始测量值 8 ms",true);
+  finish(finished,"accepted",1,"已交接",true);
+  finished.status="closed";
+  const joinGraph=graph(work("start","a","b"),human("a","join",null),human("b","join",null),{...human("join",null,null),join:"all"});
+  const joined=makeRun(joinGraph,"joined");
+  finish(joined,"start",1,"开始");finish(joined,"a",1,"继续",true);finish(joined,"b",1,"跳过",false);
+  const oldGraph=(g:Drawing)=>({...g,nodes:g.nodes.map(n=>
+    n.id==="gate" || n.id==="join" ? {...n,kind:"metric",rule:{mode:"atMost",unit:"ms",threshold:10,file:"old.json"}} : n)});
+  const file=join(dir,"state.json");
+  const raw=JSON.stringify({version:1,portGridAligned:true,drawings:[oldGraph(drawing)],runs:[waiting,failed,finished,joined].map(r=>({...r,graph:oldGraph(r.graph)}))});
+  await writeFile(file,raw);
+  const store=new FlowStore(file), runtime=new FlowRuntime(store);
+  runtime.attach(native(dir).api);t.after(()=>runtime.dispose());
+  assert.equal(await readFile(file,"utf8"),raw);
+  assert.deepEqual(store.current.drawings[0].nodes,drawing.nodes);
+  assert.deepEqual(store.run(finished.id).messages,finished.messages);
+  assert.deepEqual(store.run(finished.id).states,finished.states);
+  assert.deepEqual(store.run(joined.id).states.join,joined.states.join);
+  await runtime.tick();
+  for(const run of [waiting,failed]){
+    const state=store.run(run.id).states.gate;
+    assert.equal(state.phase,"blocked");assert.equal(state.launch,"none");assert.equal(state.visit,1);
+    assert.match(state.reason,/转为人工判断/);assert.equal(state.requiredAction,undefined);
+    assert.deepEqual(store.run(run.id).messages,run.messages);
+  }
+  await runtime.action(waiting.id,"gate",1,"no","请核对数据");
+  const reopened=new FlowStore(file).run(waiting.id);
+  assert.equal(reopened.states.gate.lastExit,"no");assert.equal(reopened.states.revise.visit,1);
+  assert.equal(reopened.states.accepted.visit,0);
+  await assert.rejects(runtime.action(waiting.id,"gate",1,"yes"),/已经交接/);
+  assert.deepEqual(new FlowStore(file).run(waiting.id),reopened);
+});
 
 async function acceptSummary(runtime:FlowRuntime,run:string,node:string) {
   const state=runtime.store.run(run).states[node];
@@ -83,7 +133,7 @@ test("从判断的空出口追加，不改回路、原节点位置、既有交�
   assert.throws(()=>attachSuccessor(run,at,work("insert","trace")),/全新/);
   assert.throws(()=>attachSuccessor(run,at,{...work("follow"),prompt:" "}),/任务说明/);
   assert.deepEqual(run,before);
-  attachSuccessor(run,at,metric("measure",null,null));
+  attachSuccessor(run,at,human("measure",null,null));
   assert.deepEqual(run.graph.nodes.slice(0,2),[template.nodes[0],{...template.nodes[1],yes:"measure"}]);
   assert.deepEqual(run.states.trace,visited);
   assert.equal(template.nodes.length,2);
@@ -100,7 +150,7 @@ test("从判断的空出口追加，不改回路、原节点位置、既有交�
 
 test("已走过的末端可以继续，旧判断记录只交接最后一次实际采用的分支",()=>{
   for (const legacy of [false,true]) {
-    const run=makeRun(graph(work("start","gate"),metric("gate",null,null)),"legacy");
+    const run=makeRun(graph(work("start","gate"),human("gate",null,null)),"legacy");
     finish(run,"start",1,"测量");finish(run,"gate",1,"不达标",false);
     if(legacy){delete run.states.gate.lastExit;for(const m of run.messages)delete m.visit;}
     assert.equal(run.status,"ready");
@@ -261,16 +311,6 @@ test("旧主机可读取包含无项目 Flow 的完整列表，兼容字段只�
   assert.equal(current.runs[0].workspaceId,undefined);
   assert.equal(db.runs[1].graph.project,undefined);
 });
-test("度量使用同维单位和包含边界的阈值",()=>{
-  const baseline={value:16,unit:"ms"} as const;
-  assert.equal(evaluate(rule,{baseline,current:{unit:"ms",value:10}}).yes,true);
-  assert.equal(evaluate(rule,{baseline,current:{unit:"s",value:10}}).yes,false);
-  assert.equal(evaluate(rule,{baseline,current:{unit:"us",value:10000}}).yes,true);
-  assert.equal(evaluate(rule,{baseline:{value:100,unit:"ms"},current:{value:70,unit:"ms"}}).yes,true);
-  assert.equal(evaluate({...rule,mode:"atMost",threshold:10},{current:{value:.01,unit:"s"}}).yes,true);
-  assert.throws(()=>evaluate(rule,{baseline,current:{value:10,unit:"fps"}}));
-  assert.throws(()=>evaluate(rule,{current:{value:10,unit:"ms"}}));
-});
 test("并行分发、汇合、不选中的分支、用户关闭边界",()=>{
   const g=graph(work("entry","art","code"),work("art","accept"),human("accept","merge","art"),work("code","merge"),{...work("merge"),join:"all"});
   validateDrawing(g,true);
@@ -283,11 +323,10 @@ test("并行分发、汇合、不选中的分支、用户关闭边界",()=>{
   assert.equal(r.states.merge.phase,"running");finish(r,"merge",1,"合并");
   assert.equal(r.status,"ready");assert.equal(r.ended,null);
 });
-test("画布允许保存草图；运行前检查悬空引用和纯指标回路",()=>{
+test("画布允许保存草图；运行前检查悬空引用和不可达节点",()=>{
   validateDrawing(graph());
   assert.throws(()=>validateDrawing(graph(),true));
   assert.throws(()=>validateDrawing(graph(work("a","missing")),true));
-  assert.throws(()=>validateDrawing(graph(work("a","m"),metric("m","m",null)),true));
   assert.throws(()=>validateDrawing(graph(work("a"),work("unreachable")),true));
 });
 
@@ -839,17 +878,12 @@ test("跨机摘要等待原主机验收，迟到确认只能对应原提交",asy
   assert.equal(await origin.receiveRemoteResult(first,"peer",stale),false);
 });
 
-test("无所属项目的 Flow 按节点跨项目派发，指标读取所选工作区，重启后接力",async t=>{
+test("无所属项目的 Flow 按节点跨项目派发，重启后接力",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-cross-project-"));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const file=join(dir,"state.json");
   const packageDir=join(dir,"package"), hostDir=join(dir,"host");
   await Promise.all([mkdir(packageDir),mkdir(hostDir)]);
-  const results=(value:number)=>JSON.stringify({baseline:{unit:"ms",value:100},current:{unit:"ms",value}});
-  await Promise.all([
-    writeFile(join(packageDir,"metrics.json"),results(90)),
-    writeFile(join(hostDir,"metrics.json"),results(60)),
-  ]);
   const workspaces=new Map([
     ["ws",{directory:packageDir,projectId:"package-project"}],
     ["host-ws",{directory:hostDir,projectId:"host-project"}],
@@ -861,17 +895,16 @@ test("无所属项目的 Flow 按节点跨项目派发，指标读取所选工�
   const empty=runtime.save({id:"flow",name:"跨项目验证",revision:0,entry:null,nodes:[]});
   assert.equal("project" in empty,false);
   const plan={...work("package","host"),deliverables:[]};
-  const integration={...work("host","measure"),workspaceId:"host-ws",deliverables:[]};
-  const measure={...metric("measure","review",null),workspaceId:"host-ws"};
+  const integration={...work("host","review"),workspaceId:"host-ws",deliverables:[]};
   const review=human("review",null,null);
-  const incomplete=runtime.save({...empty,entry:plan.id,nodes:[plan,integration,{...measure,workspaceId:undefined},review]});
-  await assert.rejects(runtime.start(incomplete.id,incomplete.revision,"missing-scope"),/measure.*指标文件/);
-  const unavailable=runtime.save({...incomplete,nodes:[plan,{...integration,workspaceId:"unavailable"},measure,review]});
+  const incomplete=runtime.save({...empty,entry:plan.id,nodes:[plan,{...integration,workspaceId:""},review]});
+  await assert.rejects(runtime.start(incomplete.id,incomplete.revision,"missing-scope"),/host.*工作区/);
+  const unavailable=runtime.save({...incomplete,nodes:[plan,{...integration,workspaceId:"unavailable"},review]});
   await assert.rejects(runtime.start(unavailable.id,unavailable.revision,"unavailable"),/host.*已失效/);
   assert.deepEqual(runtime.store.current.runs,[]);
   assert.deepEqual(host.createdIn,[]);
 
-  const template=runtime.save({...unavailable,nodes:[plan,integration,measure,review]});
+  const template=runtime.save({...unavailable,nodes:[plan,integration,review]});
   const id=await runtime.start(template.id,template.revision,"cross-project");
   const started=runtime.store.run(id);
   assert.equal(started.graph.project,undefined);
@@ -886,32 +919,14 @@ test("无所属项目的 Flow 按节点跨项目派发，指标读取所选工�
   await reopened.report(started.states.package.agentId!,1,"package committed",false);
   await acceptSummary(reopened,id,"package");
   await reopened.report(reopened.store.run(id).states.host.agentId!,1,"host verified",false);
-  await acceptSummary(reopened,id,"host");
+  assert.equal(reopened.store.run(id).states.host.phase,"done");
   assert.deepEqual(host.createdIn,["ws","host-ws"]);
   assert.deepEqual(host.configs.map(config=>(config as {provider:string}).provider),["omp/package-default","omp/host-default"]);
   assert.equal(Object.hasOwn(host.configs[1],"systemPrompt"),false);
-  assert.equal(reopened.store.run(id).states.measure.lastExit,"yes");
   assert.equal(reopened.store.run(id).states.review.phase,"blocked");
   await reopened.appendNode(id,{source:"review",port:"yes"},{...work("follow-up"),deliverables:[]});
   await reopened.action(id,"review",1,"yes");
   assert.deepEqual(host.createdIn,["ws","host-ws","ws"]);
-});
-
-test("已有运行的旧指标继续读取当时保存的启动目录",async t=>{
-  const dir=await mkdtemp(join(tmpdir(),"flow-legacy-metric-"));
-  t.after(()=>rm(dir,{recursive:true,force:true}));
-  const file=join(dir,"state.json");
-  await writeFile(join(dir,"metrics.json"),JSON.stringify({baseline:{unit:"ms",value:100},current:{unit:"ms",value:50}}));
-  const {workspaceId: _legacy, ...measure}=metric("legacy-metric","review",null);
-  const drawing=graph(work("previous","legacy-metric"),measure,human("review",null,null));
-  const run={...makeRun(drawing,"legacy"),cwd:dir,workspaceId:"old-workspace"};
-  finish(run,"previous",1,"旧版已交付");
-  await writeFile(file,JSON.stringify({version:1,portGridAligned:true,drawings:[drawing],runs:[run]}));
-  const runtime=new FlowRuntime(new FlowStore(file));
-  runtime.attach(native(dir,new Map()).api);t.after(()=>runtime.dispose());
-  await runtime.tick();
-  assert.equal(runtime.store.run(run.id).states["legacy-metric"].lastExit,"yes");
-  assert.equal(runtime.store.run(run.id).states.review.phase,"blocked");
 });
 
 test("旧模板及在途运行把 Skill 读作一条约束，维持拓扑、历史和独立的运行快照",async t=>{
@@ -1127,7 +1142,7 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   const hash=(await git(repo,["rev-parse","HEAD"])).trim();await git(repo,["update-ref","refs/remotes/origin/main",hash]);
   const mock=native(repo),file=join(cwd,"state.json");
   let runtime=new FlowRuntime(new FlowStore(file));t.after(()=>runtime.dispose());runtime.attach(mock.api);
-  const g=runtime.save(graph(work("split","A","B"),work("A","user"),work("B"),human("user","metric","A"),metric("metric",null,"A")));
+  const g=runtime.save(graph(work("split","A","B"),work("A","user"),work("B"),human("user","review","A"),human("review",null,"A")));
   assert.throws(()=>runtime.save({...g,revision:0}));
   const id=await runtime.start(g.id,g.revision,"launch-once");
   assert.equal(await runtime.start(g.id,g.revision,"launch-once"),id);
@@ -1173,8 +1188,8 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   assert.equal(retryRecords.length,1);assert.equal(retryRecords[0].by,"维护者");
   assert.deepEqual(mock.sent.slice(sendsBefore).filter(m=>m.text.includes(retryNote)).map(m=>m.id),[a]);
   await runtime.report(a,3,"A 完成",false,[],[],receipt);await runtime.action(id,"user",2,"yes");
-  assert.equal(state().metric.phase,"blocked");await writeFile(join(repo,"metrics.json"),JSON.stringify({baseline:{value:16,unit:"ms"},current:{value:10,unit:"ms"}}));
-  await runtime.action(id,"metric",1,"retry","指标文件已补齐，请重新读取。");assert.equal(runtime.store.run(id).status,"ready");
+  assert.equal(state().review.phase,"blocked");
+  await runtime.action(id,"review",1,"yes");assert.equal(runtime.store.run(id).status,"ready");
   mock.member("child",{"paseo.parent-agent-id":a});mock.member("grandchild",{"paseo.parent-agent-id":"child"});mock.member("unrelated");
   await runtime.close(id);await runtime.close(id);
   assert.equal(runtime.store.run(id).status,"closed");assert.deepEqual(mock.archived,[]);
@@ -1249,10 +1264,4 @@ test("美术预览固定到交付时内容，重做同一文件仍能取回旧�
   const b=await captureArtifact(evidence,dir,"候选.html",2);
   assert.notEqual(a.sha,b.sha);assert.equal(Buffer.from((await readArtifact(evidence,a,0)).chunk,"base64").toString(),"<h1>第一版</h1>");
   await assert.rejects(captureArtifact(evidence,dir,"../outside.js",1));
-});
-test("量化判断只读取当前 Workspace 内的有效 JSON",async t=>{
-  const cwd=await mkdtemp(join(tmpdir(),"flow-metric-"));t.after(()=>rm(cwd,{force:true,recursive:true}));
-  const inner=join(cwd,"in");await mkdir(inner);await writeFile(join(cwd,"outside.json"),"{}");
-  await assert.rejects(readMetric(inner,{...rule,file:"../outside.json"}),/范围外/);
-  await writeFile(join(inner,"metrics.json"),"not JSON");await assert.rejects(readMetric(inner,rule));
 });

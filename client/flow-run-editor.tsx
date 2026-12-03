@@ -42,7 +42,7 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
   const hasStartedEdits = changes.updates?.some(update => !canEditPendingNode(run.states[update.node]));
   const needsProfiles = !readOnly && (changes.nodes.some(node => node.kind === "agent") ||
     run.graph.nodes.some(node => node.kind === "agent" && canEditPendingNode(run.states[node.id])));
-  const workspaces = useFlowWorkspaces(host, graph.nodes.some(node => node.kind === "agent" || node.kind === "metric"));
+  const workspaces = useFlowWorkspaces(host, graph.nodes.some(node => node.kind === "agent"));
   const profiles = useQuery({
     queryKey:["flow-native-profiles", host], queryFn:() => readProfiles({}), enabled:needsProfiles, staleTime:15000, retry:false,
   });
@@ -100,7 +100,7 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
       for (const update of changes.updates ?? []) {
         const node = graph.nodes.find(candidate => candidate.id === update.node);
         if (!node?.name.trim()) throw Error("请填写节点名");
-        validateNodeSettings(nodeSchema.parse(node), true, {node:update.before,cwd:run.cwd});
+        validateNodeSettings(nodeSchema.parse(node), true, update.before);
       }
       await apply({run:run.id, request:draft.request, ...changes, nodes});
       committed = true;

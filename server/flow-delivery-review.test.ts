@@ -93,9 +93,9 @@ test("主机已归档的会话从待归档列表移除并保留未读事实", as
   assert(!host.runtime.badges().some(row=>row.agent===agent));
 });
 
-test("五类判断只归档经当前实际分支交接且已查看的上游，并锁住通过时未查看的会话", () => {
+test("判断只归档经当前实际分支交接且已查看的上游，并锁住通过时未查看的会话", () => {
   const gates:FlowNode[] = [
-    human("gate"), {...human("gate"),kind:"metric",rule:{mode:"atLeast",threshold:1,unit:"count",file:"test.json"}},
+    human("gate"),
     {...human("gate"),kind:"webhook",event:"check"}, {...human("gate"),kind:"webhook",event:"check",source:{kind:"custom",topic:"local"}},
     {...human("gate"),kind:"webhook",event:"check",source:{kind:"github",repo:"org/repo",pr:1,check:"CI",actor:""}},
   ];

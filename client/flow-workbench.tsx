@@ -5,6 +5,7 @@ import { useRpc, useSettings, type PluginClientContext, type PluginScreenProps, 
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { drawingSchema, listFlows, profilesRpc, saveFlow, startFlow, validateDrawing, type Drawing } from "../shared/flow";
+import { migrateRetiredDecisions } from "../shared/flow-legacy";
 import { useFlowWorkspaces } from "./flow-workspaces";
 import { blank, FlowEditor } from "./flow-editor";
 import { PulseCard } from "./pulse-card";
@@ -108,7 +109,14 @@ export function Workbench({client,workspaceId,tab,...props}:Props) {
           <Button c={c} title="图定义 JSON" active={io} onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/></>}>
       {io&&<ScrollView keyboardShouldPersistTaps="handled" style={{maxHeight:"30%",flexGrow:0}} contentContainerStyle={{gap:5}}>
         <Field c={c} title="可复制到项目仓库的图定义" multi value={json} onChange={source}/>
-        <Button c={c} title="从 JSON 更新当前画布" onPress={()=>{try {const g=drawingSchema.parse({...JSON.parse(json),id:graph.id,revision:graph.revision,project:undefined});validateDrawing(g);edit(g);showIo(false);}catch(e){fail(String(e));}}}/></ScrollView>}
+        <Button c={c} title="从 JSON 更新当前画布" onPress={()=>{
+          try {
+            const input=JSON.parse(json);
+            migrateRetiredDecisions(input);
+            const g=drawingSchema.parse({...input,id:graph.id,revision:graph.revision,project:undefined});
+            validateDrawing(g);edit(g);showIo(false);
+          } catch(e) {fail(String(e));}
+        }}/></ScrollView>}
       </FlowEditor>
     </View>:
     <ScrollView contentContainerStyle={{padding:14,gap:13}}>

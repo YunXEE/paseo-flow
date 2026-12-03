@@ -1,15 +1,37 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { dbSchema, type Database, type Run } from "../shared/flow";
+import { dbSchema, isWaitingForJoin, type Database, type Run } from "../shared/flow";
+import { migrateRetiredDecisions } from "../shared/flow-legacy";
 import { alignLegacyPortRows } from "../shared/flow-layout";
 import { recoverJoinWaits } from "./flow-engine";
 import { restoreDeliveryReviews } from "./flow-delivery-review";
 
+function readDatabase(file: string): Database {
+  const raw = JSON.parse(readFileSync(file,"utf8"));
+  if (Array.isArray(raw?.drawings)) raw.drawings.forEach(migrateRetiredDecisions);
+  const converted: string[][] = Array.isArray(raw?.runs)
+    ? raw.runs.map((run: {graph?:unknown} | null) => migrateRetiredDecisions(run?.graph))
+    : [];
+  const db = dbSchema.parse(raw);
+  for (const [index, run] of db.runs.entries()) {
+    if (run.status !== "active") continue;
+    for (const id of converted[index]) {
+      const state = run.states[id];
+      if (!state || (state.phase !== "running" && state.phase !== "blocked") || isWaitingForJoin(state)) continue;
+      state.phase = "blocked";
+      state.launch = "none";
+      state.reason = "原量化判断已转为人工判断，请选择是或否";
+      delete state.requiredAction;
+    }
+  }
+  return db;
+}
+
 export class FlowStore {
   private db: Database;
   constructor(private file = join(process.env.PASEO_HOME || join(homedir(),".paseo"),"flow-workbench","state.json")) {
-    this.db = existsSync(file) ? dbSchema.parse(JSON.parse(readFileSync(file,"utf8"))) : {version:1,portGridAligned:true,drawings:[],runs:[]};
+    this.db = existsSync(file) ? readDatabase(file) : {version:1,portGridAligned:true,drawings:[],runs:[]};
     if (!this.db.portGridAligned) {
       for (const graph of [...this.db.drawings, ...this.db.runs.map(run => run.graph)]) {
         graph.nodes = alignLegacyPortRows(graph.nodes);

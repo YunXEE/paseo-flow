@@ -2,7 +2,7 @@ import { useEffect, useReducer, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { canMentionAll, catalogRpc, profilesRpc, units, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
+import { canMentionAll, catalogRpc, profilesRpc, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
 import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { Deliverables } from "./flow-deliverables";
 import { GuidanceFields } from "./flow-guidance-fields";
@@ -14,28 +14,7 @@ export function createDraftNode(kind:FlowNode["kind"],position:Point):FlowNode {
   if(kind==="agent")return {...base,kind,name:"新节点",workspaceId:"",profileId:"",deliverables:[],prompt:"",skill:"",join:"any",next:[]};
   const decision={...base,yes:null,no:null};
   if(kind==="human")return {...decision,kind,name:"我认为 OK？"};
-  if(kind==="webhook")return {...decision,kind,name:"PR 合并？",event:"either",pullRequest:{autoMerge:false}};
-  return {...decision,kind,name:"指标达标？",rule:{mode:"atMost",threshold:0,unit:"ms",file:""}};
-}
-
-const modeNames={decrease:"降低百分比",increase:"提高百分比",atMost:"最多",atLeast:"至少"} as const;
-type MetricNode = Extract<FlowNode,{kind:"metric"}>;
-export function MetricFields({c,node,workspaces,legacyWorkspaceId,edit}:{
-  c:Colors; node:MetricNode; workspaces:WorkspaceChoice[]; legacyWorkspaceId?:string; edit:(patch:Partial<MetricNode>)=>void;
-}){
-  const {rule}=node;
-  const update=(next:MetricNode["rule"])=>edit({rule:next});
-  const [draft,setDraft]=useState(String(rule.threshold));
-  const percent=rule.mode==="increase"||rule.mode==="decrease";
-  return <View style={{gap:8}}><Row>{(Object.keys(modeNames) as MetricNode["rule"]["mode"][]).map(mode=><Button key={mode} c={c} title={modeNames[mode]} active={rule.mode===mode} onPress={()=>update({...rule,mode})}/>)}</Row>
-    <Field c={c} title={percent?"阈值（%）":"阈值"} value={draft} onChange={v=>{setDraft(v);update({...rule,threshold:v.trim()&&Number.isFinite(Number(v))?Number(v):NaN});}}/>
-    {!Number.isFinite(rule.threshold)&&<Text style={{color:c.statusDanger}}>请输入数值阈值</Text>}
-    {!percent&&<Row>{units.map(unit=><Button key={unit} c={c} title={unit} active={unit===rule.unit} onPress={()=>update({...rule,unit})}/>)}</Row>}
-    <WorkspaceField c={c} label="指标文件工作区" workspaces={workspaces} workspaceId={node.workspaceId??legacyWorkspaceId}
-      select={workspaceId=>edit({workspaceId})}/>
-    <Field c={c} title="指标 JSON · 相对节点工作区路径" value={rule.file} hint="results/metrics.json" onChange={file=>update({...rule,file})}/>
-    <Label c={c} muted>{'格式示例　{"baseline":{"value":16,"unit":"ms"},"current":{"value":10,"unit":"ms"}}'}</Label>
-  </View>;
+  return {...decision,kind,name:"PR 合并？",event:"either",pullRequest:{autoMerge:false}};
 }
 
 export interface ProfileList {

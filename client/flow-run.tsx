@@ -234,10 +234,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
           {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={s.workspaceId??n.workspaceId} visible={visible} open={()=>openChanges(s.workspaceId??n.workspaceId,s.agentId!)}/>}</Row>}
         {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
           run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
-        {waitingForAction&&!closed&&n.kind!=="webhook"&&n.kind!=="agent"&&(n.kind==="human"?<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}
-          c={c} run={r.id} node={n.id} visit={s.visit} refresh={refresh}/>:
-          s.visit>0&&<NodeRetry key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} busy={busy}
-            retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>)}
+        {waitingForAction&&!closed&&n.kind==="human"&&<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}
+          c={c} run={r.id} node={n.id} visit={s.visit} refresh={refresh}/>}
         <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible&&!fullGraph} requestShown={showRequest} readingVisit={reading?.node===n.id?reading.visit:undefined}
           onReadVisit={visit=>read(visit?{node:n.id,visit}:null)} renderCommit={renderCommit}/>
       </>:<Label c={c} muted>此运行没有节点记录。</Label>}

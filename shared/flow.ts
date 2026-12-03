@@ -5,17 +5,6 @@ import { validateWebhookSource, webhookSourceSchema } from "./external-webhook";
 const id = z.string().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/);
 export const broadcastTarget = "@all";
 export const chatTargetSchema = z.union([id,z.literal(broadcastTarget)]);
-export const units = ["ns", "us", "ms", "s", "B", "KiB", "MiB", "GiB", "count", "fps", "%"] as const;
-export const unitSchema = z.enum(units);
-export const ruleSchema = z.object({
-  mode: z.enum(["decrease", "increase", "atMost", "atLeast"]),
-  threshold: z.number().finite(), unit: unitSchema, file: z.string().max(512),
-});
-export const sampleSchema = z.object({ value: z.number().finite(), unit: unitSchema });
-export const evidenceSchema = z.object({ baseline: sampleSchema.optional(), current: sampleSchema });
-export type Rule = z.infer<typeof ruleSchema>;
-export type Evidence = z.infer<typeof evidenceSchema>;
-
 const coordinate = z.number().int().min(-1_000_000).max(1_000_000);
 const common = { id, name: z.string().trim().min(1).max(100), x: coordinate, y: coordinate };
 const suffixes=z.array(z.string().min(1).max(64)).max(64).optional();
@@ -116,16 +105,15 @@ export const webhookReplySchema = z.object({ result: z.enum(["yes", "no", "ignor
 export type WebhookReply = z.infer<typeof webhookReplySchema>;
 const decisionSettings = {name:common.name, join:decision.join};
 const humanSettings = {...decisionSettings, kind:z.literal("human")};
-const metricSettings = {...decisionSettings, kind:z.literal("metric"), workspaceId:z.string().max(160).optional(), rule:ruleSchema};
 const pullRequestSettings = z.object({node:id.optional(), item:id.optional(), autoMerge:z.boolean()}).strict();
 const webhookSettings = {...decisionSettings, kind:z.literal("webhook"), event:webhookMode,
   source:webhookSourceSchema.optional(), pullRequest:pullRequestSettings.optional()};
 const nodeSettingsSchema = z.discriminatedUnion("kind", [
-  z.object({...workFields,...guidanceFields}).strict(), z.object(humanSettings).strict(), z.object(metricSettings).strict(), z.object(webhookSettings).strict(),
+  z.object({...workFields,...guidanceFields}).strict(), z.object(humanSettings).strict(), z.object(webhookSettings).strict(),
 ]);
 export type NodeSettings = z.infer<typeof nodeSettingsSchema>;
 export const nodeSchema = z.discriminatedUnion("kind", [
-  workSchema, z.object({...decision, ...humanSettings}), z.object({...decision, ...metricSettings}), z.object({...decision, ...webhookSettings}),
+  workSchema, z.object({...decision, ...humanSettings}), z.object({...decision, ...webhookSettings}),
 ]);
 export type FlowNode = z.infer<typeof nodeSchema>;
 export type WorkNode = z.infer<typeof workSchema>;
@@ -405,15 +393,9 @@ export function completedOutput(run: Run, source: FlowNode): OutputPort | undefi
   }
 }
 
-export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: {node:NodeSettings; cwd?:string}) {
+export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: NodeSettings) {
   if (n.kind === "webhook" && runnable && n.source && n.pullRequest) throw Error("请为「"+n.name+"」选择一种判断来源");
   if (n.kind === "webhook" && n.source && runnable) validateWebhookSource(n.source, n.event);
-  if (n.kind === "metric" && runnable) {
-    const legacyMetric = !!existing?.cwd && existing.node.kind === "metric" &&
-      !existing.node.workspaceId && n.workspaceId === undefined;
-    if (!n.workspaceId && !legacyMetric) throw Error("请为「" + n.name + "」选择指标文件所在的 Workspace");
-    if (!n.rule.file.trim()) throw Error("请为「" + n.name + "」填写测试结果 JSON 的相对路径");
-  }
   if (n.kind !== "agent") return;
   const items=n.deliverables ?? [];
   if (new Set(items.map(item=>item.id)).size !== items.length) throw Error("「"+n.name+"」有重复的交付项 ID");
@@ -423,7 +405,7 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
   if(incomplete)throw Error("请填写交付项「"+incomplete.name+"」的校验命令");
-  const legacyProvider=existing?.node.kind==="agent" && !existing.node.profileId && existing.node.provider;
+  const legacyProvider=existing?.kind==="agent" && !existing.profileId && existing.provider;
   if (n.remote?.mode==="new" && !n.remote.projectId) throw Error("请为「"+n.name+"」选择新建工作区所在项目");
   if (n.remote?.mode==="existing" && n.remote.projectId) throw Error("「"+n.name+"」的沿用模式须直接选择工作区");
   if (n.remote?.projectId && n.workspaceId) throw Error("「"+n.name+"」同时指定了新建和沿用工作区");
@@ -434,7 +416,7 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   if (!n.profileId && !(legacyProvider && n.provider === legacyProvider)) throw Error("请为「"+n.name+"」选择 Paseo Agent Profile");
 }
 
-export function validateDrawingTopology(g: Drawing, checkAutomaticLoops = true): void {
+export function validateDrawingTopology(g: Drawing): void {
   const ids = new Set(g.nodes.map(n => n.id));
   if (g.nodes.length > maxFlowNodes) throw Error("每张图最多支持 "+maxFlowNodes+" 个节点");
   if (ids.size !== g.nodes.length || [...ids].some(k => Object.prototype.hasOwnProperty.call(Object.prototype,k))) throw Error("节点 ID 重复或无效");
@@ -450,19 +432,10 @@ export function validateDrawingTopology(g: Drawing, checkAutomaticLoops = true):
       if (n.kind !== "agent" && port !== "next" && !n[port] && edges.length) throw Error(n.name+" 的并行出口缺少首条连接");
     }
   }
-  if (!checkAutomaticLoops) return;
-  const checked = new Set<string>();
-  function metricLoop(n: FlowNode, path: Set<string>) {
-    if (n.kind !== "metric" || checked.has(n.id)) return;
-    if (path.has(n.id)) throw Error("自动判断回路需要经过 Agent 或人工判断");
-    path.add(n.id); for (const k of outputs(n)) metricLoop(g.nodes.find(i => i.id === k)!, path);
-    path.delete(n.id); checked.add(n.id);
-  }
-  g.nodes.forEach(n => metricLoop(n, new Set()));
 }
 
 export function validateDrawing(g: Drawing, runnable = false): void {
-  validateDrawingTopology(g, runnable);
+  validateDrawingTopology(g);
   for (const node of g.nodes) validateNodeSettings(node, runnable);
   if (!runnable) return;
   const entries=drawingEntries(g);
@@ -475,22 +448,4 @@ export function validateDrawing(g: Drawing, runnable = false): void {
   function visit(k: string) { if (!seen.has(k)) { seen.add(k); outputs(g.nodes.find(n => n.id === k)!).forEach(visit); } }
   entries.forEach(visit);
   if (seen.size !== g.nodes.length) throw Error("画布有从起点无法到达的节点");
-}
-
-const scales: Record<z.infer<typeof unitSchema>, [string, number]> = {
-  ns:["time",0.000001], us:["time",0.001], ms:["time",1], s:["time",1000], B:["bytes",1], KiB:["bytes",1024],
-  MiB:["bytes",1048576], GiB:["bytes",1073741824], count:["count",1], fps:["fps",1], "%":["percent",1],
-};
-export function evaluate(rule: Rule, data: Evidence): { yes: boolean; detail: string } {
-  const { current, baseline } = data;
-  const percent = rule.mode === "decrease" || rule.mode === "increase";
-  const targetUnit = percent ? baseline?.unit : rule.unit;
-  if (!targetUnit || scales[targetUnit][0] !== scales[current.unit][0]) throw Error("需要基线，且计量单位必须可换算");
-  const value = current.value * scales[current.unit][1] / scales[targetUnit][1];
-  if (!percent) return { yes: rule.mode === "atMost" ? value <= rule.threshold : value >= rule.threshold,
-    detail: value.toFixed(3) + " " + targetUnit + (rule.mode === "atMost" ? " ≤ " : " ≥ ") + rule.threshold + " " + targetUnit };
-  if (!baseline || baseline.value <= 0 || rule.threshold < 0) throw Error("百分比判断需要正基线与非负阈值");
-  const change = (value - baseline.value) / baseline.value * 100 * (rule.mode === "decrease" ? -1 : 1);
-  return { yes: change >= rule.threshold, detail: baseline.value + baseline.unit + " → " + current.value + current.unit + "，" +
-    (rule.mode === "decrease" ? "降低 " : "提高 ") + change.toFixed(2) + "%，目标 ≥ " + rule.threshold + "%" };
 }

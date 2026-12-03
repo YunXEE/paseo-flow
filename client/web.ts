@@ -96,7 +96,7 @@ export function canvasDesktopInput(platform:string, view:unknown, current:()=>Ca
     },
     drop(e) {
       const kind=e.dataTransfer?.getData(shapeFormat);
-      if (kind!=="agent" && kind!=="human" && kind!=="metric" && kind!=="webhook") return;
+      if (kind!=="agent" && kind!=="human" && kind!=="webhook") return;
       consume(e);el.focus({preventScroll:true});current().drop(kind,local(e));
     }
   };
