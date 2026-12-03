@@ -55,20 +55,24 @@ export async function checkedPath(root: string, path: string): Promise<string> {
   return target;
 }
 export async function lfsAttributes(root: string, candidates: string[]): Promise<{ paths: Set<string>; enabled: boolean }> {
-  const tracked = (await git(root, ["ls-files", "-z"])).split("\0").filter(Boolean);
-  const paths = [...new Set([...tracked, ...candidates])], lfs = new Set<string>();
-  if (paths.length) {
-    const attributes = (await git(root, ["check-attr", "-z", "--stdin", "filter"], paths.join("\0") + "\0")).split("\0");
+  // Git can filter the index in-process. Only these constant pathspecs use magic.
+  const tracked = await git(root, ["--no-literal-pathspecs", "ls-files", "-z", "--", ":(attr:filter=lfs)"]);
+  const lfs = new Set(tracked.split("\0").filter(Boolean));
+  const remaining = candidates.filter(path => !lfs.has(path));
+  if (remaining.length) {
+    const attributes = (await git(root, ["check-attr", "-z", "--stdin", "filter"], remaining.join("\0") + "\0")).split("\0");
     for (let i = 0; i + 2 < attributes.length; i += 3) if (attributes[i + 2] === "lfs") lfs.add(attributes[i]);
   }
-  let configured = lfs.size > 0;
-  if (!configured) for (const path of new Set([".gitattributes", ...paths.filter((p) => p.endsWith("/.gitattributes"))])) {
+  if (lfs.size) return { paths:lfs, enabled:true };
+  const nested = await git(root, ["--no-literal-pathspecs", "ls-files", "-z", "--", ":(glob)**/.gitattributes"]);
+  const configs = new Set([".gitattributes", ...nested.split("\0").filter(Boolean), ...candidates.filter(p => p.endsWith("/.gitattributes"))]);
+  for (const path of configs) {
     try {
       const contents = await readFile(await checkedPath(root, path), "utf8");
-      if (contents.split(/\r?\n/).some((line) => !/^\s*#/.test(line) && /(?:^|\s)filter=lfs(?:\s|$)/.test(line))) { configured = true; break; }
+      if (contents.split(/\r?\n/).some((line) => !/^\s*#/.test(line) && /(?:^|\s)filter=lfs(?:\s|$)/.test(line))) return { paths:lfs, enabled:true };
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
-  return { paths: lfs, enabled: configured };
+  return { paths:lfs, enabled:false };
 }
 export type BlobInfo = { bytes: number; lfs: boolean; oid: string | null };
 export function pointer(text: string): BlobInfo | null {

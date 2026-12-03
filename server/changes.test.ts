@@ -200,6 +200,11 @@ test("only unpublished commits count; a push clears counts without changing HEAD
     assert.equal(configuredLfs.lfsSummary?.changed, 0, "LFS configuration without matching files still enables the LFS card");
     await rm(join(root, ".gitattributes"));
     assert.equal((await ownedSnapshot(request())).lfsSummary, null);
+    await mkdir(join(root,"nested"));
+    await writeFile(join(root,"nested",".gitattributes"),"*.fbx filter=lfs\n");
+    assert.equal((await ownedSnapshot(request())).lfsSummary?.changed,0);
+    run(["add","nested/.gitattributes"]);run(["commit","-qm","nested LFS configuration"]);
+    assert.equal((await ownedSnapshot(request())).lfsSummary?.changed,0);
   } finally {
     if (!root.startsWith(join(tmpdir(), "paseo-changes-push-test-"))) throw new Error("Unexpected test directory");
     await rm(root, { recursive: true, force: true });
