@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AgentRef, PluginClientContext, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
 import { taskPanelId, captureWorkspace, explorerShowsTask, readyWorkspace, restoreWorkspace, selectWorkspaceAgentTab, whenAgentVisible, whenWorkspaceReady, workspaceDeck, type WorkspaceBookmark } from "./flow-task-layout";
 import { hostRpcSources } from "./host-rpc";
+import { captureNativeWorkspace, openNativeTask, restoreNativeWorkspace, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
 
 export const taskTargetSchema = z.object({
   run: z.string().min(1), agent: z.string().min(1), view: z.enum(["records", "chat"]),
@@ -27,7 +28,7 @@ const renderer = globalThis as typeof globalThis & { [stateKey]?: SelectionState
 const state: SelectionState = renderer[stateKey] ??= { targets:new Map(), sidebar:new Map(), bookmarks:new Map(), listeners:new Set() };
 const { targets, sidebar, bookmarks, listeners } = state;
 const workspaceKey = (host: string, workspace: string) => JSON.stringify([host, workspace]);
-const bookmarkSchema = z.object({ main:z.string(), side:z.string(), open:z.boolean() });
+const bookmarkSchema = z.object({ main:z.string(), side:z.string(), open:z.boolean(), native:z.literal(true).optional() });
 
 function begin(opening?: SelectionState["opening"]) {
   state.navigating?.abort();
@@ -105,7 +106,7 @@ function remember(key: string, bookmark: WorkspaceBookmark | null) {
   } catch { /* The in-memory bookmark also works without web storage. */ }
 }
 
-export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWorkspace">, workspace: WorkspaceRef, compact = false) {
+export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWorkspace">, workspace: WorkspaceRef, compact = false, client?: LayoutClient) {
   const key = workspaceKey(workspace.hostId, workspace.id);
   const signal = begin({ workspace: key, agent: null });
   try {
@@ -113,11 +114,16 @@ export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWork
     if (paint) await paint;
     if (signal.aborted) return;
     navigation.openWorkspace(workspace);
-    if (!compact && typeof document !== "undefined") {
+    const bookmark = savedBookmark(key);
+    const layout = !compact && (!bookmark || bookmark.native) ? client?.workspaceLayout?.(workspace.id) : undefined;
+    if (layout) {
+      if (!await whenNativeLayoutReady(layout, signal) || signal.aborted) return;
+      restoreNativeWorkspace(layout, bookmark, true);
+    } else if (!compact && typeof document !== "undefined") {
       const deck = await whenWorkspaceReady(workspace, signal);
       if (signal.aborted) return;
       if (!deck) throw Error("工作区未能打开，请重试。");
-      restoreWorkspace(deck, savedBookmark(key), true);
+      restoreWorkspace(deck, bookmark?.native ? null : bookmark, true);
     }
     sidebar.set(key, null);
     remember(key, null);
@@ -127,7 +133,7 @@ export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWork
 }
 
 export async function openSidebarConversation(navigation: Navigation,
-  client: Pick<PluginClientContext, "openPanel">, workspace: WorkspaceRef, agent: AgentRef, run?: string,
+  client: (Pick<PluginClientContext, "openPanel"> & LayoutClient) | undefined, workspace: WorkspaceRef, agent: AgentRef, run?: string,
   view: TaskTarget["view"] = "records", active?: PluginSidebarViewProps["active"], delivery?:{node:string;visit:number}, compact = false,
   prepareRun?: (id: string) => void) {
   if(agent.hostId!==workspace.hostId)throw Error("会话和工作区的主机不同，请刷新侧栏。");
@@ -139,6 +145,38 @@ export async function openSidebarConversation(navigation: Navigation,
     if (signal.aborted) return;
     let bookmark = savedBookmark(key);
     const sameWorkspace = active?.workspace?.key === workspace.key;
+    // A bookmark saved by an older app holds DOM IDs. Restore it on its original path once.
+    const layout = !compact && (!bookmark || bookmark.native) ? client?.workspaceLayout?.(workspace.id) : undefined;
+    if (layout) {
+      if (!sameWorkspace) navigation.openWorkspace(workspace);
+      if (run) prepareRun?.(run);
+      if (!await whenNativeLayoutReady(layout, signal) || signal.aborted) return;
+      const before = layout.get();
+      if (!bookmark) {
+        bookmark = captureNativeWorkspace(before);
+        remember(key, bookmark);
+      }
+      const chat = layout.open({ panelId:"paseo/agent", params:{agentId:agent.id} });
+      // Maximization lives in the desktop split view, outside the SDK's layout state.
+      if (typeof document !== "undefined" && before.panes.filter(p => p.kind === "main").length > 1) {
+        const deck = await whenAgentVisible(workspace, agent.id, signal, () => layout.focus(chat.tabId), null);
+        if (signal.aborted) return;
+        if (!deck) throw Error("未能打开所选会话，请重试。");
+      }
+      if (signal.aborted) return;
+      sidebar.set(key, agent.id);
+      if (run) {
+        const previousTab = openNativeTask(layout);
+        if (signal.aborted) return;
+        // The SDK only exposes the selected Explorer tab after a collapsed dock is shown.
+        if (!before.explorer.visible && !bookmark.open && !bookmark.side && previousTab) {
+          remember(key, { ...bookmark, side: previousTab });
+        }
+        state.requested = { run, agent:agent.id, view, ...delivery };
+        targets.set(key, state.requested);
+      } else restoreNativeWorkspace(layout, bookmark, false);
+      return;
+    }
     const before = !compact && (!bookmark || sameWorkspace) ? workspaceDeck(workspace) : null;
     if (before && !bookmark) {
       const snapshot = captureWorkspace(before, active?.workspace?.key === workspace.key ? active.agent?.id : undefined);
@@ -176,6 +214,7 @@ export async function openSidebarConversation(navigation: Navigation,
         if (signal.aborted || !readyWorkspace(workspace, agent.id)) return;
       }
     }
+    if (!client) throw Error("连接主机上的 Flow 插件后即可查看任务面板。");
     client.openPanel(taskPanelId, { workspaceId:workspace.id, location:"explorer" });
     if (signal.aborted) return;
     state.requested = { run, agent:agent.id, view, ...delivery };

@@ -74,7 +74,7 @@ function RepositoryExplorer({workspace,host,client}: {workspace:WorkspaceRef; ho
   useEffect(() => {
     if (!owner || !mode || (!mode.repositoryEnabled && mode.preference !== "native")) return;
     return installRepositoryExplorer(workspace, mode.repositoryEnabled ? mode.aggregateCommits : null, () =>
-      owner.openPanel(workspaceChangesPanelId, { workspaceId:workspace.id, location:"explorer" }));
+      owner.openPanel(workspaceChangesPanelId, { workspaceId:workspace.id, location:"explorer" }), owner.workspaceLayout?.(workspace.id));
   }, [workspace,owner,mode?.repositoryEnabled,mode?.aggregateCommits,mode?.preference]);
   return null;
 }
@@ -251,9 +251,9 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
   const [badgeError, setBadgeError] = useState(false);
   const openWorkspace = useCallback(() => {
     setNavigationError("");
-    void openSidebarWorkspace(p.navigation, p.w, p.compact).catch(error =>
+    void openSidebarWorkspace(p.navigation, p.w, p.compact, owner).catch(error =>
       setNavigationError(error instanceof Error ? error.message : String(error)));
-  }, [p.navigation, p.w, p.compact]);
+  }, [p.navigation, p.w, p.compact, owner]);
   const mode = useProjectMode(p.w.hostId, cwd, p.w.id, !!owner && (ws.projectKind === "git" || p.agents.length > 0), owner ?? null);
   const enhanced = p.online && mode.data?.workspaceEnabled === true;
   const checkingMode = p.online && (p.identifyingHost || !!owner) && !!cwd && mode.isPending;
@@ -357,7 +357,7 @@ function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>;
     const run = b?.originHost ? undefined : b?.run ?? (!p.badgesLoaded ? agent?.run : undefined);
     const owner = p.owner;
     // The native agent is already known. Only the extra Flow panel needs commands from its owning host.
-    void openSidebarConversation(p.navigation, owner ?? p.client, p.w, p.reference, owner ? run : undefined, view, p.active.current, delivery, p.compact,
+    void openSidebarConversation(p.navigation, owner, p.w, p.reference, owner ? run : undefined, view, p.active.current, delivery, p.compact,
       owner ? id => { void cache.prefetchQuery(flowRoomQuery(p.w.hostId, id, () => owner.rpc(getRun, { run: id }))); } : undefined)
       .then(() => { if (run && !p.owner) setErrorText("连接主机上的 Flow 插件后即可查看任务面板。"); })
       .catch(e => setErrorText(e instanceof Error ? e.message : String(e)));

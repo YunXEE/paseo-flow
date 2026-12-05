@@ -1,11 +1,10 @@
 /// <reference lib="dom" />
-import type { WorkspaceRef } from "@getpaseo/plugin/client";
+import type { PluginWorkspaceLayout, WorkspaceRef } from "@getpaseo/plugin/client";
+import { flowPluginId as pluginId, taskPanelId, workspaceChangesPanelId, watchNativeRepositoryExplorer, type WorkspaceBookmark } from "./flow-native-layout";
+export { taskPanelId, workspaceChangesPanelId, type WorkspaceBookmark } from "./flow-native-layout";
 
 // Paseo 0.16 exposes tab navigation in the SDK. Its desktop tab rail and dock expose
 // these identifiers on web, including Electron. Only operate inside the requested deck.
-export const taskPanelId = "flow-task";
-export const workspaceChangesPanelId = "workspace-changes";
-const pluginId = "paseo-flow";
 const identity = (id: string) => pluginId.length + "_" + pluginId + "_" + id.length + "_" + id;
 const workspacePanelTab = (id: string) => "workspace-tab-plugin_workspace_" + identity(id);
 export const taskTabId = workspacePanelTab(taskPanelId);
@@ -154,7 +153,6 @@ function waitForLayout(read: () => HTMLElement | null, signal: AbortSignal, reco
   });
 }
 
-export interface WorkspaceBookmark { main: string; side: string; open: boolean }
 function tabs(deck: HTMLElement) { return Array.from(deck.querySelectorAll<HTMLElement>(tabSelector)); }
 export function explorerShowsTask(deck: HTMLElement) {
   const active = deck.querySelector(explorer + ' [data-testid^="workspace-tab-"][aria-selected="true"]');
@@ -176,7 +174,7 @@ export function closeLegacyTaskTabs(host: string, workspace: string) {
   }
 }
 
-export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: boolean | null, openCategorized: () => void) {
+export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: boolean | null, openCategorized: () => void, layout?: PluginWorkspaceLayout) {
   const win = document.defaultView;
   const scope = attr(deckId(workspace)) + " " + explorer;
   const stylesheet = document.createElement("style");
@@ -188,6 +186,12 @@ export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: 
   if (categorized !== null) stylesheet.textContent = hide(filesTab, scope + ":has(" + attr(fallback) + ")") +
     (categorized ? hide(nativeChangesTab, scope + ":has(" + attr(categorizedTab) + ")") : hide(categorizedTab, scope + ":has(" + attr(nativeChangesTab) + ")"));
   document.head.appendChild(stylesheet);
+  if (layout) {
+    try {
+      const stop = watchNativeRepositoryExplorer(layout, categorized);
+      return () => { stop(); stylesheet.remove(); };
+    } catch (error) { stylesheet.remove(); throw error; }
+  }
 
   let frame: number | undefined;
   let watchedDock: Element | null = null;

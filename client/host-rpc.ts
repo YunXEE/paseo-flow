@@ -1,8 +1,9 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import type { LayoutClient } from "./flow-native-layout";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 
 type HostRpc = PluginClientContext["rpc"];
-type HostCommands = Pick<PluginClientContext, "rpc" | "openPanel" | "openScreen">;
+type HostCommands = Pick<PluginClientContext, "rpc" | "openPanel" | "openScreen"> & LayoutClient;
 
 // A desktop can connect to several daemons that aren't paired with each other. Each
 // installation contributes its own authenticated RPC to this renderer until it unloads.
@@ -72,6 +73,7 @@ export function contributeHostRpc(client: PluginClientContext) {
       const rpc=client.rpc.bind(client);
       remove=hostRpcSources.register(self.serverId,{
         rpc,openPanel:client.openPanel.bind(client),openScreen:client.openScreen.bind(client),
+        workspaceLayout:client.workspaceLayout?.bind(client),
       });
       stopRelay=relayRemoteJobs(self.serverId,rpc);
     }

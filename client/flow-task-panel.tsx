@@ -5,6 +5,7 @@ import { Label } from "./flow-ui";
 import { RunRoom } from "./flow-run";
 import { currentTaskRequest, resumeTaskSelection, subscribeTaskSelection, taskSelection, taskTargetSchema } from "./flow-task-navigation";
 import { closeLegacyTaskTabs, installTaskSplit } from "./flow-task-layout";
+import { closeOldNativeTasks } from "./flow-native-layout";
 
 export function TaskPanel(p: PluginWorkspacePanelProps & { client: PluginClientContext }) {
   const { client, host, workspaceId, tab, theme, navigation } = p;
@@ -17,8 +18,11 @@ export function TaskPanel(p: PluginWorkspacePanelProps & { client: PluginClientC
     if (p.layout.platform === "web" && !p.layout.compact) return installTaskSplit(host.id,workspaceId);
   }, [host.id,workspaceId,p.layout.platform,p.layout.compact]);
   useEffect(() => {
-    if (p.layout.platform === "web" && !p.layout.compact) closeLegacyTaskTabs(host.id,workspaceId);
-  }, [host.id,workspaceId,p.layout.platform,p.layout.compact,request]);
+    if (p.layout.platform !== "web" || p.layout.compact) return;
+    const layout = client.workspaceLayout?.(workspaceId);
+    if (layout) closeOldNativeTasks(layout);
+    else closeLegacyTaskTabs(host.id,workspaceId);
+  }, [client,host.id,workspaceId,p.layout.platform,p.layout.compact,request]);
   const run = target?.run, owner = target?.agent, view = target?.view;
   useEffect(() => {
     if (run && owner && view && (run !== saved?.run || owner !== saved.agent || view !== saved.view)) {
