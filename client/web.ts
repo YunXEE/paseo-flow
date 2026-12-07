@@ -117,7 +117,7 @@ export const readyAgentDiffMarker = "categorized-agent-pill-ready-";
 // Paseo renders one composer track per pane. Keep Workspace diff as the fallback
 // until that track has task/agent data, even when its native button remounts.
 export function installAgentComposerDiffStyle(platform: string, doc = typeof document === "undefined" ? null : document) {
-  if (platform !== "web" || !doc) return () => {};
+  if (platform !== "web" || !doc?.head || globalThis.CSS?.supports?.("selector(:has(*))")===false) return () => {};
   const style = doc.createElement("style");
   style.textContent = `[data-testid="composer-track-scroll"]:has([data-testid^="${readyAgentDiffMarker}"]) [data-testid="composer-diff-stat-pill"] { display: none !important; }`;
   doc.head.appendChild(style);
@@ -133,7 +133,7 @@ export function adaptAgentComposerPill(platform: string, view: unknown, colors: 
   const ObserverType = environment?.Observer ?? (typeof MutationObserver === "undefined" ? null : MutationObserver);
   const marker = view as Element | null;
   const markerId = marker?.getAttribute?.("data-testid") ?? "";
-  if (!doc || !ObserverType || !markerId) return noop;
+  if (!doc?.head || typeof ObserverType!=="function" || !markerId) return noop;
   let trigger = marker?.parentElement;
   while (trigger && trigger.getAttribute("role") !== "button") trigger = trigger.parentElement;
   if (!trigger) return noop;

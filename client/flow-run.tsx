@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
-import { Markdown } from "@getpaseo/plugin/client/ui";
+import { AgentChat, Markdown } from "@getpaseo/plugin/client/ui";
 import { canMentionAll, getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, setBroadcastPermission, type Attachment, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
 import { RunAppendForm } from "./flow-run-append";
@@ -96,6 +96,7 @@ function CommitReview({c,record,host,visible,remote}:{c:Colors;record:Commit;hos
 }
 interface Props {
   c:Colors; runId:string; host:string; taskWorkspace?:string; initialAgent?:string; initialView?:TaskTarget["view"]; request?:TaskTarget;
+  setTabTitle?:(title:string|null)=>void;
   openAgent:(id:string,serverId?:string)=>void; openChanges:(workspace:string,agent:string)=>void;
 }
 export function RunRoom(props:Props) {
@@ -117,7 +118,7 @@ export function RunRoom(props:Props) {
   </View>;
 }
 
-function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,openAgent,openChanges,queryError,refresh,refreshDecision,visible}:Props & {
+function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,openAgent,openChanges,queryError,refresh,refreshDecision,visible,setTabTitle}:Props & {
   run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>; refreshDecision:()=>Promise<unknown>;
 }) {
   const act=useRpc(humanAction),post=useRpc(sendChat),close=useRpc(closeRun),grant=useRpc(setBroadcastPermission);
@@ -126,7 +127,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   const manual=r.graph.nodes.filter(n=>deliveryReview(r,n.id)?.archive==="manual");
   const [nodeId,select]=useState(()=>bound?.id??r.graph.nodes.find(n=>r.states[n.id]?.phase==="waiting")?.id??manual[0]?.id??r.graph.nodes.find(n=>r.states[n.id]?.phase==="blocked")?.id??r.graph.entry);
   const [reading,read]=useState<{node:string;visit:number}|null>(null);
-  const [view,switchView]=useState<TaskTarget["view"]|"decisions">(initialView??"records");
+  const [selectedView,switchView]=useState<TaskTarget["view"]|"decisions"|"agent">(initialView??"records");
   const [draft,write]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[confirm,askClose]=useState(false);
   const [target,setTarget]=useState<string>();
   const sending=useRef(false);
@@ -134,14 +135,36 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   const [chatVisit,setChatVisit]=useState(0);
   const [attachment,setAttachment]=useState<Attachment|null>(null);
   const [fullGraph,setFullGraph]=useState(false);
+  const handledRequest=useRef<TaskTarget|undefined>(undefined);
+  const boundId=bound?.id;
+  const boundVisit=boundId ? deliveryReview(r,boundId)?.visit ?? r.states[boundId]?.visit : undefined;
   useLayoutEffect(() => {
-    if (request && bound && request.run===r.id && request.agent===initialAgent) {
-      select(bound.id);pickView(request.view,bound.id,requestsCurrentVisit(request,bound.id,readingTarget(bound.id)));
+    if (!request || request.run!==r.id || request.agent!==initialAgent) {
+      handledRequest.current=undefined;
+      if(initialAgent) read(null);
+      return;
     }
-    else if(initialAgent) read(null);
-  }, [request,bound?.id]);
+    if (!boundId || boundVisit===undefined || handledRequest.current===request) return;
+    handledRequest.current=request;
+    select(boundId);
+    switchView(request.view);
+    if (request.view==="chat") setChatVisit(visit=>visit+1);
+    read(requestsCurrentVisit(request,boundId,boundVisit) ? {node:boundId,visit:Math.max(1,boundVisit)} : null);
+    setAttachment(null);askClose(false);setError("");
+  }, [request,r.id,initialAgent,boundId,boundVisit]);
   const n=r.graph.nodes.find(n=>n.id===nodeId);
   const s=n?r.states[n.id]:undefined;
+  const nodeName=n?.name;
+  useEffect(()=>{
+    if (!setTabTitle) return;
+    setTabTitle(nodeName ? "Flow 任务 · "+nodeName : null);
+    return ()=>setTabTitle(null);
+  },[setTabTitle,nodeName]);
+  const session=n?.kind==="agent" && s?.agentId && (!n.remote || s.remoteVisits?.some(binding=>binding.visit===s.visit))
+    ? {agentId:s.agentId,hostId:n.remote?.hostId??host} : null;
+  const view=selectedView==="agent" && (!AgentChat || !session || s?.launch!=="none") ? "records" : selectedView;
+  const chatting=view==="agent" && !!session && !attachment;
+  const window=useWindowDimensions();
   const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
   const closed=r.status==="closed"||r.status==="closing";
   const agentBlocked=n?.kind==="agent"&&s&&waitingForAction&&s.visit>0;
@@ -183,18 +206,23 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
       </ScrollView>}
       {!!(error||queryError||r.error)&&<Text selectable style={{color:c.statusDanger}}>{error||queryError||r.error}</Text>}
     </View>
-    {n&&<RunDiagram c={c} run={r} nodeId={n.id} select={selectNode} onExpand={()=>setFullGraph(true)} onAppend={at=>{
+    {n&&!(chatting&&(window.width<700||window.height<550))&&<RunDiagram c={c} run={r} nodeId={n.id} select={selectNode} onExpand={()=>setFullGraph(true)} onAppend={at=>{
       if(busy)return;
       selectNode(at.source);setAttachment(at);
     }}/>}
     <View style={{paddingHorizontal:10,paddingVertical:5,borderBottomWidth:1,borderColor:c.border}}>
       <Row><Button c={c} title="节点记录" active={view==="records"&&!attachment} onPress={()=>pickView("records")}/>
+        {!!AgentChat&&session&&<Button c={c} title="节点对话" active={chatting} disabled={s?.launch!=="none"} onPress={()=>pickView("agent")}/>}
         <Button c={c} title="Flow 群聊" active={view==="chat"&&!attachment} onPress={()=>pickView("chat")}/>
         <Button c={c} title="维护者判据" active={view==="decisions"&&!attachment} onPress={()=>pickView("decisions")}/>
         {r.status==="ready"&&<Button c={c} title="结束运行" onPress={()=>{pickView("chat");askClose(true);}}/>}
       </Row>
     </View>
-    {view==="chat"&&!attachment?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} nodes={r.graph.nodes.filter(node=>node.kind==="agent")} all={all} showAll={showAll} confirming={confirm&&!closed} header={<>
+    {chatting?<View style={{flex:1,minHeight:0}}>
+      <Label c={c}>{nodeName}</Label>
+      {visible&&!fullGraph&&<AgentChat key={JSON.stringify([session.hostId,session.agentId])} {...session}
+        testID="flow-node-agent-chat" composer={s?.archived ? false : {controls:"none"}}/>}
+    </View>:view==="chat"&&!attachment?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} nodes={r.graph.nodes.filter(node=>node.kind==="agent")} all={all} showAll={showAll} confirming={confirm&&!closed} header={<>
       {!closed&&r.status==="ready"&&<Label c={c} muted>本次路径已完成，等待你手动结束。</Label>}
       {confirm&&!closed&&<Row><Label c={c} muted>结束时会归档已查看的交付会话，未查看的保留到手动归档。</Label>
         <Button c={c} title="确认结束" disabled={busy} onPress={()=>void command(()=>close({run:r.id}))}/>
@@ -233,9 +261,9 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
         </View>}
         {n.kind==="agent"&&n.remote&&<Label c={c} muted>{hosts.find(target=>target.serverId===n.remote!.hostId)?.label??n.remote.hostId}
           {s.phase==="running"&&!s.remoteVisits?.some(record=>record.visit===s.visit)?" · 等待执行主机接单":""}</Label>}
-        {n.kind==="agent"&&s.agentId&&(!n.remote||s.remoteVisits?.some(record=>record.visit===s.visit))&&<Row>
-          <Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} disabled={s.launch!=="none"} onPress={()=>openAgent(s.agentId!,n.remote?.hostId)}/>
-          {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={s.workspaceId??n.workspaceId} visible={visible} open={()=>openChanges(s.workspaceId??n.workspaceId,s.agentId!)}/>}</Row>}
+        {n.kind==="agent"&&session&&<Row>
+          <Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} disabled={s.launch!=="none"} onPress={()=>openAgent(session.agentId,session.hostId)}/>
+          {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={s.workspaceId??n.workspaceId} visible={visible} open={()=>openChanges(s.workspaceId??n.workspaceId,session.agentId)}/>}</Row>}
         {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
           run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
         {waitingForAction&&!closed&&n.kind==="human"&&<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
-import { closeOldNativeTasks, watchNativeRepositoryExplorer } from "./flow-native-layout";
+import { closeOldNativeTasks, nativeBookmark, watchNativeRepositoryExplorer } from "./flow-native-layout";
+import { installRepositoryExplorer } from "./flow-task-layout";
 import { currentTaskRequest, openSidebarConversation, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
 
 function hostLayout(ws: WorkspaceRef, visible: boolean, ready = true) {
@@ -45,6 +46,10 @@ function hostLayout(ws: WorkspaceRef, visible: boolean, ready = true) {
       opened.push(panel);
       const tabId = tabs.find(t => t.panelId === panel && t.params.agentId === target.params?.agentId)?.id
         ?? add(panel, paneId, target.params);
+      if (target.params) {
+        const index=tabs.findIndex(tab=>tab.id===tabId);
+        tabs[index]={...tabs[index],params:target.params};
+      }
       if (options?.intent === "background") notify(); else focus(tabId);
       return { tabId, paneId };
     },
@@ -63,6 +68,34 @@ const nav = () => {
   return { routes, openWorkspace(w: WorkspaceRef) { routes.push(w.key); }, openAgent(a: AgentRef) { routes.push(a.key); } };
 };
 const dock = (layout: PluginWorkspaceLayout) => layout.get().panes.find(p => p.kind === "explorer")?.activeTabId;
+
+test("0.20 retargets one task panel on repeated clicks and never routes a native bookmark through DOM navigation", async () => {
+  const ws=workspace("native-020"), h=hostLayout(ws,true), client={...h.client,taskPanelParams:true}, route=nav();
+  assert.deepEqual(nativeBookmark(h.layout,{main:"workspace-tab-"+h.prior,side:"workspace-tab-"+h.changes,open:true}),
+    {native:true,main:h.prior,side:h.changes,open:true});
+  const click=(id:string,visit:number)=>openSidebarConversation(route,client,ws,agent(ws,id),"run","records",active(ws),{node:id,visit});
+  await click("one",1);
+  const tab=dock(h.layout);
+  await click("two",2);
+  const first=currentTaskRequest(ws.hostId,ws.id);
+  assert.deepEqual(h.layout.get().tabs.find(t=>t.id===tab)?.params,{agent:"two",run:"run",node:"two",visit:2,view:"records"});
+  await click("two",2);
+  assert.notEqual(currentTaskRequest(ws.hostId,ws.id),first);
+  assert.equal(h.opened.filter(p=>p==="paseo-flow/flow-task").length,3);
+  assert.equal(h.layout.get().tabs.filter(t=>t.panelId==="paseo-flow/flow-task").length,1);
+  await openSidebarWorkspace(route,ws,false,client);
+  assert.equal(dock(h.layout),h.changes);
+  assert.equal(currentTaskRequest(ws.hostId,ws.id),undefined);
+});
+
+test("compact 0.20 targets the tapped agent's workspace and delivers params to its Explorer",async()=>{
+  const ws=workspace("compact-020"), h=hostLayout(ws,false), route=nav(), overlays:string[]=[];
+  const client={...h.client,taskPanelParams:true,openPanel:(id:string)=>{overlays.push(id);h.layout.explorer.show();}};
+  await openSidebarConversation(route,client,ws,agent(ws,"remote-agent"),"flow","chat",undefined,undefined,true);
+  assert.deepEqual(overlays,["flow-task"]);
+  assert.deepEqual(route.routes,["compact-020:remote-agent"]);
+  assert.deepEqual(h.layout.get().tabs.find(t=>t.id===dock(h.layout))?.params,{run:"flow",agent:"remote-agent",view:"chat"});
+});
 
 test("native sidebar reuses one task tab, displays the final visit and restores both original panes", async () => {
   const ws = workspace("warm"), { client, layout, changes, prior, opened } = hostLayout(ws, true), route = nav();
@@ -100,6 +133,14 @@ test("cold navigation cancels the waiting host and restores a collapsed Explorer
   assert.equal(b.layout.get().focusedTabId, b.prior);
   b.layout.explorer.show();
   assert.equal(dock(b.layout), b.changes);
+});
+
+test("the native categorized Explorer still opens when no host DOM is available",()=>{
+  const ws=workspace("no-host-dom"), h=hostLayout(ws,true);
+  const stop=installRepositoryExplorer(ws,true,()=>assert.fail("legacy DOM action"),h.layout);
+  assert.equal(h.layout.get().tabs.find(t=>t.id===dock(h.layout))?.panelId,"paseo-flow/workspace-changes");
+  stop();
+  assert.equal(h.listeners.size,0);
 });
 
 test("native project modes preserve a manually chosen Explorer tab and remove only the plugin's retired tabs", async () => {

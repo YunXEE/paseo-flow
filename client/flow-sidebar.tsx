@@ -270,7 +270,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
       p.expand(p.w.key, false);
       openWorkspace();
     }
-  }, [p, checkingChildren, expandable, openWorkspace]);
+  }, [p.tileIntent, p.w.key, p.active, p.expand, checkingChildren, expandable, openWorkspace]);
   const aggregate = !!owner && enhanced && mode.data?.aggregateCommits === true;
   const stats = useQuery({
     queryKey: ["coco-sidebar-diff", p.w.hostId, p.w.id, cwd, ws.name],

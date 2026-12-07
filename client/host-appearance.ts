@@ -22,7 +22,7 @@ export type HostGlyph = typeof glyphs[keyof typeof glyphs];
 
 export function hostGlyph(host: HostBadge): HostGlyph {
   for (const value of [host.appearance?.icon, host.machineKind]) {
-    const key = value?.trim();
+    const key = typeof value==="string" ? value.trim() : "";
     if (key && Object.hasOwn(glyphs, key)) return glyphs[key as keyof typeof glyphs];
   }
   return "Server";
@@ -54,11 +54,19 @@ function registry(): Partial<HostRegistry> | undefined {
   return (globalThis as { __paseoHostRuntimeStore?: Partial<HostRegistry> }).__paseoHostRuntimeStore;
 }
 const empty: readonly HostProfile[] = [];
-const getProfiles = () => registry()?.getHosts?.() ?? empty;
-const subscribe = (listener: () => void) => registry()?.subscribeHostList?.(listener) ?? (() => {});
+const getProfiles = () => {
+  const store=registry();
+  const profiles=typeof store?.getHosts==="function" ? store.getHosts() : undefined;
+  return Array.isArray(profiles) ? profiles as readonly HostProfile[] : empty;
+};
+const subscribe = (listener: () => void) => {
+  const store=registry();
+  return typeof store?.subscribeHostList==="function" ? store.subscribeHostList(listener) : () => {};
+};
 
 export function getSidebarHostClient(serverId: string) {
-  return registry()?.getClient?.(serverId) ?? null;
+  const store=registry();
+  return typeof store?.getClient==="function" ? store.getClient(serverId) : null;
 }
 
 export function detectedHostKind(serverId: string) {
@@ -67,5 +75,5 @@ export function detectedHostKind(serverId: string) {
 
 export function useHostAppearances() {
   const profiles = useSyncExternalStore(subscribe, getProfiles, () => empty);
-  return useMemo(() => new Map(profiles.map(p => [p.serverId, p.appearance])), [profiles]);
+  return useMemo(() => new Map(profiles.filter(p=>typeof p?.serverId==="string").map(p=>[p.serverId,p.appearance])), [profiles]);
 }

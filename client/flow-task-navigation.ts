@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { AgentRef, PluginClientContext, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
-import { taskPanelId, captureWorkspace, explorerShowsTask, readyWorkspace, restoreWorkspace, selectWorkspaceAgentTab, whenAgentVisible, whenWorkspaceReady, workspaceDeck, type WorkspaceBookmark } from "./flow-task-layout";
+import { taskPanelId, captureWorkspace, explorerShowsTask, readyWorkspace, restoreWorkspace, revealMaximizedAgent, selectWorkspaceAgentTab, whenAgentVisible, whenWorkspaceReady, workspaceDeck, type WorkspaceBookmark } from "./flow-task-layout";
 import { hostRpcSources } from "./host-rpc";
-import { captureNativeWorkspace, openNativeTask, restoreNativeWorkspace, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
+import { captureNativeWorkspace, nativeBookmark, openNativeTask, restoreNativeWorkspace, supportsTaskParams, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
 
 export const taskTargetSchema = z.object({
   run: z.string().min(1), agent: z.string().min(1), view: z.enum(["records", "chat"]),
@@ -11,6 +11,13 @@ export const taskTargetSchema = z.object({
 export type TaskTarget = z.infer<typeof taskTargetSchema>;
 export function requestsCurrentVisit(target:TaskTarget,node:string,visit:number) {
   return target.view==="records"&&target.node===node&&target.visit!==undefined&&Math.max(1,target.visit)===Math.max(1,visit);
+}
+// Persisted params can select a view. Acknowledging a delivery also requires a matching sidebar action.
+export function taskPanelRequest(route:TaskTarget|undefined, click:TaskTarget|undefined):TaskTarget|undefined {
+  if (!route) return click;
+  if (click && route.run===click.run && route.agent===click.agent && route.view===click.view &&
+      route.node===click.node && route.visit===click.visit) return click;
+  return {run:route.run,agent:route.agent,view:route.view};
 }
 type Navigation = Pick<PluginSidebarViewProps["navigation"], "openAgent" | "openWorkspace">;
 // The sidebar and a remote task panel may be rendered by different installations.
@@ -23,6 +30,7 @@ interface SelectionState {
   navigating?: AbortController;
   opening?: { workspace: string; agent: string | null };
   requested?: TaskTarget;
+  requestWorkspace?: string;
 }
 const renderer = globalThis as typeof globalThis & { [stateKey]?: SelectionState };
 const state: SelectionState = renderer[stateKey] ??= { targets:new Map(), sidebar:new Map(), bookmarks:new Map(), listeners:new Set() };
@@ -34,6 +42,7 @@ function begin(opening?: SelectionState["opening"]) {
   state.navigating?.abort();
   state.navigating = new AbortController();
   state.requested = undefined;
+  state.requestWorkspace = undefined;
   state.opening = opening;
   if (opening) notify();
   return state.navigating.signal;
@@ -65,6 +74,7 @@ export function taskSelection(host: string, workspace: string) {
   return targets.get(workspaceKey(host, workspace));
 }
 export function currentTaskRequest(host: string, workspace: string) {
+  if (state.requestWorkspace!==undefined) return state.requestWorkspace===workspaceKey(host,workspace) ? state.requested : undefined;
   const target=taskSelection(host,workspace);
   return target===state.requested?target:undefined;
 }
@@ -115,10 +125,10 @@ export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWork
     if (signal.aborted) return;
     navigation.openWorkspace(workspace);
     const bookmark = savedBookmark(key);
-    const layout = !compact && (!bookmark || bookmark.native) ? client?.workspaceLayout?.(workspace.id) : undefined;
+    const layout = !compact ? client?.workspaceLayout?.(workspace.id) : undefined;
     if (layout) {
       if (!await whenNativeLayoutReady(layout, signal) || signal.aborted) return;
-      restoreNativeWorkspace(layout, bookmark, true);
+      restoreNativeWorkspace(layout, nativeBookmark(layout,bookmark), true);
     } else if (!compact && typeof document !== "undefined") {
       const deck = await whenWorkspaceReady(workspace, signal);
       if (signal.aborted) return;
@@ -145,36 +155,53 @@ export async function openSidebarConversation(navigation: Navigation,
     if (signal.aborted) return;
     let bookmark = savedBookmark(key);
     const sameWorkspace = active?.workspace?.key === workspace.key;
-    // A bookmark saved by an older app holds DOM IDs. Restore it on its original path once.
-    const layout = !compact && (!bookmark || bookmark.native) ? client?.workspaceLayout?.(workspace.id) : undefined;
+    const request: TaskTarget | undefined = run ? {run,agent:agent.id,view,...delivery} : undefined;
+    const nativeParams = supportsTaskParams(client) ? request : undefined;
+    const layout = !compact ? client?.workspaceLayout?.(workspace.id) : undefined;
     if (layout) {
       if (!sameWorkspace) navigation.openWorkspace(workspace);
       if (run) prepareRun?.(run);
       if (!await whenNativeLayoutReady(layout, signal) || signal.aborted) return;
       const before = layout.get();
+      if (bookmark && !bookmark.native) {
+        bookmark = nativeBookmark(layout,bookmark);
+        remember(key,bookmark);
+      }
       if (!bookmark) {
         bookmark = captureNativeWorkspace(before);
         remember(key, bookmark);
       }
-      const chat = layout.open({ panelId:"paseo/agent", params:{agentId:agent.id} });
-      // Maximization lives in the desktop split view, outside the SDK's layout state.
-      if (typeof document !== "undefined" && before.panes.filter(p => p.kind === "main").length > 1) {
-        const deck = await whenAgentVisible(workspace, agent.id, signal, () => layout.focus(chat.tabId), null);
-        if (signal.aborted) return;
-        if (!deck) throw Error("未能打开所选会话，请重试。");
+      layout.open({ panelId:"paseo/agent", params:{agentId:agent.id} });
+      if (before.panes.filter(p => p.kind === "main").length > 1) {
+        const paint=afterNextPaint();
+        if (paint) await paint;
+        if (!signal.aborted) revealMaximizedAgent(workspace,agent.id);
       }
       if (signal.aborted) return;
       sidebar.set(key, agent.id);
-      if (run) {
-        const previousTab = openNativeTask(layout);
+      if (request) {
+        const previousTab = openNativeTask(layout,nativeParams);
         if (signal.aborted) return;
         // The SDK only exposes the selected Explorer tab after a collapsed dock is shown.
         if (!before.explorer.visible && !bookmark.open && !bookmark.side && previousTab) {
           remember(key, { ...bookmark, side: previousTab });
         }
-        state.requested = { run, agent:agent.id, view, ...delivery };
-        targets.set(key, state.requested);
+        state.requested = request;
+        if (nativeParams) state.requestWorkspace=key;
+        else targets.set(key,request);
       } else restoreNativeWorkspace(layout, bookmark, false);
+      return;
+    }
+    if (compact && nativeParams && client?.workspaceLayout) {
+      navigation.openAgent(agent);
+      prepareRun?.(nativeParams.run);
+      // The compact Explorer is one overlay. Route to the owner's workspace before retargeting it.
+      client.openPanel(taskPanelId,{workspaceId:workspace.id,location:"explorer"});
+      client.workspaceLayout(workspace.id).open({panelId:taskPanelId,params:nativeParams},{placement:{type:"explorer"}});
+      if (signal.aborted) return;
+      sidebar.set(key,agent.id);
+      state.requested=nativeParams;
+      state.requestWorkspace=key;
       return;
     }
     const before = !compact && (!bookmark || sameWorkspace) ? workspaceDeck(workspace) : null;

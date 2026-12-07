@@ -62,7 +62,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
   const muted = { color: c.foregroundMuted, fontSize: 11 };
   const box = { borderWidth: 1, borderColor: c.border, borderRadius: 7, padding: 9, gap: 5 };
   function button(label: string, action: () => void, active = false, disabled = false, key = label) {
-    return <Pressable key={key} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={action}
+    return <Pressable key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{disabled,selected:active}} disabled={disabled} onPress={action}
       style={{ borderRadius: 5, paddingHorizontal: 9, paddingVertical: 6, opacity: disabled ? 0.4 : 1, backgroundColor: active ? c.surface2 : c.surface1 }}>
       <Text style={{ ...text, color: active ? c.accent : c.foreground }}>{label}</Text>
     </Pressable>;

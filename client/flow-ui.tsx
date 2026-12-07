@@ -7,7 +7,7 @@ import { fitDescriptionInput } from "./web";
 export type Colors=PluginTheme["colors"];
 export type WorkspaceChoice={id:string; project:string; projectName:string; name:string; cwd:string};
 export function Button({c,title,onPress,active=false,disabled=false}:{c:Colors;title:string;onPress:()=>void;active?:boolean;disabled?:boolean}) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={title} disabled={disabled} onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{disabled,selected:active}} disabled={disabled} onPress={onPress}
     style={({pressed})=>({paddingHorizontal:11,paddingVertical:7,borderRadius:6,borderWidth:1,borderColor:active?c.accent:c.border,
       backgroundColor:active?c.surface2:c.surface1,opacity:disabled?.45:pressed?.75:1})}><Text style={{color:active?c.accent:c.foreground,fontSize:12,fontWeight:active?"600":"400"}}>{title}</Text></Pressable>;
 }

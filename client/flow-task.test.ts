@@ -5,11 +5,35 @@ import type { Execution, Message } from "../shared/flow";
 import { chatAuthorColors, formatChatTime, nodeHistory } from "./flow-history";
 import { ChatScrollPosition, findChatReference } from "./flow-chat-scroll";
 import { prepareChatMessage, recipientLabel } from "./flow-chat-target";
-import { currentTaskRequest, openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, requestsCurrentVisit, sidebarAgent, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
+import { currentTaskRequest, openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, requestsCurrentVisit, sidebarAgent, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
 import { deliveryIsVisible, observeRunVisibility } from "./flow-delivery-visibility";
 import { hostRpcSources } from "./host-rpc";
 import { captureWorkspace, closeLegacyTaskTabs, installRepositoryExplorer, restoreWorkspace, taskPanelId, taskTabId } from "./flow-task-layout";
 import { parseHTML } from "linkedom";
+import { decodeArtifactText } from "./flow-artifact-text";
+
+test("恢复原生页签只切换显示目标，当前节点本轮的侧栏点击才允许记录已读",()=>{
+  const route:TaskTarget={run:"run",agent:"agent",view:"records",node:"node",visit:2};
+  const click={...route};
+  assert.equal(taskPanelRequest(route,click),click);
+  assert.equal(taskPanelRequest(undefined,click),click); // Legacy panels carry the target in the click.
+  assert.equal(taskPanelRequest(undefined,undefined),undefined);
+  for(const other of [undefined,{...click,run:"other"},{...click,agent:"other"},{...click,node:"other"},
+    {...click,visit:1},{...click,view:"chat" as const}]) {
+    const shown=taskPanelRequest(route,other);
+    assert.deepEqual(shown,{run:"run",agent:"agent",view:"records"});
+    assert.equal(requestsCurrentVisit(shown!,"node",2),false);
+  }
+});
+
+test("同一 HTML 交付快照在 UTF-8 和两种 UTF-16 字节序下保留中文和交互脚本",()=>{
+  const html="<button onclick='this.textContent=1'>"+("时序🧭".repeat(4097))+"</button>";
+  const utf16=Buffer.from("\uFEFF"+html,"utf16le");
+  for(const bytes of [Buffer.from(html),Buffer.from("\uFEFF"+html),utf16,Buffer.from(utf16).swap16()]) {
+    assert.equal(decodeArtifactText(bytes.toString("base64")),html);
+  }
+  assert.equal(decodeArtifactText(""),"");
+});
 
 test("群聊仅投递给点名的收件人；普通正文保留原样",()=>{
   const nodes=[{id:"a",name:"设计"},{id:"b",name:"设计 B"}];

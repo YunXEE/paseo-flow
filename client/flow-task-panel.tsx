@@ -1,19 +1,24 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Label } from "./flow-ui";
 import { RunRoom } from "./flow-run";
-import { currentTaskRequest, resumeTaskSelection, subscribeTaskSelection, taskSelection, taskTargetSchema } from "./flow-task-navigation";
+import { currentTaskRequest, resumeTaskSelection, subscribeTaskSelection, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
 import { closeLegacyTaskTabs, installTaskSplit } from "./flow-task-layout";
 import { closeOldNativeTasks } from "./flow-native-layout";
 
-export function TaskPanel(p: PluginWorkspacePanelProps & { client: PluginClientContext }) {
+export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { client: PluginClientContext }) {
   const { client, host, workspaceId, tab, theme, navigation } = p;
   const marker = useRef<View>(null);
   const live = useSyncExternalStore(subscribeTaskSelection, () => taskSelection(host.id, workspaceId));
-  const request = useSyncExternalStore(subscribeTaskSelection, () => currentTaskRequest(host.id, workspaceId));
+  const intent = useSyncExternalStore(subscribeTaskSelection, () => currentTaskRequest(host.id, workspaceId));
+  const params = taskTargetSchema.safeParse(p.params).data;
+  const {run:routeRun,agent:routeAgent,view:routeView,node,visit}=params??{};
+  const request=useMemo(()=>taskPanelRequest(routeRun && routeAgent && routeView
+    ? {run:routeRun,agent:routeAgent,view:routeView,node,visit} : undefined,intent),
+    [routeRun,routeAgent,routeView,node,visit,intent,p.revision]);
   const saved = taskTargetSchema.safeParse(tab.state).data;
-  const target = live ?? saved;
+  const target = params ?? live ?? saved;
   useLayoutEffect(() => {
     if (p.layout.platform === "web" && !p.layout.compact) return installTaskSplit(host.id,workspaceId);
   }, [host.id,workspaceId,p.layout.platform,p.layout.compact]);
@@ -36,7 +41,7 @@ export function TaskPanel(p: PluginWorkspacePanelProps & { client: PluginClientC
   }, [host.id,workspaceId,owner]);
   return <View ref={marker} testID="coco-flow-task" style={{flex:1,minHeight:0,minWidth:0}}>
     {target ? <RunRoom key={JSON.stringify([host.id,workspaceId,target.run,target.agent])} c={theme.colors} host={host.id} runId={target.run}
-    taskWorkspace={workspaceId} initialAgent={target.agent} initialView={target.view} request={request}
+    taskWorkspace={workspaceId} initialAgent={target.agent} initialView={target.view} request={request} setTabTitle={tab.setTitle}
     openAgent={(agentId,serverId) => navigation?.openAgent({ agentId, serverId:serverId??host.id })}
     openChanges={(workspaceId,agentId) => client.openPanel("agent-changes", { workspaceId,agentId,location:"explorer" })}/> :
     <Label c={theme.colors} muted>在侧栏展开工作区，选择一个 Flow 任务。</Label>}

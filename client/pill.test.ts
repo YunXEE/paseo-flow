@@ -78,6 +78,15 @@ test("a ready stats marker replaces the Workspace diff in its own track across l
   assert.equal(document.head.querySelector("style"), null);
 });
 
+test("unknown host button markup keeps its own children and styles intact",()=>{
+  const {document,window}=parseHTML('<html><head></head><body><section><span data-testid="flow-marker">±</span></section></body></html>');
+  const section=document.querySelector("section")!, before=section.outerHTML;
+  const bridge=adaptAgentComposerPill("web",section.firstElementChild,{foreground:"white",foregroundMuted:"gray",statusSuccess:"green",statusDanger:"red"},
+    {document,Observer:window.MutationObserver} as unknown as NonNullable<Parameters<typeof adaptAgentComposerPill>[3]>);
+  bridge.update("0 Commit",[]);bridge.dispose();
+  assert.equal(section.outerHTML,before);
+});
+
 test("普通目录不登记更改徽标，多个 Agent 共用探测，迁移和过期结果不会串会话",async()=>{
   const shown=new Set<string>(),hits:string[]=[];
   let confirmed=false,late!:(ok:boolean)=>void;

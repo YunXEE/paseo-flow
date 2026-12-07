@@ -3,8 +3,8 @@ import type { PluginWorkspaceLayout, WorkspaceRef } from "@getpaseo/plugin/clien
 import { flowPluginId as pluginId, taskPanelId, workspaceChangesPanelId, watchNativeRepositoryExplorer, type WorkspaceBookmark } from "./flow-native-layout";
 export { taskPanelId, workspaceChangesPanelId, type WorkspaceBookmark } from "./flow-native-layout";
 
-// Paseo 0.16 exposes tab navigation in the SDK. Its desktop tab rail and dock expose
-// these identifiers on web, including Electron. Only operate inside the requested deck.
+// Legacy navigation for clients without workspaceLayout. Remove with support for Paseo <0.19.
+// Current clients only use scoped presentation enhancements for features outside the layout API.
 const identity = (id: string) => pluginId.length + "_" + pluginId + "_" + id.length + "_" + id;
 const workspacePanelTab = (id: string) => "workspace-tab-plugin_workspace_" + identity(id);
 export const taskTabId = workspacePanelTab(taskPanelId);
@@ -45,6 +45,17 @@ function visible(element: HTMLElement) {
 function hasArea(element: HTMLElement) {
   const box = element.getBoundingClientRect();
   return box.width > 0 && box.height > 0;
+}
+
+// Maximizing a split is still outside the public SDK. Only touch a confirmed hidden
+// pane in the requested deck. A changed host DOM must never block native navigation.
+export function revealMaximizedAgent(workspace: WorkspaceRef, agent: string) {
+  const deck = workspaceDeck(workspace);
+  if (!deck || !visible(deck)) return;
+  const pane = deck.querySelector(attr("workspace-tab-agent_" + agent) + '[aria-selected="true"]')?.closest<HTMLElement>(paneSelector);
+  if (pane?.closest(hiddenSplit) && !hasArea(pane)) {
+    Array.from(deck.querySelectorAll<HTMLElement>(restorePane)).find(el => visible(el) && hasArea(el))?.click();
+  }
 }
 
 export function selectWorkspaceAgentTab(deck: HTMLElement | null, agent: string) {
@@ -116,6 +127,7 @@ function waitForLayout(read: () => HTMLElement | null, signal: AbortSignal, reco
   if (typeof document === "undefined" || signal.aborted) return Promise.resolve(null);
   const present = read();
   if (present) return Promise.resolve(present);
+  if (!document.body || typeof MutationObserver !== "function") return Promise.resolve(null);
   return new Promise((resolve, reject) => {
     const win = document.defaultView;
     let frame: number | undefined;
@@ -175,6 +187,9 @@ export function closeLegacyTaskTabs(host: string, workspace: string) {
 }
 
 export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: boolean | null, openCategorized: () => void, layout?: PluginWorkspaceLayout) {
+  if (typeof document === "undefined" || !document.head || !document.body) {
+    return layout ? watchNativeRepositoryExplorer(layout,categorized) : () => {};
+  }
   const win = document.defaultView;
   const scope = attr(deckId(workspace)) + " " + explorer;
   const stylesheet = document.createElement("style");
@@ -227,6 +242,7 @@ export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: 
     if (prior?.isConnected && current === replacement && dock.contains(prior)) prior.click();
     else if ([filesTab, categorized ? nativeChangesTab : categorizedTab].includes(testId(current))) replacement.click();
   }
+  if (typeof MutationObserver !== "function") return () => stylesheet.remove();
   const observer = new MutationObserver(records => {
     const dock = watchedDock;
     if (dock?.isConnected && !records.some(record =>
@@ -281,7 +297,7 @@ export function restoreWorkspace(deck: HTMLElement, bookmark: WorkspaceBookmark 
 // CSS follows the actual workspace content row as either the window or sidebar
 // resizes. Switching tabs automatically restores Paseo's own stored dock width.
 export function installTaskSplit(host: string, workspace: string) {
-  if (typeof document === "undefined" || !globalThis.CSS?.supports("selector(:has(*))")) return;
+  if (typeof document === "undefined" || !document.head || !globalThis.CSS?.supports?.("selector(:has(*))")) return;
   const scope = attr(deckId({ hostId:host, id:workspace })) + " " + dockFrame +
     ":has(" + dockHandle + "):has(" + attr(taskTabId) + '[aria-selected="true"])';
   const sheet = document.createElement("style");
