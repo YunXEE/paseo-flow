@@ -1,8 +1,11 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { validateWebhookSource, webhookSourceSchema } from "./external-webhook";
 
 const id = z.string().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/);
+export const flowChanged = defineSubscription({
+  name: "flow.changed", input: z.object({}), event: z.object({run:id.optional(),worker:z.boolean().optional()}),
+});
 export const broadcastTarget = "@all";
 export const chatTargetSchema = z.union([id,z.literal(broadcastTarget)]);
 const coordinate = z.number().int().min(-1_000_000).max(1_000_000);

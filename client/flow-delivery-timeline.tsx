@@ -6,12 +6,14 @@ import { getRun, nativeDeliveryKind, nativeDeliveryReview, nativeDeliverySchema,
 import { DeliveryRecord } from "./flow-delivery-record";
 import { deliveryMarkdown } from "./flow-history";
 import { useFlowVisibility } from "./flow-delivery-visibility";
+import { useFlowUpdates } from "./flow-room-query";
 import { Label } from "./flow-ui";
 
 function TimelineDelivery({agentId,host,item,theme}: PluginTimelineItemProps<NativeDelivery>) {
   const record = item.data, c = theme.colors;
   const get = useRpc(getRun);
   const {ref,visible} = useFlowVisibility();
+  const live=useFlowUpdates(visible?[host.id]:[]).has(host.id);
   const run = useQuery({
     queryKey:["flow-room",host.id,record.run], queryFn:()=>get({run:record.run}), retry:false, refetchOnMount:"always",
     enabled:visible, staleTime:0, notifyOnChangeProps:visible?undefined:[],
@@ -20,7 +22,7 @@ function TimelineDelivery({agentId,host,item,theme}: PluginTimelineItemProps<Nat
       // A graph request already in flight when this native row arrived may predate its delivery.
       if(!snapshot||(snapshot.messages.at(-1)?.seq??0)<record.seq)return 2500;
       const current=nativeDeliveryReview(snapshot,agentId,record);
-      return current&&current.archive!=="archived"?5000:false;
+      return !live&&current&&current.archive!=="archived"?5000:false;
     }:false,
   });
   const review = run.data && nativeDeliveryReview(run.data,agentId,record);

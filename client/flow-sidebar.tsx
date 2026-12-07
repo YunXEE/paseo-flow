@@ -8,7 +8,7 @@ import { getPaseoClient, useAgent, useAgents, useHosts, useProjects, useRpc, use
 import type { PaseoWorkspace } from "@getpaseo/client";
 import { sidebarRpc } from "../shared/changes";
 import { archiveFlowWorkspace, badgesRpc, getRun, type Badge } from "../shared/flow";
-import { flowRoomQuery } from "./flow-room-query";
+import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
 import { useProjectMode } from "./project-mode";
 import { installRepositoryExplorer, workspaceChangesPanelId } from "./flow-task-layout";
 import { hasPendingSidebarTarget, openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, sidebarAgent, subscribeTaskSelection } from "./flow-task-navigation";
@@ -18,6 +18,8 @@ import { useDisplayPreferences, useSidebarStyle } from "./sidebar-settings";
 import type { SidebarIcon } from "./sidebar-status";
 import { projectIconRpc } from "../shared/project-icon";
 import { useAgentChangeSummary } from "./agent-changes";
+import { useFlowVisibility } from "./flow-delivery-visibility";
+import { useWorkspaceGitRefresh } from "./git-refresh";
 import { selectRunningService, useSidebarDirectory } from "./sidebar-services";
 import { forgeMetadata } from "./sidebar-metadata";
 import { detectedHostKind, useHostAppearances, type HostBadge } from "./host-appearance";
@@ -246,6 +248,7 @@ const WorkspaceRow = memo(function WorkspaceRow(p: Omit<WorkspaceProps,"isCurren
 
 function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; online: boolean; identifyingHost: boolean; owner?: HostCommands }) {
   const { ws } = p, cwd = ws.cwd;
+  const {ref,visible}=useFlowVisibility<View>();
   const owner = p.owner;
   const [navigationError, setNavigationError] = useState("");
   const [badgeError, setBadgeError] = useState(false);
@@ -272,17 +275,19 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
     }
   }, [p.tileIntent, p.w.key, p.active, p.expand, checkingChildren, expandable, openWorkspace]);
   const aggregate = !!owner && enhanced && mode.data?.aggregateCommits === true;
+  const showStats=visible && aggregate && p.trailing==="diff";
+  const gitInterval=useWorkspaceGitRefresh(p.w.hostId,p.w,showStats,15000);
   const stats = useQuery({
     queryKey: ["coco-sidebar-diff", p.w.hostId, p.w.id, cwd, ws.name],
-    enabled: aggregate && !treeOpen && p.trailing === "diff",
+    enabled: showStats && !treeOpen,
     queryFn: owner ? async () => (await owner.rpc(sidebarRpc, { items: [{ id: p.w.id, name: ws.name, cwd }] })).items[0] ?? null : skipToken,
-    refetchInterval: 15000, staleTime: 10000, retry: false,
+    refetchInterval: showStats ? gitInterval : false, staleTime: 10000, retry: false,
   });
   let counts: DiffCounts | null = ws.projectKind === "git" && ws.added != null ? { added: ws.added, deleted: ws.deleted ?? 0 } : null;
   const diff = stats.data;
   if (aggregate) counts = diff && !diff.error ? { added: diff.codeAdded, deleted: diff.codeDeleted, binary: diff.binaryFiles, commits: diff.unpushed } : null;
   const handle = () => p.client.paseo.workspaces.ref(p.w);
-  return <SidebarWorkspace name={ws.title || ws.name}
+  return <SidebarWorkspace visibilityRef={ref} name={ws.title || ws.name}
     metadata={{ project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null,
       host: p.hostBadge,
       service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}
@@ -313,14 +318,15 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
         if(result.error)throw Error(result.error);
       },
     }}>
-    {treeOpen && <AgentsList {...p} owner={owner} aggregate={aggregate && p.trailing === "diff"} onBadgeError={setBadgeError}/>}
+    {treeOpen && <AgentsList {...p} owner={owner} visible={visible} aggregate={showStats} gitInterval={gitInterval} onBadgeError={setBadgeError}/>}
   </SidebarWorkspace>;
 }
 
-function AgentsList(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; owner?: HostCommands; aggregate: boolean; onBadgeError: (error:boolean) => void }) {
+function AgentsList(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; owner?: HostCommands; visible:boolean; aggregate: boolean; gitInterval:number; onBadgeError: (error:boolean) => void }) {
   const owner = p.owner;
+  const live = useFlowUpdates(owner&&p.visible?[p.w.hostId]:[]).has(p.w.hostId);
   const badges = useQuery({ queryKey: ["flow-sidebar-badges", p.w.hostId], queryFn: owner ? () => owner.rpc(badgesRpc, {}) : skipToken,
-    enabled: !!owner, refetchInterval: 3500, retry: false });
+    enabled: !!owner&&p.visible, refetchInterval: !p.visible||live ? false : 3500, retry: false });
   const badgeError = !!badges.error;
   useEffect(() => { p.onBadgeError(badgeError); }, [p.onBadgeError, badgeError]);
   const byAgent = useMemo(() => {
@@ -336,13 +342,14 @@ function AgentsList(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace
   </>;
 }
 
-function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; owner?: HostCommands; reference: AgentRef; badge?: Badge; badgesLoaded: boolean; aggregate: boolean; last: boolean }) {
+function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; owner?: HostCommands; reference: AgentRef; badge?: Badge; badgesLoaded: boolean; aggregate: boolean; last: boolean; gitInterval:number }) {
   const agent = useAgent(p.reference, a => ({ id: a.id, title: a.title, cwd: a.cwd, status: a.status,
     attentionReason: a.attentionReason, requiresAttention: a.requiresAttention, backgroundWork: a.backgroundWork, run: a.labels["flow.run"] })), b = p.badge;
   const waitingForInput = useSyncExternalStore(sidebarAgentInput.subscribe, () => sidebarAgentInput.has(p.reference.hostId, p.reference.id));
   const cache = useQueryClient();
   const [errorText, setErrorText] = useState("");
-  const query = useAgentChangeSummary(p.w.hostId, p.w.id, p.reference.id, agent?.cwd || p.ws.cwd, agent?.title || "", p.ws.name, p.aggregate, p.owner);
+  const query = useAgentChangeSummary(p.w.hostId, p.w.id, p.reference.id, agent?.cwd || p.ws.cwd, agent?.title || "", p.ws.name, p.aggregate, p.owner,
+    agent?.cwd && agent.cwd!==p.ws.cwd ? 10000 : p.gitInterval);
   if (!agent) return null;
   const data = p.aggregate ? query.data : null;
   function show(view: "records" | "chat") {
@@ -359,7 +366,7 @@ function AgentRow(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>;
     // The native agent is already known. Only the extra Flow panel needs commands from its owning host.
     void openSidebarConversation(p.navigation, owner, p.w, p.reference, owner ? run : undefined, view, p.active.current, delivery, p.compact,
       owner ? id => { void cache.prefetchQuery(flowRoomQuery(p.w.hostId, id, () => owner.rpc(getRun, { run: id }))); } : undefined)
-      .then(() => { if (run && !p.owner) setErrorText("连接主机上的 Flow 插件后即可查看任务面板。"); })
+      .then(notice => { if (notice) setErrorText(notice); else if (run && !p.owner) setErrorText("连接主机上的 Flow 插件后即可查看任务面板。"); })
       .catch(e => setErrorText(e instanceof Error ? e.message : String(e)));
   }
   return <><SidebarAgent name={b?.node || agent.title || agent.id} tag={b?.tag} round={b?.round} last={p.last}

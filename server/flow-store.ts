@@ -30,6 +30,7 @@ function readDatabase(file: string): Database {
 
 export class FlowStore {
   private db: Database;
+  private readonly listeners = new Set<(run?:string)=>void>();
   constructor(private file = join(process.env.PASEO_HOME || join(homedir(),".paseo"),"flow-workbench","state.json")) {
     this.db = existsSync(file) ? readDatabase(file) : {version:1,portGridAligned:true,drawings:[],runs:[]};
     if (!this.db.portGridAligned) {
@@ -50,22 +51,30 @@ export class FlowStore {
     if (!r) throw Error("找不到这次运行");
     return r;
   }
-  change<T>(fn: (db: Database)=>T): T {
+  subscribe(listener:(run?:string)=>void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+  change<T>(fn: (db: Database)=>T, run?:string): T {
     const next=structuredClone(this.db);
     const result=fn(next);
-    this.write(next);
+    this.write(next,run);
     return result;
   }
   clearRecords() {
     this.write({...this.db,drawings:[],runs:[]});
   }
-  private write(next: Database) {
+  private write(next: Database, run?:string) {
     mkdirSync(dirname(this.file),{recursive:true});
     writeFileSync(this.file+".tmp",JSON.stringify(next),"utf8");
     renameSync(this.file+".tmp",this.file);
     this.db=next;
+    for (const notify of this.listeners) {
+      try { notify(run); }
+      catch (error) { console.warn("[Flow] 写入后通知客户端失败",error instanceof Error?error.message:error); }
+    }
   }
   update<T>(id: string, fn:(r: Run)=>T): T {
-    return this.change(db=>{const r=db.runs.find(x=>x.id===id);if (!r) throw Error("找不到这次运行");return fn(r);});
+    return this.change(db=>{const r=db.runs.find(x=>x.id===id);if (!r) throw Error("找不到这次运行");return fn(r);},id);
   }
 }

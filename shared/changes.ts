@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
+export const gitSnapshotCacheMs=8000;
 export const categorySchema = z.enum(["code", "binary"]);
 // Migrate saved filters from the earlier seven-category view. Outputs expose only two review types.
 export const categoryFilterSchema = z.preprocess((value) => value === "serialized" ? "binary" :

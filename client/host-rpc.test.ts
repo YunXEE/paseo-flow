@@ -3,6 +3,7 @@ import test from "node:test";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { contributeHostRpc,hostRpcSources } from "./host-rpc";
 import { remotePendingRpc,remoteResultRpc,remoteWorkerRpc } from "../shared/flow-remote";
+import { flowChanged } from "../shared/flow";
 
 const flush=()=>new Promise<void>(resolve=>setImmediate(resolve));
 
@@ -48,4 +49,31 @@ test("unloading before identity resolves never registers a stale installation",a
   const stop=contributeHostRpc(client,()=>assert.fail("stale host"));
   stop();finish({self:{serverId:"unloaded"}});await flush();
   assert.equal(hostRpcSources.get("unloaded"),undefined);
+});
+
+test("a live idle relay sleeps, origin writes wake it, and a disconnected feed resumes polling",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","setInterval"]});
+  t.mock.method(console,"warn",()=>{});
+  let reads=0,releases=0,subscriptions=0;
+  let emit!:(event:{run?:string;worker?:boolean})=>void,close!:()=>void;
+  const client={
+    paseo:{hosts:{list:async()=>({self:{serverId:"idle-origin"}})}},openPanel(){},openScreen(){},
+    subscribe(contract:{name:string},_input:unknown,callback:typeof emit,options:{onClosed:(result:object)=>void}) {
+      assert.equal(contract.name,flowChanged.name);subscriptions++;
+      emit=callback;close=()=>options.onClosed({error:Error("link lost")});
+      return {ready:Promise.resolve(),release:async()=>{releases++;}};
+    },
+    async rpc(contract:{name:string}) { assert.equal(contract.name,remotePendingRpc.name);reads++;return {jobs:[],archives:[]}; },
+  } as unknown as PluginClientContext;
+  const stop=contributeHostRpc(client);
+  await flush();emit({});t.mock.timers.tick(100);await flush();
+  const baseline=reads;t.mock.timers.tick(30000);await flush();
+  assert.equal(reads,baseline);
+  emit({run:"worker",worker:true});t.mock.timers.tick(100);await flush();assert.equal(reads,baseline);
+  emit({run:"origin"});t.mock.timers.tick(100);await flush();assert.equal(reads,baseline+1);
+  close();await flush();const offline=reads;t.mock.timers.tick(3000);await flush();
+  assert.ok(reads>offline);assert.equal(subscriptions,2);
+  emit({});t.mock.timers.tick(100);await flush();const restored=reads;
+  t.mock.timers.tick(30000);await flush();assert.equal(reads,restored);
+  stop();assert.equal(releases,1);assert.equal(hostRpcSources.get("idle-origin"),undefined);
 });

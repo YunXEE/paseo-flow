@@ -1,6 +1,6 @@
 {
   "name": "flow-workbench",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "type": "module",
   "description": "A cross-host Paseo workbench for agent workflows, delivery reviews and Git changes",
@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test server/flow.test.ts server/flow-collaboration.test.ts server/flow-increment.test.ts server/flow-delivery-review.test.ts server/flow-webhook.test.ts server/external-webhook.test.ts server/changes.test.ts server/project-mode.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/pill.test.ts client/flow-geometry.test.ts client/flow-task.test.ts client/flow-native-layout.test.ts client/host-rpc.test.ts client/sidebar-style.test.ts client/sidebar-display.test.ts client/sidebar-project-open.test.ts preview/sidebar-badges.test.mjs client/sidebar-directory-stream.test.ts",
+    "test": "node --import tsx --test server/flow.test.ts server/flow-collaboration.test.ts server/flow-increment.test.ts server/flow-delivery-review.test.ts server/flow-webhook.test.ts server/external-webhook.test.ts server/changes.test.ts server/project-mode.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/view-state.test.ts client/pill.test.ts client/flow-geometry.test.ts client/flow-task.test.ts client/flow-native-layout.test.ts client/host-rpc.test.ts client/live-refresh.test.ts client/sidebar-style.test.ts client/sidebar-display.test.ts client/sidebar-project-open.test.ts preview/sidebar-badges.test.mjs client/sidebar-directory-stream.test.ts",
     "pack:release": "node scripts/pack-release.mjs",
     "preview": "node preview/build.mjs --serve",
     "preview:build": "node preview/build.mjs",

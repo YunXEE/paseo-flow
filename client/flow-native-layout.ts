@@ -71,18 +71,24 @@ export function closeOldNativeTasks(layout: PluginWorkspaceLayout) {
 export function whenNativeLayoutReady(layout: PluginWorkspaceLayout, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted || layout.get().panes.length) return Promise.resolve(!signal.aborted);
   return new Promise((resolve, reject) => {
+    let release:(()=>void)|undefined,finished=false;
     function finish(error?: Error) {
+      if (finished) return;
+      finished=true;
       clearTimeout(deadline);
       signal.removeEventListener("abort", cancel);
-      release();
+      release?.();
       if (error) reject(error); else resolve(!signal.aborted);
     }
     const cancel = () => finish();
     const ready = () => { if (layout.get().panes.length) finish(); };
     const deadline = setTimeout(() => finish(new Error("工作区未能打开，请重试。")), 15000);
-    const release = layout.subscribe(ready);
     signal.addEventListener("abort", cancel, { once: true });
-    ready();
+    try { release=layout.subscribe(ready); }
+    catch (error) { finish(error instanceof Error?error:new Error(String(error)));return; }
+    if (finished) release(); // Some hosts publish the current snapshot during subscribe().
+    else if (signal.aborted) cancel();
+    else ready();
   });
 }
 

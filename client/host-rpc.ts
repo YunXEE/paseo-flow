@@ -1,9 +1,10 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { supportsTaskParams, type LayoutClient } from "./flow-native-layout";
+import { connectFlowChanges, type FlowChangeFeed } from "./flow-change-feed";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 
 type HostRpc = PluginClientContext["rpc"];
-type HostCommands = Pick<PluginClientContext, "rpc" | "openPanel" | "openScreen"> & LayoutClient;
+type HostCommands = Pick<PluginClientContext, "rpc" | "openPanel" | "openScreen"> & LayoutClient & {flowChanges?:FlowChangeFeed};
 
 // A desktop can connect to several daemons that aren't paired with each other. Each
 // installation contributes its own authenticated RPC to this renderer until it unloads.
@@ -31,8 +32,8 @@ const registryKey = Symbol.for("paseo-flow.host-rpc.v1");
 const renderer = globalThis as typeof globalThis & { [registryKey]?: HostRpcSources };
 export const hostRpcSources = renderer[registryKey] ??= new HostRpcSources();
 
-function relayRemoteJobs(origin: string, rpc: HostRpc) {
-  let disposed=false, reading=false;
+function relayRemoteJobs(origin: string, rpc: HostRpc, feed?:FlowChangeFeed) {
+  let disposed=false, reading=false,pending=true,changedWhileReading=false;
   const inFlight=new Set<string>();
   const failed=new Set<string>();
   function warn(operation:string, host:string, error:unknown) {
@@ -47,6 +48,7 @@ function relayRemoteJobs(origin: string, rpc: HostRpc) {
     try {
       const {jobs,archives}=await rpc(remotePendingRpc,{origin});
       if (disposed) return;
+      pending=!!(jobs.length||archives.length);
       failed.delete("pending:"+origin);
       for (const job of jobs) {
         const target=hostRpcSources.get(job.target.hostId);
@@ -56,9 +58,11 @@ function relayRemoteJobs(origin: string, rpc: HostRpc) {
         if (inFlight.has(key)) continue;
         inFlight.add(key);
         const {run,node,visit,agent}=job;
+        let operation="work";
         void target(remoteWorkerRpc,job).then(result=>{
+          failed.delete(operation+":"+job.target.hostId);operation="result";
           if (!disposed) return rpc(remoteResultRpc,{identity:{origin,run,node,visit,agent},hostId:job.target.hostId,result});
-        }).then(()=>failed.delete("work:"+job.target.hostId),error=>warn("work",job.target.hostId,error)).finally(()=>inFlight.delete(key));
+        }).then(()=>failed.delete(operation+":"+job.target.hostId),error=>warn(operation,job.target.hostId,error)).finally(()=>inFlight.delete(key));
       }
       for (const archive of archives) {
         const target=hostRpcSources.get(archive.hostId), key="archive:"+archive.identity.agent;
@@ -66,39 +70,56 @@ function relayRemoteJobs(origin: string, rpc: HostRpc) {
         failed.delete("connect:"+archive.hostId);
         if (inFlight.has(key)) continue;
         inFlight.add(key);
+        let operation="archive";
         void target(remoteArchiveRpc,archive).then(ok=>{
+          failed.delete(operation+":"+archive.hostId);operation="archive-result";
           if (ok && !disposed) return rpc(remoteArchiveResultRpc,archive);
-        }).then(()=>failed.delete("archive:"+archive.hostId),error=>warn("archive",archive.hostId,error)).finally(()=>inFlight.delete(key));
+        }).then(()=>failed.delete(operation+":"+archive.hostId),error=>warn(operation,archive.hostId,error)).finally(()=>inFlight.delete(key));
       }
-    } catch (error) { warn("pending",origin,error); }
-    finally { reading=false; }
+    } catch (error) { pending=true;warn("pending",origin,error); }
+    finally {
+      reading=false;
+      if (!disposed && changedWhileReading) {changedWhileReading=false;void poll();}
+    }
   }
-  const timer=setInterval(()=>void poll(),3000);
+  const stopChanges=feed?.observe(originChanged=>{
+    if (!originChanged && feed.live) return;
+    if (reading) changedWhileReading=true; else void poll();
+  });
+  // An outstanding peer can progress without writing to this host. Keep reconciling until it settles.
+  const timer=setInterval(()=>{ if (pending || !feed?.live) void poll(); },3000);
   void poll();
-  return ()=>{disposed=true;clearInterval(timer);};
+  return ()=>{disposed=true;stopChanges?.();clearInterval(timer);};
 }
 
 export function contributeHostRpc(client: PluginClientContext, onHostReady?:(host:string)=>void) {
-  let disposed = false, remove: (() => void) | undefined, stopRelay: (() => void) | undefined;
+  let disposed = false, remove: (() => void) | undefined, stopRelay: (() => void) | undefined, stopChanges:(()=>void)|undefined;
   let retry:ReturnType<typeof setTimeout>|undefined, delay=3000;
   async function connect() {
-    const self=await client.paseo.hosts.list().then(result=>result.self,error=>{
+    let host:string;
+    try {
+      const {self}=await client.paseo.hosts.list();
+      if (!self?.serverId) throw Error("宿主尚未提供本机身份");
+      host=self.serverId;
+    } catch (error) {
       if (!disposed) {
         if (delay===3000) console.warn("[Flow relay] 读取主机身份失败，将重新连接",error instanceof Error?error.message:error);
         retry=setTimeout(()=>void connect(),delay);
         delay=Math.min(30000,delay*2);
       }
-      return null;
-    });
-    if (disposed || !self) return;
+      return;
+    }
+    if (disposed) return;
     const rpc=client.rpc.bind(client);
-    remove=hostRpcSources.register(self.serverId,{
+    const updates=connectFlowChanges(client,host);
+    stopChanges=updates?.dispose;
+    remove=hostRpcSources.register(host,{
       rpc,openPanel:client.openPanel.bind(client),openScreen:client.openScreen.bind(client),
-      workspaceLayout:client.workspaceLayout?.bind(client),taskPanelParams:supportsTaskParams(client),
+      workspaceLayout:client.workspaceLayout?.bind(client),taskPanelParams:supportsTaskParams(client),flowChanges:updates?.feed,
     });
-    stopRelay=relayRemoteJobs(self.serverId,rpc);
-    onHostReady?.(self.serverId);
+    stopRelay=relayRemoteJobs(host,rpc,updates?.feed);
+    onHostReady?.(host);
   }
   void connect();
-  return () => { disposed=true;clearTimeout(retry);stopRelay?.();remove?.(); };
+  return () => { disposed=true;clearTimeout(retry);stopRelay?.();remove?.();stopChanges?.(); };
 }

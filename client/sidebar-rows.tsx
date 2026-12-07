@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { Platform, Pressable, ScrollView, Text, View, type FocusEvent } from "react-native";
 import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import type { SidebarStyle } from "./sidebar-style";
@@ -127,11 +127,11 @@ function RowTime({ value, color, fontSize }: { value: string; color: string; fon
 // The trunk ends at the last marker, which can sit on a Flow label or at the center of a single-line row.
 const LastNodeTail = createContext<((tail: number | null) => void) | null>(null);
 export function SidebarWorkspace({ name, metadata, identity, image, status, statusLabel, selected, expandable, expanded, checkingChildren = 0,
-  onToggle, onOpen, counts, taskCount, diffError, actions, children, inProject = false, timestamp, opening, navigationError, badgeError }: {
+  onToggle, onOpen, counts, taskCount, diffError, actions, children, inProject = false, timestamp, opening, navigationError, badgeError, visibilityRef }: {
   name: string; metadata: WorkspaceMetadata; identity: string; image?: string | null; status: WorkspaceIndicator; statusLabel?: string | null;
   selected: boolean; expandable: boolean; expanded: boolean; checkingChildren?: number; onToggle: () => void; onOpen: () => void;
   counts?: DiffCounts | null; taskCount?: number; diffError?: boolean; actions?: WorkspaceActions; children?: ReactNode;
-  inProject?: boolean; timestamp?: string | null; opening?: boolean; navigationError?: string; badgeError?: boolean;
+  inProject?: boolean; timestamp?: string | null; opening?: boolean; navigationError?: string; badgeError?: boolean; visibilityRef?:Ref<View>;
 }) {
   const { c, style: s, Icon, statusColors, touch, display } = useSidebarLook();
   const [hover, setHover] = useState(false), [keyboard, setKeyboard] = useState(false), [menu, setMenu] = useState(false);
@@ -181,7 +181,7 @@ export function SidebarWorkspace({ name, metadata, identity, image, status, stat
       {display.trailing === "diff" && diffError && <Text numberOfLines={1} style={{ color: c.statusWarning, fontSize: 10 }}>更改读取失败</Text>}
     </View>
   </>;
-  return <View style={{ zIndex: menu ? 4 : 0 }}>
+  return <View ref={visibilityRef} collapsable={false} style={{ zIndex: menu ? 4 : 0 }}>
     <View testID="coco-workspace-tree">
       <View testID="coco-workspace-row" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}
         style={{ ...line, minHeight: 36.67 + 2 * s.padding + 2 * fontDelta, borderRadius: s.radius, backgroundColor: backdrop }}>

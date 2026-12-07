@@ -7,6 +7,8 @@ import { categoryLabels, categoryFilterSchema, changesRpc, diffRpc, formatBytes,
 import { listWorkspaceAgents } from "./agents";
 import { sameDataset, selectionKey } from "./view-state";
 import { useProjectMode } from "./project-mode";
+import { useFlowVisibility } from "./flow-delivery-visibility";
+import { useWorkspaceGitRefresh } from "./git-refresh";
 
 const stateSchema = z.object({ cwd: z.string(), scope: z.enum(["agent", "workspace", "repository"]), mode: z.enum(["working", "commit", "pending"]), overviewVersion: z.number().default(0),
   includeUnchanged: z.boolean(), category: categoryFilterSchema, lfsOnly: z.boolean().default(false) });
@@ -26,6 +28,7 @@ export function WorkspaceChangesPanel(props: PluginWorkspacePanelProps) {
 }
 export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }: Surface & { context: Context }) {
   const c = theme.colors;
+  const {ref,visible}=useFlowVisibility();
   const paseo = usePaseo();
   const [chosenAgentId, chooseAgent] = useState<string | null>(context.agentId), [showAgents, setShowAgents] = useState(false);
   useEffect(() => { chooseAgent(context.agentId); }, [context.agentId]);
@@ -39,11 +42,12 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
   const [file, selectFile] = useState<string | null>(null), [showCommits, setShowCommits] = useState(false);
   const rpc = useRpc(changesRpc);
   const cwd = settings.cwd || context.cwd;
-  const mode = useProjectMode(host.id, cwd, workspaceId);
+  const mode = useProjectMode(host.id, cwd, workspaceId,visible);
   const aggregate = mode.isSuccess && mode.data.aggregateCommits;
+  const gitInterval=useWorkspaceGitRefresh(host.id,workspaceId,visible && aggregate && cwd===context.cwd);
   const forceReload = useRef(false);
-  const agents = useQuery({ queryKey: ["changes-workspace-agents", workspaceId], queryFn: () => listWorkspaceAgents((options) => paseo.agents.list(options), workspaceId),
-    enabled: aggregate && (showAgents || settings.scope === "agent"), refetchInterval: 15_000, staleTime: 30_000, refetchOnWindowFocus: false, retry: false });
+  const agents = useQuery({ queryKey: ["changes-workspace-agents", host.id,workspaceId], queryFn: () => listWorkspaceAgents((options) => paseo.agents.list(options), workspaceId),
+    enabled: visible && aggregate && (showAgents || settings.scope === "agent"), refetchInterval: visible ? 15_000 : false, staleTime: 30_000, refetchOnWindowFocus: false, retry: false });
   const cachedAgent = useAgent(chosenAgentId ?? "", ({ title, cwd }) => ({ title, cwd }));
   const listedAgent = agents.data?.find((a) => a.id === chosenAgentId);
   const agentTitle = cachedAgent?.title || listedAgent?.title || (chosenAgentId === context.agentId ? context.agentTitle : "");
@@ -54,9 +58,9 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
   const datasetKey = selectionKey(cwd, settings.scope, "commit", context.name, agentTitle, workspaceId, agentId);
   const input: ChangesRequest = useMemo(() => ({ cwd, workspaceId, scope: settings.scope, mode: settings.mode, workspaceName: context.name, agentTitle, agentId,
     commit: settings.mode === "commit" && selectedCommit?.key === datasetKey ? selectedCommit.hash : null, fresh: false, includeUnchanged: settings.mode === "working" && settings.includeUnchanged, category: settings.category, lfsOnly: settings.lfsOnly, search, offset, limit: 60 }), [cwd, workspaceId, settings, context.name, agentTitle, agentId, selectedCommit, datasetKey, search, offset]);
-  const query = useQuery({ queryKey: ["categorized-changes", input], queryFn: () => { const fresh = forceReload.current; forceReload.current = false; return rpc({ ...input, fresh }); },
-    enabled: aggregate && (settings.scope !== "agent" || !!agentTitle), refetchInterval: 10_000, staleTime: 30_000, refetchOnWindowFocus: false, retry: false,
-    placeholderData: (previous, previousQuery) => previousQuery && sameDataset(previousQuery.queryKey[1] as ChangesRequest, input) ? previous : undefined });
+  const query = useQuery({ queryKey: ["categorized-changes", host.id,input], queryFn: () => { const fresh = forceReload.current; forceReload.current = false; return rpc({ ...input, fresh }); },
+    enabled: visible && aggregate && (settings.scope !== "agent" || !!agentTitle), refetchInterval: visible ? gitInterval : false, staleTime:0, refetchOnWindowFocus: false, retry: false,
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1]===host.id && sameDataset(previousQuery.queryKey[2] as ChangesRequest, input) ? previous : undefined });
   const data = query.data;
   const text = { color: c.foreground, fontSize: 12 };
   const muted = { color: c.foregroundMuted, fontSize: 11 };
@@ -69,11 +73,11 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
   }
   function changeScope(scope: ChangesRequest["scope"]) { setOffset(0); selectCommit(null); selectFile(null); save({ ...settings, scope }); if (scope === "agent") setShowAgents(true); }
   const selected = data?.files.find((f) => f.path === file);
-  if (!aggregate) return <View style={{ padding: 12, gap: 6 }}>
+  if (!aggregate) return <View ref={ref} collapsable={false} style={{ padding: 12, gap: 6 }}>
     <Text style={muted}>{mode.isLoading ? "正在读取项目配置…" : mode.data?.configError ?? "此工作区使用 Paseo 原生 diff。"}</Text>
     {!!settings.cwd && button("返回工作区目录", () => save({ ...settings, cwd: "" }))}
   </View>;
-  return <View style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>
+  return <View ref={ref} collapsable={false} style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>
     <ScrollView contentContainerStyle={{ padding: layout.compact ? 10 : 12, gap: 10 }}>
       <View style={{ gap: 5 }}>
         <Text style={{ ...text, fontSize: 15, fontWeight: "700" }}>分类更改</Text>
@@ -174,7 +178,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
             {f.category === "binary" ? <Text style={muted}>{formatBytes(f.beforeBytes)} → {formatBytes(f.afterBytes)}{f.lfs ? " · LFS" : ""}</Text> : null}
             <Text style={muted}>{settings.mode === "commit" ? `当前文件：${f.workingChanged ? "另有未提交修改" : "无未提交修改"}` : settings.mode === "pending" ? f.workingChanged ? "待 Push 净变化 · 含未提交修改" : "待 Push 净变化 · 已提交" : f.status === "unchanged" ? "与最后一次 Commit 一致" : "未提交修改"}{f.staged ? " · 含暂存" : ""}{f.untracked ? " · 新文件" : ""} · {file === f.path ? "收起" : "版本历史 ▸"}</Text>
           </Pressable>
-          {selected?.path === f.path ? <FileDetails key={`${f.path}:${data.baseRef}:${data.selectedCommit?.hash ?? ""}`} theme={theme} cwd={data.root} workspaceId={workspaceId} file={f} reference={data.selectedCommit?.hash ?? data.head} commit={data.selectedCommit?.hash ?? null} base={data.baseRef} /> : null}
+          {selected?.path === f.path ? <FileDetails key={`${f.path}:${data.baseRef}:${data.selectedCommit?.hash ?? ""}`} host={host.id} visible={visible} interval={gitInterval} theme={theme} cwd={data.root} workspaceId={workspaceId} file={f} reference={data.selectedCommit?.hash ?? data.head} commit={data.selectedCommit?.hash ?? null} base={data.baseRef} /> : null}
         </View>)}
         <View style={{ flexDirection: "row", gap: 6 }}>
           {offset > 0 ? button("上一页", () => { setOffset(Math.max(0, offset - 60)); selectFile(null); }) : null}
@@ -187,11 +191,11 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
   </View>;
 }
 
-function FileDetails({ theme, cwd, workspaceId, file, reference, commit, base }: { theme: Surface["theme"]; cwd: string; workspaceId: string; file: ChangedFile; reference: string; commit: string | null; base: string }) {
+function FileDetails({ theme, host, visible, interval, cwd, workspaceId, file, reference, commit, base }: { theme: Surface["theme"]; host:string; visible:boolean; interval:number; cwd: string; workspaceId: string; file: ChangedFile; reference: string; commit: string | null; base: string }) {
   const history = useRpc(historyRpc), diff = useRpc(diffRpc), c = theme.colors;
   const [showDiff, setShowDiff] = useState(false);
-  const versions = useQuery({ queryKey: ["change-history", cwd, workspaceId, reference, file.historyPath], queryFn: () => history({ cwd, workspaceId, path: file.historyPath, ref: reference }), retry: false });
-  const patch = useQuery({ queryKey: ["change-diff", cwd, workspaceId, file.path, reference, commit, base], queryFn: () => diff({ cwd, workspaceId, path: file.path, commit, base }), enabled: showDiff && file.category === "code", retry: false, staleTime: 0, refetchInterval: commit ? false : 10_000 });
+  const versions = useQuery({ queryKey: ["change-history", host,workspaceId,cwd,reference,file.historyPath], queryFn: () => history({ cwd, workspaceId, path: file.historyPath, ref: reference }), enabled:visible,retry: false });
+  const patch = useQuery({ queryKey: ["change-diff",host,workspaceId,{cwd,path:file.path,reference,commit,base}], queryFn: () => diff({ cwd, workspaceId, path: file.path, commit, base }), enabled: visible && showDiff && file.category === "code", retry: false, staleTime: 0, refetchInterval: visible&&!commit ? interval : false });
   const muted = { color: c.foregroundMuted, fontSize: 11 };
   return <View style={{ backgroundColor: c.surface1, borderRadius: 5, padding: 9, gap: 8 }}>
     <Text style={{ color: c.foreground, fontSize: 12, fontWeight: "600" }}>版本历史 · {versions.data?.total ?? "读取中"}</Text>

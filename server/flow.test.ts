@@ -59,6 +59,24 @@ const work=(id:string,...next:string[]):WorkNode=>({id,name:id,x:0,y:0,kind:"age
   profileId:"standard",deliverables:[{id:"result",name:"实现提交",des:"提交本轮修改",check:{type:"commit"}}],prompt:id,skill:"",next});
 const human=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"human",yes,no});
 const graph=(...nodes:FlowNode[]):Drawing=>({id:"flow",project:"project",name:"示例",revision:0,entry:nodes[0]?.id??null,nodes});
+test("Flow invalidations follow durable writes, identify the changed run, and stop on release",async t=>{
+  const root=await mkdtemp(join(tmpdir(),"flow-changes-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const file=join(root,"state.json"),store=new FlowStore(file),changes:(string|undefined)[]=[];
+  const run=makeRun(graph(human("gate",null,null)),"signal");
+  const warnings=t.mock.method(console,"warn",()=>{});
+  const stopFailed=store.subscribe(()=>{throw Error("disconnected subscriber");});
+  const stop=store.subscribe(id=>{
+    assert.equal(new FlowStore(file).current.runs.length,store.current.runs.length);
+    changes.push(id);
+  });
+  store.change(db=>db.runs.push(run));
+  store.update(run.id,r=>{r.error="changed";});
+  assert.throws(()=>store.update(run.id,()=>{throw Error("rollback");}),/rollback/);
+  stop();stopFailed();store.clearRecords();
+  assert.deepEqual(changes,[undefined,run.id]);
+  assert.equal(warnings.mock.callCount(),2);
+});
 
 test("旧图可导入为人工判断，新建和追加拒绝量化节点",()=>{
   const gate={...human("gate","accepted","revise"),join:"all",parallel:{yes:["log"]}};

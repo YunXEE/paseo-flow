@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
-import { closeOldNativeTasks, nativeBookmark, watchNativeRepositoryExplorer } from "./flow-native-layout";
+import { closeOldNativeTasks, nativeBookmark, watchNativeRepositoryExplorer, whenNativeLayoutReady } from "./flow-native-layout";
 import { installRepositoryExplorer } from "./flow-task-layout";
 import { currentTaskRequest, openSidebarConversation, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
 
@@ -68,6 +68,18 @@ const nav = () => {
   return { routes, openWorkspace(w: WorkspaceRef) { routes.push(w.key); }, openAgent(a: AgentRef) { routes.push(a.key); } };
 };
 const dock = (layout: PluginWorkspaceLayout) => layout.get().panes.find(p => p.kind === "explorer")?.activeTabId;
+
+test("a native layout that hydrates while subscribing releases its listener exactly once",async()=>{
+  const h=hostLayout(workspace("sync"),false,false);
+  let released=0;
+  const layout={...h.layout, subscribe(fn:Parameters<PluginWorkspaceLayout["subscribe"]>[0]) {
+    const stop=h.layout.subscribe(fn);
+    h.hydrate();
+    return ()=>{released++;stop();};
+  }};
+  assert.equal(await whenNativeLayoutReady(layout,new AbortController().signal),true);
+  assert.equal(h.listeners.size,0);assert.equal(released,1);
+});
 
 test("0.20 retargets one task panel on repeated clicks and never routes a native bookmark through DOM navigation", async () => {
   const ws=workspace("native-020"), h=hostLayout(ws,true), client={...h.client,taskPanelParams:true}, route=nav();

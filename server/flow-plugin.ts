@@ -4,7 +4,7 @@ import { z } from "zod";
 import { archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, maintainerRequestText, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
-import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, clearFlowCache, closeRun, deleteFlow, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
+import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, clearFlowCache, closeRun, deleteFlow, flowChanged, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { flowIndex } from "./flow-engine";
@@ -31,6 +31,23 @@ export function contributeFlow(server: PluginServerContext) {
   const flow=new FlowRuntime(new FlowStore());
   const attach=(api:PaseoApi)=>{flow.attach(api);return flow;};
   const worker=new RemoteFlowWorker(join(dirname(flow.store.evidenceDirectory),"remote","state.json"));
+  server.handle(flowChanged,(_,{push,signal})=>new Promise<void>((resolve,reject)=>{
+    if (signal.aborted) { resolve(); return; }
+    let closed=false;
+    const send=(run?:string,worker=false)=>{
+      if (!closed) void push(run?{run,worker}:{worker}).catch(finish);
+    };
+    const stopOrigin=flow.store.subscribe(run=>send(run));
+    const stopWorker=worker.flow.store.subscribe(run=>send(run,true));
+    const abort=()=>finish();
+    function finish(error?:unknown) {
+      if (closed) return;
+      closed=true;stopOrigin();stopWorker();signal.removeEventListener("abort",abort);
+      if (error) reject(error); else resolve();
+    }
+    signal.addEventListener("abort",abort,{once:true});
+    send();
+  }));
   const withAgent=(id:string,api:PaseoApi)=>{
     const owner=worker.flow.find(id)?worker.flow:flow;
     owner.attach(api);

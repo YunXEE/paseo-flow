@@ -30,6 +30,11 @@ function attr(id: string) {
   return '[data-testid="' + quoted + '"]';
 }
 
+export function canObserveLegacyLayout() {
+  return typeof document!=="undefined" && !!document.body && typeof document.querySelectorAll==="function" &&
+    typeof MutationObserver==="function" && typeof document.body.getClientRects==="function";
+}
+
 export function workspaceDeck(w: Pick<WorkspaceRef, "hostId" | "id">) {
   if (typeof document === "undefined") return null;
   const decks = document.querySelectorAll<HTMLElement>(attr(deckId(w)));
@@ -39,12 +44,13 @@ export function workspaceDeck(w: Pick<WorkspaceRef, "hostId" | "id">) {
 }
 
 function visible(element: HTMLElement) {
-  return !element.closest('[aria-hidden="true"],[hidden],[inert],' + hiddenSplit) && element.getClientRects().length > 0;
+  return typeof element.closest==="function" && !element.closest('[aria-hidden="true"],[hidden],[inert],' + hiddenSplit) &&
+    (element.getClientRects?.().length??0)>0;
 }
 
 function hasArea(element: HTMLElement) {
-  const box = element.getBoundingClientRect();
-  return box.width > 0 && box.height > 0;
+  const box = element.getBoundingClientRect?.();
+  return !!box && box.width > 0 && box.height > 0;
 }
 
 // Maximizing a split is still outside the public SDK. Only touch a confirmed hidden
@@ -200,7 +206,7 @@ export function installRepositoryExplorer(workspace: WorkspaceRef, categorized: 
   const fallback = categorized ? categorizedTab : nativeChangesTab;
   if (categorized !== null) stylesheet.textContent = hide(filesTab, scope + ":has(" + attr(fallback) + ")") +
     (categorized ? hide(nativeChangesTab, scope + ":has(" + attr(categorizedTab) + ")") : hide(categorizedTab, scope + ":has(" + attr(nativeChangesTab) + ")"));
-  document.head.appendChild(stylesheet);
+  if (globalThis.CSS?.supports?.("selector(:has(*))")!==false) document.head.appendChild(stylesheet);
   if (layout) {
     try {
       const stop = watchNativeRepositoryExplorer(layout, categorized);

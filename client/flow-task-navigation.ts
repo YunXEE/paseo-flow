@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AgentRef, PluginClientContext, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
-import { taskPanelId, captureWorkspace, explorerShowsTask, readyWorkspace, restoreWorkspace, revealMaximizedAgent, selectWorkspaceAgentTab, whenAgentVisible, whenWorkspaceReady, workspaceDeck, type WorkspaceBookmark } from "./flow-task-layout";
+import { taskPanelId, canObserveLegacyLayout, captureWorkspace, explorerShowsTask, readyWorkspace, restoreWorkspace, revealMaximizedAgent, selectWorkspaceAgentTab, whenAgentVisible, whenWorkspaceReady, workspaceDeck, type WorkspaceBookmark } from "./flow-task-layout";
 import { hostRpcSources } from "./host-rpc";
 import { captureNativeWorkspace, nativeBookmark, openNativeTask, restoreNativeWorkspace, supportsTaskParams, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
 
@@ -129,7 +129,7 @@ export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWork
     if (layout) {
       if (!await whenNativeLayoutReady(layout, signal) || signal.aborted) return;
       restoreNativeWorkspace(layout, nativeBookmark(layout,bookmark), true);
-    } else if (!compact && typeof document !== "undefined") {
+    } else if (!compact && canObserveLegacyLayout()) {
       const deck = await whenWorkspaceReady(workspace, signal);
       if (signal.aborted) return;
       if (!deck) throw Error("工作区未能打开，请重试。");
@@ -204,6 +204,11 @@ export async function openSidebarConversation(navigation: Navigation,
       state.requestWorkspace=key;
       return;
     }
+    if (typeof document!=="undefined" && !canObserveLegacyLayout()) {
+      navigation.openAgent(agent);
+      sidebar.set(key,null);
+      return run ? "已请求打开 Agent 会话。此客户端无法确认右栏布局，可从 Flow 库查看节点。" : undefined;
+    }
     const before = !compact && (!bookmark || sameWorkspace) ? workspaceDeck(workspace) : null;
     if (before && !bookmark) {
       const snapshot = captureWorkspace(before, active?.workspace?.key === workspace.key ? active.agent?.id : undefined);
@@ -225,7 +230,7 @@ export async function openSidebarConversation(navigation: Navigation,
       deck = await whenWorkspaceReady(workspace, signal, agent.id);
     }
     if (signal.aborted) return;
-    if (web && (!compact || run) && !deck) throw Error("未能打开所选会话，请重试。");
+    if (web && (!compact || run) && !deck) throw Error("未能打开所选会话的任务布局。请重试，或从 Flow 库查看节点。");
     sidebar.set(key, agent.id);
     if (!run) {
       if (deck && explorerShowsTask(deck)) restoreWorkspace(deck, bookmark, false);

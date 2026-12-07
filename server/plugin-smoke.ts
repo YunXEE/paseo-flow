@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { applyRunGraph,badgesRpc,catalogRpc,getRun,humanAction,listFlows,mergeFlowPullRequest,profilesRpc,setBroadcastPermission,updateDecision } from "../shared/flow";
+import { applyRunGraph,badgesRpc,catalogRpc,flowChanged,getRun,humanAction,listFlows,mergeFlowPullRequest,profilesRpc,setBroadcastPermission,updateDecision } from "../shared/flow";
 import { changesRpc,gitAvailableRpc,historyRpc,sidebarRpc } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
 import { projectIconRpc } from "../shared/project-icon";
@@ -23,6 +23,24 @@ try{
   assert.equal(installation?.status,"running");
   assert.equal(installation?.name,"Flow");
   assert.equal(installation?.icon,"assets/icon.png");
+  let flowSubscription=false;
+  if (client.getLastServerInfoMessage()?.features?.pluginSubscriptions) {
+    const stream=client.observePluginRpc(pluginId,flowChanged.name,{});
+    let stop:(()=>void)|undefined,timeout:ReturnType<typeof setTimeout>|undefined;
+    try {
+      await new Promise<void>((resolve,reject)=>{
+        timeout=setTimeout(()=>reject(Error("未收到 Flow 状态订阅的首条通知")),8000);
+        stop=stream.subscribe({snapshot(){},error:reject,update(message){
+          if(message.type==="plugin.rpc.closed") {reject(Error(message.payload.error??"订阅提前关闭"));return;}
+          if(message.type!=="plugin.rpc.event") return;
+          const event=flowChanged.event.safeParse(message.payload.event);
+          if (!event.success) reject(event.error); else resolve();
+        }});
+        void stream.ready.catch(reject);
+      });
+      flowSubscription=true;
+    } finally { clearTimeout(timeout);stop?.();await stream.release(); }
+  }
   const bundle=(await client.getPluginCatalog()).find(p=>p.id===pluginId)?.clientBundle;
   assert(bundle&&bundle.length>100);
   assert(bundle.includes("sidebar-style") && !bundle.includes("sidebar-preview.html"), "侧栏调样应从设置打开");
@@ -89,7 +107,7 @@ try{
     assert.equal(sidebar.items.length,0);
   }
   const absent=await client.fetchAgent(randomUUID()).catch((e:Error)=>String(e.message));
-  console.log(JSON.stringify({plugin:"running",daemonVersion,clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
+  console.log(JSON.stringify({plugin:"running",daemonVersion,flowSubscription,clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
     projectIconsChecked:iconSamples.length,nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
     libraryFlows:library.drawings.length,activeRuns:liveRuns.length,liveRuns,
     task:state&&{name:task!.node,visit:state.visit,receipts:state.receipts.length,snapshots:state.artifacts.length,commits:state.commits.map(v=>[v.visit,v.hash.slice(0,10)])},

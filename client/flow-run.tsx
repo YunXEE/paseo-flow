@@ -18,7 +18,7 @@ import { changesRpc, historyRpc, diffRpc } from "../shared/changes";
 import { useProjectMode } from "./project-mode";
 import { useFlowWorkspaces } from "./flow-workspaces";
 import { useFlowVisibility } from "./flow-delivery-visibility";
-import { flowRoomQuery } from "./flow-room-query";
+import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
 import { Button, Field, Label, Row, nodePhaseLabel, runStatusLabel, type Colors } from "./flow-ui";
 import { hostRpcSources } from "./host-rpc";
 
@@ -102,10 +102,11 @@ interface Props {
 export function RunRoom(props:Props) {
   const get=useRpc(getRun);
   const {ref,visible}=useFlowVisibility();
+  const live=useFlowUpdates(visible?[props.host]:[]).has(props.host);
   const dispatchRefreshUntil=useRef(0);
   const q=useQuery({...flowRoomQuery(props.host,props.runId,()=>get({run:props.runId})),
     enabled:visible, notifyOnChangeProps:visible?undefined:[],
-    refetchInterval:visible?q=>{
+    refetchInterval:visible&&!live?q=>{
       const run=q.state.data;
       if(run?.status==="active" && Date.now()<dispatchRefreshUntil.current &&
         Object.values(run.states).some(s=>s.phase==="running" && s.launch!=="none")) return 350;

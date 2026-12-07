@@ -311,6 +311,17 @@ function navigationFixture() {
   return {workspace,agent,calls,nav,client};
 }
 
+test("旧宿主缺少 DOM 观察能力时立即打开原生会话，保留交付未读",async t=>{
+  navigationDocument(t);
+  Object.defineProperty(globalThis,"MutationObserver",{configurable:true,value:undefined});
+  const {workspace,agent,nav,client,calls}=navigationFixture(),host="no-dom-observer";
+  const notice=await openSidebarConversation(nav,client(host),workspace(host),agent(host),"run","records",undefined,{node:"child",visit:1});
+  assert.match(notice??"",/Flow 库/);
+  assert.deepEqual(calls,["agent "+host]);
+  assert.equal(currentTaskRequest(host,"same"),undefined);
+  assert.equal(pendingSidebarTarget(host,"same"),undefined);
+});
+
 test("新面板选中后只关闭当前工作区 Explorer 的旧 Flow 标签", t => {
   const legacy = "workspace-tab-plugin_agent_10_paseo-flow_15_agent-flow-task_5_child";
   const changes = "workspace-tab-plugin_agent_10_paseo-flow_13_agent-changes_5_child";

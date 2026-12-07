@@ -1,5 +1,5 @@
 import { extname } from "node:path";
-import { agentCommitTitles, extractTag, requestSchema, type Category, type ChangedFile, type ChangesRequest, type Commit, type Snapshot } from "../shared/changes";
+import { agentCommitTitles, extractTag, gitSnapshotCacheMs, requestSchema, type Category, type ChangedFile, type ChangesRequest, type Commit, type Snapshot } from "../shared/changes";
 import { blobInfo, checkedPath, diskInfo, git, lfsAttributes, repository } from "./git";
 import { AsyncCache } from "./cache";
 
@@ -173,9 +173,9 @@ async function scanRepository(cwd: string) {
   });
   return { root, head, all, branch, shallow, statuses, currentChanges, pending, lfs, getPending };
 }
-const repositoryCache = new AsyncCache<Awaited<ReturnType<typeof scanRepository>>>(8000, 12);
+const repositoryCache = new AsyncCache<Awaited<ReturnType<typeof scanRepository>>>(gitSnapshotCacheMs, 12);
 type Dataset = Omit<Snapshot, "totalFiles" | "offset" | "hasMore">;
-const datasetCache = new AsyncCache<Dataset>(8000, 40);
+const datasetCache = new AsyncCache<Dataset>(gitSnapshotCacheMs, 40);
 function getDataset(input: ScopedRequest): Promise<Dataset> {
   const key = JSON.stringify([input.cwd, input.workspaceId, input.workspaceAgentTitles, input.scope, input.workspaceName, input.agentTitle, input.task, input.mode, input.commit, input.includeUnchanged, input.pinned]);
   return datasetCache.get(key, () => collectDataset(input), input.fresh);
