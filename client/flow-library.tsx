@@ -10,7 +10,7 @@ import { statusPalette } from "./status-colors";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { openLibraryEntry } from "./flow-task-navigation";
 import { useProjectMode } from "./project-mode";
-import { Button, Label, Row, runStatusLabel, type Colors } from "./flow-ui";
+import { Button, Label, Row, runStatusLabel, type Colors, type Interaction } from "./flow-ui";
 import { draftKey, forgetDraft, type FlowDraft } from "./flow-drafts";
 import { useFlowDrafts } from "./flow-draft-storage";
 import { showExplorerPanel, workspaceChangesPanelId } from "./flow-native-layout";
@@ -21,10 +21,11 @@ type TemplateTarget = Pick<Drawing, "id" | "name" | "revision"> & { hostId: stri
 function LibraryRow({ c, title, owner, detail, onOpen, action }: {
   c:Colors; title:string; owner?:{name:string;color:string}; detail:string; onOpen:()=>void; action?:ReactNode;
 }) {
-  return <View style={{flexDirection:"row",alignItems:"center",borderWidth:1,borderColor:c.border,
-    borderRadius:6,backgroundColor:c.surface1,overflow:"hidden"}}>
+  return <View style={{flexDirection:"row",alignItems:"center",gap:8,paddingRight:8,borderWidth:1,borderColor:c.border,
+    borderRadius:10,backgroundColor:c.surface1,overflow:"hidden"}}>
     <Pressable accessibilityRole="button" accessibilityLabel={[title,owner?.name,detail].filter(Boolean).join(" · ")} onPress={onOpen}
-      style={({pressed})=>({flex:1,minWidth:0,gap:4,paddingHorizontal:12,paddingVertical:9,backgroundColor:pressed?c.surface2:c.surface1})}>
+      style={state=>({flex:1,minWidth:0,gap:4,paddingHorizontal:14,paddingVertical:12,
+        backgroundColor:state.pressed||(state as Interaction).hovered?c.surface2:c.surface1})}>
       <Text style={{color:c.foreground,fontSize:14,fontWeight:"600"}}>{title}</Text>
       <Text style={{color:c.foregroundMuted,fontSize:12}}>{owner && <Text style={{color:owner.color}}>{owner.name}</Text>}{owner && " · "}{detail}</Text>
     </Pressable>
@@ -107,8 +108,9 @@ export function FlowLibrary({ host, theme, client, workspaceId }: Pick<PluginScr
     return <LibraryRow key={JSON.stringify([source.id, run.id])} c={c} title={run.name} owner={ownerLabel(source)} detail={detail}
       onOpen={() => open(source, { run: run.id })}/>;
   }
-  return <ScrollView ref={ref} testID="flow-library" style={{flex:1,backgroundColor:c.surface0}} contentContainerStyle={{padding:16,gap:16}}>
-    <Row><Button c={c} title="新建 Flow" disabled={!selected.owner} onPress={() => open(selected, { create: "1" })}/>
+  return <ScrollView ref={ref} testID="flow-library" style={{flex:1,backgroundColor:c.surface0}}
+    contentContainerStyle={{padding:16,gap:16,width:"100%",maxWidth:1040,alignSelf:"center"}}>
+    <Row><Button c={c} title="新建 Flow" tone="primary" icon="Plus" disabled={!selected.owner} onPress={() => open(selected, { create: "1" })}/>
       {workspaceId&&<WorkspaceChanges host={host.id} workspaceId={workspaceId} client={client} c={c} visible={visible}/>}</Row>
     {sources.map(s => {
       if (s.error) return <Row key={s.id}><Text selectable style={{color:c.statusDanger}}>{s.label} · {s.error.message}</Text>

@@ -104,7 +104,7 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
     const system = m.actor === "system";
     const selected = reference?.seq === m.seq;
     const expanded = expandedRecords.has(m.seq);
-    return <View key={m.seq} style={{padding:7, borderRadius:5, backgroundColor:selected ? c.surface2 : system ? c.surface0 : c.surface1, gap:3,
+    return <View key={m.seq} style={{paddingHorizontal:12, paddingVertical:system ? 4 : 10, borderRadius:8, backgroundColor:selected ? c.surface2 : system ? c.surface0 : c.surface1, gap:4,
       ...(selected ? {borderLeftWidth:3, borderLeftColor:c.accent} : {})}}>
       {system ? <Pressable accessibilityRole="button" accessibilityLabel={`流程记录 #${m.seq} · ${m.by}`}
         aria-expanded={expanded} onPress={() => toggleRecord(m.seq)}
@@ -116,26 +116,26 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
       </Pressable> : <Label c={c} muted><Text selectable style={{color:selected ? c.accent : c.foregroundMuted}}>#{m.seq}</Text>{"　"}
         <Text testID="flow-chat-author" style={{color:colorFor(m) ?? c.foregroundMuted}}>{m.by}</Text>
         {"　"}<Text testID="flow-chat-time">{formatChatTime(m.at, today)}</Text>
-        {m.target&&<Text style={{color:c.accent}}>　{recipientLabel(m.target,nodes)}</Text>}
+        {m.target&&<Text style={{color:statusPalette(c).running}}>　{recipientLabel(m.target,nodes)}</Text>}
         {m.nativeRecipients&&<Text>　Paseo 已接收 {Object.keys(m.deliveredTo??{}).length}/{Object.keys(m.nativeRecipients).length}
           {!!m.skippedRecipients?.length && ` · 跳过 ${m.skippedRecipients.length}`}</Text>}</Label>}
-      {(!system || expanded) && <Text selectable style={{color:system ? c.foregroundMuted : c.foreground, fontSize:13}}>{m.text}</Text>}
+      {(!system || expanded) && <Text selectable style={{color:system ? c.foregroundMuted : c.foreground, fontSize:system ? 13 : 14, lineHeight:system ? 20 : 22}}>{m.text}</Text>}
     </View>;
   }
   return <View style={{flex:1, minHeight:0}}>
-    <View style={{paddingHorizontal:10, paddingVertical:5, gap:4, borderBottomWidth:1, borderColor:c.border}}>
+    <View style={{paddingHorizontal:16, paddingVertical:8, gap:4, borderBottomWidth:1, borderColor:c.border}}>
       <Row>
         <TextInput accessibilityLabel="群聊消息序号" value={query} onChangeText={text => {setQuery(text); setLookupError("");}}
           placeholder="消息序号 #123" placeholderTextColor={c.foregroundMuted} returnKeyType="search" onSubmitEditing={locate}
           style={{width:110, maxWidth:"100%", color:c.foreground, backgroundColor:c.surface0, borderColor:c.border,
-            borderWidth:1, borderRadius:6, paddingHorizontal:8, paddingVertical:6, fontSize:13}}/>
-        <Button c={c} title="定位" onPress={locate}/>
-        {reference && <Button c={c} title="返回最新" onPress={latest}/>}
+            borderWidth:1, borderRadius:7, paddingHorizontal:9, paddingVertical:6, fontSize:13}}/>
+        <Button c={c} title="定位" tone="ghost" icon="Search" onPress={locate}/>
+        {reference && <Button c={c} title="返回最新" tone="ghost" onPress={latest}/>}
       </Row>
       {!!lookupError && <Text accessibilityRole="alert" style={{color:c.statusDanger,fontSize:12}}>{lookupError}</Text>}
     </View>
     <ScrollView key={reference?.visit ?? 0} ref={scroll} testID="flow-chat-scroll" style={{flex:1, minHeight:0}} keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{padding:12, gap:rowGap}} scrollEventThrottle={16}
+      contentContainerStyle={{padding:16, gap:rowGap}} scrollEventThrottle={16}
       onLayout={event => follow(position.viewportChanged(event.nativeEvent.layout.height))}
       onContentSizeChange={(_, height) => follow(position.contentChanged(height))}
       onScroll={({nativeEvent:{contentOffset, layoutMeasurement, contentSize}}) =>

@@ -42,15 +42,15 @@ export function RunDecisions({c,run,refresh}:{c:Colors;run:Run;refresh:()=>Promi
 
   return <View style={{gap:9}}>
     <Row><Label c={c}>维护者判据 · {decisions.length}</Label>
-      {!edit&&!removing&&<Button c={c} title="新增判据" onPress={()=>editRow()}/>}</Row>
+      {!edit&&!removing&&<Button c={c} title="新增判据" icon="Plus" onPress={()=>editRow()}/>}</Row>
     {!!error&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger}}>{error}</Text>}
     {edit&&!edit.id&&editor}
     {!decisions.length&&!edit&&<Label c={c} muted>尚无判据。新增的判据会随下一轮 Flow 消息发给节点。</Label>}
     {decisions.map(row=>{
       const author=row.node ? run.graph.nodes.find(node=>node.id===row.node)?.name??row.node : "维护者";
       const source=showSource===row.id && row.sourceSeq ? run.messages.find(m=>m.seq===row.sourceSeq&&m.actor==="user") : undefined;
-      return <View testID={"flow-decision-"+row.id} key={row.id} style={{padding:9,gap:5,backgroundColor:c.surface1,borderRadius:6}}>
-        <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{row.text}</Text>
+      return <View testID={"flow-decision-"+row.id} key={row.id} style={{padding:14,gap:8,backgroundColor:c.surface1,borderWidth:1,borderColor:c.border,borderRadius:10}}>
+        <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{row.text}</Text>
         <Label c={c} muted>{[author, row.visit ? "第 "+row.visit+" 次" : "",
           new Date(row.at).toLocaleString(), row.updatedAt ? "维护者已修改" : ""].filter(Boolean).join(" · ")}</Label>
         {row.sourceSeq&&<Row><Button c={c} title={"维护者原话 #"+row.sourceSeq} active={showSource===row.id}
@@ -60,8 +60,8 @@ export function RunDecisions({c,run,refresh}:{c:Colors;run:Run;refresh:()=>Promi
           <Button c={c} title="确认删除判据" disabled={busy} onPress={()=>void save("delete",{id:row.id,expectedText:removing.text})}/>
           <Button c={c} title="取消" disabled={busy} onPress={()=>setRemoving(null)}/>
         </Row> : !edit&&!removing&&<Row>
-          <Button c={c} title="编辑" onPress={()=>editRow(row)}/>
-          <Button c={c} title="删除" onPress={()=>{setError("");setRemoving(row);}}/>
+          <Button c={c} title="编辑" tone="ghost" icon="PencilLine" onPress={()=>editRow(row)}/>
+          <Button c={c} title="删除" tone="ghost" icon="Trash2" onPress={()=>{setError("");setRemoving(row);}}/>
         </Row>}
       </View>;
     })}

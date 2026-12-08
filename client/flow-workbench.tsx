@@ -137,9 +137,9 @@ function Workbench({client,...props}:Props) {
     showExplorerPanel(client,{workspaceId:w,panelId:agentChangesPanelId,params:{agentId:agent}},()=>navigation?.openWorkspace({workspaceId:w,serverId:host.id}));
   }
   return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
-    <View style={{padding:10,borderBottomWidth:1,borderColor:c.border,gap:7}}>
-      <Row><Button c={c} title="返回工作台" onPress={()=>guard(library)}/>
-        {run&&graph&&<Button c={c} title="返回画布" onPress={()=>room(null)}/>}</Row>
+    <View style={{paddingHorizontal:8,paddingVertical:6,borderBottomWidth:1,borderColor:c.border,gap:7}}>
+      <Row><Button c={c} title="返回工作台" tone="ghost" icon="ChevronLeft" onPress={()=>guard(library)}/>
+        {run&&graph&&<Button c={c} title="返回画布" tone="ghost" icon="Workflow" onPress={()=>room(null)}/>}</Row>
       {next&&<Row><Label c={c} muted>画布有未保存的修改，草稿会保留在这台设备上。</Label>
         <Button c={c} title="继续编辑" onPress={()=>setNext(null)}/>
         <Button c={c} title="保留草稿并返回" onPress={()=>{setNext(null);next();}}/>

@@ -18,8 +18,8 @@ export function ChatComposer({c,draft,write,target,select,recipients,closed,busy
     if(typed!==undefined)write("");
     setPicking(false);
   }
-  return <View style={{gap:6}}>
-    <Row><Button c={c} title={target?recipientLabel(target,recipients):"@ 选择收件人"} disabled={busy} active={!!target||picking}
+  return <View style={{gap:8,paddingTop:4}}>
+    <Row><Button c={c} title={target?recipientLabel(target,recipients):"@ 选择收件人"} tone={target||picking?"default":"ghost"} disabled={busy} active={!!target||picking}
       onPress={()=>setPicking(!picking)}/>
       {target&&<Button c={c} title="取消点名" disabled={busy} onPress={()=>choose()}/>}</Row>
     {(picking||typed!==undefined)&&<Row>
@@ -28,7 +28,7 @@ export function ChatComposer({c,draft,write,target,select,recipients,closed,busy
     </Row>}
     <Field c={c} title="群聊消息" hint={closed?"@ 仍在的会话继续答问":"发到群聊，或 @ 会话让它回复"} value={draft} onChange={write} multi maxLength={8000}/>
     {closed&&<Label c={c} muted>Flow 已结束，仍可点名未归档的会话答问。</Label>}
-    <Row><Button c={c} title="发送消息" disabled={busy||!draft.trim()||(closed&&!target&&!/^\s*[@＠]/u.test(draft))} onPress={send}/>
-      {close&&<Button c={c} title="手动结束 Flow" onPress={close}/>}</Row>
+    <Row><Button c={c} title="发送消息" tone="primary" icon="Send" disabled={busy||!draft.trim()||(closed&&!target&&!/^\s*[@＠]/u.test(draft))} onPress={send}/>
+      {close&&<Button c={c} title="手动结束 Flow" tone="ghost" onPress={close}/>}</Row>
   </View>;
 }

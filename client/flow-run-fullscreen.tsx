@@ -26,7 +26,7 @@ export function FullRunGraph({c, host, run, nodeId, refresh, onClose}: Props) {
         <Text accessibilityRole="header" numberOfLines={1} style={{flexShrink:1, color:c.foreground, fontWeight:"600", fontSize:15}}>
           {run.graph.name} · 运行图
         </Text>
-        <Button c={c} title="返回任务" disabled={saving} onPress={requestClose}/>
+        <Button c={c} title="返回任务" tone="ghost" icon="ChevronLeft" disabled={saving} onPress={requestClose}/>
       </View>
       {confirm&&dirty&&<View style={{paddingHorizontal:12, paddingVertical:8, borderBottomWidth:1, borderColor:c.border}}>
         <Row><Label c={c}>这次编辑还没有应用。</Label>
