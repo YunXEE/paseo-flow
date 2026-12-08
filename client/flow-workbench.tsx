@@ -14,6 +14,7 @@ import { RunRoom } from "./flow-run";
 import { Button, Field, Label, Row, key } from "./flow-ui";
 import { createDraft, forgetDraft, rememberDraft, restoreDraft, type DraftRestore } from "./flow-drafts";
 import { useFlowDrafts } from "./flow-draft-storage";
+import { agentChangesPanelId, showExplorerPanel } from "./flow-native-layout";
 
 type Props=PluginScreenProps & {client:PluginClientContext};
 // What the header says about a device draft: one that was restored or opened, or one this version cannot read.
@@ -131,7 +132,10 @@ function Workbench({client,...props}:Props) {
       busy(false);
     }
   }
-  function changes(w:string|undefined,agent?:string){if(w)client.openPanel(agent?"agent-changes":"workspace-changes",{workspaceId:w,agentId:agent,location:"explorer"});}
+  // This screen is outside every workspace. The changes open in the node's workspace, and the user goes there.
+  function changes(w:string,agent:string){
+    showExplorerPanel(client,{workspaceId:w,panelId:agentChangesPanelId,params:{agentId:agent}},()=>navigation?.openWorkspace({workspaceId:w,serverId:host.id}));
+  }
   return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
     <View style={{padding:10,borderBottomWidth:1,borderColor:c.border,gap:7}}>
       <Row><Button c={c} title="返回工作台" onPress={()=>guard(library)}/>

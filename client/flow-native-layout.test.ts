@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { parseHTML } from "linkedom";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
-import { closeOldNativeTasks, watchNativeRepositoryExplorer, whenNativeLayoutReady } from "./flow-native-layout";
+import { closeOldNativeTasks, revealExplorer, showExplorerPanel, watchNativeRepositoryExplorer, whenNativeLayoutReady } from "./flow-native-layout";
 import { installRepositoryExplorer, installTaskSplit, revealMaximizedAgent } from "./flow-task-layout";
 import { currentTaskRequest, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
 
@@ -99,13 +99,51 @@ test("0.20 retargets one task panel on repeated clicks and never routes a native
   assert.equal(currentTaskRequest(ws.hostId,ws.id),undefined);
 });
 
-test("compact 0.20 targets the tapped agent's workspace and delivers params to its Explorer",async()=>{
-  const ws=workspace("compact-020"), h=hostLayout(ws,false), route=nav(), overlays:string[]=[];
-  const client={...h.client,taskPanelParams:true,openPanel:(id:string)=>{overlays.push(id);h.layout.explorer.show();}};
-  await openSidebarConversation(route,client,ws,agent(ws,"remote-agent"),"flow","chat",undefined,undefined,true);
-  assert.deepEqual(overlays,["flow-task"]);
+// A phone shows its one Explorer overlay only for the workspace in front, and a route commits after a render.
+function phoneLayout(h: ReturnType<typeof hostLayout>) {
+  let front = false;
+  const layout: PluginWorkspaceLayout = { ...h.layout, explorer: { ...h.layout.explorer, show() { if (front) h.layout.explorer.show(); } } };
+  return { layout, arrive() { setTimeout(() => { front = true; }, 0); } };
+}
+
+test("compact 0.20 routes to the tapped agent, retargets its Explorer task and shows the overlay once that workspace is in front",async()=>{
+  const ws=workspace("compact-020"), h=hostLayout(ws,false), phone=phoneLayout(h), route=nav();
+  const navigation={...route,openAgent(a:AgentRef){route.openAgent(a);phone.arrive();}};
+  const client={workspaceLayout:()=>phone.layout,taskPanelParams:true,openPanel:()=>assert.fail("unexpected legacy panel")};
+  await openSidebarConversation(navigation,client,ws,agent(ws,"remote-agent"),"flow","chat",undefined,undefined,true);
   assert.deepEqual(route.routes,["compact-020:remote-agent"]);
-  assert.deepEqual(h.layout.get().tabs.find(t=>t.id===dock(h.layout))?.params,{run:"flow",agent:"remote-agent",view:"chat"});
+  assert.equal(phone.layout.get().explorer.visible,true);
+  assert.deepEqual(phone.layout.get().tabs.find(t=>t.id===dock(phone.layout))?.params,{run:"flow",agent:"remote-agent",view:"chat"});
+  assert.deepEqual(currentTaskRequest(ws.hostId,ws.id),{run:"flow",agent:"remote-agent",view:"chat"});
+});
+
+test("Explorer panels open through the layout API before routing and explain an unloaded workspace",()=>{
+  const ws=workspace("explorer-panel"), h=hostLayout(ws,false), order:string[]=[];
+  const layout:PluginWorkspaceLayout={...h.layout,open(target,options){order.push(target.panelId+"@"+options?.placement?.type);return h.layout.open(target,options);}};
+  const client={workspaceLayout:()=>layout,openPanel:()=>assert.fail("unexpected legacy panel")};
+  showExplorerPanel(client,{workspaceId:ws.id,panelId:"agent-changes",params:{agentId:"a1"}},()=>order.push("route"));
+  assert.deepEqual(order,["agent-changes@explorer","route"]);
+  assert.equal(layout.get().explorer.visible,true);
+  assert.equal(layout.get().tabs.find(t=>t.id===dock(layout))?.params.agentId,"a1");
+  const unloaded={workspaceLayout:()=>({...h.layout,open:()=>{
+    throw Object.assign(Error("The workspace is not available on this client."),{name:"PluginWorkspaceUnavailableError"});
+  }})};
+  assert.throws(()=>showExplorerPanel(unloaded,{workspaceId:"gone",panelId:"workspace-changes"},()=>assert.fail("unexpected route")),
+    /此客户端还没有载入这个工作区/);
+});
+
+test("the Explorer reveal waits for the routed workspace, gives up in time and yields to newer navigation",async()=>{
+  const ws=workspace("reveal"), h=hostLayout(ws,false), phone=phoneLayout(h);
+  assert.equal(await revealExplorer(phone.layout,undefined,()=>assert.fail("no wait without patience"),0),false);
+  const newer=new AbortController();
+  const waiting=revealExplorer(phone.layout,newer.signal,()=>new Promise(resolve=>setTimeout(resolve,1)),60000);
+  newer.abort();
+  assert.equal(await waiting,false);
+  const gone:PluginWorkspaceLayout={...h.layout,explorer:{...h.layout.explorer,show(){throw Error("The workspace is not available on this client.");}}};
+  assert.equal(await revealExplorer(gone),false);
+  phone.arrive();
+  assert.equal(await revealExplorer(phone.layout,undefined,()=>new Promise(resolve=>setTimeout(resolve,5))),true);
+  assert.equal(phone.layout.get().explorer.visible,true);
 });
 
 test("native sidebar reuses one task tab, displays the final visit and restores both original panes", async () => {

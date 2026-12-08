@@ -5,7 +5,7 @@ import { Label } from "./flow-ui";
 import { RunRoom } from "./flow-run";
 import { currentTaskRequest, resumeTaskSelection, subscribeTaskSelection, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
 import { installTaskSplit } from "./flow-task-layout";
-import { closeOldNativeTasks } from "./flow-native-layout";
+import { agentChangesPanelId, closeOldNativeTasks, showExplorerPanel } from "./flow-native-layout";
 
 export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { client: PluginClientContext }) {
   const { client, host, workspaceId, tab, theme, navigation } = p;
@@ -41,7 +41,8 @@ export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { 
     {target ? <RunRoom key={JSON.stringify([host.id,workspaceId,target.run,target.agent])} c={theme.colors} host={host.id} runId={target.run}
     taskWorkspace={workspaceId} initialAgent={target.agent} initialView={target.view} request={request} setTabTitle={tab.setTitle}
     openAgent={(agentId,serverId) => navigation?.openAgent({ agentId, serverId:serverId??host.id })}
-    openChanges={(workspaceId,agentId) => client.openPanel("agent-changes", { workspaceId,agentId,location:"explorer" })}/> :
+    openChanges={(nodeWorkspace,agentId) => showExplorerPanel(client, { workspaceId:nodeWorkspace, panelId:agentChangesPanelId, params:{agentId} },
+      nodeWorkspace === workspaceId ? undefined : () => navigation?.openWorkspace({ workspaceId:nodeWorkspace, serverId:host.id }))}/> :
     <Label c={theme.colors} muted>在侧栏展开工作区，选择一个 Flow 任务。</Label>}
   </View>;
 }

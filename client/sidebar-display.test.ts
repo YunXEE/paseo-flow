@@ -89,7 +89,7 @@ test("independent client installations read the owning daemon even when project 
     rpc: (async (_contract: unknown, input: { host: string; project: string }) => {
       calls.push(owner + "/" + input.host + "/" + input.project);
       return { identity: owner, image: art };
-    }) as PluginClientContext["rpc"], openPanel() {}, openScreen() {},
+    }) as PluginClientContext["rpc"], openScreen() {},
   });
   const changes: string[] = [], stop = hostRpcSources.subscribe(h => changes.push(h));
   const win = hostRpcSources.register("win", commands("win", "A"));

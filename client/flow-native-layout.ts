@@ -1,8 +1,9 @@
-import type { PluginClientContext, PluginWorkspaceLayout, PluginWorkspaceLayoutState } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginPanelTargetParams, PluginWorkspaceLayout, PluginWorkspaceLayoutState } from "@getpaseo/plugin/client";
 
 export const flowPluginId = "paseo-flow";
 export const taskPanelId = "flow-task";
 export const workspaceChangesPanelId = "workspace-changes";
+export const agentChangesPanelId = "agent-changes";
 const taskPanel = `${flowPluginId}/${taskPanelId}`;
 const oldTaskPanel = `${flowPluginId}/agent-flow-task`;
 const changesPanel = `${flowPluginId}/${workspaceChangesPanelId}`;
@@ -79,6 +80,53 @@ export function whenNativeLayoutReady(layout: PluginWorkspaceLayout, signal: Abo
     if (finished) release(); // Some hosts publish the current snapshot during subscribe().
     else if (signal.aborted) cancel();
     else ready();
+  });
+}
+
+export interface ExplorerPanel { workspaceId: string; panelId: string; params?: PluginPanelTargetParams }
+
+// Paseo 0.20 retired openPanel. A layout command arranges a workspace without changing the screen,
+// so a caller showing another screen routes to the workspace afterwards.
+export function openExplorerPanel(client: Pick<PluginClientContext, "workspaceLayout">, panel: ExplorerPanel, route?: () => void) {
+  let layout: PluginWorkspaceLayout;
+  try {
+    layout = client.workspaceLayout(panel.workspaceId);
+    layout.open({ panelId: panel.panelId, ...(panel.params && { params: panel.params }) }, { placement: { type: "explorer" } });
+  } catch (error) {
+    // Paseo throws this for a workspace this client has not loaded from the plugin's host.
+    if (error instanceof Error && error.name === "PluginWorkspaceUnavailableError") throw Error("此客户端还没有载入这个工作区，请刷新后重试。");
+    throw error;
+  }
+  route?.();
+  return layout;
+}
+
+// A phone has one Explorer overlay, and layout commands show it only for the workspace on screen.
+// Routing there commits after a render, so the Explorer is requested again on the next frames.
+export async function revealExplorer(layout: PluginWorkspaceLayout, signal?: AbortSignal, frame = nextFrame, patience = 1500) {
+  const deadline = Date.now() + patience;
+  try {
+    while (!signal?.aborted) {
+      if (layout.get().explorer.visible) return true;
+      layout.explorer.show();
+      if (layout.get().explorer.visible) return true;
+      if (Date.now() >= deadline) break;
+      await frame();
+    }
+  } catch { /* The workspace left this client while the route changed. */ }
+  return false;
+}
+
+// Opens a panel in a workspace's Explorer, routes there when `route` is given, and shows the Explorer.
+export function showExplorerPanel(client: Pick<PluginClientContext, "workspaceLayout">, panel: ExplorerPanel, route?: () => void) {
+  void revealExplorer(openExplorerPanel(client, panel, route));
+}
+
+function nextFrame() {
+  return new Promise<void>(resolve => {
+    // A hidden window does not paint. The timer keeps the wait short.
+    const timer = setTimeout(resolve, 50);
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => { clearTimeout(timer); resolve(); });
   });
 }
 

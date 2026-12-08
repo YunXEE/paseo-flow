@@ -13,6 +13,7 @@ import { useProjectMode } from "./project-mode";
 import { Button, Label, Row, runStatusLabel, type Colors } from "./flow-ui";
 import { draftKey, forgetDraft, type FlowDraft } from "./flow-drafts";
 import { useFlowDrafts } from "./flow-draft-storage";
+import { showExplorerPanel, workspaceChangesPanelId } from "./flow-native-layout";
 
 type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
 type TemplateTarget = Pick<Drawing, "id" | "name" | "revision"> & { hostId: string; draft: boolean };
@@ -36,8 +37,14 @@ const draftDetail=(draft:FlowDraft)=>"仅存于这台设备 · 保存于 "+new D
 function WorkspaceChanges({host,workspaceId,client,c,visible}:{host:string;workspaceId:string;client:PluginClientContext;c:Colors;visible:boolean}) {
   const cwd=useWorkspace(workspaceId,w=>w.directory);
   const mode=useProjectMode(host,cwd??"",workspaceId,visible);
+  const [error,setError]=useState("");
   if(mode.data?.configError) return <Text style={{color:c.statusWarning}}>{mode.data.configError}</Text>;
-  return mode.data?.aggregateCommits ? <Button c={c} title="分类更改" onPress={()=>client.openPanel("workspace-changes",{workspaceId,location:"explorer"})}/> : null;
+  if(!mode.data?.aggregateCommits) return null;
+  // This library is a panel of the workspace on screen, so its Explorer opens in place.
+  return <><Button c={c} title="分类更改" onPress={()=>{
+    setError("");
+    try{showExplorerPanel(client,{workspaceId,panelId:workspaceChangesPanelId});}catch(e){setError(e instanceof Error?e.message:String(e));}
+  }}/>{!!error&&<Text style={{color:c.statusWarning}}>{error}</Text>}</>;
 }
 
 export function FlowLibrary({ host, theme, client, workspaceId }: Pick<PluginScreenProps,"host"|"theme"> & {client:PluginClientContext;workspaceId?:string}) {

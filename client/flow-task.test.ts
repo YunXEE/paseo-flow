@@ -293,7 +293,7 @@ test("从 Mac 的首页打开同 ID 的运行和模板时，按记录归属导�
   const screen = (host: string) => (input: unknown) => { calls.push([host, input]); };
   const mac = { openScreen: screen("mac") };
   const remove = hostRpcSources.register("laptop", {
-    openScreen: screen("laptop"), openPanel() {}, rpc: async () => { throw Error("unexpected RPC"); },
+    openScreen: screen("laptop"), rpc: async () => { throw Error("unexpected RPC"); },
   });
   const run = { run: "same-run", workspace: "same-workspace" };
   const drawing = { drawing: "same-drawing", project: "same-project" };

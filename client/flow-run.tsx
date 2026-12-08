@@ -264,7 +264,10 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
           {s.phase==="running"&&!s.remoteVisits?.some(record=>record.visit===s.visit)?" · 等待执行主机接单":""}</Label>}
         {n.kind==="agent"&&session&&<Row>
           <Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} disabled={s.launch!=="none"} onPress={()=>openAgent(session.agentId,session.hostId)}/>
-          {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={s.workspaceId??n.workspaceId} visible={visible} open={()=>openChanges(s.workspaceId??n.workspaceId,session.agentId)}/>}</Row>}
+          {!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={s.workspaceId??n.workspaceId} visible={visible} open={()=>{
+            setError("");
+            try{openChanges(s.workspaceId??n.workspaceId,session.agentId);}catch(e){setError(e instanceof Error?e.message:String(e));}
+          }}/>}</Row>}
         {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
           run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
         {waitingForAction&&!closed&&n.kind==="human"&&<HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])}

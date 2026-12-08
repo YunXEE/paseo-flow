@@ -1,10 +1,20 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
-import type { LayoutClient } from "./flow-native-layout";
+import type { PluginClientContext, PluginPanelLocation } from "@getpaseo/plugin/client";
+import { showExplorerPanel, type LayoutClient } from "./flow-native-layout";
 import { connectFlowChanges, type FlowChangeFeed } from "./flow-change-feed";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 
 type HostRpc = PluginClientContext["rpc"];
-type HostCommands = Pick<PluginClientContext, "rpc" | "openPanel" | "openScreen"> & LayoutClient & {flowChanges?:FlowChangeFeed};
+// Flow 1.5.0 to 1.5.2 call openPanel on a peer's commands. This installation answers through the layout API and never calls it.
+type PeerOpenPanel = (id: string, options: { workspaceId: string; agentId?: string; location?: PluginPanelLocation }) => void;
+type HostCommands = Pick<PluginClientContext, "rpc" | "openScreen"> & LayoutClient & {flowChanges?:FlowChangeFeed; openPanel?:PeerOpenPanel};
+
+export function servePeerOpenPanel(client: Pick<PluginClientContext, "workspaceLayout">): PeerOpenPanel {
+  return (id, { workspaceId, agentId, location }) => {
+    const params = agentId ? { agentId } : undefined;
+    if (location === "explorer") showExplorerPanel(client, { workspaceId, panelId: id, params });
+    else client.workspaceLayout(workspaceId).open({ panelId: id, ...(params && { params }) });
+  };
+}
 
 // A desktop can connect to several daemons that aren't paired with each other. Each
 // installation contributes its own authenticated RPC to this renderer until it unloads.
@@ -114,7 +124,7 @@ export function contributeHostRpc(client: PluginClientContext, onHostReady?:(hos
     const updates=connectFlowChanges(client,host);
     stopChanges=updates?.dispose;
     remove=hostRpcSources.register(host,{
-      rpc,openPanel:client.openPanel.bind(client),openScreen:client.openScreen.bind(client),
+      rpc,openPanel:servePeerOpenPanel(client),openScreen:client.openScreen.bind(client),
       workspaceLayout:client.workspaceLayout.bind(client),taskPanelParams:true,flowChanges:updates?.feed,
     });
     stopRelay=relayRemoteJobs(host,rpc,updates?.feed);

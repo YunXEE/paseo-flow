@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AgentRef, PluginClientContext, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
 import { taskPanelId, revealMaximizedAgent, type WorkspaceBookmark } from "./flow-task-layout";
 import { hostRpcSources } from "./host-rpc";
-import { captureNativeWorkspace, openNativeTask, restoreNativeWorkspace, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
+import { captureNativeWorkspace, openExplorerPanel, openNativeTask, restoreNativeWorkspace, revealExplorer, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
 
 export const taskTargetSchema = z.object({
   run: z.string().min(1), agent: z.string().min(1), view: z.enum(["records", "chat"]),
@@ -138,7 +138,7 @@ export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWork
 }
 
 export async function openSidebarConversation(navigation: Navigation,
-  client: (Pick<PluginClientContext, "openPanel"> & LayoutClient) | undefined, workspace: WorkspaceRef, agent: AgentRef, run?: string,
+  client: LayoutClient | undefined, workspace: WorkspaceRef, agent: AgentRef, run?: string,
   view: TaskTarget["view"] = "records", active?: PluginSidebarViewProps["active"], delivery?:{node:string;visit:number}, compact = false,
   prepareRun?: (id: string) => void) {
   if(agent.hostId!==workspace.hostId)throw Error("会话和工作区的主机不同，请刷新侧栏。");
@@ -150,7 +150,7 @@ export async function openSidebarConversation(navigation: Navigation,
     if (signal.aborted) return;
     const request: TaskTarget | undefined = run ? {run,agent:agent.id,view,...delivery} : undefined;
     // The workspace's own Flow installation owns its layout. A host without Flow has no task tab to arrange.
-    const owner = client?.workspaceLayout ? client as Pick<PluginClientContext, "openPanel" | "workspaceLayout"> : undefined;
+    const owner = client?.workspaceLayout ? client as Pick<PluginClientContext, "workspaceLayout"> : undefined;
     if (owner && !compact) {
       const layout = owner.workspaceLayout(workspace.id);
       if (active?.workspace?.key !== workspace.key) navigation.openWorkspace(workspace);
@@ -185,13 +185,13 @@ export async function openSidebarConversation(navigation: Navigation,
     navigation.openAgent(agent);
     if (owner && request) {
       prepareRun?.(request.run);
-      // The compact Explorer is one overlay. Route to the owner's workspace before retargeting it.
-      owner.openPanel(taskPanelId,{workspaceId:workspace.id,location:"explorer"});
-      owner.workspaceLayout(workspace.id).open({panelId:taskPanelId,params:request},{placement:{type:"explorer"}});
+      // openAgent routes to the owner's workspace. Its one compact Explorer overlay shows the task once that workspace is in front.
+      const layout = openExplorerPanel(owner,{workspaceId:workspace.id,panelId:taskPanelId,params:request});
       if (signal.aborted) return;
       sidebar.set(key,agent.id);
       state.requested=request;
       state.requestWorkspace=key;
+      await revealExplorer(layout,signal);
       return;
     }
     sidebar.set(key, agent.id);
