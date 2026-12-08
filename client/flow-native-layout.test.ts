@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { parseHTML } from "linkedom";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
-import { closeOldNativeTasks, nativeBookmark, watchNativeRepositoryExplorer, whenNativeLayoutReady } from "./flow-native-layout";
-import { installRepositoryExplorer } from "./flow-task-layout";
-import { currentTaskRequest, openSidebarConversation, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
+import { closeOldNativeTasks, watchNativeRepositoryExplorer, whenNativeLayoutReady } from "./flow-native-layout";
+import { installRepositoryExplorer, installTaskSplit, revealMaximizedAgent } from "./flow-task-layout";
+import { currentTaskRequest, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
 
 function hostLayout(ws: WorkspaceRef, visible: boolean, ready = true) {
   type Tab = PluginWorkspaceLayoutState["tabs"][number];
@@ -83,8 +84,6 @@ test("a native layout that hydrates while subscribing releases its listener exac
 
 test("0.20 retargets one task panel on repeated clicks and never routes a native bookmark through DOM navigation", async () => {
   const ws=workspace("native-020"), h=hostLayout(ws,true), client={...h.client,taskPanelParams:true}, route=nav();
-  assert.deepEqual(nativeBookmark(h.layout,{main:"workspace-tab-"+h.prior,side:"workspace-tab-"+h.changes,open:true}),
-    {native:true,main:h.prior,side:h.changes,open:true});
   const click=(id:string,visit:number)=>openSidebarConversation(route,client,ws,agent(ws,id),"run","records",active(ws),{node:id,visit});
   await click("one",1);
   const tab=dock(h.layout);
@@ -116,7 +115,8 @@ test("native sidebar reuses one task tab, displays the final visit and restores 
   const task = dock(layout);
   await Promise.all([click("too-early"), click("last")]);
   assert.equal(dock(layout), task);
-  assert.deepEqual(opened, ["paseo/agent", "paseo-flow/flow-task", "paseo/agent"]);
+  // Each click retargets the same tab with the latest params; the aborted click opens nothing.
+  assert.deepEqual(opened, ["paseo/agent", "paseo-flow/flow-task", "paseo/agent", "paseo-flow/flow-task"]);
   assert.equal(layout.get().tabs.find(t => t.id === layout.get().focusedTabId)?.params.agentId, "last");
   assert.deepEqual(currentTaskRequest(ws.hostId, ws.id), { agent: "last", node: "last", visit: 2, run: "run", view: "records" });
   assert.deepEqual(route.routes, []);
@@ -149,7 +149,7 @@ test("cold navigation cancels the waiting host and restores a collapsed Explorer
 
 test("the native categorized Explorer still opens when no host DOM is available",()=>{
   const ws=workspace("no-host-dom"), h=hostLayout(ws,true);
-  const stop=installRepositoryExplorer(ws,true,()=>assert.fail("legacy DOM action"),h.layout);
+  const stop=installRepositoryExplorer(ws,true,h.layout);
   assert.equal(h.layout.get().tabs.find(t=>t.id===dock(h.layout))?.panelId,"paseo-flow/workspace-changes");
   stop();
   assert.equal(h.listeners.size,0);
@@ -182,11 +182,98 @@ test("native project modes preserve a manually chosen Explorer tab and remove on
   assert.equal(h.listeners.size, 0);
 });
 
-test("compact layout on the new SDK still opens the native agent and the compact task panel", async () => {
-  const ws = workspace("compact"), route = nav(), opened: string[] = [];
-  const client = { workspaceLayout: () => assert.fail("unexpected desktop layout"), openPanel: (id: string) => { opened.push(id); } };
-  await openSidebarConversation(route, client, ws, agent(ws, "tap"), "compact-run", "chat", undefined, undefined, true);
+test("compact taps without a Flow run open only the native agent and its parent workspace", async () => {
+  const ws = workspace("compact"), route = nav();
+  const client = { workspaceLayout: () => assert.fail("unexpected layout"), openPanel: () => assert.fail("unexpected panel") };
+  await openSidebarConversation(route, client, ws, agent(ws, "tap"), undefined, "chat", undefined, undefined, true);
   await openSidebarWorkspace(route, ws, true, client);
   assert.deepEqual(route.routes, [agent(ws, "tap").key, ws.key]);
-  assert.deepEqual(opened, ["flow-task"]);
+});
+
+test("a failed task panel open does not count as a request to read the delivery", async () => {
+  const ws = workspace("stale"), h = hostLayout(ws, true), route = nav();
+  const layout: PluginWorkspaceLayout = { ...h.layout, open(target, options) {
+    if (target.panelId === "flow-task") throw Error("Plugin panel context is unavailable");
+    return h.layout.open(target, options);
+  } };
+  const client = { workspaceLayout: () => layout, openPanel: () => assert.fail("unexpected panel") };
+  await assert.rejects(openSidebarConversation(route, client, ws, agent(ws, "n"), "r", "records", undefined, { node: "n", visit: 1 }), /unavailable/);
+  assert.equal(currentTaskRequest(ws.hostId, ws.id), undefined);
+});
+
+test("a peer installation sees the task request and the workbench opens on the workspace's own host", async () => {
+  const peer: typeof import("./flow-task-navigation") = await import(new URL("./flow-task-navigation.ts?installation=peer", import.meta.url).href);
+  assert.notEqual(peer.currentTaskRequest, currentTaskRequest);
+  const ws = workspace("peer"), h = hostLayout(ws, true), route = nav(), screens: unknown[] = [];
+  openSidebarWorkbench({ openScreen: input => screens.push(["local", input]) }, ws, { openScreen: input => screens.push(["peer", input]) });
+  openSidebarWorkbench({ openScreen: input => screens.push(["local", input]) }, ws);
+  assert.deepEqual(screens, [["peer", { screenId: "flow", params: { workspace: ws.id, workspaceHost: ws.hostId } }], ["local", { screenId: "flow", params: {} }]]);
+  const observed: unknown[] = [];
+  const stop = peer.subscribeTaskSelection(() => observed.push(peer.currentTaskRequest(ws.hostId, ws.id)));
+  try { await openSidebarConversation(route, h.client, ws, agent(ws, "same-a"), "peer-run", "chat"); } finally { stop(); }
+  assert.deepEqual(observed.at(-1), { run: "peer-run", agent: "same-a", view: "chat" });
+  assert.equal(peer.currentTaskRequest("local", ws.id), undefined);
+});
+
+function hostDocument(t: TestContext, body: string, hasSelector = true) {
+  const { document } = parseHTML("<html><head></head><body>" + body + "</body></html>");
+  const saved = new Map(["document", "CSS"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const));
+  Object.defineProperty(globalThis, "document", { configurable: true, value: document });
+  Object.defineProperty(globalThis, "CSS", { configurable: true, value: { supports: () => hasSelector } });
+  t.after(() => {
+    for (const [key, descriptor] of saved) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+  });
+  for (const el of Array.from(document.querySelectorAll("*"))) Object.assign(el, {
+    getClientRects: () => el.closest("[hidden]") ? [] : [{}],
+    getBoundingClientRect: () => el.closest('[hidden],[data-testid="split-group-child-hidden"]') ? { width: 0, height: 0 } : { width: 300, height: 240 },
+  });
+  return document;
+}
+
+test("a selected agent behind another maximized pane restores Paseo's split only in its own deck", t => {
+  const maximized = (host: string, hidden = "") => `<main data-testid="workspace-deck-entry-${host}:same-id" ${hidden}>
+    <div data-testid="split-group-child-hidden"><section data-testid="workspace-pane-main">
+      <button data-testid="workspace-tab-agent_child" aria-selected="true"></button></section></div>
+    <div data-testid="split-group-child"><section data-testid="workspace-pane-right">
+      <button data-testid="workspace-tab-agent_front" aria-selected="true"></button>
+      <button data-testid="workspace-restore-pane"></button></section></div></main>`;
+  const document = hostDocument(t, maximized("owner") + maximized("other") + maximized("background", "hidden"));
+  const pressed: string[] = [];
+  for (const button of Array.from(document.querySelectorAll<HTMLElement>('[data-testid="workspace-restore-pane"]'))) {
+    button.onclick = () => { pressed.push(button.closest("main")!.getAttribute("data-testid")!); };
+  }
+  revealMaximizedAgent(workspace("owner"), "front");
+  revealMaximizedAgent(workspace("background"), "child");
+  revealMaximizedAgent(workspace("missing"), "child");
+  assert.deepEqual(pressed, []);
+  revealMaximizedAgent(workspace("owner"), "child");
+  assert.deepEqual(pressed, ["workspace-deck-entry-owner:same-id"]);
+});
+
+test("the desktop task split and repository tabs only add stylesheets scoped to their workspace deck", t => {
+  const document = hostDocument(t, "");
+  const stopSplit = installTaskSplit("host", "same-id")!;
+  const split = document.head.querySelector("style")!.textContent!;
+  assert.match(split, /workspace-deck-entry-host:same-id/);
+  assert.match(split, /width:50% !important/);
+  stopSplit();
+  const ws = workspace("css"), h = hostLayout(ws, true);
+  const stop = installRepositoryExplorer(ws, true, h.layout);
+  const rules = document.head.querySelector("style")!.textContent!;
+  assert.match(rules, /workspace-deck-entry-css:same-id/);
+  assert.match(rules, /workspace-tab-files/);
+  assert.match(rules, /workspace-tab-changes_tree/);
+  stop();
+  assert.equal(document.head.querySelector("style"), null);
+  assert.equal(h.listeners.size, 0);
+  installRepositoryExplorer(ws, null, h.layout)();
+  assert.equal(document.head.querySelector("style"), null);
+});
+
+test("hosts without :has() keep Paseo's own Explorer width and tabs", t => {
+  const document = hostDocument(t, "", false);
+  assert.equal(installTaskSplit("host", "same-id"), undefined);
+  const h = hostLayout(workspace("plain-css"), true);
+  installRepositoryExplorer(workspace("plain-css"), true, h.layout)();
+  assert.equal(document.head.querySelector("style"), null);
 });

@@ -197,6 +197,13 @@ export function route(source: FlowNode, port: Output, target: Point, targetNode?
   add(target.x,target.y);
   return points.filter((p,i)=>i===0||p.x!==points[i-1].x||p.y!==points[i-1].y);
 }
+/**
+ * Everything `routedLinks` reads from the nodes, in order. Editing a task description or a
+ * name keeps it the same, so the routes can be reused.
+ */
+export function routeSignature(nodes: readonly FlowNode[]): string {
+  return nodes.map(n => [n.id, n.kind, n.x, n.y, ...outputPorts(n).map(port => outputTargets(n, port).join(" "))].join(",")).join(";");
+}
 // Reserve a separate horizontal track where return paths would cover one another.
 export function routedLinks(nodes: FlowNode[]): RoutedLink[] {
   const lookup = new Map(nodes.map(n=>[n.id,n]));

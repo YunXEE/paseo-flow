@@ -11,9 +11,11 @@ import { useFlowVisibility } from "./flow-delivery-visibility";
 import { openLibraryEntry } from "./flow-task-navigation";
 import { useProjectMode } from "./project-mode";
 import { Button, Label, Row, runStatusLabel, type Colors } from "./flow-ui";
+import { draftKey, forgetDraft, type FlowDraft } from "./flow-drafts";
+import { useFlowDrafts } from "./flow-draft-storage";
 
 type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
-type TemplateTarget = Pick<Drawing, "id" | "name" | "revision"> & { hostId: string };
+type TemplateTarget = Pick<Drawing, "id" | "name" | "revision"> & { hostId: string; draft: boolean };
 
 function LibraryRow({ c, title, owner, detail, onOpen, action }: {
   c:Colors; title:string; owner?:{name:string;color:string}; detail:string; onOpen:()=>void; action?:ReactNode;
@@ -28,6 +30,8 @@ function LibraryRow({ c, title, owner, detail, onOpen, action }: {
     {action}
   </View>;
 }
+
+const draftDetail=(draft:FlowDraft)=>"仅存于这台设备 · 保存于 "+new Date(draft.savedAt).toLocaleString();
 
 function WorkspaceChanges({host,workspaceId,client,c,visible}:{host:string;workspaceId:string;client:PluginClientContext;c:Colors;visible:boolean}) {
   const cwd=useWorkspace(workspaceId,w=>w.directory);
@@ -47,6 +51,8 @@ export function FlowLibrary({ host, theme, client, workspaceId }: Pick<PluginScr
   const [history, expandHistory] = useState(false);
   const [target,setTarget]=useState<TemplateTarget|null>(null);
   const [deleting,setDeleting]=useState(false),[deleteError,setDeleteError]=useState("");
+  const drafts = useFlowDrafts(host.id);
+  const [discarding,setDiscarding]=useState<string|null>(null);
   const multiple = sources.length > 1;
   const runs = sources.flatMap(source => (source.index?.runs ?? []).map(run => ({ source, run })))
     .sort((a, b) => b.run.started.localeCompare(a.run.started));
@@ -55,6 +61,11 @@ export function FlowLibrary({ host, theme, client, workspaceId }: Pick<PluginScr
   const previous = runs.filter(({ run }) => run.status === "closed" && !run.pendingArchive);
   const drawings = sources.flatMap(source => (source.index?.drawings ?? []).map(drawing => ({ source, drawing })));
   const complete = sources.every(s => s.index && !s.error);
+  // Drafts of templates that were never saved. A host is checked only after its library loaded.
+  const unsaved = drafts.drafts.flatMap(draft => {
+    const source = sources.find(s => s.id === draft.host);
+    return source?.owner && source.index && !source.index.drawings.some(d => d.id === draft.flow) ? [{ source, draft }] : [];
+  });
 
   function open(source: LibraryHost, parameters: Record<string, string>) {
     openLibraryEntry(host.id, client, source.id, parameters);
@@ -69,6 +80,7 @@ export function FlowLibrary({ host, theme, client, workspaceId }: Pick<PluginScr
     const queryKey=["flow-index",source.id];
     try{
       await source.owner.rpc(deleteFlow,{flow:template.id,revision:template.revision});
+      if(template.draft)forgetDraft(source.id,template.id);
       await cache.cancelQueries({queryKey});
       cache.setQueriesData<RpcOutput<typeof listFlows>>({queryKey},index=>index&&{
         ...index,drawings:index.drawings.filter(drawing=>drawing.id!==template.id),
@@ -105,21 +117,40 @@ export function FlowLibrary({ host, theme, client, workspaceId }: Pick<PluginScr
     {waiting.length>0&&<View style={{gap:7}}><Label c={c}>待结束与待归档</Label>{waiting.map(runRow)}</View>}
     <View style={{gap:7}}><Label c={c}>Flow 库</Label>
       {!!deleteError&&<Text accessibilityRole="alert" style={{color:c.statusDanger}}>{deleteError}</Text>}
-      {drawings.map(({source,drawing})=><View key={JSON.stringify([source.id,drawing.id])} style={{gap:5}}>
+      {drawings.map(({source,drawing})=>{
+        const draft=!!drafts.find(source.id,drawing.id);
+        return <View key={JSON.stringify([source.id,drawing.id])} style={{gap:5}}>
         <LibraryRow c={c} title={drawing.name} owner={ownerLabel(source)}
-          detail={"v"+drawing.revision+" · "+drawing.nodes.length+" 个节点"} onOpen={()=>open(source,{drawing:drawing.id})}
+          detail={"v"+drawing.revision+" · "+drawing.nodes.length+" 个节点"+(draft?" · 这台设备上有未保存的修改":"")} onOpen={()=>open(source,{drawing:drawing.id})}
           action={<Pressable accessibilityRole="button" accessibilityLabel={"删除模板 "+drawing.name} disabled={deleting}
-            style={{padding:10}} onPress={()=>{setDeleteError("");setTarget({hostId:source.id,id:drawing.id,name:drawing.name,revision:drawing.revision});}}>
+            style={{padding:10}} onPress={()=>{setDeleteError("");setTarget({hostId:source.id,id:drawing.id,name:drawing.name,revision:drawing.revision,draft});}}>
             <Text style={{color:c.foregroundMuted,fontSize:12}}>删除模板</Text>
           </Pressable>}/>
         {target?.hostId===source.id&&target.id===drawing.id&&<View style={{gap:6,padding:8}}>
-          <Label c={c}>删除 {source.label} 上的模板「{target.name}」？运行历史和群聊会保留。</Label>
+          <Label c={c}>删除 {source.label} 上的模板「{target.name}」？运行历史和群聊会保留{target.draft?"，这台设备上未保存的修改会一起丢弃":""}。</Label>
           <Row><Button c={c} title={deleting?"正在删除…":"确认删除模板"} disabled={deleting} onPress={()=>void remove(source,target)}/>
             <Button c={c} title="取消" disabled={deleting} onPress={()=>setTarget(null)}/></Row>
         </View>}
-      </View>)}
-      {complete && !drawings.length && <Label c={c} muted>还没有保存的 Flow。</Label>}
+      </View>;})}
+      {complete && !drawings.length && !unsaved.length && <Label c={c} muted>还没有保存的 Flow。</Label>}
     </View>
+    {unsaved.length>0&&<View style={{gap:7}}><Label c={c}>未保存的草稿</Label>
+      {unsaved.map(({source,draft})=>{
+        const id=draftKey(draft.host,draft.flow);
+        return <View key={id} style={{gap:5}}>
+          <LibraryRow c={c} title={draft.name.trim()||"未命名 Flow"} owner={ownerLabel(source)} detail={draftDetail(draft)}
+            onOpen={()=>open(source,{drawing:draft.flow})}
+            action={<Pressable accessibilityRole="button" accessibilityLabel={"丢弃草稿 "+draft.name} style={{padding:10}} onPress={()=>setDiscarding(id)}>
+              <Text style={{color:c.foregroundMuted,fontSize:12}}>丢弃草稿</Text>
+            </Pressable>}/>
+          {discarding===id&&<View style={{gap:6,padding:8}}>
+            <Label c={c}>丢弃这份还没有保存到库中的草稿？</Label>
+            <Row><Button c={c} title="确认丢弃" onPress={()=>{forgetDraft(draft.host,draft.flow);setDiscarding(null);}}/>
+              <Button c={c} title="取消" onPress={()=>setDiscarding(null)}/></Row>
+          </View>}
+        </View>;
+      })}
+    </View>}
     {previous.length>0&&<View style={{gap:7}}><Row><Button c={c} title={(history?"收起":"查看")+"运行历史 · "+previous.length} onPress={()=>expandHistory(!history)}/></Row>
       {history&&previous.map(runRow)}</View>}
   </ScrollView>;

@@ -4,7 +4,7 @@ import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/p
 import { Label } from "./flow-ui";
 import { RunRoom } from "./flow-run";
 import { currentTaskRequest, resumeTaskSelection, subscribeTaskSelection, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
-import { closeLegacyTaskTabs, installTaskSplit } from "./flow-task-layout";
+import { installTaskSplit } from "./flow-task-layout";
 import { closeOldNativeTasks } from "./flow-native-layout";
 
 export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { client: PluginClientContext }) {
@@ -24,10 +24,8 @@ export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { 
   }, [host.id,workspaceId,p.layout.platform,p.layout.compact]);
   useEffect(() => {
     if (p.layout.platform !== "web" || p.layout.compact) return;
-    const layout = client.workspaceLayout?.(workspaceId);
-    if (layout) closeOldNativeTasks(layout);
-    else closeLegacyTaskTabs(host.id,workspaceId);
-  }, [client,host.id,workspaceId,p.layout.platform,p.layout.compact,request]);
+    closeOldNativeTasks(client.workspaceLayout(workspaceId));
+  }, [client,workspaceId,p.layout.platform,p.layout.compact,request]);
   const run = target?.run, owner = target?.agent, view = target?.view;
   useEffect(() => {
     if (run && owner && view && (run !== saved?.run || owner !== saved.agent || view !== saved.view)) {

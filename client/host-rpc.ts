@@ -1,5 +1,5 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { supportsTaskParams, type LayoutClient } from "./flow-native-layout";
+import type { LayoutClient } from "./flow-native-layout";
 import { connectFlowChanges, type FlowChangeFeed } from "./flow-change-feed";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 
@@ -115,7 +115,7 @@ export function contributeHostRpc(client: PluginClientContext, onHostReady?:(hos
     stopChanges=updates?.dispose;
     remove=hostRpcSources.register(host,{
       rpc,openPanel:client.openPanel.bind(client),openScreen:client.openScreen.bind(client),
-      workspaceLayout:client.workspaceLayout?.bind(client),taskPanelParams:supportsTaskParams(client),flowChanges:updates?.feed,
+      workspaceLayout:client.workspaceLayout.bind(client),taskPanelParams:true,flowChanges:updates?.feed,
     });
     stopRelay=relayRemoteJobs(host,rpc,updates?.feed);
     onHostReady?.(host);

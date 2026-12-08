@@ -10,7 +10,7 @@ import { sidebarRpc } from "../shared/changes";
 import { archiveFlowWorkspace, badgesRpc, getRun, type Badge } from "../shared/flow";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
 import { useProjectMode } from "./project-mode";
-import { installRepositoryExplorer, workspaceChangesPanelId } from "./flow-task-layout";
+import { installRepositoryExplorer } from "./flow-task-layout";
 import { hasPendingSidebarTarget, openLibraryEntry, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, pendingSidebarTarget, sidebarAgent, subscribeTaskSelection } from "./flow-task-navigation";
 import { SidebarAgent, SidebarAgentNotice, SidebarFrame, SidebarWorkspace } from "./sidebar-rows";
 import { sidebarChangeCounts, type DiffCounts } from "./pill-model";
@@ -74,9 +74,9 @@ function RepositoryExplorer({workspace,host,client}: {workspace:WorkspaceRef; ho
   const owner = installed ?? (workspace.hostId === host ? client : null);
   const mode = useProjectMode(workspace.hostId, cwd, workspace.id, !!owner, owner).data;
   useEffect(() => {
-    if (!owner || !mode || (!mode.repositoryEnabled && mode.preference !== "native")) return;
-    return installRepositoryExplorer(workspace, mode.repositoryEnabled ? mode.aggregateCommits : null, () =>
-      owner.openPanel(workspaceChangesPanelId, { workspaceId:workspace.id, location:"explorer" }), owner.workspaceLayout?.(workspace.id));
+    const layout = owner?.workspaceLayout?.(workspace.id);
+    if (!layout || !mode || (!mode.repositoryEnabled && mode.preference !== "native")) return;
+    return installRepositoryExplorer(workspace, mode.repositoryEnabled ? mode.aggregateCommits : null, layout);
   }, [workspace,owner,mode?.repositoryEnabled,mode?.aggregateCommits,mode?.preference]);
   return null;
 }

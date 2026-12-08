@@ -1,49 +1,14 @@
-import { useEffect, useId, useRef } from "react";
 import { Platform, Text, View, Pressable, ScrollView as NativeScrollView } from "react-native";
 import { useAgentChanges } from "./agent-changes";
-import { useAgent, useWorkspace, type PluginButtonContentProps, type PluginButtonIconProps, type PluginClientContext, type PluginButtonRegistration, type PluginComposerPillItemProps, type PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
+import { useAgent, useWorkspace, type PluginClientContext, type PluginComposerPillItemProps, type PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
 import { ComposerPill, Icon, ScrollView as PopoverScrollView } from "@getpaseo/plugin/client/ui";
 import { formatBytes } from "../shared/changes";
-import { projectModeRpc } from "../shared/project-mode";
 import { observeProjectSettings, useProjectMode } from "./project-mode";
-import { gitPillTargets } from "./pill-eligibility";
 import { agentCommitLines, agentPillLabel, agentPillTokens, type PillToken } from "./pill-model";
 import { observePillTargets } from "./pill-targets";
 import { sidebarAgentInput } from "./sidebar-agent-input";
-import { useFlowVisibility } from "./flow-delivery-visibility";
-import { adaptAgentComposerPill, installAgentComposerDiffStyle, readyAgentDiffMarker, type AgentPillBridge } from "./web";
+import { installAgentComposerDiffStyle, readyAgentDiffMarker } from "./web";
 
-type Publish = (label: string, title: string) => void;
-function AgentPillIndicator(props: PluginButtonIconProps & { publish: Publish }) {
-  return props.context === "agent" ? <AgentPillIndicatorBody {...props} /> : <Icon name="GitCompareArrows" size={props.size} color={props.color} />;
-}
-function AgentPillIndicatorBody(props: Extract<PluginButtonIconProps, { context: "agent" }> & { publish: Publish }) {
-  const { ref: element, visible } = useFlowVisibility();
-  const { query, agent } = useAgentChanges(props, visible), bridge = useRef<AgentPillBridge | null>(null);
-  const instance = useId(), markerPrefix = query.data ? readyAgentDiffMarker : "categorized-agent-pill-";
-  const marker = `${markerPrefix}${props.host.id}:${props.agentId}:${instance}`, c = props.theme.colors;
-  useEffect(() => {
-    if (!visible) return;
-    bridge.current = adaptAgentComposerPill(props.layout.platform, element.current, c);
-    return () => { bridge.current?.dispose(); bridge.current = null; };
-  }, [visible, element, props.layout.platform, marker, c.foregroundMuted, c.statusSuccess, c.statusDanger]);
-  useEffect(() => {
-    if (!visible) return;
-    if (query.data) {
-      const tokens = agentPillTokens(query.data), label = agentPillLabel(tokens);
-      const scope = query.data.taskName ? `Flow 任务 · ${query.data.taskName}（含子代理）` : `当前 Agent\n${agentCommitLines(agent?.title || props.agentId)}`;
-      props.publish(label, `${scope}\n${label}\n未 Push 提交与未提交修改的净变化，点击查看详情${query.error ? "\n更新失败，保留上次结果" : ""}`);
-      bridge.current?.update(label, tokens);
-    } else {
-      props.publish(query.error ? "更改读取失败" : "更改读取中…", query.error?.message || "当前 Agent 的更改与未 Push Commit");
-      bridge.current?.update(null, []);
-    }
-  }, [visible, query.data, query.error, agent?.title, props.agentId, props.publish, marker, c.foregroundMuted, c.statusSuccess, c.statusDanger]);
-  return <View ref={element} collapsable={false} testID={marker}><Icon name="GitCompareArrows" size={props.size} color={props.color} /></View>;
-}
-function AgentPillDetails(props: PluginButtonContentProps & { openDetails(): void }) {
-  return props.context === "agent" ? <AgentPillDetailsBody {...props} /> : null;
-}
 function AgentPillDetailsBody(props: Pick<PluginComposerPillPopoverProps,"workspaceId"|"agentId"|"host"|"theme"|"layout"|"close"> & { openDetails(): void }) {
   const { query, agent } = useAgentChanges(props), c = props.theme.colors, data = query.data;
   const text = { color: c.foreground, fontSize: 12 }, muted = { color: c.foregroundMuted, fontSize: 11 };
@@ -97,61 +62,29 @@ function VisibleAgentPill(props:PluginComposerPillItemProps & {openDetails:()=>v
   </Pressable>;
 }
 
-// Clients before 0.20 require one imperative registration per eligible agent.
-function legacyAgentPills(client:PluginClientContext) {
-  const pills = new Map<string, { workspaceId: string; registration: PluginButtonRegistration }>();
-  const remove = (id: string) => { pills.get(id)?.registration.remove(); pills.delete(id); };
-  const eligible = gitPillTargets(async (cwd, workspaceId) => (await client.rpc(projectModeRpc, {cwd, workspaceId})).aggregateCommits, (agent) => {
-    if (!agent.workspaceId || pills.get(agent.id)?.workspaceId === agent.workspaceId) return;
-    remove(agent.id);
-    const workspaceId = agent.workspaceId, agentId = agent.id;
-    let registration: PluginButtonRegistration;
-    let shownLabel = "更改读取中…", shownTitle = "当前 Agent 的更改与未 Push Commit";
-    const publish: Publish = (label, title) => {
-      if (label === shownLabel && title === shownTitle) return;
-      registration.update({ label, title });
-      shownLabel = label;
-      shownTitle = title;
-    };
-    const openDetails = () => client.openPanel("agent-changes", { workspaceId, agentId, location: "explorer" });
-    registration = client.addComposerPill({ id: "agent-changes", workspaceId, agentId, button: {
-      title: shownTitle, label: shownLabel,
-      icon: (props) => <AgentPillIndicator {...props} publish={publish} />,
-      behavior: { kind: "popover", Content: (props) => <AgentPillDetails {...props} openDetails={openDetails} /> },
-    } });
-    pills.set(agentId, { workspaceId, registration });
-  }, remove);
-  const timer=setInterval(eligible.refresh,45000);
-  return {...eligible,dispose(){
-    clearInterval(timer);eligible.dispose();
-    for (const id of [...pills.keys()]) remove(id);
-  }};
-}
-
 export function contributeAgentPills(client:PluginClientContext) {
+  // Paseo has no option to hide its own diff pill. A stylesheet hides it only in a composer track
+  // that already shows this item's ready marker, so a changed host markup leaves both pills visible.
   const stopDiffStyle=installAgentComposerDiffStyle(Platform.OS);
-  const modern=typeof client.addComposerPillItem==="function" && !!ComposerPill;
-  const legacy=modern ? undefined : legacyAgentPills(client);
   function Details(p:PluginComposerPillPopoverProps) {
     return <AgentPillDetailsBody {...p} openDetails={()=>client.workspaceLayout(p.workspaceId).open(
       {panelId:"agent-changes",params:{agentId:p.agentId}},{placement:{type:"explorer"}})}/>;
   }
-  const stopItem=modern ? client.addComposerPillItem({id:"agent-changes",title:"Agent 更改",
-    Component:p=><VisibleAgentPill {...p} openDetails={()=>p.openPopover(Details)}/>}) : undefined;
+  const stopItem=client.addComposerPillItem({id:"agent-changes",title:"Agent 更改",
+    Component:p=><VisibleAgentPill {...p} openDetails={()=>p.openPopover(Details)}/>});
   const input=sidebarAgentInput.source();
   let stopSettings:(()=>void)|undefined;
   const stop = observePillTargets(options => client.paseo.agents.list(options), agent => {
     input.set(agent.id, !!agent.pendingPermissions?.length);
-    legacy?.check(agent);
   }, id => {
     input.set(id, false);
-    legacy?.remove(id);
   });
   return {
     attach(host:string) {
       input.attach(host);
-      stopSettings=observeProjectSettings(client,host,()=>legacy?.refresh());
+      // Project mode queries follow this host's settings revision.
+      stopSettings=observeProjectSettings(client,host,()=>{});
     },
-    dispose() { stop();input.dispose();stopSettings?.();legacy?.dispose();stopItem?.();stopDiffStyle(); },
+    dispose() { stop();input.dispose();stopSettings?.();stopItem();stopDiffStyle(); },
   };
 }

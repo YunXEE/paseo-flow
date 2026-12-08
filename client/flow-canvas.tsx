@@ -3,7 +3,7 @@ import { Platform, Pressable, Text, View, type GestureResponderEvent } from "rea
 import { drawingEntries, type Drawing, type FlowNode, type OutputPort, type Run } from "../shared/flow";
 import { Button, Row, type Colors } from "./flow-ui";
 import { contains, distance, fitCamera, lineHit, middle, movePositions, nodeHeight, nodeSelection, nodesInBox, nodeWidth, outletAt, place, portAt,
-  reverseLinkAt, route, routedLinks, sameLink, selectedIds, selectionBox, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
+  reverseLinkAt, route, routedLinks, routeSignature, sameLink, selectedIds, selectionBox, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
 import { FlowSurface, kindName, nodeKinds, outletColor } from "./flow-surface";
 import { canvasDesktopInput, canvasPaletteDrag, type CanvasInput } from "./web";
 
@@ -52,7 +52,9 @@ export function FlowCanvas(props:Props) {
   const graphId=useRef<string|null>(null);
   const nodes=useMemo(()=>ghost?g.nodes.map(n=>ghost.has(n.id)?{...n,...ghost.get(n.id)!}:n):g.nodes,[g.nodes,ghost]);
   const lookup=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
-  const edges=useMemo(()=>routedLinks(nodes),[nodes]);
+  // Typing a name or a task description leaves the routes as they are.
+  const routeKey=routeSignature(nodes);
+  const edges=useMemo(()=>routedLinks(nodes),[routeKey]);
   function wiring(w:Wire|null){wireRef.current=w;setWire(w);if(!w)setCursor(null);}
   function reset(){gesture.current=null;points.current.clear();setGhost(null);setMarquee(null);wiring(null);}
   function choose(t:Tool){reset();setTool(t);}

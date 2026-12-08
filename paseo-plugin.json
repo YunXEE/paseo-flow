@@ -3,6 +3,6 @@
   "name": "Flow",
   "icon": "assets/icon.png",
   "description": "绘制和运行跨主机 Flow，安排节点 Agent、查看交付与群聊、审阅 Git 更改。",
-  "requirements": { "paseo": ">=0.16.1 <0.21.0" },
+  "requirements": { "paseo": ">=0.20.0 <0.21.0" },
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund"]]
 }

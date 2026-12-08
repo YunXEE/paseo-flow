@@ -23,7 +23,7 @@ test("host registration retries cold startup, resumes the same visit after a pee
   }});
   const client={
     paseo:{hosts:{list:async()=>{if (++discovery===1) throw Error("cold");return {self:{serverId:origin}};}}},
-    openPanel(){},openScreen(){},addKeybinding(){},
+    openPanel(){},openScreen(){},workspaceLayout(){},
     async rpc(contract:{name:string},input:unknown) {
       if (contract.name===remotePendingRpc.name) {reads++;return {jobs:results.length?[]:[job],archives:[]};}
       assert.equal(contract.name,remoteResultRpc.name);results.push(input);return true;
@@ -57,7 +57,7 @@ test("a live idle relay sleeps, origin writes wake it, and a disconnected feed r
   let reads=0,releases=0,subscriptions=0;
   let emit!:(event:{run?:string;worker?:boolean})=>void,close!:()=>void;
   const client={
-    paseo:{hosts:{list:async()=>({self:{serverId:"idle-origin"}})}},openPanel(){},openScreen(){},
+    paseo:{hosts:{list:async()=>({self:{serverId:"idle-origin"}})}},openPanel(){},openScreen(){},workspaceLayout(){},
     subscribe(contract:{name:string},_input:unknown,callback:typeof emit,options:{onClosed:(result:object)=>void}) {
       assert.equal(contract.name,flowChanged.name);subscriptions++;
       emit=callback;close=()=>options.onClosed({error:Error("link lost")});

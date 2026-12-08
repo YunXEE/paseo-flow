@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { alignLegacyPortRows } from "../shared/flow-layout";
-import { arrowAtMidpoint, contains, duplicateNodes, fitCamera, lineHit, links, movePositions, nodeHeight, nodesInBox, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
+import { arrowAtMidpoint, contains, duplicateNodes, fitCamera, lineHit, links, movePositions, nodeHeight, nodesInBox, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, routeSignature, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
 import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
 
 const actor=(id:string,x=0,y=0):WorkNode=>({id,x,y,name:id,kind:"agent",workspaceId:"ws",provider:"codex",skill:"",prompt:"",next:[],join:"any"});
@@ -191,4 +191,13 @@ test("回路和回退连线均有正交路径可选中，菱形角落的空白�
   const first={...gate,id:"first",x:300,yes:"left"},second={...gate,id:"second",x:100,no:"left"};
   const paths=routedLinks([first,second,actor("left",-300,30)]);
   assert.notEqual(Math.max(...paths[0].points.map(p=>p.y)),Math.max(...paths[1].points.map(p=>p.y)));
+});
+test("改名或改任务说明不重算连线，移动、改类型或接线才重算",()=>{
+  const linked=setLink(graph,{source:"gate",port:"yes",target:"a"});
+  const key=routeSignature(linked.nodes);
+  const typed=linked.nodes.map(n=>n.kind==="agent"?{...n,name:"改名",prompt:"新的任务说明"}:n);
+  assert.equal(routeSignature(typed),key);
+  assert.notEqual(routeSignature(linked.nodes.map(n=>n.id==="a"?{...n,x:n.x+24}:n)),key);
+  assert.notEqual(routeSignature(setLink(linked,{source:"gate",port:"no",target:"a"}).nodes),key);
+  assert.notEqual(routeSignature(graph.nodes),key);
 });

@@ -9,12 +9,11 @@ const changesPanel = `${flowPluginId}/${workspaceChangesPanelId}`;
 const filesPanel = "paseo/files";
 const nativeChangesPanel = "paseo/changes";
 
+// Paseo 0.20 only loads Flow 1.5.0 or later. Each of these installations registers the task panel
+// with params. taskPanelParams stays in the shared host registry for 1.5.x installations that read it.
 export type LayoutClient = Partial<Pick<PluginClientContext, "workspaceLayout">> & { taskPanelParams?: boolean };
-// An owner published by an older installation only knows the parameterless panel.
-export function supportsTaskParams(client?: LayoutClient) {
-  return client?.taskPanelParams ?? (client != null && "addKeybinding" in client && typeof client.addKeybinding === "function");
-}
-export interface WorkspaceBookmark { main: string; side: string; open: boolean; native?: true }
+// 1.5.x installations share these bookmarks through sessionStorage and expect native: true.
+export interface WorkspaceBookmark { main: string; side: string; open: boolean; native: true }
 
 function explorerTabs(state: PluginWorkspaceLayoutState) {
   const pane = state.panes.find(pane => pane.kind === "explorer");
@@ -41,15 +40,6 @@ export function restoreNativeWorkspace(layout: PluginWorkspaceLayout, bookmark: 
   }
   if (restoreMain && bookmark?.main && bookmark.main !== state.focusedTabId &&
       state.tabs.some(tab => tab.id === bookmark.main)) layout.focus(bookmark.main);
-}
-
-export function nativeBookmark(layout: PluginWorkspaceLayout, bookmark: WorkspaceBookmark | null) {
-  if (!bookmark || bookmark.native) return bookmark;
-  const {tabs} = layout.get();
-  function tabId(legacy: string) {
-    return tabs.find(tab => "workspace-tab-" + tab.id === legacy)?.id ?? "";
-  }
-  return {native:true as const, main:tabId(bookmark.main), side:tabId(bookmark.side), open:bookmark.open};
 }
 
 export function openNativeTask(layout: PluginWorkspaceLayout, params?: Record<string,string|number|undefined>) {

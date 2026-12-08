@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { AgentRef, PluginClientContext, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
-import { taskPanelId, canObserveLegacyLayout, captureWorkspace, explorerShowsTask, readyWorkspace, restoreWorkspace, revealMaximizedAgent, selectWorkspaceAgentTab, whenAgentVisible, whenWorkspaceReady, workspaceDeck, type WorkspaceBookmark } from "./flow-task-layout";
+import { taskPanelId, revealMaximizedAgent, type WorkspaceBookmark } from "./flow-task-layout";
 import { hostRpcSources } from "./host-rpc";
-import { captureNativeWorkspace, nativeBookmark, openNativeTask, restoreNativeWorkspace, supportsTaskParams, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
+import { captureNativeWorkspace, openNativeTask, restoreNativeWorkspace, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
 
 export const taskTargetSchema = z.object({
   run: z.string().min(1), agent: z.string().min(1), view: z.enum(["records", "chat"]),
@@ -36,7 +36,7 @@ const renderer = globalThis as typeof globalThis & { [stateKey]?: SelectionState
 const state: SelectionState = renderer[stateKey] ??= { targets:new Map(), sidebar:new Map(), bookmarks:new Map(), listeners:new Set() };
 const { targets, sidebar, bookmarks, listeners } = state;
 const workspaceKey = (host: string, workspace: string) => JSON.stringify([host, workspace]);
-const bookmarkSchema = z.object({ main:z.string(), side:z.string(), open:z.boolean(), native:z.literal(true).optional() });
+const bookmarkSchema = z.object({ main:z.string(), side:z.string(), open:z.boolean(), native:z.literal(true) });
 
 function begin(opening?: SelectionState["opening"]) {
   state.navigating?.abort();
@@ -124,16 +124,11 @@ export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWork
     if (paint) await paint;
     if (signal.aborted) return;
     navigation.openWorkspace(workspace);
-    const bookmark = savedBookmark(key);
+    // Without the owner's Flow plugin there is no layout handle; the workspace still opens natively.
     const layout = !compact ? client?.workspaceLayout?.(workspace.id) : undefined;
     if (layout) {
       if (!await whenNativeLayoutReady(layout, signal) || signal.aborted) return;
-      restoreNativeWorkspace(layout, nativeBookmark(layout,bookmark), true);
-    } else if (!compact && canObserveLegacyLayout()) {
-      const deck = await whenWorkspaceReady(workspace, signal);
-      if (signal.aborted) return;
-      if (!deck) throw Error("工作区未能打开，请重试。");
-      restoreWorkspace(deck, bookmark?.native ? null : bookmark, true);
+      restoreNativeWorkspace(layout, savedBookmark(key), true);
     }
     sidebar.set(key, null);
     remember(key, null);
@@ -153,20 +148,16 @@ export async function openSidebarConversation(navigation: Navigation,
     const paint = afterNextPaint();
     if (paint) await paint;
     if (signal.aborted) return;
-    let bookmark = savedBookmark(key);
-    const sameWorkspace = active?.workspace?.key === workspace.key;
     const request: TaskTarget | undefined = run ? {run,agent:agent.id,view,...delivery} : undefined;
-    const nativeParams = supportsTaskParams(client) ? request : undefined;
-    const layout = !compact ? client?.workspaceLayout?.(workspace.id) : undefined;
-    if (layout) {
-      if (!sameWorkspace) navigation.openWorkspace(workspace);
+    // The workspace's own Flow installation owns its layout. A host without Flow has no task tab to arrange.
+    const owner = client?.workspaceLayout ? client as Pick<PluginClientContext, "openPanel" | "workspaceLayout"> : undefined;
+    if (owner && !compact) {
+      const layout = owner.workspaceLayout(workspace.id);
+      if (active?.workspace?.key !== workspace.key) navigation.openWorkspace(workspace);
       if (run) prepareRun?.(run);
       if (!await whenNativeLayoutReady(layout, signal) || signal.aborted) return;
       const before = layout.get();
-      if (bookmark && !bookmark.native) {
-        bookmark = nativeBookmark(layout,bookmark);
-        remember(key,bookmark);
-      }
+      let bookmark = savedBookmark(key);
       if (!bookmark) {
         bookmark = captureNativeWorkspace(before);
         remember(key, bookmark);
@@ -180,77 +171,31 @@ export async function openSidebarConversation(navigation: Navigation,
       if (signal.aborted) return;
       sidebar.set(key, agent.id);
       if (request) {
-        const previousTab = openNativeTask(layout,nativeParams);
+        const previousTab = openNativeTask(layout,request);
         if (signal.aborted) return;
         // The SDK only exposes the selected Explorer tab after a collapsed dock is shown.
         if (!before.explorer.visible && !bookmark.open && !bookmark.side && previousTab) {
           remember(key, { ...bookmark, side: previousTab });
         }
         state.requested = request;
-        if (nativeParams) state.requestWorkspace=key;
-        else targets.set(key,request);
+        state.requestWorkspace = key;
       } else restoreNativeWorkspace(layout, bookmark, false);
       return;
     }
-    if (compact && nativeParams && client?.workspaceLayout) {
-      navigation.openAgent(agent);
-      prepareRun?.(nativeParams.run);
+    navigation.openAgent(agent);
+    if (owner && request) {
+      prepareRun?.(request.run);
       // The compact Explorer is one overlay. Route to the owner's workspace before retargeting it.
-      client.openPanel(taskPanelId,{workspaceId:workspace.id,location:"explorer"});
-      client.workspaceLayout(workspace.id).open({panelId:taskPanelId,params:nativeParams},{placement:{type:"explorer"}});
+      owner.openPanel(taskPanelId,{workspaceId:workspace.id,location:"explorer"});
+      owner.workspaceLayout(workspace.id).open({panelId:taskPanelId,params:request},{placement:{type:"explorer"}});
       if (signal.aborted) return;
       sidebar.set(key,agent.id);
-      state.requested=nativeParams;
+      state.requested=request;
       state.requestWorkspace=key;
       return;
     }
-    if (typeof document!=="undefined" && !canObserveLegacyLayout()) {
-      navigation.openAgent(agent);
-      sidebar.set(key,null);
-      return run ? "已请求打开 Agent 会话。此客户端无法确认右栏布局，可从 Flow 库查看节点。" : undefined;
-    }
-    const before = !compact && (!bookmark || sameWorkspace) ? workspaceDeck(workspace) : null;
-    if (before && !bookmark) {
-      const snapshot = captureWorkspace(before, active?.workspace?.key === workspace.key ? active.agent?.id : undefined);
-      if (snapshot.main || snapshot.side || snapshot.open) {
-        bookmark = snapshot;
-        remember(key, bookmark);
-      }
-    }
-    // When the workspace is already in front, its native tab can select the
-    // conversation without asking the router to open the same workspace again.
-    const usedTab = sameWorkspace ? selectWorkspaceAgentTab(before, agent.id) : null;
-    if (!usedTab) navigation.openAgent(agent);
-    if (run) prepareRun?.(run);
-    const web = typeof document !== "undefined";
-    let deck: HTMLElement | null = null;
-    if (web && !compact) {
-      deck = await whenAgentVisible(workspace, agent.id, signal, () => navigation.openAgent(agent), usedTab);
-    } else if (web && run) {
-      deck = await whenWorkspaceReady(workspace, signal, agent.id);
-    }
-    if (signal.aborted) return;
-    if (web && (!compact || run) && !deck) throw Error("未能打开所选会话的任务布局。请重试，或从 Flow 库查看节点。");
     sidebar.set(key, agent.id);
-    if (!run) {
-      if (deck && explorerShowsTask(deck)) restoreWorkspace(deck, bookmark, false);
-      return;
-    }
-    if (!compact && deck && !bookmark) remember(key, { ...captureWorkspace(deck), main: "" });
-    // The native conversation starts its history subscription on mount. Give it
-    // its own commit before opening the explorer and resizing the timeline.
-    if (!compact && deck) {
-      const contentPaint = afterNextPaint();
-      if (contentPaint) {
-        await contentPaint;
-        if (signal.aborted || !readyWorkspace(workspace, agent.id)) return;
-      }
-    }
-    if (!client) throw Error("连接主机上的 Flow 插件后即可查看任务面板。");
-    client.openPanel(taskPanelId, { workspaceId:workspace.id, location:"explorer" });
-    if (signal.aborted) return;
-    state.requested = { run, agent:agent.id, view, ...delivery };
-    targets.set(key, state.requested);
+    return request ? "已打开 Agent 会话。连接这台主机上的 Flow 插件后即可查看任务面板。" : undefined;
   } finally {
     finishOpening(signal);
   }

@@ -10,6 +10,7 @@ import { createDraftNode, WorkFields, type ProfileList } from "./flow-node-form"
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
 import { InspectorDivider } from "./flow-divider";
+import { createHistory } from "./flow-undo";
 
 // Keep workspace and profile bindings on the host they belong to.
 let clipboard: {host:string;nodes:FlowNode[]} | null = null;
@@ -39,7 +40,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const compactFooter=width>0 && width<400;
   const panelWidth=Math.max(280,Math.min(dragged??preferredWidth,width-340));
   function resize(w:number){const next=Math.round(Math.max(280,Math.min(w,width-340)));lastSize.current=next;setDragged(next);}
-  const history=useMemo(()=>({past:[] as Drawing[],future:[] as Drawing[]}),[runEdit?.historyVersion]);
+  const history=useMemo(()=>createHistory<Drawing>(),[runEdit?.historyVersion]);
   const allLinks=useMemo(()=>links(g.nodes),[g.nodes]);
   const delivered=useMemo(()=>runEdit?deliveredOutputs(runEdit.run):undefined,[runEdit?.run]);
   const originalLinks=useMemo(()=>runEdit?links(runEdit.base.nodes):[],[runEdit?.base.nodes]);
@@ -55,15 +56,16 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const settingsLocked=readOnly || (!!n && savedNode && !canEditPendingNode(runEdit?.run.states[n.id]));
   const busy=!!runEdit&&saving;
   const publish=(d:Drawing)=>update({...d,revision:g.revision});
-  function change(d:Drawing){
+  // `group` names the field being typed into, so a burst of typing undoes as one step.
+  function change(d:Drawing,group?:string){
     if(d===g||readOnly||busy)return;
     setNotice("");
-    history.past=[...history.past.slice(-79),g];history.future=[];publish(d);
+    history.record(g,group);publish(d);
   }
-  function undo(){if(readOnly||busy)return;const previous=history.past.pop();if(previous){history.future.push(g);publish(previous);}}
-  function redo(){if(readOnly||busy)return;const next=history.future.pop();if(next){history.past.push(g);publish(next);}}
-  function modify(id:string,fn:(v:FlowNode)=>FlowNode){change({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)});}
-  function edit(v:Partial<FlowNode>){if(n&&!settingsLocked)modify(n.id,old=>({...old,...v} as FlowNode));}
+  function undo(){if(readOnly||busy)return;const previous=history.undo(g);if(previous)publish(previous);}
+  function redo(){if(readOnly||busy)return;const next=history.redo(g);if(next)publish(next);}
+  function modify(id:string,fn:(v:FlowNode)=>FlowNode,group?:string){change({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)},group);}
+  function edit(v:Partial<FlowNode>){if(n&&!settingsLocked)modify(n.id,old=>({...old,...v} as FlowNode),n.id+":"+Object.keys(v).sort().join(","));}
   function pick(s:Selection){
     if(!s||!("node" in s)||s.node!==n?.id)setAdvanced(true);
     select(s);
@@ -160,7 +162,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     {(!runEdit||!wide||actions)&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",justifyContent:runEdit?"flex-end":undefined,gap:8}}>
       {!runEdit&&<View style={{flexDirection:"row",alignItems:"center",flexGrow:1,flexShrink:1,flexBasis:wide?260:170,maxWidth:wide?420:undefined,
         minWidth:140,borderBottomWidth:1,borderColor:editingTitle?c.accent:c.border}}>
-        <TextInput ref={titleInput} accessibilityLabel="Flow 名称" value={g.name} onChangeText={name=>change({...g,name})} maxLength={100}
+        <TextInput ref={titleInput} accessibilityLabel="Flow 名称" value={g.name} onChangeText={name=>change({...g,name},"name")} maxLength={100}
           onFocus={()=>setEditingTitle(true)} onBlur={()=>setEditingTitle(false)} placeholder="输入 Flow 名称" placeholderTextColor={c.foregroundMuted}
           style={{flex:1,minWidth:0,fontWeight:"600",fontSize:19,color:c.foreground,paddingHorizontal:4,paddingVertical:7}}/>
         <Pressable accessibilityRole="button" accessibilityLabel="重命名 Flow" onPress={()=>titleInput.current?.focus()} style={{padding:7}}>
@@ -173,7 +175,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
       {(!runEdit||width>0)&&<FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit?.run.states} delivered={delivered} readOnly={readOnly}
         removableLinks={removableLinks} disconnect={disconnect}
         move={move} copy={copy} paste={paste} canPaste={copied?.host===host}
-        undo={undo} redo={redo} canUndo={!!history.past.length} canRedo={!!history.future.length}/>}
+        undo={undo} redo={redo} canUndo={history.canUndo} canRedo={history.canRedo}/>}
       {wide&&<InspectorDivider c={c} width={panelWidth} change={resize} finish={()=>{if(lastSize.current!==null)rememberWidth?.(lastSize.current);}}/>}
       {(wide||details)&&<View testID="flow-inspector" style={{width:wide?panelWidth:"100%",height:wide?undefined:"52%",minHeight:wide?0:72,
         borderWidth:1,borderColor:c.border,borderRadius:8,backgroundColor:c.surface1}}>{inspector}</View>}

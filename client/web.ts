@@ -1,18 +1,11 @@
 // Desktop/browser presentation adapter. Native clients never touch browser globals.
-import type { PillToken } from "./pill-model";
 import type { Point } from "./flow-geometry";
 import type { FlowNode } from "../shared/flow";
 
 type Style = { getPropertyValue(name: string): string; setProperty(name: string, value: string): void; removeProperty(name: string): void };
-type Element = { textContent: string | null; children: ArrayLike<Element>; parentElement: Element | null; style: Style;
-  getAttribute(name: string): string | null; setAttribute(name: string, value: string): void;
-  appendChild(child: Element): unknown; insertBefore(child: Element, before: Element | null): unknown; remove(): void };
+type Element = { textContent: string | null; appendChild(child: Element): unknown; remove(): void };
 type Doc = { head: Element; createElement(tag: string): Element };
-type Observer = { observe(node: Element, options: { childList: boolean; subtree: boolean; characterData: boolean }): void; disconnect(): void };
-type ObserverConstructor = new (callback: () => void) => Observer;
 declare const document: Doc;
-declare const MutationObserver: ObserverConstructor;
-export type SidebarColors = { foreground: string; foregroundMuted: string; statusSuccess: string; statusDanger: string };
 /** Measure the textarea itself so wrapped lines use the same font, padding and width as the caret. */
 export function fitDescriptionInput(platform:string,view:unknown):void {
   if(platform!=="web"||!view)return;
@@ -23,9 +16,6 @@ export function fitDescriptionInput(platform:string,view:unknown):void {
   input.style.setProperty("height","auto");
   input.style.setProperty("height",Math.ceil(input.scrollHeight+input.offsetHeight-input.clientHeight)+"px");
 }
-// Explicit user-selected colors; addition/deletion reuse the native status colors.
-export const binaryLabelColor = "#C4B5FD";
-export type AgentPillBridge = { update(label: string | null, tokens: PillToken[]): void; dispose(): void };
 
 // Desktop input stays on this particular canvas, including inside split-pane workspaces.
 type CanvasTransfer = { types: ArrayLike<string>; effectAllowed: string; dropEffect: string;
@@ -122,67 +112,4 @@ export function installAgentComposerDiffStyle(platform: string, doc = typeof doc
   style.textContent = `[data-testid="composer-track-scroll"]:has([data-testid^="${readyAgentDiffMarker}"]) [data-testid="composer-diff-stat-pill"] { display: none !important; }`;
   doc.head.appendChild(style);
   return () => style.remove();
-}
-
-// Paseo owns the trigger, popover, routing and lifetime. Color its label on web.
-export function adaptAgentComposerPill(platform: string, view: unknown, colors: SidebarColors,
-  environment?: { document: Doc; Observer: ObserverConstructor }): AgentPillBridge {
-  const noop: AgentPillBridge = { update() {}, dispose() {} };
-  if (platform !== "web") return noop;
-  const doc = environment?.document ?? (typeof document === "undefined" ? null : document);
-  const ObserverType = environment?.Observer ?? (typeof MutationObserver === "undefined" ? null : MutationObserver);
-  const marker = view as Element | null;
-  const markerId = marker?.getAttribute?.("data-testid") ?? "";
-  if (!doc?.head || typeof ObserverType!=="function" || !markerId) return noop;
-  let trigger = marker?.parentElement;
-  while (trigger && trigger.getAttribute("role") !== "button") trigger = trigger.parentElement;
-  if (!trigger) return noop;
-  const button = trigger;
-  let value: { label: string; tokens: PillToken[] } | null = null, timer: ReturnType<typeof setTimeout> | null = null, disposed = false;
-  let entry: { button: Element; label: Element; display: string; buttonStyles: Record<string, string>; replacement: Element; fingerprint: string } | null = null;
-  const restoreStyle = (element: Element, display: string) => { if (display) element.style.setProperty("display", display); else element.style.removeProperty("display"); };
-  function restore() {
-    if (entry) {
-      restoreStyle(entry.label, entry.display);
-      for (const [key, val] of Object.entries(entry.buttonStyles)) { if (val) entry.button.style.setProperty(key, val); else entry.button.style.removeProperty(key); }
-      entry.replacement.remove(); entry = null;
-    }
-  }
-  function render() {
-    if (disposed || !doc) return;
-    if (!value) { restore(); return; }
-    if (entry && entry.label.parentElement !== button) restore();
-    const label = Array.from(button.children).find((node) => node !== entry?.replacement && node.textContent?.trim() === value!.label);
-    if (!label) { restore(); return; }
-    if (!entry) {
-      const replacement = doc.createElement("div"); replacement.setAttribute("data-categorized-agent-stats", markerId);
-      for (const [key, val] of Object.entries({ display: "inline-flex", "flex-direction": "row", "flex-wrap": "nowrap", "flex-shrink": "0", "align-items": "center", gap: "4px", "white-space": "nowrap", "pointer-events": "none", "font-size": "12px" })) replacement.style.setProperty(key, val);
-      const buttonStyles = Object.fromEntries(["max-width", "flex-shrink", "width"].map((key) => [key, button!.style.getPropertyValue(key)]));
-      entry = { button, label, display: label.style.getPropertyValue("display"), buttonStyles, replacement, fingerprint: "" };
-      button.insertBefore(replacement, label);
-    }
-    // Host plugin buttons cap width at 160px. A colored single-line summary
-    // must size its own border to its contents while retaining native height/padding.
-    button.style.setProperty("max-width", "none");
-    button.style.setProperty("flex-shrink", "0");
-    button.style.setProperty("width", "max-content");
-    const fingerprint = JSON.stringify(value);
-    if (entry.fingerprint !== fingerprint) {
-      for (const child of Array.from(entry.replacement.children)) child.remove();
-      const tones = { added: colors.statusSuccess, deleted: colors.statusDanger, binary: binaryLabelColor, muted: colors.foregroundMuted };
-      value.tokens.forEach((token, i) => {
-        const span = doc.createElement("span"); span.textContent = `${i ? " " : ""}${token.text}`;
-        span.style.setProperty("color", tones[token.tone]); if (token.bold) span.style.setProperty("font-weight", "700");
-        entry!.replacement.appendChild(span);
-      });
-      entry.fingerprint = fingerprint;
-    }
-    label.style.setProperty("display", "none");
-  }
-  const observer = new ObserverType(() => { if (!timer && !disposed) timer = setTimeout(() => { timer = null; render(); }, 120); });
-  observer.observe(button, { childList: true, subtree: true, characterData: true });
-  return {
-    update(label, tokens) { value = label ? { label, tokens } : null; render(); },
-    dispose() { disposed = true; observer.disconnect(); if (timer) clearTimeout(timer); restore(); },
-  };
 }
