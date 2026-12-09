@@ -13,17 +13,17 @@ export function showAgentInSidebar(agent: Pick<PluginAgentSnapshot, "background"
 
 const flowRowStates = {
   pending: { status: "pending", state: "未开始" },
-  running: { status: "running", state: "进行中" },
+  running: { status: "running", state: "运行中" },
   waiting: { status: "needs_input", state: "待维护者答复" },
   blocked: { status: "needs_input", state: "阻断" },
   done: { status: "done", state: "已完成" },
 } as const satisfies Record<Badge["phase"], RowState>;
 
 const agentRowStates = {
-  initializing: { status: "running", state: "启动中" },
+  initializing: { status: "running", state: "正在启动" },
   running: { status: "running", state: "运行中" },
   idle: { status: "idle", state: "空闲" },
-  error: { status: "failed", state: "出错" },
+  error: { status: "failed", state: "错误" },
   closed: { status: "done", state: "已关闭" },
 } as const satisfies Record<AgentState["status"], RowState>;
 

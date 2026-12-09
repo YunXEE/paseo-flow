@@ -1,7 +1,8 @@
-import { useEffect, useRef, type JSXElementConstructor, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Easing, Platform, View } from "react-native";
+import type { JSXElementConstructor } from "react";
+import { View } from "react-native";
 import type { WorkspaceIndicator } from "@getpaseo/plugin";
 import { SidebarArtwork } from "./sidebar-artwork";
+import { RunningMark } from "./status-mark";
 import type { HostGlyph } from "./host-appearance";
 
 export const statusLabels = {
@@ -21,56 +22,7 @@ export type SidebarIcon = JSXElementConstructor<{
 export type RowStatus = WorkspaceIndicator | "idle" | "pending";
 export type RowState = { status: RowStatus; state: string };
 
-const period = 900;
 const center = { alignItems: "center", justifyContent: "center" } as const;
-const nativePhase = new Animated.Value(0);
-const rotation = nativePhase.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
-let nativeRings = 0;
-let releaseClock: (() => void) | undefined;
-
-// All mounted native rows share one driver. Release it when the last working row leaves the sidebar.
-function acquireNativeClock() {
-  if (++nativeRings === 1) {
-    const loop = Animated.loop(Animated.timing(nativePhase, {
-      toValue: 1, duration: period, easing: Easing.linear, useNativeDriver: true, isInteraction: false,
-    }));
-    let active = true;
-    function setReduced(reduced: boolean) {
-      if (!active) return;
-      loop.stop();
-      loop.reset();
-      if (!reduced) loop.start();
-    }
-    const listener = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduced);
-    void AccessibilityInfo.isReduceMotionEnabled().then(setReduced, () => setReduced(false));
-    releaseClock = () => { active = false; listener.remove(); loop.stop(); nativePhase.setValue(0); };
-  }
-  return () => { if (--nativeRings === 0) { releaseClock?.(); releaseClock = undefined; } };
-}
-
-function RunningMark({ children, size }: { children: ReactNode; size: number }) {
-  const ref = useRef<View>(null);
-  useEffect(() => {
-    if (Platform.OS !== "web") return acquireNativeClock();
-    const element = ref.current as unknown as HTMLElement | null;
-    if (!element?.animate) return;
-    const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
-    let animation: Animation | undefined;
-    function sync() {
-      animation?.cancel();
-      if (reduced?.matches) return;
-      animation = element!.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
-        { duration: period, easing: "linear", iterations: Infinity });
-      animation.startTime = 0;
-    }
-    sync();
-    reduced?.addEventListener("change", sync);
-    return () => { reduced?.removeEventListener("change", sync); animation?.cancel(); };
-  }, []);
-  const style = { width: size, height: size, ...center };
-  return Platform.OS === "web" ? <View ref={ref} style={style}>{children}</View> :
-    <Animated.View style={[style, { transform: [{ rotate: rotation }] }]}>{children}</Animated.View>;
-}
 
 export function SidebarRowStatusMark({ status, label, color, backdrop, Icon, dim, size = 14 }: {
   status: RowStatus; label: string; color: string; backdrop: string; Icon: SidebarIcon; dim: boolean; size?: number;

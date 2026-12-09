@@ -5,7 +5,7 @@ import { ChatScrollPosition, findChatReference, recentChatLimit } from "./flow-c
 import { recipientLabel } from "./flow-chat-target";
 import { chatAuthorColors, formatChatTime } from "./flow-history";
 import { statusPalette } from "./status-colors";
-import { Button, Label, Row, type Colors } from "./flow-ui";
+import { Button, Label, Row, controlHeight, type Colors } from "./flow-ui";
 
 const rowGap = 10;
 
@@ -127,10 +127,10 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
       <Row>
         <TextInput accessibilityLabel="群聊消息序号" value={query} onChangeText={text => {setQuery(text); setLookupError("");}}
           placeholder="消息序号 #123" placeholderTextColor={c.foregroundMuted} returnKeyType="search" onSubmitEditing={locate}
-          style={{width:110, maxWidth:"100%", color:c.foreground, backgroundColor:c.surface0, borderColor:c.border,
-            borderWidth:1, borderRadius:7, paddingHorizontal:9, paddingVertical:6, fontSize:13}}/>
-        <Button c={c} title="定位" tone="ghost" icon="Search" onPress={locate}/>
-        {reference && <Button c={c} title="返回最新" tone="ghost" onPress={latest}/>}
+          style={{width:120, maxWidth:"100%", height:controlHeight("sm"), color:c.foreground, backgroundColor:c.surface0, borderColor:c.border,
+            borderWidth:1, borderRadius:8, paddingHorizontal:10, paddingVertical:0, fontSize:13}}/>
+        <Button c={c} size="sm" title="定位" tone="ghost" icon="Search" onPress={locate}/>
+        {reference && <Button c={c} size="sm" title="返回最新" tone="ghost" icon="ArrowDown" onPress={latest}/>}
       </Row>
       {!!lookupError && <Text accessibilityRole="alert" style={{color:c.statusDanger,fontSize:12}}>{lookupError}</Text>}
     </View>
@@ -141,7 +141,8 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
       onScroll={({nativeEvent:{contentOffset, layoutMeasurement, contentSize}}) =>
         position.scrolled(contentOffset.y, layoutMeasurement.height, contentSize.height)}>
       {header}
-      {(all ? messages.length > recentChatLimit || prefixCount > 0 : first > 0) && <Button c={c} title={all ? "仅看最近消息" : "展开全部消息"} onPress={toggleHistory}/>}
+      {(all ? messages.length > recentChatLimit || prefixCount > 0 : first > 0) && <View style={{alignItems:"center"}}>
+        <Button c={c} size="sm" tone="ghost" icon={all ? "ChevronDown" : "ChevronUp"} title={all ? "仅看最近消息" : "展开全部消息"} onPress={toggleHistory}/></View>}
       {all && prefixCount > 0 && <View style={{gap:rowGap}}
         onLayout={event => scrollTo(position.prepended(event.nativeEvent.layout.height + rowGap))}>
         {messages.slice(0, prefixCount).map(row)}

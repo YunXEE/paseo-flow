@@ -8,7 +8,7 @@ import {
 import { FlowEditor } from "./flow-editor";
 import { links } from "./flow-geometry";
 import { hasRunGraphChanges, rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
-import { Button, Label, Row, key, runStatusLabel, type Colors } from "./flow-ui";
+import { Button, key, runStatusLabel, type Colors } from "./flow-ui";
 import { useFlowWorkspaces } from "./flow-workspaces";
 
 interface Props {
@@ -138,10 +138,9 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
     }} workspaces={workspaces.data ?? []}
       dirty={dirty} saving={saving} onSave={() => void save()}
       runEdit={{base, run, initialNode, readOnly, summary, historyVersion:(draft?.version ?? version)+"-"+epoch}}>
-      {draft && (draft.version !== version || hasStartedEdits) && !acknowledged && !readOnly && <Row>
-        <Label c={c} muted>运行图已更新。合并时，已开始或发生冲突的节点采用最新设置和位置。</Label>
-        <Button c={c} title="合并最新运行图" disabled={saving} onPress={mergeLatest}/>
-      </Row>}
+      {draft && (draft.version !== version || hasStartedEdits) && !acknowledged && !readOnly && <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6}}>
+      <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>运行图已更新。合并时，已开始或发生冲突的节点采用最新设置和位置。</Text>
+      <Button c={c} size="sm" tone="outline" icon="GitMerge" title="合并最新运行图" disabled={saving} onPress={mergeLatest}/></View>}
       {!!(error || workspaces.error) && <Text selectable style={{color:c.statusDanger}}>
         {error || workspaces.error?.message}
       </Text>}

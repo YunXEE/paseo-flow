@@ -8,7 +8,7 @@ import { formatBytes } from "../shared/changes";
 import { remoteArtifactRpc } from "../shared/flow-remote";
 import { hostRpcSources } from "./host-rpc";
 import { decodeArtifactText, emptyText, nextText, type TextCursor } from "./flow-artifact-text";
-import { Button, Label, Row, type Colors } from "./flow-ui";
+import { Button, Label, type Colors } from "./flow-ui";
 
 type Remote = { hostId: string; workerRun: string };
 type Read = (offset: number) => Promise<{ chunk: string; next: number }>;
@@ -53,8 +53,9 @@ function TextPreview({a,c,read,queryKey}:PartProps) {
     {q.error&&<Text style={{color:c.statusDanger}}>{q.error.message}</Text>}
     {a.mime==="text/markdown"?!!markdown&&<Markdown>{markdown}</Markdown>:
       pages.map((page,i)=>!!page.text&&<Text key={i} selectable style={{color:c.foreground,fontSize:13,lineHeight:21}}>{page.text}</Text>)}
-    {q.hasNextPage&&<Row><Label c={c} muted>{"已显示 "+formatBytes(shown)+"，共 "+formatBytes(a.bytes)}</Label>
-      <Button c={c} title={q.isFetchingNextPage?"正在读取…":"继续显示"} disabled={q.isFetchingNextPage} onPress={()=>void q.fetchNextPage()}/></Row>}
+    {q.hasNextPage&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6}}>
+      <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{"已显示 "+formatBytes(shown)+"，共 "+formatBytes(a.bytes)}</Text>
+      <Button c={c} size="sm" tone="outline" icon="ChevronDown" title={q.isFetchingNextPage?"正在读取…":"继续显示"} disabled={q.isFetchingNextPage} onPress={()=>void q.fetchNextPage()}/></View>}
   </>;
 }
 
@@ -80,8 +81,9 @@ function FilePreview({a,c,read,queryKey}:PartProps) {
     return '<!doctype html><meta http-equiv="Content-Security-Policy" content="'+policy+'">'+decoded;
   },[decoded]);
   if(!viewable)return <Label c={c} muted>此格式可在桌面或网页版预览。</Label>;
-  if(!requested)return <Row><Label c={c} muted>{"文件较大（"+formatBytes(a.bytes)+"），完整预览需要先读取整个文件。"}</Label>
-    <Button c={c} title="读取完整预览" onPress={()=>request(true)}/></Row>;
+  if(!requested)return <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6}}>
+      <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{"文件较大（"+formatBytes(a.bytes)+"），完整预览需要先读取整个文件。"}</Text>
+      <Button c={c} size="sm" tone="outline" icon="Eye" title="读取完整预览" onPress={()=>request(true)}/></View>;
   return <>
     {q.isLoading&&<Label c={c} muted>{a.bytes>autoPreviewBytes?"正在读取预览… "+formatBytes(loaded)+" / "+formatBytes(a.bytes):"正在读取预览…"}</Label>}
     {q.error&&<Text style={{color:c.statusDanger}}>{q.error.message}</Text>}

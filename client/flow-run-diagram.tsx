@@ -5,7 +5,8 @@ import {drawingEntries, freeOutputs, maxFlowNodes, type Attachment, type Run} fr
 import {deliveredOutputs} from "../shared/flow-topology";
 import { fitCamera, nodeHeight, nodeWidth, portAt, routedLinks, toScreen } from "./flow-geometry";
 import { FlowSurface, runOutletColor, outletName } from "./flow-surface";
-import { Button, nodeStatusLabel, phaseTone, type Colors, type Interaction } from "./flow-ui";
+import { Button, nodeStatus, nodeStatusLabel, type Colors, type Interaction } from "./flow-ui";
+import { StatusMark } from "./status-mark";
 
 // Node names are too small to read below this zoom, so the selected or hovered node gets a floating label.
 const labelZoom=.5;
@@ -22,19 +23,17 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand,fill=false}:{c
   const addedNodes=(run.extensions?.length??0)+(run.graphEdits??[]).reduce((count,edit)=>count+edit.nodes.length,0);
   const camera=focused&&node ? {zoom:1,x:(size.width-nodeWidth)/2-node.x,y:(size.height-nodeHeight(node))/2-node.y} : fit;
   const labelled=camera.zoom<labelZoom?graph.nodes.find(n=>n.id===(hovered??nodeId)):undefined;
+  // On a phone the toolbar keeps its title on one line and shows the view buttons as icons.
+  const narrow=size.width>0&&size.width<520;
   return <View testID="flow-run-diagram" style={fill?{flex:1,minWidth:0,minHeight:0}:{height:"35%",minHeight:150,maxHeight:360,borderBottomWidth:1,borderColor:c.border}}>
     <View style={{minHeight:42,paddingLeft:14,paddingRight:8,flexDirection:"row",alignItems:"center",gap:6,borderBottomWidth:fill?1:0,borderColor:c.border}}>
       <Icon name="Workflow" size={15} color={c.foregroundMuted}/>
-      <Text style={{color:c.foreground,fontSize:13,fontWeight:"600"}}>运行图</Text>
+      <Text numberOfLines={1} style={{color:c.foreground,fontSize:13,fontWeight:"500",flexShrink:0}}>运行图</Text>
       <Text numberOfLines={1} style={{color:c.foregroundMuted,fontSize:12,flexShrink:1}}>v{graph.revision}{addedNodes ? " · +"+addedNodes+" 节点" : ""}</Text>
       <View style={{flex:1}}/>
-      <Button c={c} tone="ghost" icon="List" title="选择节点" active={picking} onPress={()=>pick(!picking)}/>
-      <Button c={c} tone="ghost" icon={focused?"Scan":"Crosshair"} title={focused?"适应全图":"聚焦节点"} onPress={()=>focus(!focused)}/>
-      <Pressable testID="flow-run-expand" accessibilityRole="button" accessibilityLabel="打开全图" onPress={onExpand}
-        hitSlop={3} style={state=>({width:30,height:30,alignItems:"center",justifyContent:"center",borderRadius:7,
-          backgroundColor:state.pressed||(state as Interaction).hovered?c.surface2:"transparent"})}>
-        <Icon name="Maximize2" size={15} color={c.foreground}/>
-      </Pressable>
+      <Button c={c} size="sm" tone="ghost" icon="List" title="选择节点" iconOnly={narrow} active={picking} onPress={()=>pick(!picking)}/>
+      <Button c={c} size="sm" tone="ghost" icon={focused?"Scan":"Crosshair"} title={focused?"适应全图":"聚焦节点"} iconOnly={narrow} onPress={()=>focus(!focused)}/>
+      <Button c={c} size="sm" tone="ghost" icon="Maximize2" title="打开全图" iconOnly testID="flow-run-expand" onPress={onExpand}/>
     </View>
     <View style={{flex:1,minHeight:0,overflow:"hidden"}} onLayout={e=>{
       const {width,height}=e.nativeEvent.layout;
@@ -57,7 +56,7 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand,fill=false}:{c
             left:Math.max(8,Math.min(size.width-width-8,p.x+w/2-width/2)),top:p.y>=36?p.y-34:p.y+h+6}}>
             <View style={{flexDirection:"row",alignItems:"center",gap:6,maxWidth:"100%",paddingHorizontal:9,paddingVertical:4,borderRadius:7,
               borderWidth:1,borderColor:c.border,backgroundColor:c.surface2}}>
-              <View style={{width:7,height:7,borderRadius:4,backgroundColor:phaseTone(c,state,labelled.kind)}}/>
+              <StatusMark c={c} tone={nodeStatus(state,labelled.kind)}/>
               <Text numberOfLines={1} style={{color:c.foreground,fontSize:12,fontWeight:"600",flexShrink:1}}>{labelled.name}</Text>
               {state&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{nodeStatusLabel(state,labelled.kind)}</Text>}
             </View>
@@ -81,7 +80,7 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand,fill=false}:{c
           return <Pressable key={n.id} accessibilityRole="button" accessibilityState={{selected:current}} onPress={()=>{select(n.id);pick(false);}}
             style={press=>({flexDirection:"row",alignItems:"center",gap:9,paddingVertical:7,paddingHorizontal:10,borderRadius:6,
               backgroundColor:current||press.pressed||(press as Interaction).hovered?c.surface2:"transparent"})}>
-            <View style={{width:7,height:7,borderRadius:4,backgroundColor:phaseTone(c,state,n.kind)}}/>
+            <StatusMark c={c} tone={nodeStatus(state,n.kind)}/>
             <Text numberOfLines={1} style={{flex:1,color:c.foreground,fontSize:13,fontWeight:current?"600":"400"}}>{n.name}</Text>
             <Text style={{color:c.foregroundMuted,fontSize:12}}>{nodeStatusLabel(state,n.kind)}</Text>
           </Pressable>;

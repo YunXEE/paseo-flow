@@ -6,6 +6,12 @@ type Style = { getPropertyValue(name: string): string; setProperty(name: string,
 type Element = { textContent: string | null; appendChild(child: Element): unknown; remove(): void };
 type Doc = { head: Element; createElement(tag: string): Element };
 declare const document: Doc;
+/** Paseo sizes controls for touch when the primary pointer is coarse. Native apps are always touch. */
+export function coarsePointer(platform:string):boolean {
+  if(platform!=="web")return true;
+  const media=(globalThis as {matchMedia?:(query:string)=>{matches:boolean}}).matchMedia;
+  return !!media?.("(pointer: coarse)").matches;
+}
 /** Measure the textarea itself so wrapped lines use the same font, padding and width as the caret. */
 export function fitDescriptionInput(platform:string,view:unknown):void {
   if(platform!=="web"||!view)return;
@@ -33,6 +39,11 @@ export interface CanvasInput {
   drop(kind:FlowNode["kind"],p:Point):void;
 }
 const shapeFormat = "application/x-paseo-flow-shape";
+// Focus taken with the pointer shows no ring. Blur clears this, so focus reached with Tab keeps the browser's ring.
+function pointerFocus(el:CanvasElement) {
+  el.style.setProperty("outline","none");
+  el.focus({preventScroll:true});
+}
 // Scope pointer capture to this panel so a drag can continue over the canvas.
 export function inspectorResizeInput(platform:string,view:unknown,read:()=>number,move:(width:number)=>void,finish:()=>void) {
   if(platform!=="web"||!view)return ()=>{};
@@ -41,11 +52,12 @@ export function inspectorResizeInput(platform:string,view:unknown,read:()=>numbe
   const handlers:Record<string,(e:CanvasInputEvent)=>void>={
     pointerdown(e){
       if(e.button!==0 || drag)return;
-      e.preventDefault();el.focus({preventScroll:true});
+      e.preventDefault();pointerFocus(el);
       drag={id:e.pointerId,x:e.clientX,width:read()};el.setPointerCapture(e.pointerId);
     },
     pointermove(e){if(drag?.id===e.pointerId)move(drag.width+drag.x-e.clientX);},
     lostpointercapture(){if(drag){drag=null;finish();}},
+    blur(){el.style.removeProperty("outline");},
     keydown(e){
       if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;
       e.preventDefault();move(read()+(e.key==="ArrowLeft"?24:-24));finish();
@@ -66,14 +78,14 @@ export function canvasDesktopInput(platform:string, view:unknown, current:()=>Ca
   const handlers: Record<string,(e:CanvasInputEvent)=>void> = {
     pointerdown(e) {
       if (e.button!==0 && e.button!==1) return;
-      consume(e);el.focus({preventScroll:true});active.add(e.pointerId);el.setPointerCapture(e.pointerId);
+      consume(e);pointerFocus(el);active.add(e.pointerId);el.setPointerCapture(e.pointerId);
       current().down(e.pointerId,local(e),space || e.button===1,e.shiftKey);
     },
     pointermove(e) {current().move(e.pointerId,local(e));},
     pointerup(e) {if (active.delete(e.pointerId)) current().up(e.pointerId,local(e));},
     lostpointercapture(e) {if (active.has(e.pointerId)) handlers.pointercancel(e);},
     pointercancel() {active.clear();current().cancel();},
-    blur() {space=false;active.clear();current().cancel();},
+    blur() {space=false;active.clear();current().cancel();el.style.removeProperty("outline");},
     wheel(e) {consume(e);current().wheel(local(e),e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?400:1));},
     keydown(e) {
       if (e.key===" ") {space=true;consume(e);return;}
@@ -87,7 +99,7 @@ export function canvasDesktopInput(platform:string, view:unknown, current:()=>Ca
     drop(e) {
       const kind=e.dataTransfer?.getData(shapeFormat);
       if (kind!=="agent" && kind!=="human" && kind!=="webhook") return;
-      consume(e);el.focus({preventScroll:true});current().drop(kind,local(e));
+      consume(e);pointerFocus(el);current().drop(kind,local(e));
     }
   };
   el.tabIndex=0;el.style.setProperty("touch-action","none");

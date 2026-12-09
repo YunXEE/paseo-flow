@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputProps } from "react-native";
 import { guidanceValueLimits, maxGuidanceItems, readNodeGuidance, type NodeGuidance, type WorkNode } from "../shared/flow";
 import { useWorkspaceSkills } from "./flow-skill-catalog";
-import { Button, Label, Row, type Colors } from "./flow-ui";
+import { AddRow, Button, Row, Segmented, mono, type Colors } from "./flow-ui";
 
 const groups = { constraints:"约束", encouragements:"鼓励" } as const;
 type Group = keyof typeof groups;
@@ -100,13 +100,8 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit}:Props) {
   if (!edit && !items.constraints.length && !items.encouragements.length) return null;
   const notice=error || (item && duplicateMessage(item));
   return <View testID="flow-node-guidance" style={{gap:8,minWidth:0}}>
-    <View accessibilityRole="tablist" style={{flexDirection:"row",alignSelf:"flex-start",padding:2,gap:2,borderRadius:7,backgroundColor:c.surface0}}>
-      {(Object.keys(groups) as Group[]).map(key=><Pressable key={key} accessibilityRole="tab" accessibilityLabel={groups[key]}
-        aria-selected={group===key} accessibilityState={{selected:group===key}} onPress={()=>{if(group!==key){setGroup(key);openItem(null);}}}
-        style={{paddingVertical:7,paddingHorizontal:14,borderRadius:5,backgroundColor:group===key?c.surface2:"transparent"}}>
-        <Text style={{fontSize:13,color:group===key?c.foreground:c.foregroundMuted,fontWeight:group===key?"600":"400"}}>{groups[key]}</Text>
-      </Pressable>)}
-    </View>
+    <Segmented<Group> c={c} size="sm" value={group} onChange={key=>{if(group!==key){setGroup(key);openItem(null);}}}
+      items={(Object.keys(groups) as Group[]).map(key=>({key,title:groups[key]}))}/>
     {entries.map((entry,i)=>i===editing?<View key={i} style={{gap:6}}>
       <TextInput autoFocus accessibilityLabel={"编辑第 "+(i+1)+" 条"+label} value={display(entry)}
         placeholder={"填写"+label+"，或输入 / 选择 Skill"} placeholderTextColor={c.foregroundMuted} multiline
@@ -122,26 +117,25 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit}:Props) {
             {!!skill.description&&<Text numberOfLines={1} style={{fontSize:11,color:c.foregroundMuted}}>{skill.description}</Text>}
           </Pressable>)}
         </ScrollView> : <View style={{padding:8,gap:5}}>
-          <Label c={c} muted>{!cwd?"选择 Workspace 后可查找 Skill。":catalog.needsProfile?"为此节点选择 Agent Profile 后可查找 Skill。":
-            catalog.isLoading?"正在读取 Workspace Skill…":catalog.error??(query?"没有匹配的 Skill。":"当前 Workspace 没有可用的 Skill。")}</Label>
-          {!!catalog.error&&<Row><Button c={c} title="重新读取 Skill" onPress={catalog.retry}/></Row>}
+          <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+            <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{!cwd?"选择 Workspace 后可查找 Skill。":catalog.needsProfile?"为此节点选择 Agent Profile 后可查找 Skill。":
+              catalog.isLoading?"正在读取 Workspace Skill…":catalog.error??(query?"没有匹配的 Skill。":"当前 Workspace 没有可用的 Skill。")}</Text>
+            {!!catalog.error&&<Button c={c} size="sm" tone="ghost" icon="RefreshCw" title="重新读取 Skill" onPress={catalog.retry}/>}
+          </View>
         </View>}
       </View>}
-      <Row><Button c={c} title="收起此项" onPress={()=>openItem(null)}/>
-        <Button c={c} title={"移除此项"+label} onPress={()=>removeItem(i)}/></Row>
+      <Row><Button c={c} size="sm" title="收起此项" onPress={()=>openItem(null)}/>
+        <Button c={c} size="sm" tone="ghost" icon="Trash2" title={"移除此项"+label} onPress={()=>removeItem(i)}/></Row>
       {!!notice&&<Text accessibilityRole="alert" style={{color:c.statusWarning,fontSize:12}}>{notice}</Text>}
     </View>:<View key={i} style={{flexDirection:"row",alignItems:"flex-start",minWidth:0,gap:6}}>
       <View accessible={false} style={{width:5,height:5,marginTop:12,backgroundColor:c.foregroundMuted,borderRadius:3}}/>
-      <Text selectable={!edit} style={{flex:1,minWidth:0,fontSize:13,lineHeight:19,paddingVertical:5,color:entry.kind==="skill"?c.accent:c.foreground}}>{display(entry).trim()?display(entry):"空白"+label}</Text>
+      <Text selectable={!edit} style={{flex:1,minWidth:0,fontSize:13,lineHeight:19,paddingVertical:5,color:c.foreground,
+        fontFamily:entry.kind==="skill"?mono:undefined}}>{display(entry).trim()?display(entry):"空白"+label}</Text>
       {edit&&<>
-        <Pressable accessibilityRole="button" accessibilityLabel={"编辑"+label+" "+(i+1)} onPress={()=>openItem(entry)} style={{padding:5}}>
-          <Text style={{fontSize:12,color:c.foregroundMuted}}>编辑</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={"移除"+label+" "+(i+1)} onPress={()=>removeItem(i)} style={{padding:5}}>
-          <Text style={{fontSize:12,color:c.foregroundMuted}}>移除</Text>
-        </Pressable>
+        <Button c={c} size="sm" tone="ghost" iconOnly icon="PencilLine" title={"编辑"+label+" "+(i+1)} onPress={()=>openItem(entry)}/>
+        <Button c={c} size="sm" tone="ghost" iconOnly icon="Trash2" title={"移除"+label+" "+(i+1)} onPress={()=>removeItem(i)}/>
       </>}
     </View>)}
-    {edit&&<Row><Button c={c} title={"添加"+label} disabled={entries.length>=maxGuidanceItems} onPress={addItem}/></Row>}
+    {edit&&<AddRow c={c} title={"添加"+label} disabled={entries.length>=maxGuidanceItems} onPress={addItem}/>}
   </View>;
 }

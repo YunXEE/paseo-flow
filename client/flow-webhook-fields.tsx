@@ -2,7 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { repoPattern, type GitHubSource } from "../shared/external-webhook";
 import { pullRequestInput, pullRequestInputs, webhookModeNames, type FlowNode, type WebhookMode } from "../shared/flow";
-import { Button, Field, Label, Row, webhookSourceNames, type Colors } from "./flow-ui";
+import { Button, Field, Label, Row, Segmented, ToggleRow, webhookSourceNames, type Colors } from "./flow-ui";
 
 type WebhookNode = Extract<FlowNode, { kind: "webhook" }>;
 type Update = (fields: Partial<Pick<WebhookNode, "event" | "source" | "pullRequest">>) => void;
@@ -45,8 +45,8 @@ function GitHubTargetFields({ c, source, edit }: { c: Colors; source: GitHubSour
   }
   return <>
     <Label c={c}>GitHub 目标</Label>
-    <Row><Button c={c} title="Pull Request" active={!actions} onPress={() => select(false)}/>
-      <Button c={c} title="Actions 运行" active={actions} onPress={() => select(true)}/></Row>
+    <Segmented<"pr" | "run"> c={c} grow value={actions ? "run" : "pr"} onChange={key => select(key === "run")}
+      items={[{ key: "pr", title: "Pull Request" }, { key: "run", title: "Actions 运行" }]}/>
     <Field c={c} title="仓库" value={source.repo} hint="owner/repo" maxLength={150}
       onChange={repo => edit({ source: { ...source, repo } })}/>
     <Field c={c} title={actions ? "Actions 运行编号或链接" : "PR 编号或链接"} value={current ? String(current) : partial}
@@ -58,8 +58,8 @@ function GitHubTargetFields({ c, source, edit }: { c: Colors; source: GitHubSour
 function EventFields({ c, event, edit }: { c: Colors; event: WebhookMode; edit: Update }) {
   return <>
     <Label c={c}>接收事件</Label>
-    <Row>{(["either", "check", "comment"] as const).map(mode => <Button key={mode} c={c}
-      title={webhookModeNames[mode]} active={event === mode} onPress={() => edit({ event: mode })}/>)}</Row>
+    <Segmented<WebhookMode> c={c} size="sm" grow value={event} onChange={mode => edit({ event: mode })}
+      items={(["either", "check", "comment"] as const).map(mode => ({ key: mode, title: webhookModeNames[mode] }))}/>
   </>;
 }
 
@@ -77,16 +77,16 @@ export function WebhookFields({ c, node, nodes, edit }: { c: Colors; node: Webho
   }
   return <View style={{ gap: 8 }}>
     <Label c={c}>事件来源</Label>
-    <Row>{(["pr", "github", "custom"] as const).map(k => <Button key={k} c={c}
-      title={k==="pr"?"GitHub PR":webhookSourceNames[k]} active={k === kind} onPress={() => select(k)}/>)}</Row>
+    <Segmented<SourceKind> c={c} grow value={kind ?? null} onChange={select}
+      items={(["pr", "github", "custom"] as const).map(k => ({ key: k, title: k === "pr" ? "GitHub PR" : webhookSourceNames[k] }))}/>
     {pullRequest&&<>
       <Label c={c}>上游 GitHub PR 链接</Label>
-      {options.length?<Row>{options.map(option=><Button key={option.node+"/"+option.item} c={c} title={option.label}
+      {options.length?<Row>{options.map(option=><Button key={option.node+"/"+option.item} c={c} size="sm" tone="outline" title={option.label}
         active={input?.node===option.node&&input.item===option.item}
         onPress={()=>edit({pullRequest:{autoMerge:pullRequest.autoMerge,node:option.node,item:option.item}})}/>)}</Row>
         :<Label c={c} muted>在相连的 Agent 节点添加「GitHub PR 链接」交付项。</Label>}
-      <Row><Button c={c} title="自动合并" active={pullRequest.autoMerge}
-        onPress={()=>edit({pullRequest:{...pullRequest,autoMerge:!pullRequest.autoMerge}})}/></Row>
+      <ToggleRow c={c} title="自动合并" detail="GitHub 允许时自动发起普通合并。关闭时在节点记录中点「合并 PR」。" value={pullRequest.autoMerge}
+        onChange={autoMerge=>edit({pullRequest:{...pullRequest,autoMerge}})}/>
     </>}
     {source?.kind === "github" && <GitHubTargetFields c={c} source={source} edit={edit}/>}
     {source?.kind === "custom" && <Field c={c} title="来源名（topic）" value={source.topic} hint="build-results" maxLength={80}

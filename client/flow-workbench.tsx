@@ -140,43 +140,45 @@ function Workbench({client,...props}:Props) {
     <View style={{paddingHorizontal:8,paddingVertical:6,borderBottomWidth:1,borderColor:c.border,gap:7}}>
       <Row><Button c={c} title="返回工作台" tone="ghost" icon="ChevronLeft" onPress={()=>guard(library)}/>
         {run&&graph&&<Button c={c} title="返回画布" tone="ghost" icon="Workflow" onPress={()=>room(null)}/>}</Row>
-      {next&&<Row><Label c={c} muted>画布有未保存的修改，草稿会保留在这台设备上。</Label>
-        <Button c={c} title="继续编辑" onPress={()=>setNext(null)}/>
-        <Button c={c} title="保留草稿并返回" onPress={()=>{setNext(null);next();}}/>
-        <Button c={c} title="放弃修改并返回" onPress={()=>{setNext(null);if(graph)forgetDraft(host.id,graph.id);mark(false);next();}}/></Row>}
-      {notice&&!run&&<Row><Label c={c} muted>{draftNoticeText(notice,!!graph)}</Label>
-        {notice.kind==="unreadable"?<Button c={c} title="丢弃草稿" onPress={()=>{forgetDraft(host.id,notice.flow);setNotice(null);}}/>:
-          <Button c={c} title={notice.saved?"放弃未保存的修改":"丢弃草稿"} onPress={()=>discard(notice.flow,notice.saved)}/>}</Row>}
+      {next&&<View style={{gap:8}}><Label c={c} muted>画布有未保存的修改，草稿会保留在这台设备上。</Label>
+        <Row><Button c={c} size="sm" title="继续编辑" onPress={()=>setNext(null)}/>
+          <Button c={c} size="sm" tone="outline" title="放弃修改并返回" onPress={()=>{setNext(null);if(graph)forgetDraft(host.id,graph.id);mark(false);next();}}/>
+          <Button c={c} size="sm" tone="primary" title="保留草稿并返回" onPress={()=>{setNext(null);next();}}/></Row></View>}
+      {notice&&!run&&<View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+        <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{draftNoticeText(notice,!!graph)}</Text>
+        {notice.kind==="unreadable"?<Button c={c} size="sm" tone="outline" title="丢弃草稿" onPress={()=>{forgetDraft(host.id,notice.flow);setNotice(null);}}/>:
+          <Button c={c} size="sm" tone="outline" title={notice.saved?"放弃未保存的修改":"丢弃草稿"} onPress={()=>discard(notice.flow,notice.saved)}/>}</View>}
       {dirty&&!!drafts.error&&<Text style={{color:c.statusWarning}}>{"这台设备暂时无法写入草稿（"+drafts.error+"）。刷新或关闭应用前请先保存。"}</Text>}
       {(ws.error||error)&&<Text selectable style={{color:c.statusDanger}}>{error||ws.error?.message}</Text>}
     </View>
     {run?<RunRoom key={run} c={c} runId={run} host={host.id} initialView={params.view==="chat"?"chat":undefined} openAgent={(agentId,serverId)=>navigation?.openAgent({agentId,serverId:serverId??host.id})} openChanges={changes}/>:
-    opening?<View style={{padding:14}}><Label c={c} muted>{q.error?.message||"正在打开 Flow…"}</Label>
-      {q.error&&<Button c={c} title="重新读取" onPress={()=>void q.refetch()}/>}</View>:
+    opening?<View style={{padding:14,flexDirection:"row",alignItems:"center",gap:8}}>
+      <Text selectable={!!q.error} style={{flex:1,minWidth:0,color:q.error?c.statusDanger:c.foregroundMuted,fontSize:12,lineHeight:17}}>{q.error?.message||"正在打开 Flow…"}</Text>
+      {q.error&&<Button c={c} size="sm" tone="outline" icon="RefreshCw" title="重新读取" onPress={()=>void q.refetch()}/>}</View>:
     stale?<View style={{padding:14,gap:8}}>
       <Label c={c}>{"「"+stale.saved.name+"」在这台设备上有未保存的修改"}</Label>
       <Label c={c} muted>{"这份草稿"+(stale.draft.base?"基于 v"+stale.draft.base:"在首次保存前创建")+"（"+savedTime(stale.draft.savedAt)+"），库中现在是 v"+
         stale.saved.revision+"。打开草稿后保存，会用草稿替换 v"+stale.saved.revision+"。"}</Label>
-      <Row><Button c={c} title="打开草稿" onPress={()=>openStale(stale)}/>
-        <Button c={c} title={"丢弃草稿，打开 v"+stale.saved.revision} onPress={()=>dropStale(stale)}/></Row>
+      <Row><Button c={c} tone="primary" title="打开草稿" onPress={()=>openStale(stale)}/>
+        <Button c={c} tone="outline" title={"丢弃草稿，打开 v"+stale.saved.revision} onPress={()=>dropStale(stale)}/></Row>
     </View>:
     graph?<View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:6}}>
       <FlowEditor key={graph.id+":"+generation} c={c} host={host.id} drawing={graph} update={edit} workspaces={ws.data??[]}
         dirty={dirty} saving={working} onSave={()=>void commit(false)} preferredWidth={settings.status==="ready"?settings.values.inspectorWidth:484}
         rememberWidth={width=>{if(settings.status==="ready")void settings.save({inspectorWidth:width},settings.revision);}}
         profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}} actions={<>
-          <Button c={c} title="运行此 Flow" disabled={working||!graph.nodes.length} onPress={()=>void commit(true)}/>
-          <Button c={c} title="图定义 JSON" active={io} onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/></>}>
+          <Button c={c} size="sm" tone="ghost" icon="Braces" title="图定义 JSON" active={io} onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/>
+          <Button c={c} size="sm" icon="Play" title="运行此 Flow" disabled={working||!graph.nodes.length} onPress={()=>void commit(true)}/></>}>
       {io&&<ScrollView keyboardShouldPersistTaps="handled" style={{maxHeight:"30%",flexGrow:0}} contentContainerStyle={{gap:5}}>
-        <Field c={c} title="可复制到项目仓库的图定义" multi value={json} onChange={source}/>
-        <Button c={c} title="从 JSON 更新当前画布" onPress={()=>{
-          try {
-            const input=JSON.parse(json);
-            migrateRetiredDecisions(input);
-            const g=drawingSchema.parse({...input,id:graph.id,revision:graph.revision,project:undefined});
-            validateDrawing(g);edit(g);showIo(false);
-          } catch(e) {fail(String(e));}
-        }}/></ScrollView>}
+        <Field c={c} title="可复制到项目仓库的图定义" multi value={json} onChange={source}
+          trailing={<Button c={c} size="sm" tone="outline" title="从 JSON 更新当前画布" onPress={()=>{
+            try {
+              const input=JSON.parse(json);
+              migrateRetiredDecisions(input);
+              const g=drawingSchema.parse({...input,id:graph.id,revision:graph.revision,project:undefined});
+              validateDrawing(g);edit(g);showIo(false);
+            } catch(e) {fail(String(e));}
+          }}/>}/></ScrollView>}
       </FlowEditor>
     </View>:null}
   </View>;

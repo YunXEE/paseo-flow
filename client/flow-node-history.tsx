@@ -64,7 +64,7 @@ export function SubmissionEvidence({c,run,node,record,renderCommit}:Pick<History
         return <View key={r.itemId+"-"+i} style={{gap:4,alignItems:"flex-start"}}>
           <Text style={{color:c.foreground,fontSize:13,lineHeight:20,fontWeight:"600"}}>{item?.name??r.itemId}</Text>
           {!!item?.des&&<Text style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{item.des}</Text>}
-          {file?<Button c={c} title={file.path} icon="FileText" active={preview?.sha===file.sha} onPress={()=>showArtifact(file)}/>:
+          {file?<Button c={c} size="sm" tone="outline" title={file.path} icon="FileText" active={preview?.sha===file.sha} onPress={()=>showArtifact(file)}/>:
             url?<Text accessibilityRole="link" selectable style={{color:statusPalette(c).running,fontSize:13,textDecorationLine:"underline"}}
               onPress={()=>void openExternalUrl(url).catch(e=>fail(String(e)))}>{url}</Text>:
             item?.check?.type==="file" || item?.check?.type==="commit" ? <Text selectable style={{color:c.foreground,fontSize:13}}>{r.value}</Text> :
@@ -72,9 +72,9 @@ export function SubmissionEvidence({c,run,node,record,renderCommit}:Pick<History
         </View>;
       })}
       {(record.artifacts.some(a=>!previewed.has(a))||record.commits.length>0)&&<Row>
-        {record.artifacts.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} title={"预览 "+a.name} icon="Eye"
+        {record.artifacts.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} size="sm" tone="outline" title={"预览 "+a.name} icon="Eye"
           active={preview?.sha===a.sha} onPress={()=>showArtifact(a)}/>)}
-        {record.commits.map((v,i)=><Button key={v.cwd+v.hash+i} c={c} title={"Commit "+v.hash.slice(0,10)} icon="GitCommitHorizontal"
+        {record.commits.map((v,i)=><Button key={v.cwd+v.hash+i} c={c} size="sm" tone="outline" title={"Commit "+v.hash.slice(0,10)} icon="GitCommitHorizontal"
           active={commit?.hash===v.hash} onPress={()=>{showCommit(commit?.hash===v.hash?null:v);show(null);}}/>)}</Row>}
       {preview&&<Preview c={c} run={run.id} a={preview} remote={remote&&binding?{hostId:remote.hostId,workerRun:binding.workerRun}:undefined}/>}
       {commit&&renderCommit(commit)}

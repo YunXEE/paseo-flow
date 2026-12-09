@@ -7,7 +7,7 @@ import { useFlowWorkspaces } from "./flow-workspaces";
 import {createDraftNode, WorkFields} from "./flow-node-form";
 import {WebhookFields} from "./flow-webhook-fields";
 import {kindName, nodeKinds, outletName} from "./flow-surface";
-import {Button, Field, Label, Row, type Colors} from "./flow-ui";
+import {Button, Field, Label, Row, Segmented, type Colors} from "./flow-ui";
 
 interface Props {
   c:Colors; host:string; run:Run; source:FlowNode; port:OutputPort; busy:boolean;
@@ -33,8 +33,8 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
   }
   return <View style={{gap:10}} testID="flow-run-append-form">
     <Label c={c}>从「{source.name}」的「{outletName[port]}」出口追加节点</Label>
-    <Row>{nodeKinds.map(kind=><Button key={kind} c={c} title={kind==="agent"?"任务":kindName[kind]}
-      active={kind===node.kind} disabled={busy} onPress={()=>{if (kind!==node.kind) setNode(draft(kind));}}/>)}</Row>
+    <Segmented<FlowNode["kind"]> c={c} grow disabled={busy} value={node.kind} onChange={kind=>{if (kind!==node.kind) setNode(draft(kind));}}
+      items={nodeKinds.map(kind=>({key:kind,title:kind==="agent"?"任务":kindName[kind]}))}/>
     <Field c={c} title="节点名" value={node.name} heading maxLength={100} onChange={name=>edit({name})}/>
     {node.kind==="agent"&&<WorkFields c={c} node={node} hostId={host} edit={edit} workspaces={ws.data??[]}
       profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}}/>}
@@ -43,7 +43,7 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
       nodes={run.graph.nodes.map(n=>n.id===source.id?withOutputTargets(n,port,[...outputTargets(n,port),node.id]):n)}/>}
     {!available&&<Label c={c} muted>这个出口已在另一处接上节点。</Label>}
     {available&&completedOutput(run,source)===port&&<Label c={c} muted>本轮已走到这个出口，追加后会立即进入新节点。</Label>}
-    <Row><Button c={c} title="追加到本次运行" active disabled={busy||!available} onPress={save}/>
-      <Button c={c} title="取消" disabled={busy} onPress={cancel}/></Row>
+    <Row><Button c={c} tone="primary" title="追加到本次运行" disabled={busy||!available} onPress={save}/>
+      <Button c={c} tone="ghost" title="取消" disabled={busy} onPress={cancel}/></Row>
   </View>;
 }

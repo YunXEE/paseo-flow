@@ -24,7 +24,7 @@ test("Flow labels retain their delivery phase and review state", () => {
   const unread = { ...delivered, unviewed: true };
   const pendingArchive = { ...unread, pendingArchive: true };
   assert.deepEqual(sidebarFlowState({ phase: "pending" }), { status: "pending", state: "未开始" });
-  assert.deepEqual(sidebarFlowState({ phase: "running" }), { status: "running", state: "进行中" });
+  assert.deepEqual(sidebarFlowState({ phase: "running" }), { status: "running", state: "运行中" });
   assert.deepEqual(sidebarFlowState({ phase: "blocked" }), { status: "needs_input", state: "阻断" });
   assert.deepEqual(sidebarFlowState({ phase: "waiting" }), { status: "needs_input", state: "待维护者答复" });
   assert.deepEqual(sidebarFlowState(delivered), { status: "done", state: "已完成" });
@@ -40,7 +40,7 @@ test("the marker follows live Agent activity including permission, errors and un
   assert.deepEqual(sidebarAgentState({ ...finished, status: "running" }), { status: "running", state: "运行中" });
   assert.deepEqual(sidebarAgentState({ ...idle, backgroundWork: { count: 1 } }), { status: "running", state: "运行中" });
   assert.deepEqual(sidebarAgentState({ ...idle, status: "running", attentionReason: "permission" }), { status: "needs_input", state: "需要输入" });
-  assert.deepEqual(sidebarAgentState({ ...idle, status: "error" }), { status: "failed", state: "出错" });
+  assert.deepEqual(sidebarAgentState({ ...idle, status: "error" }), { status: "failed", state: "错误" });
 });
 
 function page(agents: Array<{ id: string; workspaceId: string; title: string; status?: string; archivedAt?: string }>, hasMore = false, nextCursor?: string) {

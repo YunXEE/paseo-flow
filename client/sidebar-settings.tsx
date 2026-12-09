@@ -69,25 +69,22 @@ export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {
       setHex(null);
     } catch { setJsonError("请输入有效的侧栏样式 JSON"); }
   }
-  if (settings.status !== "ready") return <View style={{ padding: 16, gap: 10 }}>
-    <Text style={{ color: c.foregroundMuted }}>{settings.status === "loading" ? "正在读取本机侧栏样式…" : settings.error}</Text>
-    {settings.status === "error" && <Button c={c} title="重新读取" onPress={() => void settings.reload()}/>}
-    {settings.status === "invalid" && <Button c={c} title="恢复默认样式" onPress={() => void settings.reset()}/>}
+  if (settings.status !== "ready") return <View style={{ padding: 16, flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <Text style={{ flex: 1, minWidth: 0, color: c.foregroundMuted }}>{settings.status === "loading" ? "正在读取本机侧栏样式…" : settings.error}</Text>
+    {settings.status === "error" && <Button c={c} size="sm" tone="outline" icon="RefreshCw" title="重新读取" onPress={() => void settings.reload()}/>}
+    {settings.status === "invalid" && <Button c={c} size="sm" tone="outline" title="恢复默认样式" onPress={() => void settings.reset()}/>}
   </View>;
   return <ScrollView contentContainerStyle={{ padding: 16, gap: 16, width: "100%", maxWidth: 560 }}>
     <Text style={{ color: c.foregroundMuted }}>调整会实时显示在工作台侧栏，并保存到这台设备。</Text>
     {sidebarStyleControls.map(({ key, name, min, max }) => <View key={key} style={{ gap: 6 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Text style={{ color: c.foreground }}>{name}</Text>
-        <Text style={{ color: c.foregroundMuted }}>{style[key]} px</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Text style={{ flex: 1, color: c.foreground }}>{name}</Text>
+        {layout.platform !== "web" && <Button c={c} size="sm" tone="ghost" iconOnly icon="Minus" title={"减小" + name} disabled={style[key] <= min} onPress={() => change({ [key]: style[key] - 1 })}/>}
+        <Text style={{ minWidth: 44, textAlign: "center", color: c.foregroundMuted }}>{style[key]} px</Text>
+        {layout.platform !== "web" && <Button c={c} size="sm" tone="ghost" iconOnly icon="Plus" title={"增大" + name} disabled={style[key] >= max} onPress={() => change({ [key]: style[key] + 1 })}/>}
       </View>
-      {layout.platform === "web"
-        ? <input type="range" aria-label={name} value={style[key]} min={min} max={max} step={1}
-            style={{ width: "100%", margin: 0, accentColor: accent }} onChange={event => change({ [key]: event.currentTarget.valueAsNumber })}/>
-        : <Row>
-            <Button c={c} title={"减小" + name} disabled={style[key] <= min} onPress={() => change({ [key]: style[key] - 1 })}/>
-            <Button c={c} title={"增大" + name} disabled={style[key] >= max} onPress={() => change({ [key]: style[key] + 1 })}/>
-          </Row>}
+      {layout.platform === "web" && <input type="range" aria-label={name} value={style[key]} min={min} max={max} step={1}
+        style={{ width: "100%", margin: 0, accentColor: accent }} onChange={event => change({ [key]: event.currentTarget.valueAsNumber })}/>}
     </View>)}
     <View style={{ gap: 6 }}>
       <Text style={{ color: c.foreground }}>强调色</Text>
@@ -98,24 +95,24 @@ export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {
           : <TextInput accessibilityLabel="强调色" value={hex ?? accent} maxLength={7} autoCapitalize="none" autoCorrect={false}
               onChangeText={value => { setHex(value); if (/^#[0-9a-f]{6}$/i.test(value)) change({ accent: value }); }}
               onBlur={() => setHex(null)} style={{ color: c.foreground, padding: 6, borderWidth: 1, borderColor: c.border }}/>}
-        <Button c={c} title="跟随主题" active={style.accent === null} onPress={() => { setHex(null); change({ accent: null }); }}/>
+        <Button c={c} size="sm" tone="outline" title="跟随主题" active={style.accent === null} onPress={() => { setHex(null); change({ accent: null }); }}/>
       </Row>
     </View>
     <Row>
-      <Button c={c} title="恢复默认样式" onPress={() => { setHex(null); change(defaultSidebarStyle); }}/>
-      <Button c={c} title={json === null ? "导入样式 JSON" : "收起 JSON"} onPress={() => {
+      <Button c={c} size="sm" tone="outline" icon="RotateCcw" title="恢复默认样式" onPress={() => { setHex(null); change(defaultSidebarStyle); }}/>
+      <Button c={c} size="sm" tone="ghost" icon="Braces" title="导入样式 JSON" active={json !== null} onPress={() => {
         setJson(json === null ? JSON.stringify(style, null, 2) : null);
         setJsonError("");
       }}/>
     </Row>
     {json !== null && <>
-      <Field c={c} title="侧栏样式 JSON" value={json} multi onChange={value => { setJson(value); setJsonError(""); }}/>
-      <Button c={c} title="应用到本机" onPress={importStyle}/>
+      <Field c={c} title="侧栏样式 JSON" value={json} multi onChange={value => { setJson(value); setJsonError(""); }}
+        trailing={<Button c={c} size="sm" tone="outline" title="应用到本机" onPress={importStyle}/>}/>
       {!!jsonError && <Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{jsonError}</Text>}
     </>}
-    {edits.failed && <View style={{ gap: 6 }}>
-      <Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{settings.saveError || "本机侧栏样式保存失败"}</Text>
-      <Button c={c} title="重试保存" onPress={() => change({})}/>
+    {edits.failed && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <Text accessibilityRole="alert" style={{ flex: 1, minWidth: 0, color: c.statusDanger }}>{settings.saveError || "本机侧栏样式保存失败"}</Text>
+      <Button c={c} size="sm" tone="outline" icon="RefreshCw" title="重试保存" onPress={() => change({})}/>
     </View>}
   </ScrollView>;
 }

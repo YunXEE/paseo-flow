@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { clearFlowCache } from "../shared/flow";
-import { Button, Row } from "./flow-ui";
+import { Confirm } from "./flow-ui";
 
 export function FlowDataSettings({host,theme}:PluginSurfaceProps) {
   const clear=useRpc(clearFlowCache), cache=useQueryClient(), c=theme.colors;
@@ -40,11 +40,8 @@ export function FlowDataSettings({host,theme}:PluginSurfaceProps) {
           actionLabel="清除缓存" disabled={confirm} onPress={()=>{setError("");setResult("");setConfirm(true);}}/>
       </SettingsCard>
     </SettingsSection>
-    {confirm&&<View style={{gap:8,padding:10,borderWidth:1,borderColor:c.border,borderRadius:6}}>
-      <Text style={{color:c.statusDanger}}>永久清除 {host.label} 上的全部 Flow 模板和历史？</Text>
-      <Row><Button c={c} title={busy?"正在清除…":"确认清除"} disabled={busy} onPress={()=>void clearConfirmed()}/>
-        <Button c={c} title="取消" disabled={busy} onPress={()=>setConfirm(false)}/></Row>
-    </View>}
+    {confirm&&<Confirm c={c} title="清除 Flow 缓存" message={"永久清除 "+host.label+" 上的全部 Flow 模板和运行历史，包含群聊、交付记录与预览。"}
+      action={busy?"正在清除…":"确认清除"} busy={busy} onConfirm={()=>void clearConfirmed()} onCancel={()=>setConfirm(false)}/>}
     {!!result&&<Text style={{color:c.foregroundMuted}}>{result}</Text>}
     {!!error&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger}}>{error}</Text>}
   </View>;

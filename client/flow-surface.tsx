@@ -1,7 +1,8 @@
 import { Fragment, memo, useMemo } from "react";
 import { Text, View } from "react-native";
 import {freeOutputs, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
-import { nodeStatusLabel, phaseKey, phaseTones, webhookSourceNames, type Colors, type PhaseKey } from "./flow-ui";
+import { nodeStatusLabel, phaseKey, phaseStatus, phaseTones, webhookSourceNames, type Colors, type PhaseKey } from "./flow-ui";
+import { StatusMark } from "./status-mark";
 import { arrowAtMidpoint, nodeHeight, nodeWidth, outputPorts, portAt, sameLink, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
 
 export const kindName = {agent:"Agent",human:"人工判断",webhook:"Webhook"} as const;
@@ -47,6 +48,7 @@ const Wire=memo(function Wire({route,camera,tone,weight,preview=false}:{route:Po
 });
 // In a run the fill says how far a node got: tinted while it holds the run, faintly green when done, outlined before it starts.
 // Text that would be too small to read is left out, and the selected node gets a ring that shows at any zoom.
+// Once its text is readable, a started node shows its Paseo status mark; smaller, a colored stripe stands in for it.
 const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,delivered,run}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
   state?:Execution;tones:Record<PhaseKey,string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>;run:boolean}){
   const phase=state?.phase, key=phaseKey(state,n.kind);
@@ -60,12 +62,14 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
   const kind = n.kind === "webhook" ? n.pullRequest ? "GitHub PR" : n.source ? webhookSourceNames[n.source.kind] : "Webhook" : kindName[n.kind];
   const caption=[n.kind==="agent" ? null : kind, state ? nodeStatusLabel(state,n.kind) : null].filter(Boolean).join(" · ");
   const line=selected||hover?2:1, diamond=h/Math.SQRT2;
+  const mark=run&&readable&&state&&key!=="pending"?<StatusMark c={c} tone={phaseStatus(key)}/>:null;
+  const showCaption=!!caption&&(!run||z>=.7);
   return <>
     {run&&selected&&z<.6&&<View style={{position:absolute,left:x-5,top:y-5,width:w+10,height:h+10,borderRadius:8*z+5,borderWidth:2,borderColor:c.foreground,opacity:.5}}/>}
     {n.kind==="agent"?<View style={{position:absolute,left:x,top:y,width:w,height:h,backgroundColor:fill,
       borderColor:color,borderWidth:line,borderStyle,borderRadius:8*z,overflow:"hidden"}}>
       {wash}
-      {phase && phase!=="pending" && <View testID={"flow-status-stripe-"+n.id}
+      {phase && phase!=="pending" && !mark && <View testID={"flow-status-stripe-"+n.id}
         style={{position:absolute,left:0,top:7*z,bottom:7*z,width:3*z,backgroundColor:tone,borderRadius:3}}/>}</View>:
       <View style={{position:absolute,left:x+(w-diamond)/2,top:y+(h-diamond)/2,width:diamond,height:diamond,transform:[{scaleX:w/h}]}}>
         <View style={{width:diamond,height:diamond,backgroundColor:fill,borderColor:color,borderWidth:line,borderStyle,transform:[{rotate:"45deg"}],overflow:"hidden"}}>
@@ -73,7 +77,8 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
     {entry&&readable&&<Text numberOfLines={1} style={{position:absolute,left:x+9*z,top:y-17*z,color:c.accent,fontSize:10*z,fontWeight:"600"}}>起点</Text>}
     {readable&&<View style={{position:absolute,left:x+(n.kind==="agent"?14:21)*z,top:y,
       width:w-(n.kind==="agent"?26:42)*z,height:h,justifyContent:"center",alignItems:n.kind==="agent"?"flex-start":"center"}}>
-      {caption && (!run||z>=.7) ? <Text numberOfLines={1} style={{color:tone,fontSize:10*z,fontWeight:"600"}}>{caption}</Text> : null}
+      {(mark||showCaption)&&<View style={{flexDirection:"row",alignItems:"center",gap:4,maxWidth:"100%"}}>{mark}
+        {showCaption&&<Text numberOfLines={1} style={{color:run?c.foregroundMuted:tone,fontSize:10*z,fontWeight:"500",flexShrink:1}}>{caption}</Text>}</View>}
       <Text numberOfLines={2} style={{color:idle?c.foregroundMuted:c.foreground,fontSize:14*z,fontWeight:"600",textAlign:n.kind==="agent"?"left":"center"}}>{n.name}</Text>
     </View>}
     {(["in",...outputPorts(n)] as const).map(port=>{

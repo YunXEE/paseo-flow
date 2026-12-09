@@ -6,8 +6,7 @@ import { Markdown } from "@getpaseo/plugin/client/ui";
 import { archiveDelivery, markDeliveryViewed, type DeliveryReview } from "../shared/flow";
 import { observeVisibleDelivery } from "./flow-delivery-visibility";
 import { deliveryMarkdown } from "./flow-history";
-import { Badge, Button, Label, Row, type Colors } from "./flow-ui";
-import { statusPalette } from "./status-colors";
+import { Button, Label, StatusBadge, type Colors, type StatusTone } from "./flow-ui";
 
 interface Props {
   c:Colors; host:string; run:string; node:string; review:DeliveryReview;
@@ -60,15 +59,20 @@ export function DeliveryRecord({c,host,run,node,review,active,selected,onSelect,
   }
   const status=archived?"已归档":review.archive==="queued"?"正在归档":manual?"待归档":viewed?"已查看":"待查看";
   const waiting=!archived&&review.archive!=="queued"&&(manual||!viewed);
+  const tone:StatusTone=archived?"success":review.archive==="queued"?"running":waiting?"needs_input":"idle";
+  const canView=active&&!viewed&&!archived, canFile=canArchive&&(manual||viewed);
   return <View style={{gap:8}}>
     {author&&<Label c={c} muted>{author}</Label>}
     <View ref={marker} collapsable={false} testID="coco-current-delivery">
       <Markdown>{deliveryMarkdown(summary)}</Markdown>
     </View>
-    <Row><Badge tone={waiting?statusPalette(c).needs_input:c.foregroundMuted}>{status}</Badge>
-      {active&&!viewed&&!archived&&<Button c={c} title="查看本次交付" icon="Eye" disabled={busy} onPress={viewDelivery}/>}
-      {canArchive&&(manual||viewed)&&<Button c={c} title="归档本次交付" icon="Archive" disabled={!active||!viewed||busy} onPress={()=>void archiveVisit()}/>}
-    </Row>
+    <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
+      <StatusBadge c={c} tone={tone}>{status}</StatusBadge>
+      {(canView||canFile)&&<View style={{flexDirection:"row",alignItems:"center",gap:8,marginLeft:"auto"}}>
+        {canView&&<Button c={c} size="sm" tone="outline" title="查看本次交付" icon="Eye" disabled={busy} onPress={viewDelivery}/>}
+        {canFile&&<Button c={c} size="sm" tone="outline" title="归档本次交付" icon="Archive" disabled={!active||!viewed||busy} onPress={()=>void archiveVisit()}/>}
+      </View>}
+    </View>
     {!!(error||review.error)&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger}}>{error||review.error}</Text>}
   </View>;
 }

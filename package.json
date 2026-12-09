@@ -1,6 +1,6 @@
 {
   "name": "flow-workbench",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "private": true,
   "type": "module",
   "description": "A cross-host Paseo workbench for agent workflows, delivery reviews and Git changes",

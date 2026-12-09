@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
 import { drawingEntries, type Drawing, type FlowNode, type OutputPort, type Run } from "../shared/flow";
-import { Button, Row, type Colors } from "./flow-ui";
+import { Button, Segmented, controlHeight, tokens, type Colors, type Interaction } from "./flow-ui";
 import { contains, distance, fitCamera, lineHit, middle, movePositions, nodeHeight, nodeSelection, nodesInBox, nodeWidth, outletAt, place, portAt,
   reverseLinkAt, route, routedLinks, routeSignature, sameLink, selectedIds, selectionBox, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
 import { FlowSurface, kindName, nodeKinds, outletColor } from "./flow-surface";
@@ -24,16 +24,22 @@ interface Props {
   remove:()=>void; undo:()=>void; redo:()=>void; canUndo:boolean; canRedo:boolean;
   copy:()=>void; paste:(position:Point)=>void; canPaste:boolean;
   readOnly?:boolean; states?:Run["states"]; delivered?:ReadonlyMap<string,OutputPort>;
+  // Shown at the end of the zoom bar.
+  trailing?:ReactNode;
 }
-function ShapeTool({kind,active,c,onPress}:{kind:Kind;active:boolean;c:Colors;onPress:()=>void}) {
+// A node shape to drag onto the canvas, or to press and then place with a tap. It reads as a pill like the other toolbar controls.
+function ShapeTool({kind,active,c,grow,onPress}:{kind:Kind;active:boolean;c:Colors;grow:boolean;onPress:()=>void}) {
   const ref=useRef<View>(null);
   useEffect(()=>canvasPaletteDrag(Platform.OS,ref.current,kind),[kind]);
   const tone=kind==="agent"?c.accent:kind==="human"?c.statusWarning:c.statusSuccess;
+  const t=tokens(c), height=controlHeight("sm");
   return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={"放置"+kindName[kind]} accessibilityState={{selected:active}}
-    onPress={onPress} style={{flexDirection:"row",alignItems:"center",gap:6,paddingHorizontal:10,height:32,
-      borderWidth:1,borderColor:active?c.accent:c.border,borderRadius:5,backgroundColor:active?c.surface2:c.surface1}}>
+    onPress={onPress} style={state=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:6,paddingHorizontal:12,height,overflow:"hidden",
+      borderWidth:1,borderColor:active?c.accent:t.outline,borderRadius:height/2,...(grow?{flexGrow:1,flexBasis:0}:null),
+      backgroundColor:(state as Interaction).hovered&&!active?t.highlight:"transparent"})}>
+    {active&&<View style={{position:"absolute",left:0,right:0,top:0,bottom:0,backgroundColor:c.accent,opacity:.22}}/>}
     <View style={{width:kind==="agent"?14:10,height:10,borderColor:tone,borderWidth:1.5,borderRadius:kind==="agent"?2:0,
-      transform:[{rotate:kind==="agent"?"0deg":"45deg"}]}}/><Text style={{fontSize:12,color:c.foreground}}>{kindName[kind]}</Text>
+      transform:[{rotate:kind==="agent"?"0deg":"45deg"}]}}/><Text style={{fontSize:12,fontWeight:"500",color:c.foreground}}>{kindName[kind]}</Text>
   </Pressable>;
 }
 export function FlowCanvas(props:Props) {
@@ -212,16 +218,26 @@ export function FlowCanvas(props:Props) {
     const from=portAt(reverse,"in");
     preview={tone:c.statusDanger,points:path?path.points:[from,{x:cursor.x,y:from.y},cursor]};
   }
+  // How the pointer acts, the shapes to add and the edit commands. A narrow canvas gives the shapes their own even row.
+  const narrow=size.width<620;
+  const pointer=tool==="select"||tool==="box"||tool==="pan"?tool:null;
+  const tools=<Segmented<"select"|"box"|"pan"> c={c} size="sm" value={pointer} onChange={choose} items={[{key:"select",title:"选择",icon:"MousePointer2"},
+    ...(props.readOnly?[]:[{key:"box" as const,title:"框选",icon:"SquareDashedMousePointer"}]),{key:"pan",title:"平移",icon:"Hand"}]}/>;
+  const commands=!props.readOnly&&<View style={{flexDirection:"row",alignItems:"center",gap:2,marginLeft:"auto"}}>
+    <Button c={c} size="sm" tone="ghost" iconOnly icon="Undo2" title="撤销" disabled={!props.canUndo} onPress={()=>{reset();props.undo();}}/>
+    <Button c={c} size="sm" tone="ghost" iconOnly icon="Redo2" title="重做" disabled={!props.canRedo} onPress={()=>{reset();props.redo();}}/>
+    <Button c={c} size="sm" tone="ghost" iconOnly icon="Copy" title="复制" disabled={!canCopy} onPress={props.copy}/>
+    <Button c={c} size="sm" tone="ghost" iconOnly icon="ClipboardPaste" title="粘贴" disabled={!props.canPaste} onPress={paste}/>
+  </View>;
+  const shapes=!props.readOnly&&<View style={{flexDirection:"row",alignItems:"center",gap:6}}>
+    {nodeKinds.map(k=><ShapeTool key={k} kind={k} c={c} grow={narrow} active={tool===k} onPress={()=>choose(tool===k?"select":k)}/>)}</View>;
+  const hint=reverse?"拖回来源出口以断开连线":forward?"松开或点目标节点":tool==="pan"?"拖动画布":tool==="box"?"在空白处拖动框选":tool!=="select"?"点画布放置"+kindName[tool]:"";
+  // A phone-wide zoom bar shows its view buttons as icons so the editor's toggle still fits.
+  const tight=size.width<440;
   return <View style={{flex:1,minWidth:0,minHeight:215,borderColor:c.border,borderWidth:1,borderRadius:8,overflow:"hidden"}}>
-    <View style={{backgroundColor:c.surface1,padding:6,borderBottomWidth:1,borderColor:c.border}}>
-      <Row><Button c={c} title="选择" active={tool==="select"} onPress={()=>choose("select")}/>
-        {!props.readOnly&&<Button c={c} title="框选" active={tool==="box"} onPress={()=>choose(tool==="box"?"select":"box")}/>}
-        <Button c={c} title="平移" active={tool==="pan"} onPress={()=>choose("pan")}/>
-        {!props.readOnly&&<>{nodeKinds.map(k=><ShapeTool key={k} kind={k} c={c} active={tool===k} onPress={()=>choose(tool===k?"select":k)}/>)}
-        <Button c={c} title="复制" disabled={!canCopy} onPress={props.copy}/>
-        <Button c={c} title="粘贴" disabled={!props.canPaste} onPress={paste}/>
-        <Button c={c} title="撤销" disabled={!props.canUndo} onPress={()=>{reset();props.undo();}}/>
-        <Button c={c} title="重做" disabled={!props.canRedo} onPress={()=>{reset();props.redo();}}/></>}</Row>
+    <View style={{backgroundColor:c.surface1,paddingHorizontal:8,paddingVertical:6,gap:6,borderBottomWidth:1,borderColor:c.border}}>
+      {narrow?<><View style={{flexDirection:"row",alignItems:"center",gap:8}}>{tools}{commands}</View>{shapes}</>:
+        <View style={{flexDirection:"row",alignItems:"center",gap:8}}>{tools}{shapes}{commands}</View>}
     </View>
     <View ref={stage} testID="flow-drawing-surface" accessibilityLabel="Flow 绘图画布" {...native}
       onLayout={e=>resize(e.nativeEvent.layout)} style={{flex:1,minHeight:140,overflow:"hidden",backgroundColor:c.surface0}}>
@@ -229,17 +245,20 @@ export function FlowCanvas(props:Props) {
         entry={drawingEntries(g)} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}/>
       {marquee&&<View pointerEvents="none" testID="flow-selection-box"
         style={{position:"absolute",borderWidth:1,borderColor:c.accent,...selectionBox(marquee.start,marquee.end)}}/>}
-      {reverse&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,bottom:8,alignItems:"center"}}>
-        <Text style={{fontSize:12,color:c.foreground,backgroundColor:c.surface1,padding:6,borderRadius:5}}>拖回来源出口以断开连线</Text>
+      {!!hint&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,bottom:8,alignItems:"center"}}>
+        <View style={{maxWidth:"100%",paddingHorizontal:12,paddingVertical:4,borderRadius:999,borderWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
+          <Text numberOfLines={2} style={{fontSize:12,lineHeight:17,color:c.foreground,textAlign:"center"}}>{hint}</Text></View>
       </View>}
       {!g.nodes.length&&tool==="select"&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,top:"46%",alignItems:"center"}}>
         <Text style={{color:c.foregroundMuted,backgroundColor:c.surface0,fontSize:13,padding:6}}>把节点拖到这里，或选择形状后点画布放置</Text></View>}
     </View>
-    <View style={{paddingHorizontal:8,paddingVertical:4,borderTopWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
-      <Row><Button c={c} title="−" onPress={()=>zoom(.8)}/><Text style={{color:c.foreground,minWidth:38,textAlign:"center",fontSize:12}}>{camera.zoom<.01?"<1":Math.round(camera.zoom*100)}%</Text>
-        <Button c={c} title="＋" onPress={()=>zoom(1.25)}/><Button c={c} title="适合画面" onPress={frame}/>
-        {!props.readOnly&&<Button c={c} title="网格吸附" active={snap} onPress={()=>snapping(!snap)}/>}
-        {(forward||tool!=="select")&&<Text style={{fontSize:12,color:c.foregroundMuted}}>{forward?"松开或点目标节点":tool==="pan"?"拖动画布":tool==="box"?"在空白处拖动框选":tool!=="select"?"点画布放置"+kindName[tool]:""}</Text>}</Row>
+    <View style={{flexDirection:"row",alignItems:"center",gap:4,paddingHorizontal:8,paddingVertical:4,borderTopWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
+      <Button c={c} size="sm" tone="ghost" iconOnly icon="Minus" title="缩小" onPress={()=>zoom(.8)}/>
+      <Text style={{color:c.foreground,minWidth:40,textAlign:"center",fontSize:12}}>{camera.zoom<.01?"<1":Math.round(camera.zoom*100)}%</Text>
+      <Button c={c} size="sm" tone="ghost" iconOnly icon="Plus" title="放大" onPress={()=>zoom(1.25)}/>
+      <Button c={c} size="sm" tone="ghost" icon="Scan" title="适合画面" iconOnly={tight} onPress={frame}/>
+      {!props.readOnly&&<Button c={c} size="sm" tone="ghost" icon="Grid3x3" title="网格吸附" iconOnly={tight} active={snap} onPress={()=>snapping(!snap)}/>}
+      {!!props.trailing&&<View style={{marginLeft:"auto",flexDirection:"row",alignItems:"center",gap:4}}>{props.trailing}</View>}
     </View>
   </View>;
 }

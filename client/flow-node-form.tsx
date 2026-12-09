@@ -3,7 +3,8 @@ import { Pressable, Text, View } from "react-native";
 import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { canMentionAll, catalogRpc, profilesRpc, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
-import { Button, Field, Label, Row, key, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { Button, Field, Label, ListCard, ListRow, Row, SectionHeader, Segmented, ToggleRow, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { Deliverables } from "./flow-deliverables";
 import { GuidanceFields } from "./flow-guidance-fields";
 import type { Point } from "./flow-geometry";
@@ -24,7 +25,7 @@ function Selector({c,label,value,expanded,toggle}:{c:Colors;label:string;value:s
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded}} onPress={toggle}
     style={{backgroundColor:c.surface0,borderColor:expanded?c.accent:c.border,borderWidth:1,borderRadius:7,paddingHorizontal:10,paddingVertical:8,flexDirection:"row",alignItems:"center",gap:8}}>
     <Text numberOfLines={1} style={{flex:1,color:c.foreground,fontSize:13}}>{value}</Text>
-    <Text style={{color:c.foregroundMuted}}>{expanded?"▴":"▾"}</Text>
+    <View style={{transform:[{rotate:expanded?"180deg":"0deg"}]}}><Icon name="ChevronDown" size={14} color={c.foregroundMuted}/></View>
   </Pressable>;
 }
 function WorkspaceField({c,label,workspaces,workspaceId,select}:{
@@ -37,7 +38,7 @@ function WorkspaceField({c,label,workspaces,workspaceId,select}:{
     <Label c={c}>{label}</Label>
     <Selector c={c} label={"选择"+label} value={current?title(current):workspaceId?"工作区 "+workspaceId:"选择工作区"}
       expanded={expanded} toggle={()=>setExpanded(!expanded)}/>
-    {expanded&&<Row>{workspaces.map(w=><Button key={w.id} c={c} title={title(w)} active={w.id===workspaceId}
+    {expanded&&<Row>{workspaces.map(w=><Button key={w.id} c={c} size="sm" tone="outline" title={title(w)} active={w.id===workspaceId}
       onPress={()=>{select(w.id);setExpanded(false);}}/>)}
       {!workspaces.length&&<Label c={c} muted>暂无可选工作区。</Label>}
     </Row>}
@@ -52,8 +53,8 @@ function WorktreeFields({c,plan,local,edit}:{
       onChange={next=>edit({base:next,branchName,archiveOnMerge})}/>
     <Field c={c} title="新分支 B" value={branchName??""} maxLength={240} hint="例如 fix/input-conflict"
       onChange={next=>edit({base,branchName:next,archiveOnMerge})}/>
-    {local&&<Row><Button c={c} title="PR 合并后清理本地工作树" active={!!archiveOnMerge}
-      onPress={()=>edit({base,branchName,archiveOnMerge:!archiveOnMerge})}/></Row>}
+    {local&&<ToggleRow c={c} title="PR 合并后清理本地工作树" value={!!archiveOnMerge}
+      onChange={on=>edit({base,branchName,archiveOnMerge:on})}/>}
   </View>;
 }
 export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;node:WorkNode;hostId:string;edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
@@ -88,8 +89,7 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
   return <>
     <Field c={c} title="任务说明" value={node.prompt} maxLength={14000} minHeight={140} autoGrow heading hint="说明这个节点要完成什么" onChange={prompt=>edit({prompt})}/>
     <Deliverables c={c} items={node.deliverables??[]} change={deliverables=>edit({deliverables})}/>
-    <Row><Button c={c} title={canMentionAll(node)?"@全员 已开启":"@全员 已关闭"} active={canMentionAll(node)}
-      onPress={()=>edit({allowMentionAll:!canMentionAll(node)})}/></Row>
+    <ToggleRow c={c} title="允许本节点 @全员" value={canMentionAll(node)} onChange={allowMentionAll=>edit({allowMentionAll})}/>
     <GuidanceFields c={c} node={node} edit={edit} hostId={remote?.hostId??hostId} cwd={workspaces.find(w=>w.id===node.workspaceId)?.cwd}
       provider={chosen?.provider??(node.profileId?undefined:node.provider)}/>
     <View style={{gap:6}}>
@@ -97,34 +97,36 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
       <Selector c={c} label="选择执行主机" value={hostName}
         expanded={showHosts} toggle={()=>setShowHosts(!showHosts)}/>
       {showHosts&&<Row>
-        <Button c={c} title={hosts.find(host=>host.serverId===hostId)?.label??"当前主机"} active={!remote} onPress={()=>chooseHost()}/>
-        {hosts.filter(host=>host.serverId!==hostId).map(host=><Button key={host.serverId} c={c} title={host.label}
+        <Button c={c} size="sm" tone="outline" title={hosts.find(host=>host.serverId===hostId)?.label??"当前主机"} active={!remote} onPress={()=>chooseHost()}/>
+        {hosts.filter(host=>host.serverId!==hostId).map(host=><Button key={host.serverId} c={c} size="sm" tone="outline" title={host.label}
           active={remote?.hostId===host.serverId} onPress={()=>chooseHost(host.serverId)}/>)}
       </Row>}
     </View>
     <View style={{gap:6}}>
       {remote&&<Label c={c}>执行工作区</Label>}
-      {remote&&<Row>{(["existing","new"] as const).map(mode=><Button key={mode} c={c} title={mode==="existing"?"选择基准工作区":"运行时新建工作区"}
-        active={remote.mode===mode} onPress={()=>{if(remote.mode!==mode)edit({remote:{hostId:remote.hostId,mode},workspaceId:"",worktree:undefined});}}/>)}</Row>}
+      {remote&&<Segmented<"existing"|"new"> c={c} grow value={remote.mode}
+        onChange={mode=>{if(remote.mode!==mode)edit({remote:{hostId:remote.hostId,mode},workspaceId:"",worktree:undefined});}}
+        items={[{key:"existing",title:"选择基准工作区"},{key:"new",title:"运行时新建工作区"}]}/>}
       {newWorkspace?<>
-        <Label c={c} muted>选择 {hostName} 上的项目。Flow 到达此节点时会在该项目中新建工作区。</Label>
+        <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+          <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>选择 {hostName} 上的项目。Flow 到达此节点时会在该项目中新建工作区。</Text>
+          {target?.status==="online"&&<Button c={c} size="sm" tone="ghost" iconOnly icon="RefreshCw" title="刷新项目列表" disabled={projects.isFetching} onPress={()=>void projects.refetch()}/>}
+        </View>
         {target?.status!=="online"?<Label c={c} muted>连接 {hostName} 后可读取项目。</Label>:<>
-          <Row>{projectChoices.map(project=><Button key={project.projectId} c={c}
+          {!!projectChoices.length&&<Row>{projectChoices.map(project=><Button key={project.projectId} c={c} size="sm" tone="outline"
             title={project.projectCustomName||project.projectDisplayName} active={project.projectId===remote.projectId}
-            onPress={()=>edit({remote:{...remote,projectId:project.projectId}})}/>)}</Row>
+            onPress={()=>edit({remote:{...remote,projectId:project.projectId}})}/>)}</Row>}
           {projects.isFetching&&<Label c={c} muted>读取项目中…</Label>}
-          {projects.error&&<Text style={{color:c.statusDanger}}>读取 {hostName} 的项目失败。{projects.error.message}</Text>}
+          {projects.error&&<Text style={{color:c.statusDanger,fontSize:12}}>读取 {hostName} 的项目失败。{projects.error.message}</Text>}
           {projects.isSuccess&&!projectChoices.length&&<Label c={c} muted>请在 {hostName} 的 Paseo 中添加项目，再刷新列表。</Label>}
           {projects.isSuccess&&remote.projectId&&!projectChoices.some(project=>project.projectId===remote.projectId)&&
-            <Text style={{color:c.statusWarning}}>原项目在 {hostName} 已不可用，请重新选择。</Text>}
-          {!projects.isFetching&&(projects.isError||!projectChoices.length)&&
-            <Row><Button c={c} title="刷新项目列表" onPress={()=>void projects.refetch()}/></Row>}
+            <Text style={{color:c.statusWarning,fontSize:12}}>原项目在 {hostName} 已不可用，请重新选择。</Text>}
         </>}
       </>:<>
-        <Row><Button c={c} title="使用已有工作区" active={!node.worktree}
-          onPress={()=>{if(node.worktree)edit({worktree:undefined});}}/>
-          <Button c={c} title="新建工作树" active={!!node.worktree}
-            onPress={()=>{if(!node.worktree)edit({worktree:{base:""}});}}/></Row>
+        <Segmented<"existing"|"worktree"> c={c} grow value={node.worktree?"worktree":"existing"} onChange={mode=>{
+          if(mode==="existing"&&node.worktree)edit({worktree:undefined});
+          if(mode==="worktree"&&!node.worktree)edit({worktree:{base:""}});
+        }} items={[{key:"existing",title:"使用已有工作区"},{key:"worktree",title:"新建工作树"}]}/>
         <WorkspaceField c={c} label={node.worktree?"仓库工作区":"执行工作区"} workspaces={workspaces} workspaceId={node.workspaceId}
           select={workspaceId=>{if(workspaceId!==node.workspaceId)edit({workspaceId});}}/>
         {node.worktree&&<WorktreeFields c={c} plan={node.worktree} local={!remote}
@@ -132,18 +134,12 @@ export function WorkFields({c,node,hostId,edit,profiles:localProfiles,workspaces
       </>}
     </View>
     <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
-      <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}>
-        <Label c={c}>Agent Profile</Label>
-        <Pressable accessibilityRole="button" accessibilityLabel="刷新 Agent Profiles" disabled={profiles.loading} onPress={profiles.refresh} hitSlop={5}>
-          <Text style={{fontSize:12,color:c.accent}}>{profiles.loading?"读取中…":"刷新"}</Text>
-        </Pressable>
-      </View>
+      <SectionHeader c={c} title="Agent Profile" trailing={<Button c={c} size="sm" tone="ghost" icon="RefreshCw" title={profiles.loading?"读取中…":"刷新"}
+        label="刷新 Agent Profiles" disabled={profiles.loading} onPress={profiles.refresh}/>}/>
       {!!profiles.choices.length&&<Selector c={c} label="选择 Agent Profile" value={chosen?.name??"选择 Paseo Agent Profile"} expanded={showProfiles} toggle={()=>setShowProfiles(!showProfiles)}/>}
-      {showProfiles&&profiles.choices.map(p=><Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.name} onPress={()=>{
-        edit({profileId:p.id,provider:undefined});setShowProfiles(false);
-      }} style={{gap:3,padding:9,borderRadius:5,backgroundColor:p.id===node.profileId?c.surface2:c.surface0}}>
-        <Text style={{color:c.foreground,fontSize:13,fontWeight:"600"}}>{p.name}</Text><Label c={c} muted>{describe(p)}</Label>
-      </Pressable>)}
+      {showProfiles&&<ListCard c={c}>{profiles.choices.map(p=><ListRow key={p.id} c={c} title={p.name} detail={describe(p)}
+        leading={<View style={{width:16,alignItems:"center"}}>{p.id===node.profileId&&<Icon name="Check" size={16} color={c.foreground}/>}</View>}
+        onPress={()=>{edit({profileId:p.id,provider:undefined});setShowProfiles(false);}}/>)}</ListCard>}
       {chosen && !showProfiles && <Label c={c} muted>{describe(chosen)}</Label>}
       {!profiles.loading&&!profiles.error&&node.profileId&&!chosen&&<Text style={{color:c.statusWarning,fontSize:12}}>原 Profile 在此主机已不可用，请重新选择。</Text>}
       {profiles.error?<Text style={{color:c.statusDanger,fontSize:12}}>{profiles.error}</Text>:

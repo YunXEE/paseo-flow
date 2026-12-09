@@ -19,21 +19,29 @@ import { useProjectMode } from "./project-mode";
 import { useFlowWorkspaces } from "./flow-workspaces";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
-import { Badge, Button, Card, Chip, Field, Heading, Label, Row, Tabs, mono, nodeStatusLabel, phaseKey, phaseTone, phaseTones, runStatusLabel,
-  type Colors, type PhaseKey } from "./flow-ui";
+import { Button, Card, Chip, Field, Group, Heading, Label, Row, StatusBadge, Tabs, ToggleRow, mono, nodeStatus, nodeStatusLabel, phaseKey, phaseStatus,
+  phaseTone, phaseTones, runStatus, runStatusLabel, type Colors, type PhaseKey } from "./flow-ui";
+import { StatusMark } from "./status-mark";
 import { statusPalette } from "./status-colors";
 import { hostRpcSources } from "./host-rpc";
 
 type Commit={hash:string;cwd:string;workspaceId:string};
-function NodeRetry({c,busy,retry}:{c:Colors;busy:boolean;retry:(note:string)=>void}) {
+// What a stopped or asking agent needs from the maintainer. The card's one action sits in its title line;
+// a retry opens its note below and confirms there.
+function RequestCard({c,tone,asking,title,reason,busy,reply,retry}:{c:Colors;tone:string;asking:boolean;title:string;reason:string;busy:boolean;
+  reply:()=>void;retry:(note:string)=>void}) {
   const [note,setNote]=useState<string|null>(null);
-  if(note===null)return <Row><Button c={c} title="重试本节点" icon="RotateCcw" disabled={busy} onPress={()=>setNote("")}/></Row>;
-  const suggestion=note.trim();
-  return <View style={{gap:8}}>
-    <Field c={c} title="重试说明（必填）" hint="告诉节点这次应如何继续" multi maxLength={4000} value={note} onChange={setNote}/>
-    <Row><Button c={c} title="确认重试" tone="primary" disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
-      <Button c={c} title="取消" tone="ghost" disabled={busy} onPress={()=>setNote(null)}/></Row>
-  </View>;
+  const suggestion=note?.trim()??"";
+  return <ActionCard c={c} tone={tone} icon={asking?"MessageSquare":"CircleAlert"} title={title}
+    action={asking?<Button c={c} size="sm" title="回复并继续" tone="primary" icon="Reply" onPress={reply}/>:
+      note===null&&<Button c={c} size="sm" title="重试本节点" icon="RotateCcw" disabled={busy} onPress={()=>setNote("")}/>}>
+    <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{reason}</Text>
+    {!asking&&note!==null&&<View style={{gap:8}}>
+      <Field c={c} title="重试说明（必填）" hint="告诉节点这次应如何继续" multi maxLength={4000} value={note} onChange={setNote}/>
+      <Row><Button c={c} title="确认重试" tone="primary" disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
+        <Button c={c} title="取消" tone="ghost" disabled={busy} onPress={()=>setNote(null)}/></Row>
+    </View>}
+  </ActionCard>;
 }
 
 function HumanDecision({c,run,node,visit,refresh}:{c:Colors;run:string;node:string;visit:number;refresh:()=>Promise<unknown>}) {
@@ -50,20 +58,22 @@ function HumanDecision({c,run,node,visit,refresh}:{c:Colors;run:string;node:stri
     finally{sending.current=false;setBusy(false);}
   }
   return <View style={{gap:8}}>
-    <Row><Button c={c} title="是" icon="Check" disabled={busy} onPress={()=>void choose("yes")}/>
-      <Button c={c} title="否" icon="X" active={rework} disabled={busy} onPress={()=>setRework(true)}/></Row>
+    <Group><Button c={c} title="是" icon="Check" grow disabled={busy} onPress={()=>void choose("yes")}/>
+      <Button c={c} title="否" icon="X" grow active={rework} disabled={busy} onPress={()=>setRework(true)}/></Group>
     {rework&&<><Field c={c} title="返工建议" multi maxLength={4000} value={suggestion} onChange={write}/>
       <Row><Button c={c} title="提交返工建议" tone="primary" disabled={busy||!suggestion.trim()} onPress={()=>void choose("no")}/>
         <Button c={c} title="取消" tone="ghost" disabled={busy} onPress={()=>{setRework(false);write("");setError("");}}/></Row></>}
     {!!error&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger}}>{error}</Text>}
   </View>;
 }
-function NodeChangesButton({c,host,workspaceId,visible,open}:{c:Colors;host:string;workspaceId:string;visible:boolean;open:()=>void}) {
-  // Run details also open as a top-level screen, outside the workspace state provider.
-  const workspaces = useFlowWorkspaces(host, visible);
+// Whether the node's workspace sorts its changes by Agent. Run details also open as a top-level screen,
+// outside the workspace state provider, so this reads the workspace list itself.
+function useNodeChanges(host:string,workspaceId:string|undefined,visible:boolean) {
+  const wanted=visible&&!!workspaceId;
+  const workspaces = useFlowWorkspaces(host, wanted);
   const cwd = workspaces.data?.find(w => w.id === workspaceId)?.cwd ?? "";
-  const mode = useProjectMode(host, cwd, workspaceId, visible);
-  return mode.isSuccess && mode.data.aggregateCommits ? <Button c={c} title="Agent 分类更改" icon="GitCompareArrows" onPress={open}/> : null;
+  const mode = useProjectMode(host, cwd, workspaceId ?? "", wanted);
+  return wanted && mode.isSuccess && mode.data.aggregateCommits;
 }
 function CommitReview({c,record,host,visible,remote}:{c:Colors;record:Commit;host:string;visible:boolean;remote?:boolean}) {
   const rpc=useRpc(changesRpc), history=useRpc(historyRpc), diff=useRpc(diffRpc);
@@ -88,9 +98,9 @@ function CommitReview({c,record,host,visible,remote}:{c:Colors;record:Commit;hos
     <Label c={c}>{q.data?.selectedCommit?.title||record.hash.slice(0,10)}</Label>
     {q.error&&<Text style={{color:c.statusDanger}}>{q.error.message}</Text>}
     {q.data&&<><Label c={c} muted>{q.data.summaries.map(s=>s.category==="code"?"代码 +"+s.added+" / −"+s.deleted:"资产 "+s.changed+" 个").join("　")}</Label>
-    <Row>{q.data.files.map(f=><Button key={f.path} c={c} title={f.path} icon="FileText" active={path===f.path} onPress={()=>select(f.path)}/>)}</Row>
-    {(offset>0||q.data.hasMore)&&<Row>{offset>0&&<Button c={c} title="上一页" tone="ghost" icon="ChevronLeft" onPress={()=>page(Math.max(0,offset-30))}/>}
-    {q.data.hasMore&&<Button c={c} title="下一页" tone="ghost" onPress={()=>page(offset+30)}/>}</Row>}</>}
+    <Row>{q.data.files.map(f=><Button key={f.path} c={c} size="sm" tone="outline" title={f.path} icon="FileText" active={path===f.path} onPress={()=>select(f.path)}/>)}</Row>
+    {(offset>0||q.data.hasMore)&&<Row>{offset>0&&<Button c={c} size="sm" title="上一页" tone="ghost" icon="ChevronLeft" onPress={()=>page(Math.max(0,offset-30))}/>}
+    {q.data.hasMore&&<Button c={c} size="sm" title="下一页" tone="ghost" icon="ChevronRight" onPress={()=>page(offset+30)}/>}</Row>}</>}
     {h.data&&<Text selectable style={{color:c.foregroundMuted,fontFamily:mono,fontSize:11,lineHeight:17}}>{h.data.revisions.map(v=>v.hash.slice(0,8)+" "+v.title).join("\n")}</Text>}
     {d.data&&<Text selectable style={{color:c.foreground,fontFamily:mono,fontSize:11,lineHeight:17}}>{d.data.text}</Text>}
     {(h.error||d.error)&&<Text style={{color:c.statusDanger}}>{(h.error||d.error)?.message}</Text>}
@@ -124,17 +134,16 @@ export function RunRoom(props:Props) {
 
 // The progress bar runs from finished work to the states that still hold the run.
 const progressOrder=["done","running","waiting","joining","blocked"] as const;
-const progressNames={running:"进行中",waiting:"待处理",joining:"等待汇合",blocked:"阻断"} as const;
+const progressNames={running:"运行中",waiting:"待处理",joining:"等待汇合",blocked:"阻断"} as const;
 function RunHeader({c,run:r,manual,attention,select,error,wrap}:{c:Colors;run:Run;manual:number;attention:FlowNode[];select:(id:string)=>void;error?:string;wrap:boolean}) {
-  const tones=phaseTones(c), palette=statusPalette(c);
+  const tones=phaseTones(c);
   const counts:Record<PhaseKey,number>={pending:0,running:0,waiting:0,joining:0,blocked:0,done:0};
   for(const node of r.graph.nodes)counts[phaseKey(r.states[node.id],node.kind)]++;
   const total=r.graph.nodes.length;
-  const status=r.status==="active"?palette.running:r.status==="ready"?palette.needs_input:c.foregroundMuted;
   return <View style={{paddingHorizontal:16,paddingVertical:12,gap:10,borderBottomWidth:1,borderColor:c.border}}>
     <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:10,rowGap:6}}>
-      <Text accessibilityRole="header" style={{color:c.foreground,fontSize:17,lineHeight:24,fontWeight:"600",flexShrink:1}}>{r.graph.name}</Text>
-      <Badge tone={status} dot>{runStatusLabel(r.status,manual)}</Badge>
+      <Text accessibilityRole="header" style={{color:c.foreground,fontSize:16,lineHeight:22,fontWeight:"500",flexShrink:1}}>{r.graph.name}</Text>
+      <StatusBadge c={c} tone={runStatus(r.status)}>{runStatusLabel(r.status,manual)}</StatusBadge>
     </View>
     <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:14,rowGap:6}}>
       <View accessibilityRole="progressbar" accessibilityValue={{min:0,max:total,now:counts.done}}
@@ -143,8 +152,8 @@ function RunHeader({c,run:r,manual,attention,select,error,wrap}:{c:Colors;run:Ru
       </View>
       <Text style={{color:c.foreground,fontSize:12,fontWeight:"500"}}>{counts.done}/{total} 节点已完成</Text>
       {(["running","waiting","joining","blocked"] as const).filter(key=>counts[key]>0).map(key=>
-        <View key={key} style={{flexDirection:"row",alignItems:"center",gap:5}}>
-          <View style={{width:7,height:7,borderRadius:4,backgroundColor:tones[key]}}/>
+        <View key={key} style={{flexDirection:"row",alignItems:"center",gap:4}}>
+          <StatusMark c={c} tone={phaseStatus(key)}/>
           <Text style={{color:c.foregroundMuted,fontSize:12}}>{progressNames[key]} {counts[key]}</Text>
         </View>)}
     </View>
@@ -152,7 +161,7 @@ function RunHeader({c,run:r,manual,attention,select,error,wrap}:{c:Colors;run:Ru
       const chips=[<Text key="label" style={{color:c.foregroundMuted,fontSize:12}}>待你处理</Text>,...attention.map(node=>{
         const state=r.states[node.id];
         const status=node.kind==="human"?"待判断":state.phase==="blocked"?"阻断":state.pendingSubmission?"待验收":"待回复";
-        return <Chip key={node.id} c={c} tone={phaseTone(c,state,node.kind)} title={status+" · "+node.name} onPress={()=>select(node.id)}/>;
+        return <Chip key={node.id} c={c} tone={nodeStatus(state,node.kind)} title={status+" · "+node.name} onPress={()=>select(node.id)}/>;
       })];
       // A narrow panel keeps the requests on one scrolling line, so they do not push the graph off screen.
       return wrap?<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>{chips}</View>:
@@ -162,12 +171,14 @@ function RunHeader({c,run:r,manual,attention,select,error,wrap}:{c:Colors;run:Ru
     {!!error&&<Text selectable style={{color:c.statusDanger,fontSize:13}}>{error}</Text>}
   </View>;
 }
-// A titled card for something the maintainer has to act on. The colored edge says how urgent it is.
-function ActionCard({c,tone,icon,title,children}:{c:Colors;tone:string;icon:string;title:string;children:ReactNode}) {
+// A titled card for something the maintainer has to act on. The colored edge says how urgent it is,
+// and a card with a single action keeps it in the title line.
+function ActionCard({c,tone,icon,title,action,children}:{c:Colors;tone:string;icon:string;title:string;action?:ReactNode;children:ReactNode}) {
   return <Card c={c} style={{borderLeftWidth:3,borderLeftColor:tone}}>
     <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
       <Icon name={icon} size={16} color={tone}/>
-      <Heading c={c}>{title}</Heading>
+      <View style={{flex:1,minWidth:0}}><Heading c={c}>{title}</Heading></View>
+      {action||null}
     </View>
     {children}
   </Card>;
@@ -220,6 +231,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   },[setTabTitle,nodeName]);
   const session=n?.kind==="agent" && s?.agentId && (!n.remote || s.remoteVisits?.some(binding=>binding.visit===s.visit))
     ? {agentId:s.agentId,hostId:n.remote?.hostId??host} : null;
+  const changesWorkspace=n?.kind==="agent"&&session&&!n.remote?s?.workspaceId??n.workspaceId:undefined;
+  const sortsChanges=useNodeChanges(host,changesWorkspace,visible);
   const view=selectedView==="agent" && (!AgentChat || !session || s?.launch!=="none") ? "records" : selectedView;
   const chatting=view==="agent" && !!session && !attachment;
   const window=useWindowDimensions();
@@ -261,44 +274,43 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   const tabs=[{key:"records",title:"节点记录"},
     ...(AgentChat&&session?[{key:"agent",title:"节点对话",disabled:s?.launch!=="none"}]:[]),
     {key:"chat",title:"Flow 群聊"},{key:"decisions",title:"维护者判据"}];
+  // One action sits at the end of the node's details; two share a line in equal halves.
+  const actions=session?1+(sortsChanges?1:0):0;
+  const meta=[profile&&"Agent Profile · "+profile,session&&s&&"第 "+s.turns.length+" 轮",remoteHost].filter(Boolean).join(" · ");
+  const openSession=session&&s&&<Button c={c} title="打开 Agent" icon="Bot" grow={actions>1} size={actions>1?"md":"sm"} disabled={s.launch!=="none"}
+    onPress={()=>openAgent(session.agentId,session.hostId)}/>;
   const records=view==="records"&&n&&s?<>
     <View style={{gap:10}}>
       <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:10,rowGap:6}}>
         <Heading c={c} size={16}>{n.name}</Heading>
-        <Badge tone={phaseTone(c,s,n.kind)} dot>{phaseText}</Badge>
+        <StatusBadge c={c} tone={nodeStatus(s,n.kind)}>{phaseText}</StatusBadge>
       </View>
-      {(!!profile||!!remoteHost)&&<View style={{flexDirection:"row",flexWrap:"wrap",columnGap:14,rowGap:4}}>
-        {!!profile&&<Text style={{color:c.foregroundMuted,fontSize:12}}>Agent Profile · {profile}</Text>}
-        {!!remoteHost&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{remoteHost}</Text>}
+      {!!meta&&<View style={{flexDirection:"row",alignItems:"center",gap:12}}>
+        <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{meta}</Text>
+        {actions===1&&openSession}
       </View>}
-      {n.kind==="agent"&&(!!session||!closed)&&<Row>
-        {session&&<Button c={c} title={"打开 Agent · 第 "+s.turns.length+" 轮"} icon="Bot" disabled={s.launch!=="none"}
-          onPress={()=>openAgent(session.agentId,session.hostId)}/>}
-        {session&&!n.remote&&<NodeChangesButton c={c} host={host} workspaceId={s.workspaceId??n.workspaceId} visible={visible} open={()=>{
+      {actions>1&&<Group>{openSession}
+        <Button c={c} title="分类更改" icon="GitCompareArrows" grow onPress={()=>{
           setError("");
-          try{openChanges(s.workspaceId??n.workspaceId,session.agentId);}catch(e){setError(e instanceof Error?e.message:String(e));}
-        }}/>}
-        {!closed&&<Button c={c} title={canMentionAll(n)?"@全员 已开启":"@全员 已关闭"} icon="AtSign" active={canMentionAll(n)} disabled={busy}
-          onPress={()=>void command(()=>grant({run:r.id,node:n.id,allowed:!canMentionAll(n)}))}/>}
-      </Row>}
+          try{openChanges(changesWorkspace!,session!.agentId);}catch(e){setError(e instanceof Error?e.message:String(e));}
+        }}/></Group>}
+      {n.kind==="agent"&&!closed&&<ToggleRow c={c} title="允许本节点 @全员" value={canMentionAll(n)} disabled={busy}
+        onChange={allowed=>void command(()=>grant({run:r.id,node:n.id,allowed}))}/>}
     </View>
     {initialAgent&&!bound&&<Label c={c} muted>本次运行中找不到这个 Agent 的节点。</Label>}
-    {showRequest&&<ActionCard c={c} tone={agentBlocked?phaseTone(c,s,n.kind):palette.needs_input} icon={agentWaiting?"MessageSquare":"CircleAlert"}
-      title={agentWaiting?"需要你回答":s.requiredAction?"需要你处理":"阻断原因"}>
-      <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{(agentBlocked&&s.requiredAction)||s.reason||"本轮没有记录说明。"}</Text>
-      {agentWaiting?<Row><Button c={c} title="回复并继续" tone="primary" icon="Reply" onPress={()=>address(n.id)}/></Row>:
-        <NodeRetry key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} busy={busy}
-          retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
-    </ActionCard>}
+    {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):palette.needs_input}
+      asking={!!agentWaiting} title={agentWaiting?"需要你回答":s.requiredAction?"需要你处理":"阻断原因"}
+      reason={(agentBlocked&&s.requiredAction)||s.reason||"本轮没有记录说明。"} busy={busy} reply={()=>address(n.id)}
+      retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
     {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<ActionCard c={c} tone={palette.needs_input} icon="ClipboardCheck" title="交付待确认">
       <Markdown>{s.pendingSubmission.summary}</Markdown>
       <SubmissionEvidence key={s.pendingSubmission.id} c={c} run={r} node={n}
         record={{visit:s.pendingSubmission.visit, receipts:s.pendingSubmission.receipts??[], commits:s.pendingSubmission.commits??[],
           artifacts:s.pendingSubmission.artifacts??[]}} renderCommit={renderCommit}/>
-      <View style={{flexDirection:"row",flexWrap:"wrap",gap:8,paddingTop:12,borderTopWidth:1,borderColor:c.border}}>
-        <Button c={c} title="确认交付" tone="primary" icon="Check" disabled={busy}
+      <View style={{flexDirection:"row",gap:8,paddingTop:12,borderTopWidth:1,borderColor:c.border}}>
+        <Button c={c} title="确认交付" tone="primary" icon="Check" grow disabled={busy}
           onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"accept",submissionId:s.pendingSubmission!.id}))}/>
-        <Button c={c} title="要求修改" icon="Reply" onPress={()=>address(n.id)}/>
+        <Button c={c} title="要求修改" icon="Reply" grow onPress={()=>address(n.id)}/>
       </View>
     </ActionCard>}
     {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host}
@@ -322,11 +334,11 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
       }}/>}
       <View style={wide&&showDiagram?{width:Math.round(Math.min(600,Math.max(420,width*.36))),minHeight:0,borderLeftWidth:1,borderColor:c.border}:{flex:1,minWidth:0,minHeight:0}}>
         <Tabs c={c} items={tabs} active={attachment?null:view} onSelect={key=>pickView(key as typeof view)}
-          trailing={r.status==="ready"&&<Button c={c} title="结束运行" tone="primary" onPress={()=>{pickView("chat");askClose(true);}}/>}/>
+          trailing={r.status==="ready"&&<Button c={c} size="sm" title="结束运行" tone="primary" onPress={()=>{pickView("chat");askClose(true);}}/>}/>
         {chatting?<View style={{flex:1,minHeight:0}}>
           <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:10,rowGap:4,paddingHorizontal:16,paddingVertical:10,borderBottomWidth:1,borderColor:c.border}}>
             <Heading c={c}>{nodeName}</Heading>
-            {s&&<Badge tone={phaseTone(c,s,n?.kind)} dot>{phaseText}</Badge>}
+            {s&&<StatusBadge c={c} tone={nodeStatus(s,n?.kind)}>{phaseText}</StatusBadge>}
           </View>
           {visible&&!fullGraph&&<AgentChat key={JSON.stringify([session.hostId,session.agentId])} {...session}
             testID="flow-node-agent-chat" composer={s?.archived ? false : {controls:"none"}}/>}

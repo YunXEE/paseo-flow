@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { checkLabels, deliveryItemSchema, newItemId, type DeliveryCheck, type DeliveryItem } from "../shared/flow";
-import { Button, Field, Label, Row, type Colors } from "./flow-ui";
+import { AddRow, Button, Field, Label, Row, SectionHeader, ToggleRow, type Colors } from "./flow-ui";
 
 function parseExtensions(value:string){
   return value.split(/[\s,，]+/).filter(Boolean).map(ext=>"."+ext.replace(/^\*?\./,"").toLowerCase());
@@ -15,18 +15,16 @@ function Extensions({c,value,change}:{c:Colors;value:string[];change:(v:string[]
     onChange={text=>{setDraft(text);change(parseExtensions(text));}}/>;
 }
 function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rule?:DeliveryCheck)=>void}){
-  const [open,toggle]=useState(false);
   function choose(type:DeliveryCheck["type"]|undefined){
     if(type!==check?.type)change(type==="command"?{type,program:"",args:[]}:type?{type}:undefined);
-    toggle(false);
   }
   return <View style={{gap:7}}>
-    <Row><Button c={c} title={"校验 · "+(check?checkLabels[check.type]:"仅要求提交")} onPress={()=>toggle(!open)}/></Row>
-    {open&&<Row><Button c={c} title="仅要求提交" active={!check} onPress={()=>choose(undefined)}/>
-      {(Object.keys(checkLabels) as DeliveryCheck["type"][]).map(type=><Button key={type} c={c} title={checkLabels[type]} active={check?.type===type} onPress={()=>choose(type)}/>)}</Row>}
+    <Label c={c} muted>校验方式</Label>
+    <Row><Button c={c} size="sm" tone="outline" title="仅要求提交" active={!check} onPress={()=>choose(undefined)}/>
+      {(Object.keys(checkLabels) as DeliveryCheck["type"][]).map(type=><Button key={type} c={c} size="sm" tone="outline" title={checkLabels[type]} active={check?.type===type} onPress={()=>choose(type)}/>)}</Row>
     {(check?.type==="file"||check?.type==="url")&&<>
       <Extensions c={c} value={check.extensions??[]} change={extensions=>change({...check,extensions})}/>
-      {check.type==="file"&&<Row><Button c={c} title="要求文本内容" active={!!check.text} onPress={()=>change({...check,text:!check.text})}/></Row>}
+      {check.type==="file"&&<ToggleRow c={c} title="要求文本内容" value={!!check.text} onChange={text=>change({...check,text})}/>}
       <Label c={c} muted>{check.type==="file"?"检查 Workspace 内的实际文件。可提交相对路径或 Markdown 文件链接。":"检查 HTTP(S) 地址格式和后缀。需要核对网页内容时可选命令行。"}</Label>
     </>}
     {check?.type==="command"&&<>
@@ -54,39 +52,38 @@ export function Deliverables({c,items,change}:{c:Colors;items:DeliveryItem[];cha
     }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}
   }
   return <View style={{gap:8}}>
-    <View style={{flexDirection:"row",justifyContent:"space-between",alignItems:"center"}}>
-      <Label c={c}>交付内容</Label><Label c={c} muted>{items.length?items.length+" 项必交":"按项添加"}</Label>
-    </View>
+    <SectionHeader c={c} title="交付内容" detail={items.length?items.length+" 项必交":"按项添加"}
+      trailing={<Button c={c} size="sm" tone="ghost" icon="Braces" title="从 JSON 添加" active={json!==null} onPress={()=>{setJson(json===null?"":null);setError("");edit(null);}}/>}/>
+    {json!==null&&<><Field c={c} title="交付项 JSON" value={json} multi hint={'{"name":"文档","des":"请提交一份 Markdown 文档链接"}'} onChange={v=>{setJson(v);setError("");}}
+        trailing={<Button c={c} size="sm" tone="outline" title="加入清单" disabled={!json.trim()} onPress={appendJson}/>}/>
+      {!!error&&<Text selectable style={{color:c.statusDanger,fontSize:12}}>{error}</Text>}</>}
     {items.map((item,index)=>{
       const active=editing===item.id;
-      return <View key={item.id} style={{borderWidth:1,borderColor:active?c.accent:c.border,backgroundColor:c.surface0,borderRadius:7,padding:10,gap:6}}>
-        <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+      return <View key={item.id} style={{borderWidth:1,borderColor:active?c.accent:c.border,backgroundColor:c.surface0,borderRadius:10}}>
+        <View style={{flexDirection:"row",alignItems:"center",gap:2,paddingRight:4}}>
           <Pressable accessibilityRole="button" accessibilityLabel={"编辑交付项 "+(index+1)} accessibilityState={{expanded:active}}
-            onPress={()=>edit(active?null:item.id)} style={{flex:1,minWidth:0,gap:3}}>
-            <Text style={{color:c.foreground,fontWeight:"600",fontSize:13}}>{item.name||"未命名交付项"}</Text>
-            {!active&&!!item.des&&<Text numberOfLines={2} style={{color:c.foregroundMuted,fontSize:12}}>{item.des}</Text>}
+            onPress={()=>edit(active?null:item.id)} style={{flex:1,minWidth:0,flexDirection:"row",alignItems:"center",gap:8,paddingVertical:10,paddingLeft:12}}>
+            <View style={{flex:1,minWidth:0,gap:3}}>
+              <Text style={{color:c.foreground,fontWeight:"500",fontSize:13}}>{item.name||"未命名交付项"}</Text>
+              {!active&&!!item.des&&<Text numberOfLines={2} style={{color:c.foregroundMuted,fontSize:12}}>{item.des}</Text>}
+            </View>
+            {!active&&item.check&&<View style={{paddingHorizontal:8,borderRadius:999,borderWidth:1,borderColor:c.border}}>
+              <Text numberOfLines={1} style={{color:c.foregroundMuted,fontSize:11,lineHeight:18}}>{checkLabels[item.check.type]}</Text></View>}
           </Pressable>
-          {!active&&item.check&&<Text style={{color:c.accent,fontSize:11}}>{checkLabels[item.check.type]}</Text>}
-          {active?<Button c={c} title="收起" onPress={()=>edit(null)}/>:<Pressable accessibilityRole="button" accessibilityLabel={"展开交付项 "+(index+1)}
-            hitSlop={5} onPress={()=>edit(item.id)}><Text style={{color:c.foregroundMuted,paddingHorizontal:4}}>▾</Text></Pressable>}
+          {active&&<Button c={c} size="sm" tone="ghost" iconOnly icon="Trash2" title={"移除交付项 "+(index+1)}
+            onPress={()=>{change(items.filter(v=>v.id!==item.id));edit(null);}}/>}
+          <Button c={c} size="sm" tone="ghost" iconOnly icon={active?"ChevronUp":"ChevronDown"} title={(active?"收起交付项 ":"展开交付项 ")+(index+1)}
+            onPress={()=>edit(active?null:item.id)}/>
         </View>
-        {active&&<>
+        {active&&<View style={{gap:8,paddingHorizontal:12,paddingBottom:12}}>
           <Field c={c} title="交付项名称" maxLength={160} value={item.name} hint="例如：文档、演示录像或设计稿链接" onChange={name=>update(item.id,{name})}/>
           <Field c={c} title="交付说明" maxLength={4000} value={item.des} autoGrow hint="告诉 Agent 应该交什么、以什么形式提交" onChange={des=>update(item.id,{des})}/>
-          <View style={{flexDirection:"row",alignItems:"flex-start",gap:7}}>
-            <View style={{flex:1,minWidth:0}}><CheckFields c={c} check={item.check} change={check=>update(item.id,{check})}/></View>
-            <Pressable accessibilityRole="button" accessibilityLabel={"移除交付项 "+(index+1)} hitSlop={4}
-              onPress={()=>{change(items.filter(v=>v.id!==item.id));edit(null);}}>
-              <Text style={{color:c.foregroundMuted,fontSize:12,paddingVertical:7}}>移除</Text></Pressable>
-          </View>
-        </>}
+          <CheckFields c={c} check={item.check} change={check=>update(item.id,{check})}/>
+        </View>}
       </View>;
     })}
-    <Row><Button c={c} title="＋ 添加交付项" disabled={items.length>=64} onPress={()=>{
+    <AddRow c={c} title="添加交付项" disabled={items.length>=64} onPress={()=>{
       const item={id:newItemId(),name:"",des:""};change([...items,item]);edit(item.id);setJson(null);setError("");
-    }}/><Button c={c} title="从 JSON 添加" active={json!==null} onPress={()=>{setJson(json===null?"":null);setError("");edit(null);}}/></Row>
-    {json!==null&&<><Field c={c} title="交付项 JSON" value={json} multi hint={'{"name":"文档","des":"请提交一份 Markdown 文档链接"}'} onChange={v=>{setJson(v);setError("");}}/>
-      <Row><Button c={c} title="加入清单" disabled={!json.trim()} onPress={appendJson}/></Row>
-      {!!error&&<Text selectable style={{color:c.statusDanger,fontSize:12}}>{error}</Text>}</>}
+    }}/>
   </View>;
 }
