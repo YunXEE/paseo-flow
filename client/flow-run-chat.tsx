@@ -5,7 +5,7 @@ import { ChatScrollPosition, findChatReference, recentChatLimit } from "./flow-c
 import { recipientLabel } from "./flow-chat-target";
 import { chatAuthorColors, formatChatTime } from "./flow-history";
 import { statusPalette } from "./status-colors";
-import { Button, Label, Row, controlHeight, type Colors } from "./flow-ui";
+import { Button, Label, controlHeight, type Colors } from "./flow-ui";
 
 const rowGap = 10;
 
@@ -16,11 +16,13 @@ interface Props {
   all: boolean;
   showAll: (all: boolean) => void;
   confirming: boolean;
+  // The message lookup line shows while the room's search button is on. Turning it off returns to the latest messages.
+  finding: boolean;
   header: ReactNode;
   children: (afterSend: () => void) => ReactNode;
 }
 
-export function RunChat({c, messages, nodes, all, showAll, confirming, header, children}: Props) {
+export function RunChat({c, messages, nodes, all, showAll, confirming, finding, header, children}: Props) {
   const scroll = useRef<ScrollView>(null);
   const [position] = useState(() => new ChatScrollPosition());
   const [prefixCount, setPrefixCount] = useState(0);
@@ -90,6 +92,15 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
   useLayoutEffect(() => {
     follow(position.canFollow());
   }, [newest, position]);
+  const wasFinding = useRef(finding);
+  useLayoutEffect(() => {
+    if (wasFinding.current && !finding) {
+      if (reference) latest();
+      setQuery("");
+      setLookupError("");
+    }
+    wasFinding.current = finding;
+  }, [finding]);
 
   const dark = statusPalette(c).dim;
   const colorFor = useMemo(() => chatAuthorColors(messages, dark), [messages, dark]);
@@ -123,17 +134,17 @@ export function RunChat({c, messages, nodes, all, showAll, confirming, header, c
     </View>;
   }
   return <View style={{flex:1, minHeight:0}}>
-    <View style={{paddingHorizontal:16, paddingVertical:8, gap:4, borderBottomWidth:1, borderColor:c.border}}>
-      <Row>
-        <TextInput accessibilityLabel="群聊消息序号" value={query} onChangeText={text => {setQuery(text); setLookupError("");}}
+    {finding && <View style={{paddingHorizontal:16, paddingVertical:6, gap:4, borderBottomWidth:1, borderColor:c.border}}>
+      <View style={{flexDirection:"row", alignItems:"center", gap:4}}>
+        <TextInput autoFocus accessibilityLabel="群聊消息序号" value={query} onChangeText={text => {setQuery(text); setLookupError("");}}
           placeholder="消息序号 #123" placeholderTextColor={c.foregroundMuted} returnKeyType="search" onSubmitEditing={locate}
-          style={{width:120, maxWidth:"100%", height:controlHeight("sm"), color:c.foreground, backgroundColor:c.surface0, borderColor:c.border,
+          style={{flex:1, minWidth:0, maxWidth:200, height:controlHeight("sm"), color:c.foreground, backgroundColor:c.surface0, borderColor:c.border,
             borderWidth:1, borderRadius:8, paddingHorizontal:10, paddingVertical:0, fontSize:13}}/>
-        <Button c={c} size="sm" title="定位" tone="ghost" icon="Search" onPress={locate}/>
+        <Button c={c} size="sm" title="定位" tone="ghost" onPress={locate}/>
         {reference && <Button c={c} size="sm" title="返回最新" tone="ghost" icon="ArrowDown" onPress={latest}/>}
-      </Row>
+      </View>
       {!!lookupError && <Text accessibilityRole="alert" style={{color:c.statusDanger,fontSize:12}}>{lookupError}</Text>}
-    </View>
+    </View>}
     <ScrollView key={reference?.visit ?? 0} ref={scroll} testID="flow-chat-scroll" style={{flex:1, minHeight:0}} keyboardShouldPersistTaps="handled"
       contentContainerStyle={{padding:16, gap:rowGap}} scrollEventThrottle={16}
       onLayout={event => follow(position.viewportChanged(event.nativeEvent.layout.height))}

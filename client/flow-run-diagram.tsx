@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import {drawingEntries, freeOutputs, maxFlowNodes, type Attachment, type Run} from "../shared/flow";
 import {deliveredOutputs} from "../shared/flow-topology";
 import { fitCamera, nodeHeight, nodeWidth, portAt, routedLinks, toScreen } from "./flow-geometry";
 import { FlowSurface, runOutletColor, outletName } from "./flow-surface";
-import { Button, nodeStatus, nodeStatusLabel, type Colors, type Interaction } from "./flow-ui";
+import { Button, nodeStatus, nodeStatusLabel, type Colors } from "./flow-ui";
 import { StatusMark } from "./status-mark";
 
 // Node names are too small to read below this zoom, so the selected or hovered node gets a floating label.
@@ -14,7 +14,7 @@ const labelZoom=.5;
 export function RunDiagram({c,run,nodeId,select,onAppend,onExpand,fill=false}:{c:Colors;run:Run;nodeId:string;select:(id:string)=>void;
   onAppend:(at:Attachment)=>void;onExpand:()=>void;fill?:boolean}) {
   const graph=run.graph, [size,resize]=useState({width:0,height:0});
-  const [focused,focus]=useState(false), [picking,pick]=useState(false), [hovered,hover]=useState<string|null>(null);
+  const [focused,focus]=useState(false), [hovered,hover]=useState<string|null>(null);
   const routes=useMemo(()=>routedLinks(graph.nodes),[graph.nodes]);
   const delivered=useMemo(()=>deliveredOutputs(run),[run]);
   const fit=useMemo(()=>fitCamera(graph.nodes,size,Math.min(32,size.height/6)),[graph.nodes,size]);
@@ -25,13 +25,12 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand,fill=false}:{c
   const labelled=camera.zoom<labelZoom?graph.nodes.find(n=>n.id===(hovered??nodeId)):undefined;
   // On a phone the toolbar keeps its title on one line and shows the view buttons as icons.
   const narrow=size.width>0&&size.width<520;
-  return <View testID="flow-run-diagram" style={fill?{flex:1,minWidth:0,minHeight:0}:{height:"35%",minHeight:150,maxHeight:360,borderBottomWidth:1,borderColor:c.border}}>
+  return <View testID="flow-run-diagram" style={fill?{flex:1,minWidth:0,minHeight:0}:{height:"32%",minHeight:140,maxHeight:320,borderBottomWidth:1,borderColor:c.border}}>
     <View style={{minHeight:42,paddingLeft:14,paddingRight:8,flexDirection:"row",alignItems:"center",gap:6,borderBottomWidth:fill?1:0,borderColor:c.border}}>
       <Icon name="Workflow" size={15} color={c.foregroundMuted}/>
       <Text numberOfLines={1} style={{color:c.foreground,fontSize:13,fontWeight:"500",flexShrink:0}}>运行图</Text>
       <Text numberOfLines={1} style={{color:c.foregroundMuted,fontSize:12,flexShrink:1}}>v{graph.revision}{addedNodes ? " · +"+addedNodes+" 节点" : ""}</Text>
       <View style={{flex:1}}/>
-      <Button c={c} size="sm" tone="ghost" icon="List" title="选择节点" iconOnly={narrow} active={picking} onPress={()=>pick(!picking)}/>
       <Button c={c} size="sm" tone="ghost" icon={focused?"Scan":"Crosshair"} title={focused?"适应全图":"聚焦节点"} iconOnly={narrow} onPress={()=>focus(!focused)}/>
       <Button c={c} size="sm" tone="ghost" icon="Maximize2" title="打开全图" iconOnly testID="flow-run-expand" onPress={onExpand}/>
     </View>
@@ -72,19 +71,6 @@ export function RunDiagram({c,run,nodeId,select,onAppend,onExpand,fill=false}:{c
             <Text style={{color:tone,fontSize:15,lineHeight:16,fontWeight:"600"}}>+</Text>
           </Pressable>;
         }))}</>}
-      {picking&&<ScrollView style={{position:"absolute",top:8,right:8,width:Math.min(360,size.width-16),maxHeight:Math.max(120,size.height-16),
-        backgroundColor:c.surface1,borderWidth:1,borderColor:c.border,borderRadius:10,
-        shadowColor:"#000",shadowOpacity:.35,shadowRadius:18,shadowOffset:{width:0,height:8}}}
-        contentContainerStyle={{padding:6,gap:2}}>{graph.nodes.map(n=>{
-          const state=run.states[n.id], current=n.id===nodeId;
-          return <Pressable key={n.id} accessibilityRole="button" accessibilityState={{selected:current}} onPress={()=>{select(n.id);pick(false);}}
-            style={press=>({flexDirection:"row",alignItems:"center",gap:9,paddingVertical:7,paddingHorizontal:10,borderRadius:6,
-              backgroundColor:current||press.pressed||(press as Interaction).hovered?c.surface2:"transparent"})}>
-            <StatusMark c={c} tone={nodeStatus(state,n.kind)}/>
-            <Text numberOfLines={1} style={{flex:1,color:c.foreground,fontSize:13,fontWeight:current?"600":"400"}}>{n.name}</Text>
-            <Text style={{color:c.foregroundMuted,fontSize:12}}>{nodeStatusLabel(state,n.kind)}</Text>
-          </Pressable>;
-        })}</ScrollView>}
     </View>
   </View>;
 }

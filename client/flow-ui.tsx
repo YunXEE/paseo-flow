@@ -197,12 +197,13 @@ export function Confirm({c,title,message,action,busy=false,error,danger=true,onC
   if(Dialog)return <Dialog title={title} open onOpenChange={open=>{if(!open&&!busy)onCancel();}}><Dialog.Content>{body}</Dialog.Content></Dialog>;
   return <Card c={c}><Heading c={c}>{title}</Heading>{body}</Card>;
 }
-export interface TabItem { key:string; title:string; disabled?:boolean }
+// `label` names the tab for assistive tech when its visible title is a short form.
+export interface TabItem { key:string; title:string; label?:string; disabled?:boolean }
 export function Tabs({c,items,active,onSelect,trailing}:{c:Colors;items:readonly TabItem[];active:string|null;onSelect:(key:string)=>void;trailing?:ReactNode}) {
   return <View accessibilityRole="tablist" style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:20,paddingHorizontal:16,minHeight:42,borderBottomWidth:1,borderColor:c.border}}>
     {items.map(item=>{
       const selected=item.key===active;
-      return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.title} accessibilityState={{selected,disabled:item.disabled}}
+      return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label??item.title} accessibilityState={{selected,disabled:item.disabled}}
         disabled={item.disabled} onPress={()=>onSelect(item.key)}
         style={{minHeight:42,justifyContent:"center",borderBottomWidth:2,marginBottom:-1,borderColor:selected?c.accent:"transparent",opacity:item.disabled?.4:1}}>
         {state=><Text style={{fontSize:13,fontWeight:"500",

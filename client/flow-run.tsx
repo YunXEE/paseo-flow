@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { canMentionAll, getRun, humanAction, closeRun, deliveryReview, isWaitingForJoin, sendChat, setBroadcastPermission, type Attachment, type FlowNode, type Run } from "../shared/flow";
 import { RunDiagram } from "./flow-run-diagram";
+import { NodeSwitcher } from "./flow-node-switcher";
 import { RunAppendForm } from "./flow-run-append";
 import { FullRunGraph } from "./flow-run-fullscreen";
 import { NodeHistory, SubmissionEvidence, type RecordedCommit } from "./flow-node-history";
@@ -19,9 +20,8 @@ import { useProjectMode } from "./project-mode";
 import { useFlowWorkspaces } from "./flow-workspaces";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
-import { Button, Card, Chip, Field, Group, Heading, Label, Row, StatusBadge, Tabs, ToggleRow, mono, nodeStatus, nodeStatusLabel, phaseKey, phaseStatus,
+import { Button, Card, Chip, Field, Group, Heading, Label, Row, StatusBadge, Tabs, ToggleRow, mono, nodeStatus, phaseKey,
   phaseTone, phaseTones, runStatus, runStatusLabel, type Colors, type PhaseKey } from "./flow-ui";
-import { StatusMark } from "./status-mark";
 import { statusPalette } from "./status-colors";
 import { hostRpcSources } from "./host-rpc";
 
@@ -132,42 +132,40 @@ export function RunRoom(props:Props) {
   </View>;
 }
 
-// The progress bar runs from finished work to the states that still hold the run.
+// The progress bar runs from finished work to the states that still hold the run. Its colors match the node marks.
 const progressOrder=["done","running","waiting","joining","blocked"] as const;
-const progressNames={running:"运行中",waiting:"待处理",joining:"等待汇合",blocked:"阻断"} as const;
-function RunHeader({c,run:r,manual,attention,select,error,wrap}:{c:Colors;run:Run;manual:number;attention:FlowNode[];select:(id:string)=>void;error?:string;wrap:boolean}) {
+// The run's state in two short lines: its name, then its status, its progress and a chip for each node that waits
+// on the maintainer. A narrow room moves the chips to one scrolling line of their own.
+function RunHeader({c,run:r,manual,attention,select,error,wrap,graph,end}:{c:Colors;run:Run;manual:number;attention:FlowNode[];select:(id:string)=>void;
+  error?:string;wrap:boolean;graph?:{open:boolean;toggle:()=>void};end?:()=>void}) {
   const tones=phaseTones(c);
   const counts:Record<PhaseKey,number>={pending:0,running:0,waiting:0,joining:0,blocked:0,done:0};
   for(const node of r.graph.nodes)counts[phaseKey(r.states[node.id],node.kind)]++;
   const total=r.graph.nodes.length;
-  return <View style={{paddingHorizontal:16,paddingVertical:12,gap:10,borderBottomWidth:1,borderColor:c.border}}>
-    <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:10,rowGap:6}}>
-      <Text accessibilityRole="header" style={{color:c.foreground,fontSize:16,lineHeight:22,fontWeight:"500",flexShrink:1}}>{r.graph.name}</Text>
+  const chips=attention.map(node=>{
+    const state=r.states[node.id];
+    const status=node.kind==="human"?"待判断":state.phase==="blocked"?"阻断":state.pendingSubmission?"待验收":"待回复";
+    return <Chip key={node.id} c={c} tone={nodeStatus(state,node.kind)} title={status+" · "+node.name} onPress={()=>select(node.id)}/>;
+  });
+  return <View style={{paddingHorizontal:16,paddingVertical:10,gap:8,borderBottomWidth:1,borderColor:c.border}}>
+    <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+      <Text accessibilityRole="header" numberOfLines={2} style={{flex:1,minWidth:0,color:c.foreground,fontSize:15,lineHeight:21,fontWeight:"500"}}>{r.graph.name}</Text>
+      {graph&&<Button c={c} size="sm" tone="ghost" icon="Workflow" title="运行图" active={graph.open} onPress={graph.toggle}/>}
+    </View>
+    <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:10,rowGap:8}}>
       <StatusBadge c={c} tone={runStatus(r.status)}>{runStatusLabel(r.status,manual)}</StatusBadge>
-    </View>
-    <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:14,rowGap:6}}>
-      <View accessibilityRole="progressbar" accessibilityValue={{min:0,max:total,now:counts.done}}
-        style={{flexDirection:"row",width:220,maxWidth:"100%",height:6,borderRadius:3,overflow:"hidden",backgroundColor:c.surface2}}>
-        {progressOrder.map(key=>counts[key]>0&&<View key={key} style={{width:`${counts[key]/Math.max(1,total)*100}%`,backgroundColor:tones[key]}}/>)}
+      <View style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:140,maxWidth:360,flexDirection:"row",alignItems:"center",gap:8}}>
+        <View accessibilityRole="progressbar" accessibilityLabel={counts.done+"/"+total+" 节点已完成"} accessibilityValue={{min:0,max:total,now:counts.done}}
+          style={{flex:1,flexDirection:"row",height:4,borderRadius:2,overflow:"hidden",backgroundColor:c.surface2}}>
+          {progressOrder.map(key=>counts[key]>0&&<View key={key} style={{width:`${counts[key]/Math.max(1,total)*100}%`,backgroundColor:tones[key]}}/>)}
+        </View>
+        <Text style={{color:c.foregroundMuted,fontSize:12}}>{counts.done}/{total} 已完成</Text>
       </View>
-      <Text style={{color:c.foreground,fontSize:12,fontWeight:"500"}}>{counts.done}/{total} 节点已完成</Text>
-      {(["running","waiting","joining","blocked"] as const).filter(key=>counts[key]>0).map(key=>
-        <View key={key} style={{flexDirection:"row",alignItems:"center",gap:4}}>
-          <StatusMark c={c} tone={phaseStatus(key)}/>
-          <Text style={{color:c.foregroundMuted,fontSize:12}}>{progressNames[key]} {counts[key]}</Text>
-        </View>)}
+      {wrap&&chips}
+      {end&&<View style={{marginLeft:"auto"}}><Button c={c} size="sm" title="结束运行" tone="primary" onPress={end}/></View>}
     </View>
-    {attention.length>0&&(()=>{
-      const chips=[<Text key="label" style={{color:c.foregroundMuted,fontSize:12}}>待你处理</Text>,...attention.map(node=>{
-        const state=r.states[node.id];
-        const status=node.kind==="human"?"待判断":state.phase==="blocked"?"阻断":state.pendingSubmission?"待验收":"待回复";
-        return <Chip key={node.id} c={c} tone={nodeStatus(state,node.kind)} title={status+" · "+node.name} onPress={()=>select(node.id)}/>;
-      })];
-      // A narrow panel keeps the requests on one scrolling line, so they do not push the graph off screen.
-      return wrap?<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>{chips}</View>:
-        <ScrollView horizontal style={{flexGrow:0,marginHorizontal:-16}} contentContainerStyle={{alignItems:"center",gap:8,paddingHorizontal:16}}
-          keyboardShouldPersistTaps="handled">{chips}</ScrollView>;
-    })()}
+    {!wrap&&chips.length>0&&<ScrollView horizontal style={{flexGrow:0,marginHorizontal:-16}} contentContainerStyle={{alignItems:"center",gap:8,paddingHorizontal:16}}
+      keyboardShouldPersistTaps="handled">{chips}</ScrollView>}
     {!!error&&<Text selectable style={{color:c.statusDanger,fontSize:13}}>{error}</Text>}
   </View>;
 }
@@ -183,8 +181,13 @@ function ActionCard({c,tone,icon,title,action,children}:{c:Colors;tone:string;ic
     {children}
   </Card>;
 }
-// Wide windows show the graph and the inspector side by side. Narrow ones stack them.
+// Wide windows show the graph and the inspector side by side. Narrow ones fold the graph away until the header's
+// button opens it above the inspector.
 const splitWidth=1000;
+// Whether a narrow room shows its graph. The choice holds for the session, across runs and panels.
+let graphOpenByDefault=false;
+// Below this width the tabs show their short names.
+const shortTabsWidth=480;
 
 function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,openAgent,openChanges,queryError,refresh,refreshDecision,visible,setTabTitle}:Props & {
   run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>; refreshDecision:()=>Promise<unknown>;
@@ -204,6 +207,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   const [attachment,setAttachment]=useState<Attachment|null>(null);
   const [fullGraph,setFullGraph]=useState(false);
   const [width,setWidth]=useState(0);
+  const [graphOpen,setGraphOpen]=useState(graphOpenByDefault), [finding,setFinding]=useState(false);
+  function toggleGraph(){graphOpenByDefault=!graphOpen;setGraphOpen(!graphOpen);}
   const handledRequest=useRef<TaskTarget|undefined>(undefined);
   const boundId=bound?.id;
   const boundVisit=boundId ? deliveryReview(r,boundId)?.visit ?? r.states[boundId]?.visit : undefined;
@@ -219,7 +224,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
     switchView(request.view);
     if (request.view==="chat") setChatVisit(visit=>visit+1);
     read(requestsCurrentVisit(request,boundId,boundVisit) ? {node:boundId,visit:Math.max(1,boundVisit)} : null);
-    setAttachment(null);askClose(false);setError("");
+    setAttachment(null);askClose(false);setError("");setFinding(false);
   }, [request,r.id,initialAgent,boundId,boundVisit]);
   const n=r.graph.nodes.find(n=>n.id===nodeId);
   const s=n?r.states[n.id]:undefined;
@@ -229,15 +234,19 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
     setTabTitle(nodeName ? "Flow 任务 · "+nodeName : null);
     return ()=>setTabTitle(null);
   },[setTabTitle,nodeName]);
-  const session=n?.kind==="agent" && s?.agentId && (!n.remote || s.remoteVisits?.some(binding=>binding.visit===s.visit))
-    ? {agentId:s.agentId,hostId:n.remote?.hostId??host} : null;
+  // A node's agent conversation, once its current visit has one.
+  function agentSession(node?:FlowNode){
+    const state=node&&r.states[node.id];
+    return node?.kind==="agent" && state?.agentId && (!node.remote || state.remoteVisits?.some(binding=>binding.visit===state.visit))
+      ? {agentId:state.agentId,hostId:node.remote?.hostId??host} : null;
+  }
+  const session=agentSession(n);
   const changesWorkspace=n?.kind==="agent"&&session&&!n.remote?s?.workspaceId??n.workspaceId:undefined;
   const sortsChanges=useNodeChanges(host,changesWorkspace,visible);
   const view=selectedView==="agent" && (!AgentChat || !session || s?.launch!=="none") ? "records" : selectedView;
   const chatting=view==="agent" && !!session && !attachment;
-  const window=useWindowDimensions();
   const wide=width>=splitWidth;
-  const showDiagram=!!n&&(wide||!(chatting&&(window.width<700||window.height<550)));
+  const showDiagram=!!n&&(wide||graphOpen);
   const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
   const closed=r.status==="closed"||r.status==="closing";
   const agentBlocked=n?.kind==="agent"&&s&&waitingForAction&&s.visit>0;
@@ -254,7 +263,12 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   function pickView(next:typeof view,selected=nodeId,canRead=true){
     if(next==="chat") setChatVisit(visit=>visit+1);
     read(canRead&&next==="records"&&selected&&r.states[selected]?{node:selected,visit:readingTarget(selected)}:null);
-    setAttachment(null);switchView(next);askClose(false);setError("");
+    setAttachment(null);switchView(next);askClose(false);setError("");setFinding(false);
+  }
+  // The conversation tab stays on conversations while it switches nodes, if the next node has one.
+  function switchChat(id:string){
+    if(agentSession(r.graph.nodes.find(node=>node.id===id))&&r.states[id]?.launch==="none"){select(id);pickView("agent",id);}
+    else selectNode(id);
   }
   async function command<T,>(fn:()=>Promise<T>,after?:(value:T)=>void){
     if(sending.current)return;sending.current=true;setBusy(true);setError("");
@@ -267,13 +281,13 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
     const workspaceId=remote?s.remoteVisits?.find(record=>record.visit===v.visit)?.workspaceId??"":n.kind==="agent"?s.workspaceId??n.workspaceId:r.workspaceId??"";
     return <CommitReview key={v.cwd+v.hash} c={c} host={remote?.hostId??host} remote={!!remote} visible={visible} record={{hash:v.hash,cwd:v.cwd,workspaceId}}/>;
   }
-  const phaseText=n&&s?nodeStatusLabel(s,n.kind):"";
   const profile=n?.kind==="agent"?r.profiles?.find(p=>p.id===n.profileId)?.name:undefined;
   const remoteHost=n?.kind==="agent"&&n.remote&&s?(hosts.find(target=>target.serverId===n.remote!.hostId)?.label??n.remote.hostId)+
     (s.phase==="running"&&!s.remoteVisits?.some(record=>record.visit===s.visit)?" · 等待执行主机接单":""):undefined;
-  const tabs=[{key:"records",title:"节点记录"},
-    ...(AgentChat&&session?[{key:"agent",title:"节点对话",disabled:s?.launch!=="none"}]:[]),
-    {key:"chat",title:"Flow 群聊"},{key:"decisions",title:"维护者判据"}];
+  const short=width>0&&width<shortTabsWidth;
+  const tabs=[{key:"records",title:short?"记录":"节点记录",label:"节点记录"},
+    ...(AgentChat&&session?[{key:"agent",title:short?"对话":"节点对话",label:"节点对话",disabled:s?.launch!=="none"}]:[]),
+    {key:"chat",title:short?"群聊":"Flow 群聊",label:"Flow 群聊"},{key:"decisions",title:short?"判据":"维护者判据",label:"维护者判据"}];
   // One action sits at the end of the node's details; two share a line in equal halves.
   const actions=session?1+(sortsChanges?1:0):0;
   const meta=[profile&&"Agent Profile · "+profile,session&&s&&"第 "+s.turns.length+" 轮",remoteHost].filter(Boolean).join(" · ");
@@ -281,10 +295,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
     onPress={()=>openAgent(session.agentId,session.hostId)}/>;
   const records=view==="records"&&n&&s?<>
     <View style={{gap:10}}>
-      <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:10,rowGap:6}}>
-        <Heading c={c} size={16}>{n.name}</Heading>
-        <StatusBadge c={c} tone={nodeStatus(s,n.kind)}>{phaseText}</StatusBadge>
-      </View>
+      <NodeSwitcher c={c} run={r} node={n} onSelect={selectNode}/>
       {!!meta&&<View style={{flexDirection:"row",alignItems:"center",gap:12}}>
         <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{meta}</Text>
         {actions===1&&openSession}
@@ -326,7 +337,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
   </>:<Label c={c} muted>此运行没有节点记录。</Label>;
   return <View onLayout={event=>{const next=event.nativeEvent.layout.width;setWidth(old=>Math.abs(old-next)<1?old:next);}}
     style={{flex:1,minWidth:0,minHeight:0,backgroundColor:c.surface0}}>
-    <RunHeader c={c} run={r} manual={manual.length} attention={attention} select={selectNode} error={error||queryError||r.error} wrap={width>=640}/>
+    <RunHeader c={c} run={r} manual={manual.length} attention={attention} select={selectNode} error={error||queryError||r.error} wrap={width>=640}
+      graph={wide||!n?undefined:{open:graphOpen,toggle:toggleGraph}} end={r.status==="ready"?()=>{pickView("chat");askClose(true);}:undefined}/>
     <View style={{flex:1,minWidth:0,minHeight:0,flexDirection:wide?"row":"column"}}>
       {n&&showDiagram&&<RunDiagram c={c} run={r} nodeId={n.id} fill={wide} select={selectNode} onExpand={()=>setFullGraph(true)} onAppend={at=>{
         if(busy)return;
@@ -334,15 +346,15 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,op
       }}/>}
       <View style={wide&&showDiagram?{width:Math.round(Math.min(600,Math.max(420,width*.36))),minHeight:0,borderLeftWidth:1,borderColor:c.border}:{flex:1,minWidth:0,minHeight:0}}>
         <Tabs c={c} items={tabs} active={attachment?null:view} onSelect={key=>pickView(key as typeof view)}
-          trailing={r.status==="ready"&&<Button c={c} size="sm" title="结束运行" tone="primary" onPress={()=>{pickView("chat");askClose(true);}}/>}/>
+          trailing={view==="chat"&&!attachment&&<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title="定位消息" active={finding} onPress={()=>setFinding(!finding)}/>}/>
         {chatting?<View style={{flex:1,minHeight:0}}>
-          <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:10,rowGap:4,paddingHorizontal:16,paddingVertical:10,borderBottomWidth:1,borderColor:c.border}}>
-            <Heading c={c}>{nodeName}</Heading>
-            {s&&<StatusBadge c={c} tone={nodeStatus(s,n?.kind)}>{phaseText}</StatusBadge>}
-          </View>
+          {n&&<View style={{paddingHorizontal:16,paddingVertical:10,borderBottomWidth:1,borderColor:c.border}}>
+            <NodeSwitcher c={c} run={r} node={n} onSelect={switchChat}/>
+          </View>}
           {visible&&!fullGraph&&<AgentChat key={JSON.stringify([session.hostId,session.agentId])} {...session}
             testID="flow-node-agent-chat" composer={s?.archived ? false : {controls:"none"}}/>}
-        </View>:view==="chat"&&!attachment?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} nodes={r.graph.nodes.filter(node=>node.kind==="agent")} all={all} showAll={showAll} confirming={confirm&&!closed} header={<>
+        </View>:view==="chat"&&!attachment?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} nodes={r.graph.nodes.filter(node=>node.kind==="agent")} all={all} showAll={showAll} confirming={confirm&&!closed}
+          finding={finding} header={<>
           {!closed&&r.status==="ready"&&<Label c={c} muted>本次路径已完成，等待你手动结束。</Label>}
           {confirm&&!closed&&<Row><Label c={c} muted>结束时会归档已查看的交付会话，未查看的保留到手动归档。</Label>
             <Button c={c} title="确认结束" tone="primary" disabled={busy} onPress={()=>void command(()=>close({run:r.id}))}/>
