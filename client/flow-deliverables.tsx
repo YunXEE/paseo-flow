@@ -14,6 +14,15 @@ function Extensions({c,value,change}:{c:Colors;value:string[];change:(v:string[]
   return <Field c={c} title="允许的后缀（可选）" hint="例如 .md，多个用逗号分隔" value={draft}
     onChange={text=>{setDraft(text);change(parseExtensions(text));}}/>;
 }
+const parsePaths=(value:string)=>value.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+function ScopePaths({c,value,change}:{c:Colors;value:string[];change:(v:string[]|undefined)=>void}){
+  const [draft,setDraft]=useState(value.join("\n"));
+  useEffect(()=>{
+    if(parsePaths(draft).join("\n")!==value.join("\n"))setDraft(value.join("\n"));
+  },[draft,value]);
+  return <Field c={c} title="允许改动的路径（可选，每行一个）" multi hint={"例如 Assets/Arts/Foo\nDCC/Foo"} value={draft}
+    onChange={text=>{setDraft(text);const paths=parsePaths(text);change(paths.length?paths:undefined);}}/>;
+}
 function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rule?:DeliveryCheck)=>void}){
   function choose(type:DeliveryCheck["type"]|undefined){
     if(type!==check?.type)change(type==="command"?{type,program:"",args:[]}:type?{type}:undefined);
@@ -32,7 +41,10 @@ function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rul
       <Field c={c} title="参数（每行一个）" value={check.args.join("\n")} multi hint="例如 tools/check-delivery.mjs" onChange={v=>change({...check,args:v?v.split("\n"):[]})}/>
       <Label c={c} muted>在节点 Workspace 运行。命令从标准输入读取含 value 的 JSON，退出码 0 表示通过。</Label>
     </>}
-    {check?.type==="commit"&&<Label c={c} muted>在节点的 Git 仓库中核实提交哈希。</Label>}
+    {check?.type==="commit"&&<>
+      <ScopePaths c={c} value={check.paths??[]} change={paths=>change(paths?{...check,paths}:{type:"commit"})}/>
+      <Label c={c} muted>在节点的 Git 仓库中核实提交哈希，可填多个。填写允许路径后，提交只能改动这些仓库相对路径内的文件，同名 .meta 自动允许；越界的提交、合并提交和不在当前分支上的提交会被拒收。</Label>
+    </>}
   </View>;
 }
 

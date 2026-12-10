@@ -14,7 +14,7 @@ import { git, repository } from "./git";
 import { canPreview, captureArtifact } from "./flow-artifacts";
 import type { Artifact, DecisionClaim, Receipt, SubmittedItem } from "../shared/flow";
 import { findLaunchProfile, launchConfig, snapshotProfiles } from "./flow-profiles";
-import { collectDeliveries, resolveCommit } from "./flow-deliveries";
+import { checkCommitScope, collectDeliveries, resolveCommit } from "./flow-deliveries";
 import { ExternalWebhookServer, WebhookError } from "./flow-webhook";
 import type { WebhookIntegrationReply } from "../shared/flow";
 import type { ExternalDelivery } from "../shared/external-webhook";
@@ -23,7 +23,7 @@ import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-d
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
 import { recordView, requireReview, scheduleClosedDeliveries } from "./flow-delivery-review";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
-import { broadcastTarget, canMentionAll, chatMembers, outputs } from "../shared/flow";
+import { broadcastTarget, canMentionAll, chatMembers, nodeCommitScope, outputs } from "../shared/flow";
 import { appendWorkerContext, hasUnrecordedNativeDelivery } from "./flow-worker-context";
 import { evaluatePullRequest, githubPullRequests, type PullRequestService } from "./flow-pr";
 import { addressedTo, appendDecisions, chatAddress, decisionLine, flowContext, hasHumanGate, pendingMention } from "./flow-collaboration";
@@ -545,9 +545,12 @@ export class FlowRuntime {
           if(!previews.some(p=>p.path===preview.path))previews.push(preview);
         }
         const cwd=hashes.length ? await repository(directory) : "";
+        const scope=nodeCommitScope(node.deliverables);
         for(const ref of new Set(hashes)) {
           const hash=await resolveCommit(cwd,ref);
-          if(!commits.some(commit=>commit.hash===hash))commits.push({hash,cwd,visit});
+          if(commits.some(commit=>commit.hash===hash))continue;
+          if(scope)await checkCommitScope(cwd,hash,scope);
+          commits.push({hash,cwd,visit});
         }
       }
       const outcome=this.store.update(a.run,r=>{
@@ -917,6 +920,8 @@ export class FlowRuntime {
       guidanceSection("约束（必须遵守）", constraints),
       guidanceSection("鼓励（可按需采纳）", encouragements),
       items.length?"本轮必交内容：按每项 name、des 提供实际结果或链接。flow_finish 的 deliveries 用 itemId 对应 id，value 填交付值。定义中如有 check，工作台会自动执行校验。\n"+items.join("\n"):"",
+      n.deliverables?.some(item=>item.check?.type==="commit"&&item.check.paths?.length)?
+        "Git Commit 交付项的 check.paths 是该提交允许改动的路径（相对仓库根目录的文件夹或文件，同名 .meta 自动允许）。只提交这些路径内的文件；越界的提交、合并提交和不在当前分支上的提交会被拒收。一项可填多个提交哈希，用空格分隔。":"",
       n.deliverables?.some(item=>item.check?.type==="github-pr")?
         "交付 PR 时可用 Paseo 的 subscribe_change_request 订阅。交付后仅报告 PR 变化或与用户对齐评论，返工由独立修复 Agent 执行，合并由 Flow 判断符负责。":"",
       r.graph.nodes.some(node=>node.id===s.from&&node.kind==="webhook"&&node.pullRequest&&r.states[node.id].lastExit==="no")?

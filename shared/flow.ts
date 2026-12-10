@@ -15,10 +15,28 @@ export const deliveryCheckSchema=z.discriminatedUnion("type",[
   z.object({type:z.literal("file"),extensions:suffixes,text:z.boolean().optional()}).strict(),
   z.object({type:z.literal("url"),extensions:suffixes}).strict(),
   z.object({type:z.literal("github-pr")}).strict(),
-  z.object({type:z.literal("commit")}).strict(),
+  z.object({type:z.literal("commit"),paths:z.array(z.string().trim().min(1).max(512)).max(64).optional()}).strict(),
   z.object({type:z.literal("command"),program:z.string().max(512),args:z.array(z.string().max(2048)).max(64).default([])}).strict(),
 ]);
 export type DeliveryCheck=z.infer<typeof deliveryCheckSchema>;
+/** A repository-relative folder or file a delivered commit may touch. */
+export function scopePath(raw:string) {
+  const path=raw.trim().replaceAll("\\","/").replace(/^(\.\/)+/,"").replace(/\/{2,}/g,"/").replace(/\/+$/,"");
+  if(/[*?[\]]/.test(path))throw Error("允许路径不支持通配符："+raw);
+  if(!path||path.startsWith("/")||/^[a-z]:/i.test(path)||path.split("/").some(part=>part==="."||part===".."))
+    throw Error("允许路径须为仓库内的相对路径："+raw);
+  return path;
+}
+/** Unity keeps a folder's or file's .meta beside it, so an allowed entry also allows `<entry>.meta`. */
+export function inCommitScope(path:string,scope:readonly string[]) {
+  return scope.some(entry=>path===entry||path===entry+".meta"||path.startsWith(entry+"/"));
+}
+/** The union scope for commits reported outside a commit deliverable; null when any commit deliverable is unrestricted. */
+export function nodeCommitScope(items:readonly DeliveryItem[]|undefined) {
+  const checks=(items??[]).flatMap(item=>item.check?.type==="commit"?[item.check]:[]);
+  if(!checks.length||checks.some(check=>!check.paths?.length))return null;
+  return [...new Set(checks.flatMap(check=>check.paths!.map(scopePath)))];
+}
 export const checkLabels={file:"本地文件",url:"网页链接","github-pr":"GitHub PR 链接",commit:"Git Commit",command:"命令行"} as const;
 export const newItemId=()=>"item-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,11);
 export const deliveryItemSchema = z.object({ id:id.default(newItemId), name:z.string().max(160), des:z.string().max(4000).default(""),
@@ -409,6 +427,9 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
   if(incomplete)throw Error("请填写交付项「"+incomplete.name+"」的校验命令");
+  for(const item of items)if(item.check?.type==="commit")for(const path of item.check.paths??[]){
+    try{scopePath(path);}catch(error){throw Error("交付项「"+item.name+"」："+(error instanceof Error?error.message:String(error)));}
+  }
   const legacyProvider=existing?.kind==="agent" && !existing.profileId && existing.provider;
   if (n.remote?.mode==="new" && !n.remote.projectId) throw Error("请为「"+n.name+"」选择新建工作区所在项目");
   if (n.remote?.mode==="existing" && n.remote.projectId) throw Error("「"+n.name+"」的沿用模式须直接选择工作区");

@@ -2,13 +2,37 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { relative } from "node:path";
-import type { DeliveryCheck, DeliveryItem, Receipt, SubmittedItem } from "../shared/flow";
+import { inCommitScope, scopePath, type DeliveryCheck, type DeliveryItem, type Receipt, type SubmittedItem } from "../shared/flow";
 import { checkedPath, git, repository } from "./git";
 import { parseGitHubPullRequest } from "../shared/external-webhook";
 
 export async function resolveCommit(cwd:string,ref:string) {
   if(!/^[a-f\d]{7,64}$/i.test(ref))throw Error("请填写实际的 Git Commit 哈希");
   return (await git(cwd,["rev-parse","--verify",ref+"^{commit}"])).trim();
+}
+/** Rejects a commit that is a merge, is not on the current branch, or touches a path outside the allowed scope. */
+export async function checkCommitScope(cwd:string,hash:string,scope:readonly string[]) {
+  const short=hash.slice(0,8);
+  const parents=(await git(cwd,["rev-list","--parents","-n","1",hash])).trim().split(/\s+/).length-1;
+  if(parents>1)throw Error("提交 "+short+" 是合并提交，请交付实际改动的提交");
+  try{await git(cwd,["merge-base","--is-ancestor",hash,"HEAD"]);}
+  catch{throw Error("提交 "+short+" 不在当前分支上");}
+  // Without rename detection a move lists both the deleted and the added path, so both sides are checked.
+  const changed=(await git(cwd,["diff-tree","--no-commit-id","--name-only","-r","-z","--root","--no-renames",hash])).split("\0").filter(Boolean);
+  const outside=changed.filter(path=>!inCommitScope(path,scope));
+  if(outside.length)throw Error("提交 "+short+" 改动了允许路径以外的 "+outside.length+" 个文件："+outside.slice(0,20).join("、")
+    +(outside.length>20?" 等":"")+"。允许路径："+scope.join("、"));
+}
+async function deliveredCommits(cwd:string,value:string,check:Extract<DeliveryCheck,{type:"commit"}>) {
+  const scope=check.paths?.length?check.paths.map(scopePath):null,hashes:string[]=[];
+  for(const ref of value.split(/[\s,，]+/).filter(Boolean)){
+    const hash=await resolveCommit(cwd,ref);
+    if(hashes.includes(hash))continue;
+    if(scope)await checkCommitScope(cwd,hash,scope);
+    hashes.push(hash);
+  }
+  if(!hashes.length)throw Error("请填写实际的 Git Commit 哈希");
+  return hashes;
 }
 function linkTarget(value:string) {
   const markdown=value.match(/^\[[^\]]*\]\((.+)\)$/s);
@@ -88,8 +112,9 @@ export async function collectDeliveries(base:string,items:DeliveryItem[],submitt
         }
         case "commit":{
           cwd??=await repository(base);
-          const hash=await resolveCommit(cwd,value);
-          commits.push({hash,cwd,visit});receipt.value=hash;break;
+          const hashes=await deliveredCommits(cwd,value,check);
+          for(const hash of hashes)commits.push({hash,cwd,visit});
+          receipt.value=hashes.join(", ");break;
         }
         case "command":
           await runCheck(base,check,item,value,visit);break;
