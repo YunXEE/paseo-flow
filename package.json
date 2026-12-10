@@ -1,10 +1,11 @@
 {
   "name": "flow-workbench",
-  "version": "1.5.6",
+  "version": "1.5.7",
   "private": true,
   "type": "module",
   "description": "A cross-host Paseo workbench for agent workflows, delivery reviews and Git changes",
-  "repository": {"type":"git","url":"git+https://github.com/YunXEE/CoCoWorkbench.git"},
+  "license": "MIT",
+  "repository": {"type":"git","url":"git+https://github.com/YunXEE/paseo-flow.git"},
   "files": [
     "paseo-plugin.json",
     "assets/icon.png",

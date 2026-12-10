@@ -198,3 +198,7 @@ paseo plugin ls paseo-flow --json
 安装开发依赖后运行 `npm run typecheck` 和 `npm test`。在目标 Paseo 版本上安装或热重载插件后，运行 `npm run smoke`，可核对工作台、在途运行和 Git 文件历史。测试中的会话与人工判断使用隔离夹具。
 
 每次确认过的改动都在推送前增加补丁版本，例如 `1.5.1 → 1.5.2`。随 Paseo 更新调整 `paseo-plugin.json` 的宿主兼容范围时也只增加补丁版本，次版本和主版本由维护者决定。兼容上限使用下一个 Paseo 次版本的排他边界，例如适配 `0.20.x` 时写 `>=0.20.0 <0.21.0`，让同一系列的补丁版本自动落在范围内。同步更新 `package.json` 和 `package-lock.json`，验证后为版本提交打对应的 `v<版本>` 标签。
+
+## 许可证
+
+本项目以 [MIT 许可证](LICENSE) 发布。
