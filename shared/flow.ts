@@ -404,7 +404,15 @@ export const dbSchema = z.object({ version: z.literal(1), portGridAligned: z.lit
   departed: z.array(z.string()).max(4000).optional() });
 export type Database = z.infer<typeof dbSchema>;
 export const profilesRpc = defineRpc({ name:"flow.profiles", input:z.object({}), output:z.array(profileChoiceSchema) });
-export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string(), cwd:z.string()})) });
+export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string(), cwd:z.string(),
+  /** The workspace's project is a Git project. Flow 1.6.1 and earlier leave it out. */
+  git:z.boolean().optional()})) });
+/** A branch a new worktree can start from: `name` as the menu shows it, `ref` as 来源分支 A stores it. */
+const branchChoiceSchema = z.object({ name:z.string(), ref:z.string() });
+export type BranchChoice = z.infer<typeof branchChoiceSchema>;
+/** The local and remote-tracking branches of a workspace's repository; `git` is false outside Git. */
+export const gitBranchesRpc = defineRpc({ name:"flow.git-branches", input:z.object({ workspaceId:z.string().min(1) }).strict(),
+  output:z.object({ git:z.boolean(), local:z.array(branchChoiceSchema), remote:z.array(branchChoiceSchema) }) });
 const runSummarySchema = z.object({ id, flow:id, project:z.string().optional(), workspaceId:z.string().optional(), name:z.string(), status:runSchema.shape.status,
   started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int(), pendingArchive:z.number().int().optional(),
   round:z.number().int().optional(), waiting:z.number().int().optional(), blocked:z.number().int().optional(), urgent:z.string().optional(),

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, maintainerRequestText, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { readArtifact } from "./flow-artifacts";
-import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, clearFlowCache, closeRun, deleteFlow, flowChanged, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
+import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, gitBranchesRpc, clearFlowCache, closeRun, deleteFlow, flowChanged, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { flowIndex } from "./flow-engine";
@@ -76,11 +76,13 @@ export function contributeFlow(server: PluginServerContext) {
     do {
       const page=await paseo.workspaces.list({page:{limit:200,cursor}});
       for(const w of page.entries) if(!w.internal && !w.archivingAt) list.push({id:w.id,project:w.projectId,
-        projectName:w.projectCustomName || w.projectDisplayName || w.projectId,name:w.title || w.name,cwd:w.workspaceDirectory || w.projectRootPath});
+        projectName:w.projectCustomName || w.projectDisplayName || w.projectId,name:w.title || w.name,cwd:w.workspaceDirectory || w.projectRootPath,
+          git:w.projectKind==="git"});
       cursor=page.pageInfo.hasMore ? page.pageInfo.nextCursor || undefined : undefined;
     } while(cursor);
     return list;
   });
+  server.handle(gitBranchesRpc,({workspaceId},{paseo})=>attach(paseo).gitBranches(workspaceId));
   server.handle(listFlows,({project,version},{paseo})=>flowIndex(attach(paseo).store.current,project,version??1));
   server.handle(saveFlow,(graph,{paseo})=>attach(paseo).save(graph));
   server.handle(deleteFlow,({flow:id,revision},{paseo})=>attach(paseo).deleteTemplate(id,revision));

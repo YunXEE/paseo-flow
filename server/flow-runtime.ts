@@ -11,7 +11,7 @@ import {
 } from "../shared/flow";
 import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, deliveryCounts, finish, makeRun, recordBlock, retry, validateCurrent } from "./flow-engine";
 import { FlowStore } from "./flow-store";
-import { git, repository } from "./git";
+import { git, repository, repositoryBranches } from "./git";
 import { canPreview, captureArtifact } from "./flow-artifacts";
 import type { Artifact, DecisionClaim, Receipt, SubmittedItem } from "../shared/flow";
 import { findLaunchProfile, launchConfig, snapshotProfiles } from "./flow-profiles";
@@ -917,6 +917,10 @@ export class FlowRuntime {
     if (!workspace || workspace.internal || workspace.archivingAt || !directory)
       throw Error("「"+node.name+"」所选 Workspace 已失效");
     return {handle,directory};
+  }
+  /** The branches a new worktree in a workspace on this host can start from. */
+  async gitBranches(workspaceId:string) {
+    return repositoryBranches((await this.nodeWorkspace({name:"仓库工作区",workspaceId})).directory);
   }
   private async prepareNodes(nodes: FlowNode[], run?: Run): Promise<LaunchProfile[]> {
     const directories=new Map<string,string>();

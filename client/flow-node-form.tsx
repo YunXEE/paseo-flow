@@ -1,8 +1,8 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
+import { getPaseoClient, useHosts, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { catalogRpc, profilesRpc, relaySource, upstreamAgents, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
+import { catalogRpc, gitBranchesRpc, profilesRpc, relaySource, upstreamAgents, type BranchChoice, type FlowNode, type ProfileChoice, type WorkNode } from "../shared/flow";
 import { Button, DropdownTrigger, Field, Label, MenuItem, SectionHeader, Segmented, ToggleRow, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { MenuLabel, Popover } from "./popover";
 import { Deliverables } from "./flow-deliverables";
@@ -12,7 +12,7 @@ import { hostRpcSources } from "./host-rpc";
 
 export function createDraftNode(kind:FlowNode["kind"],position:Point):FlowNode {
   const base={id:key(),...position};
-  if(kind==="agent")return {...base,kind,name:"新节点",workspaceId:"",profileId:"",deliverables:[],prompt:"",skill:"",join:"any",next:[]};
+  if(kind==="agent")return {...base,kind,name:"新节点",workspaceId:"",profileId:"",deliverables:[],prompt:"",skill:"",join:"all",next:[]};
   const decision={...base,yes:null,no:null};
   if(kind==="human")return {...decision,kind,name:"我认为 OK？"};
   return {...decision,kind,name:"PR 合并？",event:"either",pullRequest:{autoMerge:false}};
@@ -22,15 +22,17 @@ export interface ProfileList {
   choices:ProfileChoice[]; loading:boolean; error?:string; refresh:()=>void;
 }
 /** A form field's select: the shared dropdown trigger across the field, and its choices in a menu as wide as the field. */
-function Select({c,label,value,open,setOpen,children}:{c:Colors;label:string;value:string;open:boolean;setOpen:(open:boolean)=>void;children:ReactNode}) {
+function Select({c,label,value,open,setOpen,disabled=false,children}:{c:Colors;label:string;value:string;open:boolean;setOpen:(open:boolean)=>void;
+  disabled?:boolean;children:ReactNode}) {
   const anchor=useRef<View>(null);
   return <>
-    <DropdownTrigger c={c} anchor={anchor} title={value} label={label} open={open} onPress={()=>setOpen(!open)}/>
+    <DropdownTrigger c={c} anchor={anchor} title={value} label={label} open={open} disabled={disabled} onPress={()=>setOpen(!open)}/>
     <Popover c={c} open={open} onClose={()=>setOpen(false)} anchor={anchor} width="anchor" maxHeight={360} label={label}>{children}</Popover>
   </>;
 }
-function WorkspaceField({c,label,workspaces,workspaceId,select}:{
-  c:Colors; label:string; workspaces:WorkspaceChoice[]; workspaceId?:string; select:(id:string)=>void;
+/** `requireGit` greys out workspaces outside Git, where a new worktree can't be made. */
+function WorkspaceField({c,label,workspaces,workspaceId,requireGit=false,select}:{
+  c:Colors; label:string; workspaces:WorkspaceChoice[]; workspaceId?:string; requireGit?:boolean; select:(id:string)=>void;
 }) {
   const [open,setOpen]=useState(false);
   const current=workspaces.find(w=>w.id===workspaceId);
@@ -38,18 +40,43 @@ function WorkspaceField({c,label,workspaces,workspaceId,select}:{
     <Label c={c}>{label}</Label>
     <Select c={c} label={"选择"+label} value={current?current.projectName+" / "+current.name:workspaceId?"工作区 "+workspaceId:"选择工作区"} open={open} setOpen={setOpen}>
       {workspaces.map(w=><MenuItem key={w.id} c={c} title={w.name} detail={w.projectName} selected={w.id===workspaceId}
+        disabled={requireGit&&w.git===false} note={requireGit&&w.git===false?"非 Git":undefined}
         onPress={()=>{select(w.id);setOpen(false);}}/>)}
       {!workspaces.length&&<MenuLabel c={c}>暂无可选工作区。</MenuLabel>}
     </Select>
   </View>;
 }
-function WorktreeFields({c,plan,local,edit}:{
-  c:Colors; plan:NonNullable<WorkNode["worktree"]>;local:boolean;edit:(plan:NonNullable<WorkNode["worktree"]>)=>void;
+type BranchList={data?:{git:boolean;local:BranchChoice[];remote:BranchChoice[]};loading:boolean;error?:string;refresh:()=>void};
+/** 来源分支 A: a local or remote-tracking branch of the repository workspace, read again each time the menu opens. */
+function BranchField({c,base,workspaceChosen,branches,choose}:{c:Colors;base:string;workspaceChosen:boolean;branches:BranchList;choose:(ref:string)=>void}) {
+  const [open,setOpen]=useState(false);
+  const local=branches.data?.local??[], remote=branches.data?.remote??[];
+  const current=[...local,...remote].find(branch=>branch.ref===base);
+  const shown=current?.name??(base.startsWith("refs/heads/")?base.slice("refs/heads/".length):base);
+  const item=(branch:BranchChoice)=><MenuItem key={branch.ref} c={c} title={branch.name} selected={branch.ref===base}
+    onPress={()=>{choose(branch.ref);setOpen(false);}}/>;
+  return <View style={{gap:6}}>
+    <Label c={c}>来源分支 A</Label>
+    <Select c={c} label="选择来源分支 A" value={shown||"选择来源分支"} open={open} disabled={!workspaceChosen}
+      setOpen={next=>{setOpen(next);if(next)branches.refresh();}}>
+      {!!local.length&&<MenuLabel c={c}>本地分支</MenuLabel>}
+      {local.map(item)}
+      {!!remote.length&&<MenuLabel c={c}>远端分支</MenuLabel>}
+      {remote.map(item)}
+      {branches.loading&&!branches.data&&<MenuLabel c={c}>读取分支中…</MenuLabel>}
+      {!!branches.data&&!local.length&&!remote.length&&<MenuLabel c={c}>{branches.data.git?"这个仓库还没有分支。":"这个工作区不在 Git 仓库里。"}</MenuLabel>}
+      {!!branches.error&&<MenuLabel c={c} tone={c.statusDanger}>{branches.error}</MenuLabel>}
+    </Select>
+    {!workspaceChosen&&<Label c={c} muted>先选择仓库工作区。</Label>}
+    {!!base&&!!branches.data&&!current&&<Text style={{color:c.statusWarning,fontSize:12}}>仓库里没有「{shown}」，请重新选择。</Text>}
+  </View>;
+}
+function WorktreeFields({c,plan,local,workspaceChosen,branches,edit}:{
+  c:Colors; plan:NonNullable<WorkNode["worktree"]>;local:boolean;workspaceChosen:boolean;branches:BranchList;edit:(plan:NonNullable<WorkNode["worktree"]>)=>void;
 }) {
   const {base,branchName,archiveOnMerge}=plan;
   return <View style={{gap:7}}>
-    <Field c={c} title="来源分支 A" value={base} maxLength={240} hint="例如 origin/master"
-      onChange={next=>edit({base:next,branchName,archiveOnMerge})}/>
+    <BranchField c={c} base={base} workspaceChosen={workspaceChosen} branches={branches} choose={next=>edit({base:next,branchName,archiveOnMerge})}/>
     <Field c={c} title="新分支 B" value={branchName??""} maxLength={240} hint="例如 fix/input-conflict"
       onChange={next=>edit({base,branchName:next,archiveOnMerge})}/>
     {local&&<ToggleRow c={c} title="PR 合并后清理本地工作树" value={!!archiveOnMerge}
@@ -110,13 +137,21 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
   const remoteRpc=target?.status==="online"?hostRpcSources.get(target.serverId):undefined;
   const remoteProfiles=useQuery({queryKey:["flow-native-profiles",remote?.hostId],enabled:!!remoteRpc,
     queryFn:()=>remoteRpc!(profilesRpc,{}),staleTime:15000,retry:false});
-  const remoteWorkspaces=useQuery({queryKey:["flow-workspace-list",remote?.hostId],enabled:!!remoteRpc&&remote?.mode==="existing",
+  const remoteWorkspaces=useQuery({queryKey:["flow-workspace-list",remote?.hostId],enabled:!!remoteRpc,
     queryFn:()=>remoteRpc!(catalogRpc,{}),staleTime:15000,retry:false});
   const projects=useQuery({queryKey:["flow-remote-projects",remote?.hostId],enabled:target?.status==="online"&&remote?.mode==="new",
     queryFn:async()=>(await getPaseoClient(remote!.hostId).projects.list()).projects,staleTime:15000,retry:false});
   const profiles=remote?{choices:remoteProfiles.data??[],loading:remoteProfiles.isFetching,error:remoteRpc?remoteProfiles.error?.message:"请连接运行 Flow 插件的执行主机。",
     refresh:()=>{if(remoteRpc) void remoteProfiles.refetch();}}:localProfiles;
   const workspaces=remote?remoteWorkspaces.data??[]:localWorkspaces;
+  const readLocalBranches=useRpc(gitBranchesRpc);
+  const branchQuery=useQuery({queryKey:["flow-git-branches",remote?.hostId??hostId,node.workspaceId],
+    enabled:!!node.worktree&&!!node.workspaceId&&(!remote||!!remoteRpc),staleTime:15000,retry:false,
+    queryFn:()=>remote?remoteRpc!(gitBranchesRpc,{workspaceId:node.workspaceId}):readLocalBranches({workspaceId:node.workspaceId})});
+  const branches:BranchList={data:branchQuery.data,loading:branchQuery.isFetching,refresh:()=>{if(branchQuery.isEnabled)void branchQuery.refetch();},
+    error:remote&&!remoteRpc?"连接 "+(target?.label??remote.hostId)+" 后可读取分支。":branchQuery.error?"读取分支失败。"+branchQuery.error.message:undefined};
+  // A new worktree needs a Git project. With none on the host, the choice is greyed out.
+  const noGit=workspaces.length>0&&workspaces.every(w=>w.git===false);
   const hostName=remote?target?.label??remote.hostId:hosts.find(host=>host.serverId===hostId)?.label??"当前主机";
   const newWorkspace=remote?.mode==="new";
   const projectChoices=projects.data?.filter(project=>project.projectRootPath)??[];
@@ -140,7 +175,8 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
   function chooseCreate(kind:"pick"|"worktree") {
     if ((kind==="worktree")===!!node.worktree) return;
     if (remote) edit({remote:{hostId:remote.hostId,mode:kind==="worktree"?"existing":"new"},worktree:kind==="worktree"?{base:""}:undefined,workspaceId:""});
-    else edit({worktree:kind==="worktree"?{base:""}:undefined});
+    else edit({worktree:kind==="worktree"?{base:""}:undefined,
+      ...(kind==="worktree"&&workspaces.find(w=>w.id===node.workspaceId)?.git===false&&{workspaceId:""})});
   }
   function chooseRelay(on:boolean) {
     if (on===relaying) return;
@@ -148,8 +184,8 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
     if (remote) edit({relay:on?"":undefined,remote:{hostId:remote.hostId,mode:"existing"},worktree:undefined,workspaceId:""});
     else edit(on?{relay:"",reuse:undefined}:{relay:undefined,reuse:true});
   }
-  const workspaceField=(label:string)=><WorkspaceField c={c} label={label} workspaces={workspaces} workspaceId={node.workspaceId}
-    select={workspaceId=>{if(workspaceId!==node.workspaceId)edit({workspaceId});}}/>;
+  const workspaceField=(label:string,requireGit=false)=><WorkspaceField c={c} label={label} workspaces={workspaces} workspaceId={node.workspaceId}
+    requireGit={requireGit} select={workspaceId=>{if(workspaceId!==node.workspaceId)edit({workspaceId});}}/>;
   const chosen=profiles.choices.find(p=>p.id===node.profileId);
   const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
   return <>
@@ -173,10 +209,10 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
         {relaying?<RelayField c={c} nodes={nodes} node={node} edit={edit}/>:workspaceField("工作区")}
       </>:<>
       <Segmented<"pick"|"worktree"> c={c} grow value={node.worktree?"worktree":"pick"} onChange={chooseCreate}
-        items={[{key:"pick",title:"选择工作树"},{key:"worktree",title:"新建工作树"}]}/>
+        items={[{key:"pick",title:"选择工作树"},{key:"worktree",title:"新建工作树",disabled:!node.worktree&&noGit}]}/>
       {node.worktree?<>
-        {workspaceField("仓库工作区")}
-        <WorktreeFields c={c} plan={node.worktree} local={!remote} edit={worktree=>edit({worktree})}/>
+        {workspaceField("仓库工作区",true)}
+        <WorktreeFields c={c} plan={node.worktree} local={!remote} workspaceChosen={!!node.workspaceId} branches={branches} edit={worktree=>edit({worktree})}/>
       </>:newWorkspace?<>
         <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
           <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>选择 {hostName} 上的项目。Flow 到达此节点时会在该项目中新建工作区。</Text>

@@ -5,7 +5,7 @@ import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
 import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
-import { Button, Disclosure, Field, Input, Label, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodePhaseLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Button, Field, Input, Label, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodePhaseLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { createDraftNode, WorkFields, type ProfileList } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
@@ -34,7 +34,7 @@ interface Props {
 }
 export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children,runEdit}:Props) {
   const [selection,select]=useState<Selection>(()=>runEdit?.initialNode?{node:runEdit.initialNode}:null);
-  const [width,setWidth]=useState(0),[details,showDetails]=useState(false),[advanced,setAdvanced]=useState(true);
+  const [width,setWidth]=useState(0),[details,showDetails]=useState(false);
   const [dragged,setDragged]=useState<number|null>(null);
   const [notice,setNotice]=useState("");
   const copied=useSyncExternalStore(subscribeClipboard,clipboardSnapshot,clipboardSnapshot);
@@ -69,7 +69,6 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   function modify(id:string,fn:(v:FlowNode)=>FlowNode,group?:string){change({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)},group);}
   function edit(v:Partial<FlowNode>){if(n&&!settingsLocked)modify(n.id,old=>({...old,...v} as FlowNode),n.id+":"+Object.keys(v).sort().join(","));}
   function pick(s:Selection){
-    if(!s||!("node" in s)||s.node!==n?.id)setAdvanced(true);
     select(s);
     setNotice("");
     if(s&&"node" in s&&typeof s.node==="string")runEdit?.onSelectNode?.(s.node);
@@ -109,8 +108,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   function add(kind:FlowNode["kind"],position:Point) {
     if(readOnly||busy)return;
     if(g.nodes.length>=maxFlowNodes){setNotice("每张图最多支持 "+maxFlowNodes+" 个节点");return;}
-    const fresh=createDraftNode(kind,position);
-    const node=runEdit?{...fresh,join:"all" as const}:fresh;
+    const node=createDraftNode(kind,position);
     change({...g,entry:runEdit?g.entry:g.entry??node.id,nodes:[...g.nodes,node]});pick({node:node.id});
     if(runEdit&&!wide)showDetails(true);
   }
@@ -127,7 +125,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const nameOf=(id:string)=>g.nodes.find(v=>v.id===id)?.name??id;
   const mergeSetting=n&&<View style={{gap:6}}><Label c={c} muted>多个前驱到达时</Label>
     <Segmented<"any"|"all"> c={c} grow value={n.join??"any"} onChange={join=>edit({join})}
-      items={[{key:"any",title:"分别启动"},{key:"all",title:"等待汇合"}]}/></View>;
+      items={[{key:"all",title:"等待汇合"},{key:"any",title:"分别启动"}]}/></View>;
   const outgoing=n?allLinks.filter(e=>e.source===n.id):[];
   const outlets=n&&<View style={{gap:6}}><Label c={c} muted>出线</Label>
     {!!outgoing.length&&<Row>{outgoing.map(e=><Button key={e.port+":"+e.target} c={c} size="sm" tone="outline" title={outletName[e.port]+" → "+nameOf(e.target)} onPress={()=>pick(e)}/>)}</Row>}
@@ -154,11 +152,8 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
       }}/>}
       {n.kind==="agent"&&<WorkFields c={c} nodes={g.nodes} node={n} hostId={host} hosts={runEdit&&runNodeHosts(runEdit.run,n.id,host)} edit={edit} profiles={profiles} workspaces={workspaces}/>}
       {n.kind==="webhook"&&<WebhookFields c={c} node={n} nodes={g.nodes} edit={edit}/>}
-      {runEdit&&mergeSetting}
-      <View style={{borderTopWidth:1,borderColor:c.border}}>
-        <Disclosure c={c} inset={0} title="更多节点设置" open={advanced} onToggle={()=>setAdvanced(!advanced)}/>
-      </View>
-      {advanced&&<>{n.kind==="agent"&&!runEdit&&mergeSetting}{outlets}</>}
+      {(runEdit||n.kind==="agent")&&mergeSetting}
+      {outlets}
     </>:edge?<><SectionHeader c={c} title="连线属性"
         trailing={!savedEdge&&!readOnly&&<Button c={c} size="sm" tone="outline" icon="Trash2" title="删除连线" onPress={remove}/>}/>
       <Label c={c}>{nameOf(edge.source)} → {nameOf(edge.target)}</Label>

@@ -66,7 +66,7 @@ export function NodeInspector({c, host, run, nodeId, select, refresh}: {c: Color
         <View style={{gap:6}}>
           <Label c={c} muted>多个前驱到达时</Label>
           <Segmented<"any" | "all"> c={c} grow value={node.join ?? "any"} onChange={join => edit({join})}
-            items={[{key:"any", title:joinNames.any}, {key:"all", title:joinNames.all}]}/>
+            items={[{key:"all", title:joinNames.all}, {key:"any", title:joinNames.any}]}/>
         </View>
       </>}
     </ScrollView>

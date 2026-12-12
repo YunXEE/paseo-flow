@@ -13,7 +13,7 @@ import { MenuRow } from "./popover";
 export type Colors=PluginTheme["colors"];
 export type { StatusTone };
 export const mono=Platform.select({web:"ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",ios:"Menlo",default:"monospace"});
-export type WorkspaceChoice={id:string; project:string; projectName:string; name:string; cwd:string};
+export type WorkspaceChoice={id:string; project:string; projectName:string; name:string; cwd:string; git?:boolean};
 // React Native Web also reports hover. Native platforms leave it undefined.
 export type Interaction=PressableStateCallbackType & {hovered?:boolean};
 

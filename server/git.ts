@@ -40,6 +40,28 @@ export async function repository(cwd: string): Promise<string> {
   try { return (await git(cwd, ["rev-parse", "--show-toplevel"])).trim(); }
   catch { throw new Error(`不是 Git 仓库或目录不可访问：${cwd}`); }
 }
+/**
+ * The branches a new worktree can start from, most recently committed first. Remote branches are the remote-tracking
+ * refs from the last fetch. A local branch whose name starts with a remote's name keeps its full ref, so creating the
+ * worktree doesn't take it for that remote's branch.
+ */
+export async function repositoryBranches(directory: string) {
+  let root: string;
+  try { root = await repository(directory); }
+  catch { return { git: false, local: [], remote: [] }; }
+  const lines = (text: string) => text.split(/\r?\n/).filter(Boolean);
+  const [heads, tracking, remotes] = await Promise.all([
+    git(root, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:strip=2)", "refs/heads"]),
+    git(root, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:strip=2)", "refs/remotes"]),
+    git(root, ["remote"]),
+  ]);
+  const names = lines(remotes);
+  return {
+    git: true,
+    local: lines(heads).map(name => ({ name, ref: names.some(remote => name.startsWith(remote + "/")) ? "refs/heads/" + name : name })),
+    remote: lines(tracking).filter(name => !name.endsWith("/HEAD") && names.some(remote => name.startsWith(remote + "/"))).map(name => ({ name, ref: name })),
+  };
+}
 export function safePath(root: string, path: string): string {
   if (!path || path.includes("\0") || isAbsolute(path)) throw new Error("文件路径必须位于仓库内。");
   const target = resolve(root, path), rel = relative(root, target);

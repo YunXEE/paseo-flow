@@ -4,7 +4,7 @@ import { crossingSchema, decisionSchema, drawingSchema, executionSchema, message
 
 /** Copies of a run sync only between installations that speak the same protocol and run the same Flow release. */
 export const replicaProtocol = 1;
-export const flowVersion = "1.6.1";
+export const flowVersion = "1.6.2";
 
 const host = z.string().min(1).max(160);
 const run = z.string().min(1).max(120);

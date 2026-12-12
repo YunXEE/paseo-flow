@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentCommitTitles, categorySchema, categoryFilterSchema, requestSchema, snapshotSchema } from "../shared/changes";
 import { applyNumstat, classify, diff, history, parseNames, selectCommits, snapshot, sidebar } from "./changes";
-import { pointer, safePath } from "./git";
+import { pointer, repositoryBranches, safePath } from "./git";
 
 test("ownership uses Agent commit titles rather than workspace labels, preserving plus signs inside a title", () => {
   const title = "【玩家】fix: A + B + 【项目整理】docs: 规范";
@@ -255,5 +255,33 @@ test("asset A/D/E, sizes and revisions include Unity YAML; only ordinary text ex
   } finally {
     if (!root.startsWith(join(tmpdir(), "paseo-two-review-types-"))) throw new Error("Unexpected test directory");
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a new worktree starts from the repository's local or remote-tracking branches", async () => {
+  const root = await mkdtemp(join(tmpdir(), "flow-branches-")), plain = await mkdtemp(join(tmpdir(), "flow-plain-"));
+  const run = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  try {
+    run("init", "-b", "main");
+    run("config", "user.email", "flow@example.invalid");
+    run("config", "user.name", "Flow");
+    await writeFile(join(root, "a.txt"), "a");
+    run("add", ".");
+    run("commit", "-m", "a");
+    run("branch", "feature/x");
+    run("branch", "origin/local");
+    run("remote", "add", "origin", "https://example.invalid/repo.git");
+    run("update-ref", "refs/remotes/origin/main", "HEAD");
+    run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    const branches = await repositoryBranches(root);
+    assert.equal(branches.git, true);
+    // A local branch named like a remote's keeps its full ref.
+    assert.deepEqual(branches.local.map(b => [b.name, b.ref]).sort(),
+      [["feature/x", "feature/x"], ["main", "main"], ["origin/local", "refs/heads/origin/local"]]);
+    assert.deepEqual(branches.remote, [{ name: "origin/main", ref: "origin/main" }]);
+    assert.deepEqual(await repositoryBranches(plain), { git: false, local: [], remote: [] });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(plain, { recursive: true, force: true });
   }
 });
