@@ -5,7 +5,7 @@ import { nodeHeight, nodeWidth } from "../shared/flow-layout";
  * Orthogonal connector routing for Flow graphs, after Wybrow, Marriott and Stuckey,
  * "Orthogonal Connector Routing" (2009): a sparse grid around the nodes, A* with costs for
  * length, bends, crossings and overlaps, then nudging parallel segments apart inside each channel.
- * Written for Flow; the graph-routing lab measured it on the FYP and Umbra runs.
+ * Written for Flow and measured on large real run graphs.
  */
 export interface RoutePoint { x: number; y: number }
 export interface RouteEdge { source: string; port: OutputPort; target: string }

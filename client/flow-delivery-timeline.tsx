@@ -8,8 +8,10 @@ import { deliveryMarkdown } from "./flow-history";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { useFlowUpdates } from "./flow-room-query";
 import { Label } from "./flow-ui";
+import { tr, useLocale } from "./i18n";
 
 function TimelineDelivery({agentId,host,item,theme}: PluginTimelineItemProps<NativeDelivery>) {
+  useLocale();
   const record = item.data, c = theme.colors;
   const get = useRpc(getRun);
   const {ref,visible} = useFlowVisibility();
@@ -27,7 +29,7 @@ function TimelineDelivery({agentId,host,item,theme}: PluginTimelineItemProps<Nat
   });
   const review = run.data && nativeDeliveryReview(run.data,agentId,record);
   return <View ref={ref} collapsable={false} style={{paddingVertical:6,gap:4}}>
-    <Label c={c} muted>{record.title} · 第 {record.visit} 次交付</Label>
+    <Label c={c} muted>{tr("{title} · 第 {visit} 次交付",{title:record.title,visit:record.visit})}</Label>
     {review ? <DeliveryRecord key={record.seq} c={c} host={host.id} run={record.run} node={record.node} review={review}
       active={visible} selected onSelect={()=>{}} summary={record.summary}/> :
       <Markdown>{deliveryMarkdown(record.summary)}</Markdown>}

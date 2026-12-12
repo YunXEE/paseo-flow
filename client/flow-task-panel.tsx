@@ -5,8 +5,10 @@ import { Label } from "./flow-ui";
 import { RunRoom } from "./flow-run";
 import { currentTaskRequest, resumeTaskSelection, subscribeTaskSelection, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
 import { closeOldNativeTasks } from "./flow-native-layout";
+import { tr, useLocale } from "./i18n";
 
 export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { client: PluginClientContext }) {
+  useLocale();
   const { client, host, workspaceId, tab, theme } = p;
   const marker = useRef<View>(null);
   const live = useSyncExternalStore(subscribeTaskSelection, () => taskSelection(host.id, workspaceId));
@@ -37,6 +39,6 @@ export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { 
     {target ? <RunRoom key={JSON.stringify([host.id,workspaceId,target.run,target.agent])} c={theme.colors} host={host.id} runId={target.run}
     taskWorkspace={workspaceId} initialAgent={target.agent} initialView={target.view} request={request} setTabTitle={tab.setTitle}
     compact={p.layout.compact}/> :
-    <Label c={theme.colors} muted>在侧栏展开工作区，选择一个 Flow 任务。</Label>}
+    <Label c={theme.colors} muted>{tr("在侧栏展开工作区，选择一个 Flow 任务。")}</Label>}
   </View>;
 }

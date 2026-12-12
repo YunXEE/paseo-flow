@@ -2,7 +2,17 @@
   "id": "paseo-flow",
   "name": "Flow",
   "icon": "assets/icon.png",
-  "description": "绘制和运行跨主机 Flow，安排节点 Agent、查看交付与群聊、审阅 Git 更改。",
-  "requirements": { "paseo": ">=0.21.0 <0.22.0" },
+  "description": "Draw and run agent workflows across Paseo hosts, follow deliveries and group chat, and review Git changes.",
+  "media": ["assets/screenshot-run.png", "assets/screenshot-chat.png", "assets/screenshot-editor.png"],
+  "translations": {
+    "zh-CN": {
+      "name": "Flow",
+      "description": "绘制和运行跨主机 Flow，安排节点 Agent、查看交付与群聊、审阅 Git 更改。",
+      "media": ["assets/screenshot-run.zh-CN.png", "assets/screenshot-chat.zh-CN.png", "assets/screenshot-editor.zh-CN.png"]
+    }
+  },
+  "requirements": {
+    "paseo": ">=0.21.0 <0.22.0"
+  },
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund"]]
 }

@@ -5,6 +5,7 @@ import { DropdownTrigger, MenuItem, nodeStatus, nodeStatusLabel, phaseKey, type 
 import { StatusMark, type StatusTone } from "./status-mark";
 import { RunProgressBar } from "./run-progress";
 import { Popover } from "./popover";
+import { tr, trText } from "./i18n";
 
 export type Waiting = "blocked" | "waiting";
 
@@ -25,10 +26,10 @@ function elapsed(from: string | undefined, now: number) {
   const at = from ? Date.parse(from) : NaN;
   if (!Number.isFinite(at)) return "";
   const minutes = Math.max(0, Math.floor((now - at) / 60000));
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return minutes + " 分钟";
-  if (minutes < 60 * 24) return Math.floor(minutes / 60) + " 小时";
-  return Math.floor(minutes / 60 / 24) + " 天";
+  if (minutes < 1) return tr("刚刚");
+  if (minutes < 60) return tr("{minutes} 分钟",{minutes});
+  if (minutes < 60 * 24) return tr("{v} 小时",{v:Math.floor(minutes / 60)});
+  return tr("{v} 天",{v:Math.floor(minutes / 60 / 24)});
 }
 const firstLine = (text: string) => text.split(/\r?\n/).find(line => line.trim())?.trim() ?? "";
 
@@ -50,13 +51,13 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
       <Text style={{color:c.foregroundMuted, fontSize:12, lineHeight:17}}>{counts.done}/{total}</Text>
     </View>
     {attention.blocked.length + attention.waiting.length > 0 && <View style={{flexDirection:"row", gap:6}}>
-      {attention.blocked.length > 0 && <CountButton c={c} anchor={blocked} tone="failed" title="阻断" count={attention.blocked.length} open={open === "blocked"} onPress={() => toggle("blocked")}/>}
-      {attention.waiting.length > 0 && <CountButton c={c} anchor={waiting} tone="needs_input" title="待回复" count={attention.waiting.length} open={open === "waiting"} onPress={() => toggle("waiting")}/>}
+      {attention.blocked.length > 0 && <CountButton c={c} anchor={blocked} tone="failed" title={tr("阻断")} count={attention.blocked.length} open={open === "blocked"} onPress={() => toggle("blocked")}/>}
+      {attention.waiting.length > 0 && <CountButton c={c} anchor={waiting} tone="needs_input" title={tr("待回复")} count={attention.waiting.length} open={open === "waiting"} onPress={() => toggle("waiting")}/>}
     </View>}
     {!!error && <Text selectable style={{color:c.statusDanger, fontSize:13}}>{error}</Text>}
     {/* The right-hand menu ends under its own button, so both stay inside the room. */}
     <Popover c={c} open={!!open && attention[open].length > 0} onClose={close} anchor={open === "waiting" ? waiting : blocked}
-      align={open === "waiting" ? "end" : "start"} width={340} maxHeight={360} label={open === "waiting" ? "待回复的节点" : "阻断的节点"} testID="flow-jump-popover">
+      align={open === "waiting" ? "end" : "start"} width={340} maxHeight={360} label={open === "waiting" ? tr("待回复的节点") : tr("阻断的节点")} testID="flow-jump-popover">
       {open && <JumpItems c={c} run={run} nodes={attention[open]} select={id => { close(); select(id); }}/>}
     </Popover>
   </View>;
@@ -76,8 +77,8 @@ function JumpItems({c, run, nodes, select}: {c: Colors; run: Run; nodes: FlowNod
   return nodes.map(node => {
     const state = run.states[node.id];
     // The same words as the node's card in its records, then what the card says.
-    const [title, text] = node.kind === "human" ? ["人工判断", state.reason] : state.pendingSubmission ? ["交付待确认", state.pendingSubmission.summary] :
-      state.phase === "waiting" ? ["需要你回答", state.reason] : state.requiredAction ? ["需要你处理", state.requiredAction] : ["阻断原因", state.reason];
+    const [title, text] = node.kind === "human" ? [tr("人工判断"), trText(state.reason)] : state.pendingSubmission ? [tr("交付待确认"), state.pendingSubmission.summary] :
+      state.phase === "waiting" ? [tr("需要你回答"), trText(state.reason)] : state.requiredAction ? [tr("需要你处理"), state.requiredAction] : [tr("阻断原因"), trText(state.reason)];
     const detail = firstLine(text) ? title + "：" + firstLine(text) : nodeStatusLabel(state, node.kind);
     // A node with no message of its own counts from the last message before it started.
     const since = elapsed(run.messages.findLast(message => message.node === node.id)?.at ?? state.lastInteractionAt

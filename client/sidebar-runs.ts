@@ -2,6 +2,7 @@ import type { WorkspaceIndicator } from "@getpaseo/plugin";
 import type { Badge, RunSummary } from "../shared/flow";
 import { sidebarFlowState } from "./agents";
 import type { RowState, RowStatus } from "./sidebar-status";
+import { tr } from "./i18n";
 
 /**
  * A workspace as the sidebar sorts it. `hostId` and `id` match the workspace named by a Flow badge; `order` ranks it by
@@ -92,7 +93,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   }
   runs.sort((a, b) => urgency(a) - urgency(b) || latest(a) - latest(b)
     || time(b.run?.started) - time(a.run?.started) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
-  if (other.length) runs.push({ key: otherGroupKey, title: "其他工作区", rows: other.sort(byUrgency), finished: false, other: true });
+  if (other.length) runs.push({ key: otherGroupKey, title: tr("其他工作区"), rows: other.sort(byUrgency), finished: false, other: true });
   return runs;
 }
 

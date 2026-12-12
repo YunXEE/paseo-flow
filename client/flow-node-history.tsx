@@ -4,11 +4,12 @@ import { openExternalUrl } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { deliveryReview, type Artifact, type Execution, type FlowNode, type Message, type Run } from "../shared/flow";
 import { DeliveryRecord } from "./flow-delivery-record";
-import { deliveryMarkdown, nodeHistory } from "./flow-history";
+import { deliveryMarkdown, nodeHistory, shownAuthor, shownText } from "./flow-history";
 import { Preview } from "./flow-preview";
 import { nodeHost } from "./owner-rpc";
 import { Button, Heading, Label, Row, useFailure, type Colors, type Interaction } from "./flow-ui";
 import { statusPalette } from "./status-colors";
+import { tr, trText } from "./i18n";
 
 type Visit = ReturnType<typeof nodeHistory>["visits"][number];
 function webLink(value:string){
@@ -17,18 +18,19 @@ function webLink(value:string){
 }
 function shownEventText(message:Message, request?:Execution) {
   if (request?.phase==="blocked"&&message.actor==="system") {
-    const cause="阻断 · "+request.reason;
-    if (request.requiredAction&&message.text===cause+"\n需要你处理："+request.requiredAction) {
-      return request.reason===request.requiredAction?"节点已阻断":cause;
+    // The daemon writes the event in Chinese. i18n-ignore: compared, not shown.
+    const recorded="阻断 · "+request.reason, cause=tr("阻断 · {reason}",{reason:trText(request.reason)});
+    if (request.requiredAction&&message.text===recorded+"\n需要你处理："+request.requiredAction) { // i18n-ignore: daemon text
+      return request.reason===request.requiredAction?tr("节点已阻断"):cause;
     }
-    if (!request.requiredAction&&message.text===cause) return "节点已阻断";
+    if (!request.requiredAction&&message.text===recorded) return tr("节点已阻断");
   }
   if (request?.phase==="waiting"&&(
     // Runs recorded before the rename say 维护者 where newer ones say 用户.
-    (message.actor==="agent"&&["等用户答复 · ","等维护者答复 · "].some(prefix=>message.text===prefix+request.reason))||
-    (message.actor==="system"&&["等待用户 · ","等待维护者 · "].some(prefix=>message.text===prefix+request.reason))
-  )) return "已请求用户答复";
-  return message.text;
+    (message.actor==="agent"&&["等用户答复 · ","等维护者答复 · "].some(prefix=>message.text===prefix+request.reason))|| // i18n-ignore: daemon text
+    (message.actor==="system"&&["等待用户 · ","等待维护者 · "].some(prefix=>message.text===prefix+request.reason)) // i18n-ignore: daemon text
+  )) return tr("已请求用户答复");
+  return shownText(message);
 }
 // Events hang off a thin rail, one dot each: muted for Flow's own records, accented for people and agents.
 function Events({c,events,request}:{c:Colors;events:Message[];request?:Execution}) {
@@ -36,7 +38,7 @@ function Events({c,events,request}:{c:Colors;events:Message[];request?:Execution
   return <View style={{gap:14,marginLeft:5,paddingLeft:15,borderLeftWidth:1,borderColor:c.border}}>{events.map(m=><View key={m.seq} style={{gap:4}}>
     <View style={{position:"absolute",left:-20.5,top:4,width:10,height:10,borderRadius:5,borderWidth:2,borderColor:c.surface0,
       backgroundColor:m.actor==="system"?c.foregroundMuted:c.accent}}/>
-    <Label c={c} muted>{m.by} · {new Date(m.at).toLocaleString()}</Label>
+    <Label c={c} muted>{shownAuthor(m.by)} · {new Date(m.at).toLocaleString()}</Label>
     {m.actor==="system" && /^(已交付|提交待验) · /.test(m.text)
       ? <Markdown>{deliveryMarkdown(m.text)}</Markdown>
       : <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{shownEventText(m,request)}</Text>}
@@ -74,7 +76,7 @@ export function SubmissionEvidence({c,run,node,record}:Pick<HistoryProps,"c"|"ru
         </View>;
       })}
       {record.artifacts.some(a=>!previewed.has(a))&&<Row>
-        {record.artifacts.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} size="sm" tone="outline" title={"预览 "+a.name} icon="Eye"
+        {record.artifacts.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} size="sm" tone="outline" title={tr("预览 {name}",{name:a.name})} icon="Eye"
           active={preview?.sha===a.sha} onPress={()=>showArtifact(a)}/>)}</Row>}
       {preview&&<Preview c={c} run={run.id} a={preview} owner={nodeHost(run,node.id)}
         remote={remote&&binding&&!run.replica?{hostId:remote.hostId,workerRun:binding.workerRun}:undefined}/>}
@@ -85,29 +87,29 @@ function VisitRecord({c,host,run,node,record,current,active,requestShown,reading
   const expanded=open??(readingVisit!==undefined?readingVisit===record.visit:current), state=run.states[node.id];
   const latest=deliveryReview(run,node.id);
   const review=latest?.visit===record.visit?latest:undefined;
-  const delivery=review?record.events.findLast(m=>m.actor==="system"&&m.text.startsWith("已交付 · ")):undefined;
+  const delivery=review?record.events.findLast(m=>m.actor==="system"&&m.text.startsWith("已交付 · ") /* i18n-ignore: daemon text */):undefined;
   const items=node.kind==="agent"?node.deliverables??[]:[];
   const remaining=current&&!state.pendingSubmission?items.filter(item=>!record.receipts.some(r=>r.itemId===item.id)):[];
   return <View style={{gap:12}}>
-    <Pressable accessibilityRole="button" accessibilityState={{expanded}} accessibilityLabel={"第 "+record.visit+" 次记录"}
+    <Pressable accessibilityRole="button" accessibilityState={{expanded}} accessibilityLabel={tr("第 {visit} 次记录",{visit:record.visit})}
       onPress={()=>{setOpen(!expanded);onReadVisit(!expanded&&review?record.visit:undefined);}}
       style={state=>({flexDirection:"row",alignItems:"center",gap:8,paddingVertical:5,paddingHorizontal:6,marginHorizontal:-6,borderRadius:6,
         backgroundColor:state.pressed||(state as Interaction).hovered?c.surface1:"transparent"})}>
       <Icon name={expanded?"ChevronDown":"ChevronRight"} size={14} color={c.foregroundMuted}/>
-      <Text style={{color:c.foreground,fontSize:13,lineHeight:18,fontWeight:"700"}}>第 {record.visit} 次</Text>
-      {current&&<Text style={{color:c.foregroundMuted,fontSize:12}}>当前</Text>}
+      <Text style={{color:c.foreground,fontSize:13,lineHeight:18,fontWeight:"700"}}>{tr("第 {visit} 次",{visit:record.visit})}</Text>
+      {current&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{tr("当前")}</Text>}
       <View style={{flex:1,height:1,marginLeft:4,backgroundColor:c.border}}/>
     </Pressable>
     {expanded&&<>
-      {current&&!requestShown&&!!state.reason&&state.phase!=="waiting"&&<Text selectable style={{color:c.statusWarning,fontSize:14,lineHeight:22}}>{state.reason}</Text>}
+      {current&&!requestShown&&!!state.reason&&state.phase!=="waiting"&&<Text selectable style={{color:c.statusWarning,fontSize:14,lineHeight:22}}>{trText(state.reason)}</Text>}
       {review&&<DeliveryRecord c={c} host={host} owner={nodeHost(run,node.id)} run={run.id} node={node.id} review={review} active={active} selected={readingVisit===record.visit}
-        onSelect={()=>onReadVisit(record.visit)} summary={delivery?.text||state.result||"第 "+record.visit+" 次交付已完成。"}
+        onSelect={()=>onReadVisit(record.visit)} summary={delivery?.text||trText(state.result)||tr("第 {visit} 次交付已完成。",{visit:record.visit})}
         author={delivery&&delivery.by+" · "+new Date(delivery.at).toLocaleString()}/>}
       <Events c={c} events={delivery?record.events.filter(m=>m!==delivery):record.events} request={current&&requestShown?state:undefined}/>
       {current&&!review&&!!state.result&&!record.events.some(m=>m.actor==="system"&&m.text.endsWith(" · "+state.result))&&
-        <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{state.result}</Text>}
+        <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{trText(state.result)}</Text>}
       <SubmissionEvidence c={c} run={run} node={node} record={record}/>
-      {remaining.map(i=><View key={i.id}><Label c={c} muted>{i.name} · 待交付</Label>{!!i.des&&<Label c={c} muted>{i.des}</Label>}</View>)}
+      {remaining.map(i=><View key={i.id}><Label c={c} muted>{tr("{name} · 待交付",{name:i.name})}</Label>{!!i.des&&<Label c={c} muted>{i.des}</Label>}</View>)}
     </>}
   </View>;
 }
@@ -117,7 +119,7 @@ export function NodeHistory(props:HistoryProps) {
   const state=run.states[node.id];
   const history=useMemo(()=>nodeHistory(state,run.messages,node.id),[state,run.messages,node.id]);
   return <>{history.visits.map(record=><VisitRecord key={record.visit} {...props} record={record} current={record.visit===state.visit}/>)}
-    {!history.visits.length&&<Label c={c} muted>此节点尚未执行。</Label>}
-    {history.timeline.length>0&&<><Heading c={c}>节点时间线</Heading><Events c={c} events={history.timeline}/></>}
+    {!history.visits.length&&<Label c={c} muted>{tr("此节点尚未执行。")}</Label>}
+    {history.timeline.length>0&&<><Heading c={c}>{tr("节点时间线")}</Heading><Events c={c} events={history.timeline}/></>}
   </>;
 }

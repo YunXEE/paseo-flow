@@ -4,11 +4,12 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { broadcastTarget, type FlowNode, type Message, type ProfileChoice } from "../shared/flow";
 import { ChatScrollPosition, findChatReference, recentChatLimit } from "./flow-chat-scroll";
 import { recipientLabel } from "./flow-chat-target";
-import { chatAuthorColors, formatChatTime } from "./flow-history";
+import { chatAuthorColors, formatChatTime, shownAuthor, shownText } from "./flow-history";
 import { statusPalette } from "./status-colors";
 import { Button, Input, ProfileAvatar, type Colors } from "./flow-ui";
 import { identityColor } from "./profile-identity";
 import { hasTextSelection } from "./web";
+import { tr } from "./i18n";
 
 const rowGap = 10;
 
@@ -40,7 +41,7 @@ function ReceiptMark({c, color, message}: {c: Colors; color: string; message: Me
   const received = expected.filter(id => message.deliveredTo?.[id]).length;
   const done = received === expected.length;
   const skipped = message.skippedRecipients?.length ?? 0;
-  return <View accessible accessibilityLabel={"Paseo 已接收 " + received + "/" + expected.length + (skipped ? "，跳过 " + skipped : "")}
+  return <View accessible accessibilityLabel={tr("Paseo 已接收 {received}/{v}{v2}",{received,v:expected.length,v2:(skipped ? tr("，跳过 {skipped}",{skipped}) : "")})}
     style={{flexDirection:"row", alignItems:"center", gap:4}}>
     <View style={{width:12, height:12, borderRadius:6, borderWidth:1, borderColor:color, backgroundColor:done ? color : "transparent",
       alignItems:"center", justifyContent:"center"}}>
@@ -150,7 +151,7 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, he
     if (!m.target) return null;
     return <View style={{flexDirection:"row", alignItems:"center", gap:6}}>
       <Text numberOfLines={1} style={{flexShrink:1, color, fontSize:11, lineHeight:16}}>
-        {m.target === broadcastTarget ? "@全员" : recipientLabel(m.target, agents)}</Text>
+        {m.target === broadcastTarget ? tr("@全员") : recipientLabel(m.target, agents)}</Text>
       <ReceiptMark c={c} color={color} message={m}/>
     </View>;
   }
@@ -166,18 +167,18 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, he
     const time = formatChatTime(m.at, today);
     if (m.actor === "system") {
       const expanded = expandedRecords.has(m.seq);
-      return <Pressable key={m.seq} accessibilityRole="button" accessibilityLabel={`流程记录 #${m.seq} · ${m.by}`} aria-expanded={expanded}
+      return <Pressable key={m.seq} accessibilityRole="button" accessibilityLabel={tr("流程记录 #{seq} · {by}",{seq:m.seq,by:m.by})} aria-expanded={expanded}
         onPress={() => {if (!hasTextSelection(Platform.OS)) toggleRecord(m.seq);}} {...hoverProps(m)}
         style={{gap:4, paddingTop:4, paddingBottom:expanded ? 8 : 4, paddingHorizontal:12, borderRadius:8, backgroundColor:selected ? c.surface2 : c.surface0,
           ...(selected ? {borderLeftWidth:3, borderLeftColor:c.accent} : {})}}>
         <View style={{flexDirection:"row", alignItems:"center", gap:8, paddingVertical:4}}>
           <Text style={{color:selected ? c.accent : c.foregroundMuted, fontSize:11, lineHeight:17}}>#{m.seq}</Text>
           {lead(m, <ProfileAvatar c={c} source="flow"/>, expanded)}
-          <Text testID="flow-chat-author" numberOfLines={1} style={{color:c.foregroundMuted, fontSize:11, lineHeight:17, flexShrink:1}}>流程 · {m.by}</Text>
-          <Text numberOfLines={1} style={{color:c.foreground, fontSize:11, lineHeight:17, flexShrink:2}}>{firstLine(m.text)}</Text>
+          <Text testID="flow-chat-author" numberOfLines={1} style={{color:c.foregroundMuted, fontSize:11, lineHeight:17, flexShrink:1}}>{tr("流程 · {by}",{by:shownAuthor(m.by)})}</Text>
+          <Text numberOfLines={1} style={{color:c.foreground, fontSize:11, lineHeight:17, flexShrink:2}}>{firstLine(shownText(m))}</Text>
           <Text testID="flow-chat-time" style={{marginLeft:"auto", paddingLeft:8, color:c.foregroundMuted, fontSize:11, lineHeight:17}}>{time}</Text>
         </View>
-        {expanded && <Text selectable style={{color:c.foregroundMuted, fontSize:12, lineHeight:20}}>{m.text}</Text>}
+        {expanded && <Text selectable style={{color:c.foregroundMuted, fontSize:12, lineHeight:20}}>{shownText(m)}</Text>}
       </Pressable>;
     }
     if (m.actor === "user") {
@@ -188,18 +189,17 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, he
           ...(selected ? {borderWidth:2, borderColor:c.foreground} : {})}}>
           <View style={{flexDirection:"row", alignItems:"center", gap:8, paddingVertical:4}}>
             <Text selectable style={{color:ink, opacity:.85, fontSize:11, lineHeight:17}}>#{m.seq}</Text>
-            {/* Runs recorded before the rename signed the user's messages 你. */}
-            <Text testID="flow-chat-author" numberOfLines={1} style={{flexShrink:1, color:ink, fontSize:11, lineHeight:17}}>{m.by === "你" ? "用户" : m.by}</Text>
+            <Text testID="flow-chat-author" numberOfLines={1} style={{flexShrink:1, color:ink, fontSize:11, lineHeight:17}}>{shownAuthor(m.by)}</Text>
             <Text testID="flow-chat-time" style={{marginLeft:"auto", color:ink, opacity:.85, fontSize:11, lineHeight:17}}>{time}</Text>
           </View>
           {recipients(m, ink)}
-          <Text selectable style={{color:ink, opacity:.92, fontSize:12, lineHeight:22}}>{m.text}</Text>
+          <Text selectable style={{color:ink, opacity:.92, fontSize:12, lineHeight:22}}>{shownText(m)}</Text>
         </View>
       </View>;
     }
     const author = colorFor(m) ?? c.foregroundMuted;
     const folded = collapsed.has(m.seq);
-    return <Pressable key={m.seq} accessibilityRole="button" accessibilityLabel={(folded ? "展开" : "收起") + ` #${m.seq} · ${m.by}`} aria-expanded={!folded}
+    return <Pressable key={m.seq} accessibilityRole="button" accessibilityLabel={(folded ? tr("展开") : tr("收起")) + ` #${m.seq} · ${m.by}`} aria-expanded={!folded}
       onPress={() => {if (!hasTextSelection(Platform.OS)) toggleCard(m.seq);}} {...hoverProps(m)}
       style={{gap:4, paddingTop:4, paddingBottom:folded ? 4 : 8, paddingHorizontal:12, borderRadius:8, backgroundColor:selected ? c.surface2 : c.surface1,
         ...(selected ? {borderLeftWidth:3, borderLeftColor:c.accent} : {})}}>
@@ -209,20 +209,20 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, he
         {lead(m, nodeAvatar(m.node, author), !folded)}
         <Text testID="flow-chat-author" numberOfLines={1} style={{flexShrink:folded ? 0 : 1, maxWidth:folded ? "45%" : undefined, color:author,
           fontSize:11, lineHeight:17}}>{m.by}</Text>
-        {folded && <Text numberOfLines={1} style={{flex:1, minWidth:0, color:c.foregroundMuted, fontSize:11, lineHeight:17}}>{firstLine(m.text)}</Text>}
+        {folded && <Text numberOfLines={1} style={{flex:1, minWidth:0, color:c.foregroundMuted, fontSize:11, lineHeight:17}}>{firstLine(shownText(m))}</Text>}
         <Text testID="flow-chat-time" style={{marginLeft:"auto", paddingLeft:8, color:c.foregroundMuted, fontSize:11, lineHeight:17}}>{time}</Text>
       </View>
       {!folded && recipients(m, blue)}
-      {!folded && <Text selectable style={{color:c.foreground, fontSize:12, lineHeight:22}}>{m.text}</Text>}
+      {!folded && <Text selectable style={{color:c.foreground, fontSize:12, lineHeight:22}}>{shownText(m)}</Text>}
     </Pressable>;
   }
   return <View style={{flex:1, minHeight:0}}>
     {finding && <View style={{paddingHorizontal:16, paddingVertical:6, gap:4, borderBottomWidth:1, borderColor:c.border}}>
       <View style={{flexDirection:"row", alignItems:"center", gap:4}}>
-        <Input c={c} size="sm" autoFocus accessibilityLabel="群聊消息序号" value={query} onChangeText={text => {setQuery(text); setLookupError("");}}
-          placeholder="消息序号 #123" returnKeyType="search" onSubmitEditing={locate} style={{flex:1, minWidth:0, maxWidth:200}}/>
-        <Button c={c} size="sm" title="定位" tone="ghost" onPress={locate}/>
-        {reference && <Button c={c} size="sm" title="返回最新" tone="ghost" icon="ArrowDown" onPress={latest}/>}
+        <Input c={c} size="sm" autoFocus accessibilityLabel={tr("群聊消息序号")} value={query} onChangeText={text => {setQuery(text); setLookupError("");}}
+          placeholder={tr("消息序号 #123")} returnKeyType="search" onSubmitEditing={locate} style={{flex:1, minWidth:0, maxWidth:200}}/>
+        <Button c={c} size="sm" title={tr("定位")} tone="ghost" onPress={locate}/>
+        {reference && <Button c={c} size="sm" title={tr("返回最新")} tone="ghost" icon="ArrowDown" onPress={latest}/>}
       </View>
       {!!lookupError && <Text accessibilityRole="alert" style={{color:c.statusDanger,fontSize:12}}>{lookupError}</Text>}
     </View>}
@@ -234,7 +234,7 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, he
         position.scrolled(contentOffset.y, layoutMeasurement.height, contentSize.height)}>
       {header}
       {(all ? messages.length > recentChatLimit || prefixCount > 0 : first > 0) && <View style={{alignItems:"center"}}>
-        <Button c={c} size="sm" tone="ghost" icon={all ? "ChevronDown" : "ChevronUp"} title={all ? "仅看最近消息" : "展开全部消息"} onPress={toggleHistory}/></View>}
+        <Button c={c} size="sm" tone="ghost" icon={all ? "ChevronDown" : "ChevronUp"} title={all ? tr("仅看最近消息") : tr("展开全部消息")} onPress={toggleHistory}/></View>}
       {all && prefixCount > 0 && <View style={{gap:rowGap}}
         onLayout={event => scrollTo(position.prepended(event.nativeEvent.layout.height + rowGap))}>
         {messages.slice(0, prefixCount).map(row)}

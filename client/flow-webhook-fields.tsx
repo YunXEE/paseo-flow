@@ -3,6 +3,7 @@ import { View } from "react-native";
 import { repoPattern, type GitHubSource } from "../shared/external-webhook";
 import { pullRequestInput, pullRequestInputs, webhookModeNames, type FlowNode, type WebhookMode } from "../shared/flow";
 import { Button, Field, Label, Row, Segmented, ToggleRow, webhookSourceNames, type Colors } from "./flow-ui";
+import { tr } from "./i18n";
 
 type WebhookNode = Extract<FlowNode, { kind: "webhook" }>;
 type Update = (fields: Partial<Pick<WebhookNode, "event" | "source" | "pullRequest">>) => void;
@@ -44,20 +45,20 @@ function GitHubTargetFields({ c, source, edit }: { c: Colors; source: GitHubSour
     setTarget(source.repo, run, 0);
   }
   return <>
-    <Label c={c}>GitHub 目标</Label>
+    <Label c={c}>{tr("GitHub 目标")}</Label>
     <Segmented<"pr" | "run"> c={c} grow value={actions ? "run" : "pr"} onChange={key => select(key === "run")}
-      items={[{ key: "pr", title: "Pull Request" }, { key: "run", title: "Actions 运行" }]}/>
-    <Field c={c} title="仓库" value={source.repo} hint="owner/repo" maxLength={150}
+      items={[{ key: "pr", title: "Pull Request" }, { key: "run", title: tr("Actions 运行") }]}/>
+    <Field c={c} title={tr("仓库")} value={source.repo} hint="owner/repo" maxLength={150}
       onChange={repo => edit({ source: { ...source, repo } })}/>
-    <Field c={c} title={actions ? "Actions 运行编号或链接" : "PR 编号或链接"} value={current ? String(current) : partial}
+    <Field c={c} title={actions ? tr("Actions 运行编号或链接") : tr("PR 编号或链接")} value={current ? String(current) : partial}
       hint={actions ? "https://github.com/owner/repo/actions/runs/123" : "https://github.com/owner/repo/pull/123"} onChange={input}/>
-    {actions && <Label c={c} muted>等待这次 Actions 运行的最终结果。</Label>}
+    {actions && <Label c={c} muted>{tr("等待这次 Actions 运行的最终结果。")}</Label>}
   </>;
 }
 
 function EventFields({ c, event, edit }: { c: Colors; event: WebhookMode; edit: Update }) {
   return <>
-    <Label c={c}>接收事件</Label>
+    <Label c={c}>{tr("接收事件")}</Label>
     <Segmented<WebhookMode> c={c} size="sm" grow value={event} onChange={mode => edit({ event: mode })}
       items={(["either", "check", "comment"] as const).map(mode => ({ key: mode, title: webhookModeNames[mode] }))}/>
   </>;
@@ -76,27 +77,27 @@ export function WebhookFields({ c, node, nodes, edit }: { c: Colors; node: Webho
     else edit({ source: undefined,pullRequest:{autoMerge:false} });
   }
   return <View style={{ gap: 8 }}>
-    <Label c={c}>事件来源</Label>
+    <Label c={c}>{tr("事件来源")}</Label>
     <Segmented<SourceKind> c={c} grow value={kind ?? null} onChange={select}
-      items={(["pr", "github", "custom"] as const).map(k => ({ key: k, title: k === "pr" ? "GitHub PR" : webhookSourceNames[k] }))}/>
+      items={(["pr", "github", "custom"] as const).map(k => ({ key: k, title: k === "pr" ? "GitHub PR" : tr(webhookSourceNames[k]) }))}/>
     {pullRequest&&<>
-      <Label c={c}>上游 GitHub PR 链接</Label>
+      <Label c={c}>{tr("上游 GitHub PR 链接")}</Label>
       {options.length?<Row>{options.map(option=><Button key={option.node+"/"+option.item} c={c} size="sm" tone="outline" title={option.label}
         active={input?.node===option.node&&input.item===option.item}
         onPress={()=>edit({pullRequest:{autoMerge:pullRequest.autoMerge,node:option.node,item:option.item}})}/>)}</Row>
-        :<Label c={c} muted>在相连的 Agent 节点添加「GitHub PR 链接」交付项。</Label>}
-      <ToggleRow c={c} title="自动合并" detail="GitHub 允许时自动发起普通合并。关闭时在节点记录中点「合并 PR」。" value={pullRequest.autoMerge}
+        :<Label c={c} muted>{tr("在相连的 Agent 节点添加「GitHub PR 链接」交付项。")}</Label>}
+      <ToggleRow c={c} title={tr("自动合并")} detail={tr("GitHub 允许时自动发起普通合并。关闭时在节点记录中点「合并 PR」。")} value={pullRequest.autoMerge}
         onChange={autoMerge=>edit({pullRequest:{...pullRequest,autoMerge}})}/>
     </>}
     {source?.kind === "github" && <GitHubTargetFields c={c} source={source} edit={edit}/>}
-    {source?.kind === "custom" && <Field c={c} title="来源名（topic）" value={source.topic} hint="build-results" maxLength={80}
+    {source?.kind === "custom" && <Field c={c} title={tr("来源名（topic）")} value={source.topic} hint="build-results" maxLength={80}
       onChange={topic => edit({ source: { ...source, topic } })}/>}
     {source && !actions && <EventFields c={c} event={event} edit={edit}/>}
     {source?.kind === "github" && !actions && <>
-      {event !== "comment" && <Field c={c} title="检查名称（精确匹配）" value={source.check}
-        hint="GitHub Checks 中的完整名称" maxLength={250} onChange={check => edit({ source: { ...source, check } })}/>}
-      {event !== "check" && <Field c={c} title="评论人登录名（可选）" value={source.actor}
-        hint={"默认使用仓库所有者" + (source.repo.includes("/") ? " " + source.repo.split("/")[0] : "")} maxLength={48}
+      {event !== "comment" && <Field c={c} title={tr("检查名称（精确匹配）")} value={source.check}
+        hint={tr("GitHub Checks 中的完整名称")} maxLength={250} onChange={check => edit({ source: { ...source, check } })}/>}
+      {event !== "check" && <Field c={c} title={tr("评论人登录名（可选）")} value={source.actor}
+        hint={tr("默认使用仓库所有者{v}",{v:(source.repo.includes("/") ? " " + source.repo.split("/")[0] : "")})} maxLength={48}
         onChange={actor => edit({ source: { ...source, actor } })}/>}
     </>}
   </View>;

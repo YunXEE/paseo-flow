@@ -7,6 +7,7 @@ import type { WebhookSource } from "../shared/external-webhook";
 import { Button, Label, Row, useFailure, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { useHostRpc } from "./owner-rpc";
+import { tr, trText } from "./i18n";
 
 type Target = { run: string; node: string; visit: number };
 // `remote` names the host that runs the node when it isn't the host this copy of the run is on.
@@ -27,9 +28,9 @@ export function WebhookControls({ c, host, remote, run, node, visit, waiting, re
   if (!source) return null;
   return <View style={{ gap: 8 }}>
     {source && <SourceDetails c={c} source={source} mode={event}/>}
-    <Label c={c}>{source ? "所属主机" : "运行主机上的测试页"} · {owner?.label || runsOn}</Label>
+    <Label c={c}>{source ? tr("所属主机") : tr("运行主机上的测试页")} · {owner?.label || runsOn}</Label>
     {waiting && (owner && owner.status !== "online"
-      ? <Text style={{ color: c.statusWarning }}>{owner.status === "connecting" ? "正在连接运行主机…" : "运行主机未连接，恢复连接后可继续。"}</Text>
+      ? <Text style={{ color: c.statusWarning }}>{owner.status === "connecting" ? tr("正在连接运行主机…") : tr("运行主机未连接，恢复连接后可继续。")}</Text>
       : <ExternalWebhookActions c={c} host={runsOn} remote={remote} target={target} mode={event} refresh={refresh} source={source}/>)}
   </View>;
 }
@@ -40,28 +41,28 @@ function PullRequestControls({c,remote,target,tracking,autoMerge,waiting,refresh
   const rpc=useHostRpc(mergeFlowPullRequest,remote);
   const failure=useFailure();
   const merge=useMutation({mutationFn:()=>rpc(target),onError:failure,onSettled:()=>refresh(),retry:false});
-  if (!tracking) return waiting?<Label c={c} muted>等待上游交付 PR 链接</Label>:null;
+  if (!tracking) return waiting?<Label c={c} muted>{tr("等待上游交付 PR 链接")}</Label>:null;
   return <View style={{gap:8}}>
     <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
       <Text numberOfLines={1} style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12}}>{tracking.url.split("github.com/")[1]??tracking.url}</Text>
-      <Button c={c} size="sm" tone="outline" icon="ExternalLink" title="打开 GitHub PR" onPress={()=>void openExternalUrl(tracking.url).catch(failure)}/>
-      {waiting&&!autoMerge&&tracking.mergeable&&<Button c={c} size="sm" tone="primary" icon="GitMerge" title="合并 PR" disabled={merge.isPending} onPress={()=>merge.mutate()}/>}
+      <Button c={c} size="sm" tone="outline" icon="ExternalLink" title={tr("打开 GitHub PR")} onPress={()=>void openExternalUrl(tracking.url).catch(failure)}/>
+      {waiting&&!autoMerge&&tracking.mergeable&&<Button c={c} size="sm" tone="primary" icon="GitMerge" title={tr("合并 PR")} disabled={merge.isPending} onPress={()=>merge.mutate()}/>}
     </View>
-    {tracking.cleanup&&<Label c={c} muted>{tracking.cleanup==="pending"?"等待清理本地 Worktree":tracking.cleanup}</Label>}
+    {tracking.cleanup&&<Label c={c} muted>{tracking.cleanup==="pending"?tr("等待清理本地 Worktree"):trText(tracking.cleanup)}</Label>}
   </View>;
 }
 
 function SourceDetails({ c, source, mode }: { c: Colors; source: WebhookSource; mode: WebhookMode }) {
   const failure = useFailure();
-  if (source.kind === "custom") return <Label c={c}>自定义 · {source.topic}</Label>;
+  if (source.kind === "custom") return <Label c={c}>{tr("自定义 · {topic}",{topic:source.topic})}</Label>;
   const githubUrl = "https://github.com/" + source.repo + (source.runId ? "/actions/runs/" + source.runId : "/pull/" + source.pr);
   return <>
     <Text accessibilityRole="link" style={{ color: statusPalette(c).running, fontSize: 14, textDecorationLine: "underline" }}
       onPress={() => void openExternalUrl(githubUrl).catch(failure)}>
       GitHub · {source.repo} · {source.runId ? "Actions #" + source.runId : "PR #" + source.pr}
     </Text>
-    {!source.runId && mode !== "comment" && <Label c={c} muted>检查名称 · {source.check}</Label>}
-    {!source.runId && mode !== "check" && <Label c={c} muted>评论人 · {source.actor || source.repo.split("/")[0]}（/flow yes 或 /flow no）</Label>}
+    {!source.runId && mode !== "comment" && <Label c={c} muted>{tr("检查名称 · {check}",{check:source.check})}</Label>}
+    {!source.runId && mode !== "check" && <Label c={c} muted>{tr("评论人 · {v}（/flow yes 或 /flow no）",{v:source.actor || source.repo.split("/")[0]})}</Label>}
   </>;
 }
 
@@ -77,7 +78,7 @@ function ExternalWebhookActions({ c, host, remote, target, source, mode, refresh
   const copySecret = useMutation({
     mutationFn: async () => {
       const { secret } = await rpc({ ...target, action: "secret" });
-      if (!secret) throw Error("运行主机未返回签名密钥。");
+      if (!secret) throw Error(tr("运行主机未返回签名密钥。"));
       await copyText(secret);
     },
     onError: failure, retry: false,
@@ -89,25 +90,25 @@ function ExternalWebhookActions({ c, host, remote, target, source, mode, refresh
   const url = address.isError ? undefined : address.data;
   const canCheck = source.kind === "github" && mode !== "comment";
   return <>
-    {address.isPending && <Label c={c} muted>正在获取接收地址…</Label>}
+    {address.isPending && <Label c={c} muted>{tr("正在获取接收地址…")}</Label>}
     {url && <>
-      <Label c={c} muted>接收地址</Label>
+      <Label c={c} muted>{tr("接收地址")}</Label>
       <Text selectable style={{ color: c.foreground, fontSize: 13 }}>{url}</Text>
       {url.startsWith("http://127.0.0.1:") && <Label c={c} muted>
-        {source.kind === "github" ? "在 GitHub 填写公网 HTTPS 地址，将同一路径转发到这里。" : "其他设备投递时，将 HTTPS 入口的同一路径转发到这里。"}
+        {source.kind === "github" ? tr("在 GitHub 填写公网 HTTPS 地址，将同一路径转发到这里。") : tr("其他设备投递时，将 HTTPS 入口的同一路径转发到这里。")}
       </Label>}
     </>}
     {address.error && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Text selectable style={{ flex: 1, minWidth: 0, color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{address.error.message}</Text>
-      <Button c={c} size="sm" tone="outline" icon="RotateCw" title="重新获取接收地址" disabled={address.isFetching} onPress={() => void address.refetch()}/>
+      <Text selectable style={{ flex: 1, minWidth: 0, color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{trText(address.error.message)}</Text>
+      <Button c={c} size="sm" tone="outline" icon="RotateCw" title={tr("重新获取接收地址")} disabled={address.isFetching} onPress={() => void address.refetch()}/>
     </View>}
     {(!!url || canCheck) && <Row>
-      {url && <><Button c={c} size="sm" tone="outline" icon="Copy" title={copyAddress.isSuccess ? "地址已复制" : "复制接收地址"} onPress={() => copyAddress.mutate(url)}/>
-        <Button c={c} size="sm" tone="outline" icon="KeyRound" disabled={copySecret.isPending} title={copySecret.isSuccess ? "签名密钥已复制" : "复制签名密钥"}
+      {url && <><Button c={c} size="sm" tone="outline" icon="Copy" title={copyAddress.isSuccess ? tr("地址已复制") : tr("复制接收地址")} onPress={() => copyAddress.mutate(url)}/>
+        <Button c={c} size="sm" tone="outline" icon="KeyRound" disabled={copySecret.isPending} title={copySecret.isSuccess ? tr("签名密钥已复制") : tr("复制签名密钥")}
           onPress={() => copySecret.mutate()}/></>}
-      {canCheck && <Button c={c} size="sm" tone="outline" icon="ListChecks" title="核对当前检查" disabled={check.isPending} onPress={() => check.mutate()}/>}
+      {canCheck && <Button c={c} size="sm" tone="outline" icon="ListChecks" title={tr("核对当前检查")} disabled={check.isPending} onPress={() => check.mutate()}/>}
     </Row>}
-    {check.isPending && <Label c={c} muted>正在从 GitHub 读取结果…</Label>}
+    {check.isPending && <Label c={c} muted>{tr("正在从 GitHub 读取结果…")}</Label>}
     {check.data && <Label c={c} muted>{check.data}</Label>}
   </>;
 }

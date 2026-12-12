@@ -5,6 +5,7 @@ import { SidebarArtwork } from "./sidebar-artwork";
 import { SidebarRowStatusMark, type RowStatus, type SidebarIcon } from "./sidebar-status";
 import { StatusMark, type StatusTone } from "./status-mark";
 import type { statusPalette } from "./status-colors";
+import { tr } from "./i18n";
 
 // Paseo's workspace row: its 16pt project icon, with its status on a corner badge.
 export const projectTileSize = 16;
@@ -51,7 +52,7 @@ export function ProjectTile(p: {
     {!p.nested && !arrow && <CornerBadge status={p.status} label={p.label} backdrop={p.backdrop} colors={p.colors}/>}
   </View>;
   const hitArea = { width: sidebarIconGap * 2 + projectTileSize, alignSelf: "stretch" } as const;
-  return <Pressable accessibilityRole="button" accessibilityLabel={p.expandable ? (p.expanded ? "收起" : "展开") + p.name : "打开项目工作区 " + p.name}
+  return <Pressable accessibilityRole="button" accessibilityLabel={p.expandable ? (p.expanded ? tr("收起") : tr("展开")) + p.name : tr("打开项目工作区 {name}",{name:p.name})}
     accessibilityState={p.expandable ? { expanded: p.expanded } : undefined}
     onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)} onFocus={e => { const target = e.currentTarget as unknown as HTMLElement; setFocus(Platform.OS !== "web" || !!target.matches?.(":focus-visible")); }} onBlur={() => setFocus(false)}
     onPressIn={() => { pressAction.current = p.onPress; }}

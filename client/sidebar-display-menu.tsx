@@ -4,6 +4,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { toggleKey, type Choice, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 import type { SidebarIcon, SidebarIconName } from "./sidebar-status";
 import { MenuLabel, MenuRow, MenuSeparator, PopoverLayer, PopoverSurface, useHoverIntent } from "./popover";
+import { tr } from "./i18n";
 
 const titles = { root: "显示偏好", grouping: "分组", title: "标题", show: "显示",
   checks: "检查", hostFilters: "主机", projectFilters: "项目" } as const;
@@ -48,7 +49,7 @@ export function DisplayMenu({ colors: c, Icon, display: d, onDisplay, hosts, pro
   }
   function sub(page: Page, opt: { value?: string; indicator?: boolean; icon?: SidebarIconName } = {}) {
     const depth = depthOf(page);
-    return <MenuRow key={page} c={c} Icon={Icon} touch={touch} testID={"coco-display-" + page} label={titles[page]} next value={opt.value}
+    return <MenuRow key={page} c={c} Icon={Icon} touch={touch} testID={"coco-display-" + page} label={tr(titles[page])} next value={opt.value}
       indicator={opt.indicator} active={path[depth] === page} onPress={() => openSub(page)}
       leading={opt.icon && <Icon name={opt.icon} size={14} color={c.foregroundMuted}/>}
       anchor={compact ? undefined : anchors[page]} onPointerEnter={compact ? undefined : hover.enter(page)} onPointerLeave={compact ? undefined : hover.leave(depth)}/>;
@@ -56,31 +57,31 @@ export function DisplayMenu({ colors: c, Icon, display: d, onDisplay, hosts, pro
   const filtered = { hostFilters: hosts.length > 1 || !!d.hostFilters.length, projectFilters: projects.length > 1 || !!d.projectFilters.length };
   const root = <>
     {sub("grouping", { value: "Flow" })}
-    {sub("title", { value: titleLabels[d.title] })}
+    {sub("title", { value: tr(titleLabels[d.title]) })}
     {sub("show")}
     {(filtered.hostFilters || filtered.projectFilters) && <MenuSeparator c={c}/>}
     {filtered.hostFilters && sub("hostFilters", { indicator: d.hostFilters.length > 0 })}
     {filtered.projectFilters && sub("projectFilters", { indicator: d.projectFilters.length > 0 })}
     <MenuSeparator c={c}/>
-    {option("显示后台工作区", () => select({ background: !d.background }, false), { checked: d.background })}
-    {option("侧栏样式", () => { close(); onSettings(); })}
+    {option(tr("显示后台工作区"), () => select({ background: !d.background }, false), { checked: d.background })}
+    {option(tr("侧栏样式"), () => { close(); onSettings(); })}
   </>;
   function body(page: Page): ReactNode {
     switch (page) {
       // The Flow view groups by run only; workspaces outside a run gather in 「其他工作区」.
       case "grouping": return option("Flow", close, { icon: "Route", checked: true });
-      case "title": return (["title", "branch"] as const).map(k => option(titleLabels[k], () => select({ title: k }),
+      case "title": return (["title", "branch"] as const).map(k => option(tr(titleLabels[k]), () => select({ title: k }),
         { icon: k === "title" ? "Type" : "GitBranch", checked: d.title === k }));
-      case "show": return <>{facts.map(([key, label, icon]) => option(label, () => select({ [key]: !d[key] }, false), { icon, checked: d[key] }))}
+      case "show": return <>{facts.map(([key, label, icon]) => option(tr(label), () => select({ [key]: !d[key] }, false), { icon, checked: d[key] }))}
         {sub("checks", { icon: "CircleCheck" })}<MenuSeparator c={c}/>
-        {(["diff", "timestamp"] as const).map(k => option(k === "diff" ? "差异统计" : "最近活动",
+        {(["diff", "timestamp"] as const).map(k => option(k === "diff" ? tr("差异统计") : tr("最近活动"),
           () => select({ trailing: d.trailing === k ? "none" : k }, false), { icon: k === "diff" ? "Diff" : "Clock", checked: d.trailing === k }))}</>;
-      case "checks": return (["iconAndText", "icon", "none"] as const).map(k => option(checkLabels[k], () => select({ checks: k }),
+      case "checks": return (["iconAndText", "icon", "none"] as const).map(k => option(tr(checkLabels[k]), () => select({ checks: k }),
         { icon: k === "iconAndText" ? "Captions" : k === "icon" ? "CircleCheck" : "EyeOff", checked: d.checks === k }));
       case "hostFilters":
       case "projectFilters": {
         const options = page === "hostFilters" ? hosts : projects, keys = d[page].filter(k => options.some(o => o.key === k));
-        return <>{option(page === "hostFilters" ? "所有主机" : "所有项目", () => select({ [page]: [] }, false), { checked: !keys.length })}<MenuSeparator c={c}/>
+        return <>{option(page === "hostFilters" ? tr("所有主机") : tr("所有项目"), () => select({ [page]: [] }, false), { checked: !keys.length })}<MenuSeparator c={c}/>
           {options.map(o => option(o.name, () => select({ [page]: toggleKey(keys, o.key) }, false), {
             id: "coco-filter-" + o.key, checked: keys.includes(o.key), leading: "placements" in o ? renderProjectIcon(o, 14) :
               <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: o.online ? c.statusSuccess : c.foregroundMuted }}/>,
@@ -91,13 +92,13 @@ export function DisplayMenu({ colors: c, Icon, display: d, onDisplay, hosts, pro
   const footer = !!error && <MenuLabel c={c} tone={c.statusDanger}>{error}</MenuLabel>;
   const page = path[path.length - 1];
   return <PopoverLayer open={open} onClose={close} onEscape={() => { if (!back()) close(); }} onBack={back} dim={compact}>
-    {compact ? <PopoverSurface c={c} anchor={trigger} sheet label={titles[page ?? "root"]} testID="coco-display-menu" footer={footer}>
-      {page && <MenuRow c={c} Icon={Icon} touch={touch} testID="coco-menu-back" label={titles[page]} onPress={() => back()}
+    {compact ? <PopoverSurface c={c} anchor={trigger} sheet label={tr(titles[page ?? "root"])} testID="coco-display-menu" footer={footer}>
+      {page && <MenuRow c={c} Icon={Icon} touch={touch} testID="coco-menu-back" label={tr(titles[page])} onPress={() => back()}
         leading={<Icon name="ChevronLeft" size={14} color={c.foregroundMuted}/>}/>}
       {page ? body(page) : root}
     </PopoverSurface> : <>
       <PopoverSurface c={c} anchor={trigger} align="end" width={232} label={titles.root} testID="coco-display-menu" footer={footer}>{root}</PopoverSurface>
-      {path.map((p, depth) => <PopoverSurface key={p} c={c} anchor={anchors[p]} side="right" flip offset={-5} label={titles[p]} testID={"coco-display-menu-" + p}
+      {path.map((p, depth) => <PopoverSurface key={p} c={c} anchor={anchors[p]} side="right" flip offset={-5} label={tr(titles[p])} testID={"coco-display-menu-" + p}
         onPointerEnter={hover.stay} onPointerLeave={hover.leave(depth)}>{body(p)}</PopoverSurface>)}
     </>}
   </PopoverLayer>;

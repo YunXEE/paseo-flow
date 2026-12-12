@@ -1186,7 +1186,7 @@ test("旧版 Provider 草图能打开和保存；新运行选用 Profile，已�
   assert.throws(()=>validateDrawing(graph({...node,deliverables:[{id:"one",name:" ",des:""}]}),true),/命名/);
 });
 test("远端节点按工作区模式提示缺项，新建模式只需要项目和 Profile",()=>{
-  const node:WorkNode={...work("CoCoFlow对接调整"),workspaceId:"",remote:{hostId:"mac",mode:"existing"}};
+  const node:WorkNode={...work("接口对接调整"),workspaceId:"",remote:{hostId:"mac",mode:"existing"}};
   assert.throws(()=>validateDrawing(graph(node),true),{message:/选择执行工作区$/});
   assert.throws(()=>validateDrawing(graph({...node,worktree:{base:"main",branchName:"fix/a"}}),true),{message:/选择新建工作树的项目$/});
   const draft:WorkNode={...node,remote:{hostId:"mac",mode:"new"}};

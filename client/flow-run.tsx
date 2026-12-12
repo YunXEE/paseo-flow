@@ -24,6 +24,7 @@ import { Button, Card, Field, Group, Heading, Label, Tabs, phaseTone, useFailure
 import { statusPalette } from "./status-colors";
 import { nodeHost, useHostRpc } from "./owner-rpc";
 import { RunHosts } from "./flow-run-hosts";
+import { tr, trText } from "./i18n";
 
 // What a stopped or asking agent needs from the user. The action sits at the bottom of the card:
 // an asking node is answered in the chat, a stopped one is retried with a note written in the card.
@@ -32,13 +33,13 @@ function RequestCard({c,tone,asking,title,reason,busy,reply,retry}:{c:Colors;ton
   const [note,setNote]=useState<string|null>(null);
   const suggestion=note?.trim()??"";
   return <ActionCard c={c} tone={tone} icon={asking?"MessageSquare":"CircleAlert"} title={title}
-    actions={asking?<Button c={c} title="去群聊回复" tone="primary" icon="Reply" grow onPress={reply}/>:
-      note===null?<Button c={c} title="重试本节点" tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>setNote("")}/>:undefined}>
+    actions={asking?<Button c={c} title={tr("去群聊回复")} tone="primary" icon="Reply" grow onPress={reply}/>:
+      note===null?<Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>setNote("")}/>:undefined}>
     <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{reason}</Text>
     {!asking&&note!==null&&<View style={{gap:8}}>
-      <Field c={c} title="重试说明（必填）" hint="告诉节点这次应如何继续" multi maxLength={4000} value={note} onChange={setNote}/>
-      <Group><Button c={c} title="确认重试" tone="primary" grow disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
-        <Button c={c} title="取消" grow disabled={busy} onPress={()=>setNote(null)}/></Group>
+      <Field c={c} title={tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
+      <Group><Button c={c} title={tr("确认重试")} tone="primary" grow disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
+        <Button c={c} title={tr("取消")} grow disabled={busy} onPress={()=>setNote(null)}/></Group>
     </View>}
   </ActionCard>;
 }
@@ -53,17 +54,17 @@ function HumanDecision({c,run,node,visit,owner,refresh}:{c:Colors;run:string;nod
     try {
       const ok=await act({run,node,visit,action,waitForDispatch:false,...(action==="no"?{suggestion:suggestion.trim()}:{})});
       await refresh();
-      if(!ok)throw Error("本轮判断已处理，请查看最新记录。");
+      if(!ok)throw Error(tr("本轮判断已处理，请查看最新记录。"));
     } catch(e){failure(e);}
     finally{sending.current=false;setBusy(false);}
   }
   return <View style={{gap:12}}>
-    <Text style={{color:c.foreground,fontSize:14,lineHeight:22}}>选「是」走「是」分支；选「否」要写返工建议，节点按建议返工。</Text>
-    <Group><Button c={c} title="是" tone="primary" icon="Check" grow disabled={busy} onPress={()=>void choose("yes")}/>
-      <Button c={c} title="否" icon="X" grow active={rework} disabled={busy} onPress={()=>setRework(true)}/></Group>
-    {rework&&<><Field c={c} title="返工建议" multi maxLength={4000} value={suggestion} onChange={write}/>
-      <Group><Button c={c} title="提交返工建议" tone="primary" grow disabled={busy||!suggestion.trim()} onPress={()=>void choose("no")}/>
-        <Button c={c} title="取消" grow disabled={busy} onPress={()=>{setRework(false);write("");}}/></Group></>}
+    <Text style={{color:c.foreground,fontSize:14,lineHeight:22}}>{tr("选「是」走「是」分支；选「否」要写返工建议，节点按建议返工。")}</Text>
+    <Group><Button c={c} title={tr("是")} tone="primary" icon="Check" grow disabled={busy} onPress={()=>void choose("yes")}/>
+      <Button c={c} title={tr("否")} icon="X" grow active={rework} disabled={busy} onPress={()=>setRework(true)}/></Group>
+    {rework&&<><Field c={c} title={tr("返工建议")} multi maxLength={4000} value={suggestion} onChange={write}/>
+      <Group><Button c={c} title={tr("提交返工建议")} tone="primary" grow disabled={busy||!suggestion.trim()} onPress={()=>void choose("no")}/>
+        <Button c={c} title={tr("取消")} grow disabled={busy} onPress={()=>{setRework(false);write("");}}/></Group></>}
   </View>;
 }
 interface Props {
@@ -85,9 +86,9 @@ export function RunRoom(props:Props) {
     }:false,retry:false});
   return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,minHeight:0}}>
     {q.data ? <RunView key={JSON.stringify([props.host,props.runId])} {...props} run={q.data} visible={visible}
-      queryError={q.error?.message} refresh={()=>q.refetch()}
+      queryError={trText(q.error?.message)} refresh={()=>q.refetch()}
       refreshDecision={()=>{dispatchRefreshUntil.current=Date.now()+2000;return q.refetch();}}/> :
-      <View style={{padding:16}}><Label c={props.c} muted>{q.error?.message||"读取运行记录…"}</Label></View>}
+      <View style={{padding:16}}><Label c={props.c} muted>{trText(q.error?.message)||tr("读取运行记录…")}</Label></View>}
   </View>;
 }
 
@@ -158,7 +159,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
   const nodeName=n?.name;
   useEffect(()=>{
     if (!setTabTitle) return;
-    setTabTitle(nodeName ? "Flow 任务 · "+nodeName : null);
+    setTabTitle(nodeName ? tr("Flow 任务 · {nodeName}",{nodeName}) : null);
     return ()=>setTabTitle(null);
   },[setTabTitle,nodeName]);
   const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
@@ -187,40 +188,40 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
   }
   function address(node:string) {setTarget(node);pickView("chat");}
   const short=width>0&&width<shortTabsWidth;
-  const tabs=[{key:"records",title:short?"记录":"节点记录",label:"节点记录"},{key:"inspector",title:short?"说明":"节点说明",label:"节点说明"},
-    {key:"changes",title:short?"更改":"节点更改",label:"节点更改"},
-    {key:"chat",title:short?"群聊":"Flow 群聊",label:"Flow 群聊"},{key:"decisions",title:short?"决策":"用户决策",label:"用户决策"}];
+  const tabs=[{key:"records",title:short?tr("记录"):tr("节点记录"),label:tr("节点记录")},{key:"inspector",title:short?tr("说明"):tr("节点说明"),label:tr("节点说明")},
+    {key:"changes",title:short?tr("更改"):tr("节点更改"),label:tr("节点更改")},
+    {key:"chat",title:short?tr("群聊"):tr("Flow 群聊"),label:tr("Flow 群聊")},{key:"decisions",title:short?tr("决策"):tr("用户决策"),label:tr("用户决策")}];
   const records=n&&s?<>
     {/* The node follows the selection in the run graph; the records only name it. */}
     <Text accessibilityRole="header" numberOfLines={2} style={{color:c.foreground,fontSize:16,lineHeight:23,fontWeight:"500"}}>{n.name}</Text>
-    {initialAgent&&!bound&&<Label c={c} muted>本次运行中找不到这个 Agent 的节点。</Label>}
+    {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
     {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):palette.needs_input}
-      asking={!!agentWaiting} title={agentWaiting?"需要你回答":s.requiredAction?"需要你处理":"阻断原因"}
-      reason={(agentBlocked&&s.requiredAction)||s.reason||"本轮没有记录说明。"} busy={busy} reply={()=>address(n.id)}
+      asking={!!agentWaiting} title={agentWaiting?tr("需要你回答"):s.requiredAction?tr("需要你处理"):tr("阻断原因")}
+      reason={(agentBlocked&&s.requiredAction)||trText(s.reason)||tr("本轮没有记录说明。")} busy={busy} reply={()=>address(n.id)}
       retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
-    {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<ActionCard c={c} tone={palette.needs_input} icon="ClipboardCheck" title="交付待确认" actions={<>
-      <Button c={c} title="确认交付" tone="primary" icon="Check" grow disabled={busy}
+    {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<ActionCard c={c} tone={palette.needs_input} icon="ClipboardCheck" title={tr("交付待确认")} actions={<>
+      <Button c={c} title={tr("确认交付")} tone="primary" icon="Check" grow disabled={busy}
         onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"accept",submissionId:s.pendingSubmission!.id}))}/>
-      <Button c={c} title="要求修改" icon="Reply" grow onPress={()=>address(n.id)}/></>}>
+      <Button c={c} title={tr("要求修改")} icon="Reply" grow onPress={()=>address(n.id)}/></>}>
       <Markdown>{s.pendingSubmission.summary}</Markdown>
       <SubmissionEvidence key={s.pendingSubmission.id} c={c} run={r} node={n}
         record={{visit:s.pendingSubmission.visit, receipts:s.pendingSubmission.receipts??[], artifacts:s.pendingSubmission.artifacts??[]}}/>
     </ActionCard>}
     {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host} remote={owner}
       run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
-    {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={palette.needs_input} icon="Scale" title="需要你判断">
+    {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={palette.needs_input} icon="Scale" title={tr("需要你判断")}>
       <HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} run={r.id} node={n.id} visit={s.visit} owner={owner} refresh={refreshDecision}/>
     </ActionCard>}
     <View style={{gap:12}}>
-      <Heading c={c}>执行记录</Heading>
+      <Heading c={c}>{tr("执行记录")}</Heading>
       <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible} requestShown={showRequest} readingVisit={reading?.node===n.id?reading.visit:undefined}
         onReadVisit={visit=>read(visit?{node:n.id,visit}:null)}/>
     </View>
-  </>:<Label c={c} muted>{pending?"这个节点应用到本次运行后才有记录。":"此运行没有节点记录。"}</Label>;
+  </>:<Label c={c} muted>{pending?tr("这个节点应用到本次运行后才有记录。"):tr("此运行没有节点记录。")}</Label>;
   // The node's own changes come from its agent's workspace on this host.
   const changesSource=n?.kind==="agent"&&s?.agentId&&runsHere(r,n)?{workspaceId:s.workspaceId??n.workspaceId,agentId:s.agentId}:undefined;
-  const changesNote=pending?"这个节点应用到本次运行并启动后，这里显示它的 Agent 更改。":!n?"":n.kind!=="agent"?"人工判断和 Webhook 节点没有自己的更改。":
-    !runsHere(r,n)?"这个节点在另一台主机上运行，请在那台主机上查看它的更改。":"节点启动后，这里显示它的 Agent 更改。";
+  const changesNote=pending?tr("这个节点应用到本次运行并启动后，这里显示它的 Agent 更改。"):!n?"":n.kind!=="agent"?tr("人工判断和 Webhook 节点没有自己的更改。"):
+    !runsHere(r,n)?tr("这个节点在另一台主机上运行，请在那台主机上查看它的更改。"):tr("节点启动后，这里显示它的 Agent 更改。");
   const content=attachment&&n&&!closed?<ScrollView key={attachment.source+":"+attachment.port} style={{flex:1,minHeight:0}}
       keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,gap:12}}>
       <RunAppendForm c={c} host={host} run={r} source={n} port={attachment.port} busy={busy}
@@ -231,7 +232,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
       <View style={{padding:16}}><Label c={c} muted>{changesNote}</Label></View>:
     view==="chat"?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} profiles={chatProfiles} nodes={r.graph.nodes} all={all} showAll={showAll}
       finding={finding} header={<>
-      {!closed&&r.status==="ready"&&<Label c={c} muted>本次路径已完成，等待你手动结束。</Label>}
+      {!closed&&r.status==="ready"&&<Label c={c} muted>{tr("本次路径已完成，等待你手动结束。")}</Label>}
     </>}>{afterSend=>r.status!=="closing"&&(!closed||!!recipients.length)&&<ChatComposer c={c} draft={draft} write={write} target={target} select={setTarget} recipients={recipients}
       avatar={id=>chatAvatar(c,r.graph.nodes.find(node=>node.id===id),chatProfiles,palette.dim,authorColor({actor:"agent",node:id,by:""} as Message)??c.foregroundMuted)}
       busy={busy} closed={closed} send={()=>void command(async()=>{
@@ -252,7 +253,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
       {r.replica&&<RunHosts c={c} run={r} node={n?.id}/>}
       {n&&<RunCrop c={c} run={r} nodeId={n.id} select={selectNode}/>}
       <Tabs c={c} items={tabs} active={attachment?null:view} onSelect={key=>pickView(key as View_)}
-        trailing={view==="chat"&&!attachment&&<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title="定位消息" active={finding} onPress={()=>setFinding(!finding)}/>}/>
+        trailing={view==="chat"&&!attachment&&<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title={tr("定位消息")} active={finding} onPress={()=>setFinding(!finding)}/>}/>
       <View style={{flex:1,minHeight:0}}>{content}</View>
     </View>
   </View>;

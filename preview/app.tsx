@@ -13,7 +13,7 @@ import type { Badge, RunSummary } from "../shared/flow";
 import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleControls, sidebarStyleSchema, type SidebarStyle } from "../client/sidebar-style";
 import type { SidebarIcon } from "../client/sidebar-status";
 
-import umbraIcon from "./umbra.png";
+import orbitIcon from "./orbit.png";
 
 type Colors = PluginTheme["colors"];
 const light: Colors = { surface0:"#ffffff",surface1:"#fafafa",surface2:"#f4f4f5",border:"#e4e4e7",foreground:"#1a1a1e",foregroundMuted:"#71717a",accent:"#20744a",accentForeground:"#ffffff",statusSuccess:"#3e704a",statusWarning:"#7b5d39",statusDanger:"#9d433b" };
@@ -21,27 +21,27 @@ const dark: Colors = { surface0:"#181b1a",surface1:"#1e2120",surface2:"#272a29",
 type Sample = { name: string; project: string; status: WorkspaceIndicator; branch: string; identity: string; image?: string;
   native: [number, number]; aggregate: [number, number, number]; service?: string; background?: boolean; host?: string;
   run?: string; phase?: Badge["phase"]; waitingFor?: Badge["waitingFor"] };
-const umbra = { project: "Umbra", identity: "remote:github.com/yunxee/umbra", image: umbraIcon, branch: "main" };
-const fyp = { project: "FYP_VR", identity: "remote:github.com/yunxee/fyp_vr", branch: "main" };
+const orbit = { project: "Orbit", identity: "remote:github.com/example/orbit", image: orbitIcon, branch: "main" };
+const atlas = { project: "Atlas_VR", identity: "remote:github.com/example/atlas_vr", branch: "main" };
 const samples: Sample[] = [
-  {...fyp, name:"迁移玩家资源分权", status:"needs_input", run:"fyp", phase:"waiting", waitingFor:"delivery", native:[212,18], aggregate:[212,18,1]},
-  {...fyp, name:"座舱 · 操作件 做飞行杆与仪表座", status:"failed", run:"fyp", phase:"blocked", native:[0,0], aggregate:[0,0,0]},
-  {...fyp, name:"中控 · 交互 选择、换样与确认", status:"running", run:"fyp", phase:"running", native:[40,6], aggregate:[40,6,0]},
-  {...umbra, name:"迁移动画序列与 Blend 样例", status:"needs_input", run:"montage", phase:"done", waitingFor:"decision", native:[0,0], aggregate:[0,0,0]},
-  {...umbra, name:"问题调查", status:"running", run:"input", phase:"running", native:[893,0], aggregate:[893,0,1]},
-  {name:"Continue CoCoWorkbench project migration and sidebar", project:"CoCoWorkBench", branch:"main", service:"sidebar-preview",
-    identity:"host:srv_K0F3JNpWsKx-:d:\\dev\\gitprojects\\cocoworkbench", status:"running", native:[0,0], aggregate:[0,0,0]},
-  {...umbra, name:"来，我给你一个权限：你可以随意使用OMP的子代理", status:"done", native:[55700,939], aggregate:[55700,939,0]},
-  {name:"Investigate why Paseo sessions rely on Computer Use", project:"Superbrain", identity:"host:srv_K0F3JNpWsKx-:d:\\superbrain", branch:"", status:"done", native:[0,0], aggregate:[0,0,0]},
+  {...atlas, name:"迁移玩家存档", status:"needs_input", run:"atlas", phase:"waiting", waitingFor:"delivery", native:[212,18], aggregate:[212,18,1]},
+  {...atlas, name:"控制面板原型", status:"failed", run:"atlas", phase:"blocked", native:[0,0], aggregate:[0,0,0]},
+  {...atlas, name:"交互：选择与确认", status:"running", run:"atlas", phase:"running", native:[40,6], aggregate:[40,6,0]},
+  {...orbit, name:"迁移动画样例", status:"needs_input", run:"montage", phase:"done", waitingFor:"decision", native:[0,0], aggregate:[0,0,0]},
+  {...orbit, name:"问题调查", status:"running", run:"input", phase:"running", native:[893,0], aggregate:[893,0,1]},
+  {name:"Continue the Flow sidebar work", project:"Flow", branch:"main", service:"sidebar-preview",
+    identity:"host:srv_demo:d:\\dev\\flow", status:"running", native:[0,0], aggregate:[0,0,0]},
+  {...orbit, name:"整理依赖并清理旧脚本", status:"done", native:[55700,939], aggregate:[55700,939,0]},
+  {name:"Investigate slow session startup", project:"Notes", identity:"host:srv_demo:d:\\notes", branch:"", status:"done", native:[0,0], aggregate:[0,0,0]},
   ...["3D美术", "框架开发", "地图", "Editor工具", "视觉特效", "UI & UX", "QA", "性能优化"].map((label): Sample =>
-    ({...umbra, name: "【" + label + "】", status: "done", native: [0, 0], aggregate: [0, 0, 0]})),
-  {...umbra, name:"后台验证", branch:"ci/check", status:"running", host:"Mac", background:true, native:[3,1], aggregate:[0,0,0]},
+    ({...orbit, name: "【" + label + "】", status: "done", native: [0, 0], aggregate: [0, 0, 0]})),
+  {...orbit, name:"后台验证", branch:"ci/check", status:"running", host:"Mac", background:true, native:[3,1], aggregate:[0,0,0]},
 ];
 const started = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
 const progress = (done: number, running = 0, waiting = 0, blocked = 0) => ({ done, running, waiting, joining: 0, blocked });
 const runs: RunSummary[] = [
-  { id:"fyp", flow:"fyp", name:"FYP | Quest 3 导师试玩", status:"active", started:started(2), completed:2, total:8, decisions:1, waiting:1, blocked:1, progress:progress(2, 1, 1, 1) },
-  { id:"montage", flow:"montage", name:"Umbra 全图 Tick Montage 迁移", status:"active", started:started(3), completed:1, total:3, decisions:1, waiting:1, urgent:"等你决定", progress:progress(1, 0, 1) },
+  { id:"atlas", flow:"atlas", name:"Atlas | 头显试玩评审", status:"active", started:started(2), completed:2, total:8, decisions:1, waiting:1, blocked:1, progress:progress(2, 1, 1, 1) },
+  { id:"montage", flow:"montage", name:"Orbit 动画迁移", status:"active", started:started(3), completed:1, total:3, decisions:1, waiting:1, urgent:"等你决定", progress:progress(1, 0, 1) },
   { id:"input", flow:"input", name:"技能输入干扰修复", status:"active", started:started(4), completed:2, total:4, decisions:0, progress:progress(2, 1) },
   { id:"sandbox", flow:"sandbox", name:"交付沙盒边界回归", status:"ready", started:started(5), completed:3, total:3, decisions:0, progress:progress(3) },
 ];
@@ -51,8 +51,8 @@ const hosts = [{ key:"Laptop", name:"Laptop", online:true }, { key:"Mac", name:"
 const placements = [...new Map(samples.map(w => {
   const hostId = w.host || "Laptop", key = hostId + "/" + w.project;
   return [key, { key, hostId, name:w.project, identity:w.identity }] as const;
-})).values(), { key:"Laptop/Tidewind", name:"Tidewind", hostId:"Laptop", identity:"tidewind" }];
-const renderProjectIcon = (p: SidebarProject, size?: number) => <PreviewProjectIcon name={p.name} identity={p.placements[0].identity!} image={p.name === "Umbra" ? umbraIcon : null} size={size}/>;
+})).values(), { key:"Laptop/Ridge", name:"Ridge", hostId:"Laptop", identity:"ridge" }];
+const renderProjectIcon = (p: SidebarProject, size?: number) => <PreviewProjectIcon name={p.name} identity={p.placements[0].identity!} image={p.name === "Orbit" ? orbitIcon : null} size={size}/>;
 const icons = { Archive, Captions, Check, ChevronDown, ChevronRight, ChevronLeft, CircleAlert, CircleCheck, CircleDashed, CircleDot,
   CircleX, Clock, Diff, EllipsisVertical, EyeOff, Circle, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Plus, Server, Settings, Settings2, Type,
   Cloud, Computer, Container, Cpu, ExternalLink, Laptop, Monitor, PcCase, Terminal, Trash2, ChevronUp, SlidersHorizontal, Route, Copy, Pencil, PinOff };

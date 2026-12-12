@@ -2,6 +2,7 @@ import { View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { ProgressKey } from "../shared/flow";
 import { statusPalette } from "./status-colors";
+import { tr } from "./i18n";
 
 type Colors = PluginTheme["colors"];
 // Status colors follow Paseo's sidebar dots: blue runs, amber waits for the user, red is stuck.
@@ -19,7 +20,7 @@ export type ProgressCounts = Partial<Record<ProgressKey, number>>;
  */
 export function RunProgressBar({c, counts, total}: {c: Colors; counts: ProgressCounts; total: number}) {
   const tones = phaseTones(c), done = counts.done ?? 0;
-  return <View accessibilityRole="progressbar" accessibilityLabel={done + "/" + total + " 节点已完成"}
+  return <View accessibilityRole="progressbar" accessibilityLabel={tr("{done}/{total} 节点已完成",{done,total})}
     accessibilityValue={{min:0, max:total, now:done}}
     style={{flex:1, flexDirection:"row", height:4, borderRadius:2, overflow:"hidden", backgroundColor:c.surface2}}>
     {progressOrder.map(key => (counts[key] ?? 0) > 0 &&

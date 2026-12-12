@@ -14,6 +14,7 @@ import { formatRowTime, type SidebarDisplay } from "./sidebar-display";
 import { RunProgressBar, type ProgressCounts } from "./run-progress";
 import { visibleGroupRows, type RunGroup, type RunGroupRow } from "./sidebar-runs";
 import { runGroupDetail } from "./run-labels";
+import { tr, trText } from "./i18n";
 
 type Colors = PluginTheme["colors"];
 const appearance = createContext<{
@@ -51,7 +52,7 @@ export function SidebarFrame({ colors, style, Icon, onSettings, children, compac
       <View style={{ paddingLeft: 15, paddingRight: 8 }}>
         <View style={{ minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12, fontWeight: "400" }}>Flow</Text>
-          <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="显示偏好" aria-haspopup="menu"
+          <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={tr("显示偏好")} aria-haspopup="menu"
             aria-expanded={menu} onPress={() => setMenu(value => !value)} testID="coco-display-trigger" style={headerButtonStyle}>
             <Icon name="SlidersHorizontal" size={14} color={c.foregroundMuted}/>
           </Pressable>
@@ -72,7 +73,7 @@ export function SidebarRunGroup({ title, progress, total, detail, collapsed, onT
 }) {
   const { c, Icon, statusColors } = useSidebarLook();
   return <View testID="coco-run-group" style={{ paddingBottom: 12, gap: 2 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={title + "分组"} accessibilityState={{ expanded: !collapsed }} onPress={onToggle}
+    <Pressable accessibilityRole="button" accessibilityLabel={tr("{title}分组",{title})} accessibilityState={{ expanded: !collapsed }} onPress={onToggle}
       style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 8,
         paddingVertical: 8, paddingLeft: 8, paddingRight: 12, borderRadius: 8, opacity: pressed ? 0.65 : 1, backgroundColor: hovered ? statusColors.selected : "transparent" })}>
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
@@ -116,7 +117,7 @@ export function SidebarShowMore({ open, onPress }: { open: boolean; onPress: () 
     <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center" }}>
       <Icon name={open ? "ChevronUp" : "ChevronDown"} size={12} color={c.foregroundMuted}/>
     </View>
-    <Text style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 20 }}>{open ? "收起" : "显示更多"}</Text>
+    <Text style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 20 }}>{open ? tr("收起") : tr("显示更多")}</Text>
   </Pressable>;
 }
 
@@ -125,8 +126,8 @@ function DiffLabel({ counts, conversation = false }: { counts: DiffCounts; conve
   const { added, deleted, binary, commits, fileChanges } = counts;
   const files = conversation && fileChanges && (fileChanges.added || fileChanges.deleted || fileChanges.edited) ? fileChanges : null;
   if (conversation && !added && !deleted && !files && !binary) return null;
-  const label = ["代码 +" + added + " −" + deleted, files ? `文件新增 ${files.added}，删除 ${files.deleted}，编辑 ${files.edited}` : binary != null && "二进制 " + binary,
-    !conversation && commits != null && "未推送 " + commits + " 个提交"].filter(Boolean).join("，");
+  const label = [tr("代码 +{added} −{deleted}",{added,deleted}), files ? tr("文件新增 {added}，删除 {deleted}，编辑 {edited}",{added:files.added,deleted:files.deleted,edited:files.edited}) : binary != null && tr("二进制 {binary}",{binary}),
+    !conversation && commits != null && tr("未推送 {commits} 个提交",{commits})].filter(Boolean).join("，");
   return <Text numberOfLines={1} accessibilityLabel={label} style={{ flexShrink: 1, maxWidth: conversation ? "55%" : undefined, fontSize: 11, lineHeight: 14, color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>
     {added || deleted ? <><Text style={{ color: c.statusSuccess }}>+{compactCount(added)}</Text>  <Text style={{ color: c.statusDanger }}>−{compactCount(deleted)}</Text></> : ""}
     {files ? <>
@@ -190,7 +191,7 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
     archiving.current = true;
     closeMenu();
     try { await actions.archive(); }
-    catch (error) { onFailure?.(error instanceof Error ? error.message : String(error)); }
+    catch (error) { onFailure?.(trText(error instanceof Error ? error.message : String(error))); }
     finally { archiving.current = false; }
   }
   const bodyStyle = { flex: 1, minWidth: 0, alignSelf: "stretch", paddingTop: s.padding + (tree ? -1.33 : 0.1), paddingRight: rowEnd, gap: 1.8 } as const;
@@ -202,11 +203,11 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
     </View>
     <View style={{ ...line, gap: 4, justifyContent: managed && !tree ? "space-between" : "flex-start" }}>
       <WorkspaceMetaLine data={metadata} display={display} inProject={inProject} colors={c} dark={statusColors.dim} size={12 + fontDelta} Icon={Icon}/>
-      {opening ? <Text accessibilityLiveRegion="polite" numberOfLines={1} style={meta}>正在打开…</Text> :
+      {opening ? <Text accessibilityLiveRegion="polite" numberOfLines={1} style={meta}>{tr("正在打开…")}</Text> :
         flowState ? <Text testID="coco-flow-state" numberOfLines={1} style={{ ...meta, marginLeft: "auto", flexShrink: 0, color: statusColors[flowState.status] }}>{flowState.state}</Text> :
-        managed && !tree && <Text numberOfLines={1} style={meta}>任务：{taskCount}</Text>}
-      {badgeError && <Text numberOfLines={1} style={{ ...meta, color: c.statusWarning }}>Flow 状态暂不可用</Text>}
-      {display.trailing === "diff" && diffError && <Text numberOfLines={1} style={{ color: c.statusWarning, fontSize: 10 }}>更改读取失败</Text>}
+        managed && !tree && <Text numberOfLines={1} style={meta}>{tr("任务：{taskCount}",{taskCount})}</Text>}
+      {badgeError && <Text numberOfLines={1} style={{ ...meta, color: c.statusWarning }}>{tr("Flow 状态暂不可用")}</Text>}
+      {display.trailing === "diff" && diffError && <Text numberOfLines={1} style={{ color: c.statusWarning, fontSize: 10 }}>{tr("更改读取失败")}</Text>}
     </View>
   </>;
   return <View ref={visibilityRef} collapsable={false}>
@@ -214,18 +215,18 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
       <View testID="coco-workspace-row" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}
         style={{ ...line, minHeight: 36.67 + 2 * s.padding + 2 * fontDelta, borderRadius: s.radius, backgroundColor: backdrop }}>
         <ProjectTile name={name} icon={icon} status={status}
-          label={statusLabel || statusLabels[status]} selected={selected} expanded={expanded} expandable={disclosure}
+          label={statusLabel || tr(statusLabels[status])} selected={selected} expanded={expanded} expandable={disclosure}
           nested={inProject} top={tileTop} backdrop={backdrop} colors={c} palette={statusColors} Icon={Icon} onPress={disclosure ? onToggle : onOpen}/>
-        <Pressable accessibilityRole="button" accessibilityLabel={"打开工作区 " + name} accessibilityHint={statusLabel || statusLabels[status]}
+        <Pressable accessibilityRole="button" accessibilityLabel={tr("打开工作区 {name}",{name})} accessibilityHint={statusLabel || tr(statusLabels[status])}
           accessibilityState={{ selected, busy: opening }} aria-selected={selected} onPress={onOpen} onFocus={focus} onBlur={() => setKeyboard(false)}
           style={({ pressed }) => [bodyStyle, pressed && { opacity: 0.65 }]}><View pointerEvents="none" style={{gap:bodyStyle.gap}}>{body}</View></Pressable>
         {actions && <View testID="coco-workspace-actions" pointerEvents={showMenu ? "box-none" : "none"} style={{ position: "absolute",
           top: s.padding + (tree ? 0 : 1), right: rowEnd, flexDirection: "row", alignItems: "center", gap: 8, opacity: showMenu ? 1 : 0 }}>
-          {!touch && <Pressable accessibilityRole="button" accessibilityLabel={"归档工作区 " + name} hitSlop={3}
+          {!touch && <Pressable accessibilityRole="button" accessibilityLabel={tr("归档工作区 {name}",{name})} hitSlop={3}
             onFocus={focus} onBlur={() => setKeyboard(false)} onPress={() => void archive()} style={pointerButton}>
             <Icon name="Archive" size={14} color={c.foregroundMuted}/>
           </Pressable>}
-          <Pressable ref={menuButton} accessibilityRole="button" accessibilityLabel={name + "更多操作"} aria-expanded={menu}
+          <Pressable ref={menuButton} accessibilityRole="button" accessibilityLabel={tr("{name}更多操作",{name})} aria-expanded={menu}
             aria-haspopup="menu" hitSlop={3} onFocus={focus} onBlur={() => setKeyboard(false)} onPress={() => setMenu(v => !v)}
             style={touch ? { ...pointerButton, width: 24, height: 24 } : pointerButton}>
             <Icon name="EllipsisVertical" size={14} color={c.foregroundMuted}/>
@@ -234,7 +235,7 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
       </View>
       {disclosure && expanded && <View style={{ marginRight: 8.33, marginTop: 3, minWidth: 0,
         minHeight: checkingChildren ? checkingChildren * nodeMinHeight(s) + (checkingChildren - 1) * nodeSpacing : undefined }}>
-        {checkingChildren ? <SidebarAgentNotice>正在读取子会话…</SidebarAgentNotice> :
+        {checkingChildren ? <SidebarAgentNotice>{tr("正在读取子会话…")}</SidebarAgentNotice> :
           <LastNodeTail.Provider value={setLastTail}>{children}</LastNodeTail.Provider>}
       </View>}
       {tree && !!taskCount && lastTail != null && <View pointerEvents="none" testID="coco-tree-rail"

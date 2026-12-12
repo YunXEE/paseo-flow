@@ -1,11 +1,48 @@
 # Flow
 
-在空白画布绘制状态图。一个工作节点对应一个 Agent，菱形代表人工判断或 Webhook。运行时可查看群聊、预览每轮成果、打开提交并处理需要你的决定。
+Flow lets you draw an agent workflow on a canvas and run it across your Paseo hosts. Each task node runs one agent in its own workspace. Diamond nodes wait for your decision or for a webhook, such as a GitHub pull request or check. While a run is going, you follow it on the graph, read the group chat, review each round of deliverables and answer the questions agents leave for you.
 
-在 Paseo 侧栏视图中选择 **Flow**，工作区按 Flow 运行分组：每次运行一组，组标题带进度条和已完成节点数，每个节点默认一个工作区（也可以沿用已有工作区，或接力前一个节点的工作区），不属于运行的工作区放在「其他工作区」。点节点的行打开它的工作区和 Agent，右侧「Flow 任务」显示节点记录、群聊和用户决策。一次运行可以跨多台已连接的主机：开始时选择参与主机，每台主机保存完整副本，各自推进本机的节点，再交给下一台主机。参与主机须运行同一版本的 Flow。侧栏顶部的「Flow 库」列出正在运行的 Flow、模板、草稿和运行历史。在画布标题改名，在右侧属性栏配置 Agent Profile 和逐项交付内容，最后点右下角「保存」。保存前的修改会作为草稿留在这台设备上，离开或刷新后再打开即可恢复。
+## How it works
 
-在 Flow 的「项目设置」为 Paseo Project 选择「原生」「Flow + 原生 diff」或「Flow + 分类更改」。同一 Project 的工作区共用设置。从 Flow 侧栏的「显示偏好 → 侧栏样式」可以实时调整字号、留白、缩进、圆角和强调色，调整后自动保存到本机。
+- Choose **Flow** under Settings → Sidebar → Sidebar view. Workspaces are grouped by run, and each group shows the run's progress bar. Workspaces outside runs stay under Other workspaces.
+- The Flow library lists running flows, templates, drafts and run history from every connected host.
+- In the editor, drag task nodes and decision nodes onto the grid and connect them. Each task node has a prompt, named deliverables, constraints, an Agent Profile, an execution host and a workspace. The workspace can be a new one in a chosen worktree, a new Git worktree from a source branch, an existing workspace, or the workspace of an earlier node.
+- When a run reaches a node, Flow creates the node's workspace and agent and sends it a brief. The agent reports deliverables, commits and artifacts with the tools Flow adds (`flow_finish`, `flow_wait`, `flow_block` and `flow_read_chat`).
+- Flow checks each configured deliverable: files, commits, commands or pull request links. When a deliverable can't be checked, you review the candidate and confirm it or send feedback.
+- A run can span several connected hosts. Each participating host keeps a full copy, advances its own nodes and hands off to the next host.
+- You can edit a running graph. Add nodes, change nodes that haven't started, then apply the change to the run.
 
-在运行页逐条维护决策。每个节点收到当前决策和相邻节点简图，普通群聊留在频道供查阅。点名未归档节点可在原会话答问。Agent 需要用户决定时，可停在当前节点等答复。
+## Setup
 
-Agent 提交本轮成果后，工作台执行配置的校验。缺少校验依据时，由用户查看候选成果并确认；图上已安排人工判断时沿用该环节。已查看的上游会话可按原图归档，未查看的会话保留在「待归档」。
+- Paseo 0.21.x, with plugins enabled on each host. Tested on Windows and macOS.
+- Every host in a run needs the same Flow version. One Paseo client must stay connected to all participating hosts for their copies to sync.
+- Task nodes use Agent Profiles. Create them in Paseo's settings first.
+- Worktree features need projects managed by Git.
+- GitHub pull request and check decisions need the GitHub CLI (`gh`) signed in on the host that runs the decision node.
+- To receive GitHub webhooks, point your own HTTPS proxy or `gh webhook forward` at the local address the node shows.
+
+## Capabilities and settings
+
+- Project settings under Settings → Plugins → Flow choose, per project, Paseo's native view, Flow with native diff, or Flow with categorized changes. Categorized changes group code, binary assets and unpushed commits.
+- Sidebar display options and sidebar style are saved on the device.
+- Unsaved editor changes stay on the device as drafts until you save.
+- Clear cache under Settings → Plugins → Flow → Flow data deletes all templates and run history on the host it names.
+- The interface follows the Paseo app language and is available in English and Simplified Chinese.
+
+## Data and permissions
+
+- Templates, runs, group chat, decisions and delivery records are stored in the `flow-workbench` folder of each host's Paseo home.
+- In a multi-host run, run state, chat and decisions are copied to the other participating hosts over Paseo's host connections.
+- Node briefs, decisions, chat messages and deliverable requirements go to agents through Paseo, which sends them to the agent's provider.
+- Flow creates and archives Paseo workspaces and agents for its nodes. It creates Git worktrees and branches, fetches remote source branches, and reads Git status, diffs and commits in node workspaces.
+- With Clean up the local worktree after the PR merges turned on, Flow removes that worktree and deletes its task branch once the merged commit matches the workspace.
+- GitHub decisions run `gh` on the host to read pull requests, checks and comments. They merge a pull request only when auto-merge is on or you press Merge PR.
+- Webhook decision nodes listen on 127.0.0.1 and verify each delivery's HMAC-SHA256 signature with a secret for that source.
+- Command checks run the commands you configure in the node's workspace.
+
+## Limits
+
+- Only the host that started a run can edit its graph, and new nodes must run on one of the run's hosts.
+- Hosts sync only while a client is connected to them. They catch up after reconnecting.
+- Hosts on different Flow versions can't start or sync a run together.
+- The briefs, reminders and tool descriptions Flow sends to agents are written in Chinese.

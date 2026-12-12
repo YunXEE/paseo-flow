@@ -26,6 +26,7 @@ import { projectTileSize } from "./sidebar-project-tile";
 import { hostRpcSources } from "./host-rpc";
 import { listWorkspaceAgents, showAgentInSidebar } from "./agents";
 import { sidebarRunGroups, type RunGroup, type RunGroupRow, type RunGroupWorkspace } from "./sidebar-runs";
+import { tr, useLocale, trText } from "./i18n";
 
 type Props = PluginSidebarViewProps & { client: PluginClientContext };
 type HostCommands = NonNullable<ReturnType<typeof hostRpcSources.getCommands>>;
@@ -58,6 +59,7 @@ function createActiveSelection(initial: Props["active"]) {
 type ActiveSelection = ReturnType<typeof createActiveSelection>;
 
 export function FlowSidebar({active, ...props}: Props) {
+  useLocale();
   const [selection] = useState(() => createActiveSelection(active));
   useLayoutEffect(() => { selection.set(active); }, [selection, active]);
   return <WorkspaceDirectory {...props} active={selection}/>;
@@ -91,6 +93,7 @@ function useFlowOwners(hostIds: readonly string[], self: string | null, client: 
 }
 
 const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "active"> & {active: ActiveSelection}) {
+  useLocale();
   const active = p.active;
   const [host, setHost] = useState<string | null>(null);
   const hosts = useHosts();
@@ -198,9 +201,8 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     onSettings={() => { p.client.openSettings("sidebar-style"); p.dismiss(); }}>
     {p.layout.platform === "web" && !p.layout.compact && typeof document !== "undefined" &&
       <ActiveRepositoryExplorer active={active} host={host} client={p.client}/>}
-    {(preferences.busy && !preferences.error) || styleSettings.status === "loading" ? <Text style={{ padding: 12, color: c.foregroundMuted }}>正在读取侧栏偏好…</Text> : <>
-      {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 11, color: c.statusWarning }}>
-        Flow 状态暂不可用：{unavailable.join("、")}</Text>}
+    {(preferences.busy && !preferences.error) || styleSettings.status === "loading" ? <Text style={{ padding: 12, color: c.foregroundMuted }}>{tr("正在读取侧栏偏好…")}</Text> : <>
+      {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 11, color: c.statusWarning }}>{tr("Flow 状态暂不可用：{v}",{v:unavailable.join("、")})}</Text>}
       {groups.map(group => <RunGroupSection key={group.key} group={group} active={active}
         collapsed={folds.get(group.key) ?? group.finished} more={more.has(group.key)} fold={fold} showMore={showMore} renderRow={renderRow}/>)}
     </>}
@@ -233,6 +235,7 @@ type WorkspaceProps = Pick<Props,"client" | "navigation"> & { active: ActiveSele
 const projectOf = (w: PluginWorkspaceSnapshot) => w.project;
 const sameProject = (a: ProjectRef | null, b: ProjectRef | null) => a?.key === b?.key;
 const WorkspaceRow = memo(function WorkspaceRow(p: WorkspaceProps & { local: boolean; online: boolean }) {
+  useLocale();
   const ws = useWorkspace(p.w, sidebarWorkspace), project = useWorkspace(p.w, projectOf, sameProject);
   const current = useSyncExternalStore(p.active.subscribe, () => p.active.current.workspace?.key === p.w.key);
   const opening = useSyncExternalStore(subscribeTaskSelection, () => pendingSidebarTarget(p.w.hostId, p.w.id) !== undefined);
@@ -251,7 +254,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
   const toast = useToast();
   const failed = useCallback((message: string) => toast.error(message), [toast]);
   const open = useCallback(() => {
-    const fail = (error: unknown) => failed(error instanceof Error ? error.message : String(error));
+    const fail = (error: unknown) => failed(trText(error instanceof Error ? error.message : String(error)));
     if (!b || !p.agent) { void openSidebarWorkspace(p.navigation, p.w, p.compact, owner).catch(fail); return; }
     // A run that lives on another host opens its records from that host's Flow library.
     const run = b.originHost ? undefined : b.run;
@@ -259,7 +262,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
     void openSidebarConversation(p.navigation, owner, p.w, p.agent, owner ? run : undefined, "records", p.active.current, delivery, p.compact,
       owner ? id => { void cache.prefetchQuery(flowRoomQuery(p.w.hostId, id, () => owner.rpc(getRun, { run: id }))); } : undefined)
       .then(notice => {
-        const hint = notice ?? (run && !owner ? "连接主机上的 Flow 插件后即可查看任务面板。" : "");
+        const hint = notice ?? (run && !owner ? tr("连接主机上的 Flow 插件后即可查看任务面板。") : "");
         if (hint) toast.show(hint, { variant: "info" });
       }, fail);
   }, [b, p.agent, p.navigation, p.w, p.compact, p.active, owner, cache, failed, toast]);
@@ -297,7 +300,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
         // A remote host can have native workspaces even when its plugin is absent or still loading.
         const api=getPaseoClient(p.w.hostId);
         const members=await listWorkspaceAgents(options=>api.agents.list(options),p.w.id);
-        if(members.some(a=>a.flowRun))throw Error("请先连接此主机的 Flow 插件，以便核对交付。");
+        if(members.some(a=>a.flowRun))throw Error(tr("请先连接此主机的 Flow 插件，以便核对交付。"));
         const result=await handle().archive();
         if(result.error)throw Error(result.error);
       },

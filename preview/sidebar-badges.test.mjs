@@ -67,7 +67,7 @@ test("the sidebar header is a plain 「Flow」 label beside the display preferen
 });
 
 test("a run's group shows the shared progress bar, done/total with what holds the run, and each node's Flow state", () => {
-  const run = { id: "r", flow: "f", name: "FYP | Quest 3 导师试玩", status: "active", started: "2026-12-01T00:00:00Z", completed: 2, total: 8,
+  const run = { id: "r", flow: "f", name: "Atlas | 头显试玩评审", status: "active", started: "2026-12-01T00:00:00Z", completed: 2, total: 8,
     decisions: 1, waiting: 1, blocked: 1, progress: { done: 2, running: 1, waiting: 1, joining: 0, blocked: 1 } };
   const group = { key: "r", title: run.name, run, finished: false, rows: [
     { key: "w", status: "needs_input", order: 0, flowState: sidebarFlowState({ phase: "waiting", waitingFor: "delivery" }) }] };
@@ -75,10 +75,10 @@ test("a run's group shows the shared progress bar, done/total with what holds th
     colors: { surface0: "#181b1a", surface2: "#888888", foregroundMuted: "#999999" },
     Icon: ({ name }) => h("svg", { "data-icon": name }), style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [],
   }, h(SidebarRunSection, { group, collapsed: false, more: false, onFold() {}, onMore() {},
-    renderRow: row => h(SidebarWorkspace, { key: row.key, name: "迁移玩家资源分权", metadata: { project: "FYP_VR", branch: "main" }, identity: "fyp",
+    renderRow: row => h(SidebarWorkspace, { key: row.key, name: "迁移玩家存档", metadata: { project: "Atlas_VR", branch: "main" }, identity: "atlas",
       status: row.status, flowState: row.flowState, selected: false, expanded: false, expandable: false }) })));
   const { document } = parseHTML(html);
-  const header = document.querySelector('[aria-label="FYP | Quest 3 导师试玩分组"]');
+  const header = document.querySelector('[aria-label="Atlas | 头显试玩评审分组"]');
   assert.equal(header.querySelector("svg").getAttribute("data-icon"), "ChevronDown");
   assert.ok(header.querySelector('[role="progressbar"]'));
   assert.match(header.textContent, /2\/8$/);

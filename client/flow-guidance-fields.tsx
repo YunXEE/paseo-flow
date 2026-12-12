@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, Text, View, type TextInputProps } from
 import { guidanceValueLimits, maxGuidanceItems, readNodeGuidance, type NodeGuidance, type WorkNode } from "../shared/flow";
 import { useWorkspaceSkills } from "./flow-skill-catalog";
 import { AddRow, Button, Input, Row, Segmented, mono, type Colors } from "./flow-ui";
+import { tr } from "./i18n";
 
 const groups = { constraints:"约束", encouragements:"鼓励" } as const;
 export type GuidanceGroup = keyof typeof groups;
@@ -37,7 +38,7 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit,only}:Props) {
   const [active,setActive] = useState<NodeGuidance|null>(null);
   const [index,setIndex] = useState(0), [dismissed,setDismissed] = useState(false), [error,setError] = useState("");
   const list = useRef<ScrollView>(null);
-  const entries = items[group], label = groups[group];
+  const entries = items[group], label = tr(groups[group]);
   const editing = active ? entries.indexOf(active) : -1;
   const item = entries[editing];
   const raw = item?.value.trim()??"";
@@ -69,8 +70,8 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit,only}:Props) {
   }
   function duplicateMessage(next:NodeGuidance) {
     if (!next.value.trim()) return "";
-    if (group==="encouragements" && items.constraints.some(old=>same(old,next))) return "这项已列为约束。";
-    return entries.some((old,i)=>i!==editing&&same(old,next))?"本栏已有这一项。":"";
+    if (group==="encouragements" && items.constraints.some(old=>same(old,next))) return tr("这项已列为约束。");
+    return entries.some((old,i)=>i!==editing&&same(old,next))?tr("本栏已有这一项。"):"";
   }
   function updateItem(next:NodeGuidance, keepOpen=true) {
     writeEntries(entries.map((old,i)=>i===editing?next:old));
@@ -78,7 +79,7 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit,only}:Props) {
   }
   function chooseSkill(value:string) {
     const next:NodeGuidance={kind:"skill",value};
-    const notice = value.length>guidanceValueLimits.skill?"这项 Skill 名称过长。":duplicateMessage(next);
+    const notice = value.length>guidanceValueLimits.skill?tr("这项 Skill 名称过长。"):duplicateMessage(next);
     if (notice) {setError(notice);return;}
     updateItem(next,false);
   }
@@ -104,15 +105,15 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit,only}:Props) {
   const notice=error || (item && duplicateMessage(item));
   return <View testID="flow-node-guidance" style={{gap:8,minWidth:0}}>
     {!only&&<Segmented<Group> c={c} size="sm" value={group} onChange={key=>{if(group!==key){setGroup(key);openItem(null);}}}
-      items={(Object.keys(groups) as Group[]).map(key=>({key,title:groups[key]}))}/>}
+      items={(Object.keys(groups) as Group[]).map(key=>({key,title:tr(groups[key])}))}/>}
     {entries.map((entry,i)=>i===editing?<View key={i} style={{gap:6}}>
-      <Input c={c} autoFocus accessibilityLabel={"编辑第 "+(i+1)+" 条"+label} value={display(entry)}
-        placeholder={"填写"+label+"，或输入 / 选择 Skill"} multiline
+      <Input c={c} autoFocus accessibilityLabel={tr("编辑第 {v} 条{label}",{v:(i+1),label})} value={display(entry)}
+        placeholder={tr("填写{label}，或输入 / 选择 Skill",{label})} multiline
         maxLength={guidanceValueLimits.text} onChangeText={value=>updateItem({kind:"text",value})} onKeyPress={onKeyPress}
         inputStyle={{minHeight:46,maxHeight:120}}/>
       {showSkills&&<View style={{minWidth:0,borderWidth:1,borderColor:c.border,borderRadius:6,backgroundColor:c.surface0}}>
         {matches.length ? <ScrollView ref={list} keyboardShouldPersistTaps="always" nestedScrollEnabled style={{maxHeight:168}}>
-          {matches.map((skill,j)=><Pressable key={skill.name} accessibilityRole="button" accessibilityLabel={"选择 Skill "+skill.name}
+          {matches.map((skill,j)=><Pressable key={skill.name} accessibilityRole="button" accessibilityLabel={tr("选择 Skill {name}",{name:skill.name})}
             accessibilityState={{selected:selected===j}} onPress={()=>chooseSkill(skill.name)}
             style={{height:42,paddingHorizontal:8,justifyContent:"center",backgroundColor:selected===j?c.surface2:"transparent"}}>
             <Text numberOfLines={1} style={{fontSize:13,color:c.foreground}}>{skill.name}</Text>
@@ -120,24 +121,24 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit,only}:Props) {
           </Pressable>)}
         </ScrollView> : <View style={{padding:8,gap:5}}>
           <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
-            <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{!cwd?"选择 Workspace 后可查找 Skill。":catalog.needsProfile?"为此节点选择 Agent Profile 后可查找 Skill。":
-              catalog.isLoading?"正在读取 Workspace Skill…":catalog.error??(query?"没有匹配的 Skill。":"当前 Workspace 没有可用的 Skill。")}</Text>
-            {!!catalog.error&&<Button c={c} size="sm" tone="ghost" icon="RotateCw" title="重新读取 Skill" onPress={catalog.retry}/>}
+            <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{!cwd?tr("选择 Workspace 后可查找 Skill。"):catalog.needsProfile?tr("为此节点选择 Agent Profile 后可查找 Skill。"):
+              catalog.isLoading?tr("正在读取 Workspace Skill…"):catalog.error??(query?tr("没有匹配的 Skill。"):tr("当前 Workspace 没有可用的 Skill。"))}</Text>
+            {!!catalog.error&&<Button c={c} size="sm" tone="ghost" icon="RotateCw" title={tr("重新读取 Skill")} onPress={catalog.retry}/>}
           </View>
         </View>}
       </View>}
-      <Row><Button c={c} size="sm" title="收起此项" onPress={()=>openItem(null)}/>
-        <Button c={c} size="sm" tone="ghost" icon="Trash2" title={"移除此项"+label} onPress={()=>removeItem(i)}/></Row>
+      <Row><Button c={c} size="sm" title={tr("收起此项")} onPress={()=>openItem(null)}/>
+        <Button c={c} size="sm" tone="ghost" icon="Trash2" title={tr("移除此项{label}",{label})} onPress={()=>removeItem(i)}/></Row>
       {!!notice&&<Text accessibilityRole="alert" style={{color:c.statusWarning,fontSize:12}}>{notice}</Text>}
     </View>:<View key={i} style={{flexDirection:"row",alignItems:"flex-start",minWidth:0,gap:6}}>
       <View accessible={false} style={{width:5,height:5,marginTop:12,backgroundColor:c.foregroundMuted,borderRadius:3}}/>
       <Text selectable={!edit} style={{flex:1,minWidth:0,fontSize:13,lineHeight:19,paddingVertical:5,color:c.foreground,
-        fontFamily:entry.kind==="skill"?mono:undefined}}>{display(entry).trim()?display(entry):"空白"+label}</Text>
+        fontFamily:entry.kind==="skill"?mono:undefined}}>{display(entry).trim()?display(entry):tr("空白{label}",{label})}</Text>
       {edit&&<>
-        <Button c={c} size="sm" tone="ghost" iconOnly icon="Pencil" title={"编辑"+label+" "+(i+1)} onPress={()=>openItem(entry)}/>
-        <Button c={c} size="sm" tone="ghost" iconOnly icon="Trash2" title={"移除"+label+" "+(i+1)} onPress={()=>removeItem(i)}/>
+        <Button c={c} size="sm" tone="ghost" iconOnly icon="Pencil" title={tr("编辑{label} {v}",{label,v:(i+1)})} onPress={()=>openItem(entry)}/>
+        <Button c={c} size="sm" tone="ghost" iconOnly icon="Trash2" title={tr("移除{label} {v}",{label,v:(i+1)})} onPress={()=>removeItem(i)}/>
       </>}
     </View>)}
-    {edit&&<AddRow c={c} title={"添加"+label} disabled={entries.length>=maxGuidanceItems} onPress={addItem}/>}
+    {edit&&<AddRow c={c} title={tr("添加{label}",{label})} disabled={entries.length>=maxGuidanceItems} onPress={addItem}/>}
   </View>;
 }

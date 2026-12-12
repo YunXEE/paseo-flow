@@ -8,6 +8,7 @@ import { WorkFields } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
 import { useRunGraphDraft } from "./flow-run-editor";
+import { tr } from "./i18n";
 
 const joinNames = {any:"分别启动", all:"等待汇合"} as const;
 const Title = ({c, children}: {c: Colors; children: ReactNode}) =>
@@ -19,9 +20,9 @@ export function NodeSuccessors({c, nodes, node, select}: {c: Colors; nodes: read
   const nameOf = (id: string) => nodes.find(candidate => candidate.id === id)?.name ?? id;
   if (!outgoing.length) return null;
   return <View style={{gap:6}}>
-    <Title c={c}>后续节点</Title>
+    <Title c={c}>{tr("后续节点")}</Title>
     <View style={{gap:8}}>{outgoing.map(edge => <Button key={edge.port + ":" + edge.target} c={c} tone="outline"
-      title={outletName[edge.port] + " → " + nameOf(edge.target)} onPress={() => select(edge.target)}/>)}</View>
+      title={tr(outletName[edge.port]) + " → " + nameOf(edge.target)} onPress={() => select(edge.target)}/>)}</View>
   </View>;
 }
 
@@ -31,7 +32,7 @@ function NodeDetails({c, host, run, node, select}: {c: Colors; host: string; run
   return <>
     <View style={{gap:6}}>
       <Title c={c}>{node.name}</Title>
-      {merges && <Label c={c} muted>多个前驱到达时 · {joinNames[node.join ?? "any"]}</Label>}
+      {merges && <Label c={c} muted>{tr("多个前驱到达时 · {v}",{v:tr(joinNames[node.join ?? "any"])})}</Label>}
     </View>
     {node.kind === "agent" && !!node.prompt && <Text selectable style={{color:c.foreground, fontSize:14, lineHeight:22}}>{node.prompt}</Text>}
     {node.kind === "agent" && <GuidanceFields c={c} node={node} hostId={host}/>}
@@ -47,7 +48,7 @@ export function NodeInspector({c, host, run, nodeId, select, refresh}: {c: Color
   select: (id: string) => void; refresh: () => Promise<unknown>}) {
   const draft = useRunGraphDraft(host, run, refresh);
   const node = draft.graph.nodes.find(candidate => candidate.id === nodeId) ?? run.graph.nodes.find(candidate => candidate.id === nodeId);
-  if (!node) return <View style={{padding:16}}><Label c={c} muted>此运行没有这个节点。</Label></View>;
+  if (!node) return <View style={{padding:16}}><Label c={c} muted>{tr("此运行没有这个节点。")}</Label></View>;
   const saved = run.graph.nodes.some(candidate => candidate.id === node.id);
   const locked = draft.readOnly || saved && !canEditPendingNode(run.states[node.id]);
   function edit(patch: Partial<FlowNode>) {
@@ -59,12 +60,12 @@ export function NodeInspector({c, host, run, nodeId, select, refresh}: {c: Color
       contentContainerStyle={{padding:16, gap:14}}>
       {locked ? <NodeDetails c={c} host={host} run={run} node={run.graph.nodes.find(candidate => candidate.id === node.id) ?? node}
         select={select}/> : <>
-        <Field c={c} title="节点名" heading value={node.name} maxLength={100} onChange={name => edit({name})}/>
+        <Field c={c} title={tr("节点名")} heading value={node.name} maxLength={100} onChange={name => edit({name})}/>
         {node.kind === "agent" && <WorkFields c={c} nodes={draft.graph.nodes} node={node} hostId={host} hosts={runNodeHosts(run, node.id, host)} edit={edit}
           profiles={draft.profiles} workspaces={draft.workspaces}/>}
         {node.kind === "webhook" && <WebhookFields c={c} node={node} nodes={draft.graph.nodes} edit={edit}/>}
         <View style={{gap:6}}>
-          <Label c={c} muted>多个前驱到达时</Label>
+          <Label c={c} muted>{tr("多个前驱到达时")}</Label>
           <Segmented<"any" | "all"> c={c} grow value={node.join ?? "any"} onChange={join => edit({join})}
             items={[{key:"all", title:joinNames.all}, {key:"any", title:joinNames.any}]}/>
         </View>

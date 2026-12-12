@@ -3,6 +3,7 @@ import { showExplorerPanel, type LayoutClient } from "./flow-native-layout";
 import { connectFlowChanges, type FlowChangeFeed } from "./flow-change-feed";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 import { replicaAckRpc, replicaPullRpc, replicaPushRpc } from "../shared/flow-replica";
+import { tr } from "./i18n";
 
 type HostRpc = PluginClientContext["rpc"];
 // Flow 1.5.0 to 1.5.2 call openPanel on a peer's commands. This installation answers through the layout API and never calls it.
@@ -77,7 +78,7 @@ function relayRemoteJobs(origin: string, rpc: HostRpc, feed?:FlowChangeFeed) {
       for (const job of jobs) {
         const target=hostRpcSources.get(job.target.hostId);
         const key=job.agent;
-        if (!target) { warn("connect",job.target.hostId,"执行主机未连接");continue; }
+        if (!target) { warn("connect",job.target.hostId,tr("执行主机未连接"));continue; }
         failed.delete("connect:"+job.target.hostId);
         if (inFlight.has(key)) continue;
         inFlight.add(key);
@@ -90,7 +91,7 @@ function relayRemoteJobs(origin: string, rpc: HostRpc, feed?:FlowChangeFeed) {
       }
       for (const archive of archives) {
         const target=hostRpcSources.get(archive.hostId), key="archive:"+archive.identity.agent;
-        if (!target) { warn("connect",archive.hostId,"执行主机未连接");continue; }
+        if (!target) { warn("connect",archive.hostId,tr("执行主机未连接"));continue; }
         failed.delete("connect:"+archive.hostId);
         if (inFlight.has(key)) continue;
         inFlight.add(key);
@@ -174,11 +175,11 @@ export function contributeHostRpc(client: PluginClientContext, onHostReady?:(hos
     let host:string;
     try {
       const {self}=await client.paseo.hosts.list();
-      if (!self?.serverId) throw Error("宿主尚未提供本机身份");
+      if (!self?.serverId) throw Error(tr("宿主尚未提供本机身份"));
       host=self.serverId;
     } catch (error) {
       if (!disposed) {
-        if (delay===3000) console.warn("[Flow relay] 读取主机身份失败，将重新连接",error instanceof Error?error.message:error);
+        if (delay===3000) console.warn(tr("[Flow relay] 读取主机身份失败，将重新连接"),error instanceof Error?error.message:error);
         retry=setTimeout(()=>void connect(),delay);
         delay=Math.min(30000,delay*2);
       }

@@ -10,6 +10,7 @@ import { useFlowVisibility } from "./flow-delivery-visibility";
 import { RunGraphEditor } from "./flow-run-editor";
 import { flowPluginId } from "./flow-native-layout";
 import { Label, type Colors } from "./flow-ui";
+import { tr, useLocale, trText } from "./i18n";
 
 export const runGraphPanelId = "run-graph";
 export const runGraphParams = z.object({run:z.string().min(1)});
@@ -24,7 +25,7 @@ export function RunGraphPane({c, host, runId}: {c: Colors; host: string; runId: 
     refetchInterval:visible && !live ? 2000 : false, retry:false});
   return <View ref={ref} collapsable={false} style={{flex:1, minWidth:0, minHeight:0, backgroundColor:c.surface0}}>
     {q.data ? <RunGraphEditor key={host + ":" + runId} c={c} host={host} run={q.data} onApplied={() => q.refetch()}/> :
-      <View style={{padding:16}}><Label c={c} muted>{q.error?.message || "读取运行图…"}</Label></View>}
+      <View style={{padding:16}}><Label c={c} muted>{trText(q.error?.message) || tr("读取运行图…")}</Label></View>}
   </View>;
 }
 
@@ -59,7 +60,7 @@ export function claimRunGraphButton(client: PluginClientContext, workspaceId: st
     claim.run = run;
     if (agent) claim.agent = agent;
   } else {
-    const label = () => showing(client, workspaceId) ? {title:"返回对话", label:"返回对话", icon:"MessageSquare"} : {title:"运行图", label:"运行图", icon:"Route"};
+    const label = () => showing(client, workspaceId) ? {title:tr("返回对话"), label:tr("返回对话"), icon:"MessageSquare"} : {title:tr("运行图"), label:tr("运行图"), icon:"Route"};
     const registration = client.addHeaderButton({id:"run-graph", workspaceId, button:{...label(),
       behavior:{kind:"action", onPress:() => press(client, workspaceId)}}});
     const stop = client.workspaceLayout(workspaceId).subscribe(() => registration.update(label()));
@@ -84,6 +85,7 @@ export function claimRunGraphButton(client: PluginClientContext, workspaceId: st
 
 /** Mounted for each visible agent tab. A Flow node's conversation adds the 「运行图」 button to its workspace header. */
 export function RunGraphHeaderClaim({client, workspaceId, agentId}: PluginComposerPillItemProps & {client: PluginClientContext}) {
+  useLocale();
   const run = useAgent(agentId, agent => agent.labels["flow.run"]);
   useEffect(() => run ? claimRunGraphButton(client, workspaceId, run, agentId) : undefined, [client, workspaceId, run, agentId]);
   return null;
@@ -91,8 +93,9 @@ export function RunGraphHeaderClaim({client, workspaceId, agentId}: PluginCompos
 
 /** The graph tab a node workspace opens from its header. */
 export function RunGraphPanel({client, workspaceId, params, host, theme, tab}: PluginWorkspacePanelProps<z.infer<typeof runGraphParams>> & {client: PluginClientContext}) {
+  useLocale();
   const {setTitle} = tab;
   useEffect(() => claimRunGraphButton(client, workspaceId, params.run), [client, workspaceId, params.run]);
-  useEffect(() => { setTitle("运行图"); return () => setTitle(null); }, [setTitle]);
+  useEffect(() => { setTitle(tr("运行图")); return () => setTitle(null); }, [setTitle]);
   return <RunGraphPane c={theme.colors} host={host.id} runId={params.run}/>;
 }

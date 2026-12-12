@@ -1,5 +1,6 @@
 import { canEditPendingNode, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, withOutputTargets, type Drawing, type Run, type RunGraphEdit } from "../shared/flow";
 import { links, outputPorts, setLink, type Link } from "./flow-geometry";
+import { tr } from "./i18n";
 
 type Changes = Omit<RunGraphEdit, "request">;
 export function hasRunGraphChanges(delta: Changes): boolean {
@@ -31,7 +32,7 @@ export function rebaseRunDraft(latest: Drawing, changes: Changes, states?: Run["
   const moves = new Map(changes.moves.map(move => [move.node, move]));
   const edits = new Map(changes.updates?.map(update => [update.node,update]));
   const existing = new Set(latest.nodes.map(node => node.id));
-  if (changes.nodes.some(node => existing.has(node.id))) throw Error("另一处新增了同一 ID 的节点。请重新放置草稿中对应的新节点。");
+  if (changes.nodes.some(node => existing.has(node.id))) throw Error(tr("另一处新增了同一 ID 的节点。请重新放置草稿中对应的新节点。"));
   const nodes = latest.nodes.map(node => {
     const edit = edits.get(node.id);
     if (edit && (!states || canEditPendingNode(states[node.id])) && sameNodeSettings(runNodeSettings(node),edit.before))

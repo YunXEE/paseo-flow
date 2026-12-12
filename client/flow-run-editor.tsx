@@ -13,6 +13,7 @@ import { hasRunGraphChanges, rebaseRunDraft, runGraphChanges } from "./flow-run-
 import { Button, key, runStatusLabel, useFailure, type Colors } from "./flow-ui";
 import type { ProfileList } from "./flow-node-form";
 import { useFlowWorkspaces } from "./flow-workspaces";
+import { tr, trText } from "./i18n";
 
 interface Draft {
   base: Drawing;
@@ -67,7 +68,7 @@ export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promis
   const acknowledged = !!draft && !!run.graphEdits?.some(edit => edit.request === draft.request);
   useEffect(() => {
     if (!acknowledged || read(id).saving) return;
-    write(id, previous => ({draft:null, notice:"已应用到本次运行", epoch:previous.epoch + 1}));
+    write(id, previous => ({draft:null, notice:tr("已应用到本次运行"), epoch:previous.epoch + 1}));
   }, [acknowledged, saving, id]);
   const draftVersion = draft?.version;
   useEffect(() => {
@@ -96,14 +97,14 @@ export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promis
     let committed = false;
     try {
       const nodes = changes.nodes.map(node => {
-        if (!node.name.trim()) throw Error("请填写节点名");
+        if (!node.name.trim()) throw Error(tr("请填写节点名"));
         const checked = nodeSchema.parse(node);
         validateNodeSettings(checked, true);
         return checked;
       });
       for (const update of changes.updates ?? []) {
         const node = graph.nodes.find(candidate => candidate.id === update.node);
-        if (!node?.name.trim()) throw Error("请填写节点名");
+        if (!node?.name.trim()) throw Error(tr("请填写节点名"));
         validateNodeSettings(nodeSchema.parse(node), true, update.before);
       }
       await apply({run:run.id, request:draft.request, ...changes, nodes});
@@ -112,31 +113,31 @@ export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promis
       const queryKey = ["flow-room", host, run.id];
       if (!cache.getQueryData<Run>(queryKey)?.graphEdits?.some(edit => edit.request === draft.request)) {
         const fresh = await readRun({run:run.id});
-        if (!fresh.graphEdits?.some(edit => edit.request === draft.request)) throw Error("尚未读到这次修改，可重试读取。");
+        if (!fresh.graphEdits?.some(edit => edit.request === draft.request)) throw Error(tr("尚未读到这次修改，可重试读取。"));
         cache.setQueryData(queryKey, fresh);
       }
-      write(id, previous => ({draft:null, epoch:previous.epoch + 1, notice:"已应用到本次运行"}));
+      write(id, previous => ({draft:null, epoch:previous.epoch + 1, notice:tr("已应用到本次运行")}));
       void cache.invalidateQueries({queryKey:["flow-index", host]});
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      failure((committed ? "修改已写入，读取最新运行图时出错。 " : "") + message);
+      const message = trText(e instanceof Error ? e.message : String(e));
+      failure((committed ? tr("修改已写入，读取最新运行图时出错。 ") : "") + message);
     } finally {
       write(id, {saving:false});
     }
   }
-  const counts = [changes.nodes.length && changes.nodes.length+" 个新节点", changes.links.length && changes.links.length+" 条新连线",
-    changes.moves.length && changes.moves.length+" 处位置调整", changes.updates?.length && changes.updates.length+" 个节点设置"].filter(Boolean);
+  const counts = [changes.nodes.length && tr("{v} 个新节点",{v:changes.nodes.length}), changes.links.length && tr("{v} 条新连线",{v:changes.links.length}),
+    changes.moves.length && tr("{v} 处位置调整",{v:changes.moves.length}), changes.updates?.length && tr("{v} 个节点设置",{v:changes.updates.length})].filter(Boolean);
   const destinations = new Set(links(graph.nodes).map(edge => edge.target));
   const roots = changes.nodes.filter(node => !destinations.has(node.id)).length;
   const closed = run.status === "closed" || run.status === "closing";
-  const summary = home && !closed ? "运行图只能在发起主机 "+(hosts.find(item => item.serverId === home)?.label || home)+" 上修改"
+  const summary = home && !closed ? tr("运行图只能在发起主机 {v} 上修改",{v:(hosts.find(item => item.serverId === home)?.label || home)})
     : readOnly ? runStatusLabel(run.status,run.graph.nodes.filter(n=>deliveryReview(run,n.id)?.archive==="manual").length) : dirty
-    ? counts.join(" · ") + (roots ? "，其中 "+roots+" 个无前驱节点将在应用时启动" : "")
-    : notice || "无前驱的新节点将在应用时启动";
+    ? counts.join(" · ") + (roots ? tr("，其中 {roots} 个无前驱节点将在应用时启动",{roots}) : "")
+    : notice || tr("无前驱的新节点将在应用时启动");
   const profiles: ProfileList = {
-    choices:profileQuery.data ?? [], loading:profileQuery.isFetching, error:profileQuery.error?.message, refresh:() => void profileQuery.refetch(),
+    choices:profileQuery.data ?? [], loading:profileQuery.isFetching, error:trText(profileQuery.error?.message), refresh:() => void profileQuery.refetch(),
   };
-  return {base, graph, version, draft, dirty, saving, error:workspaces.error?.message || "", notice, epoch, readOnly, summary,
+  return {base, graph, version, draft, dirty, saving, error:trText(workspaces.error?.message) || "", notice, epoch, readOnly, summary,
     stale:!!draft && (draft.version !== version || hasStartedEdits) && !acknowledged && !readOnly,
     profiles, workspaces:workspaces.data ?? [], update, mergeLatest, save};
 }
@@ -145,8 +146,8 @@ export type RunGraphDraft = ReturnType<typeof useRunGraphDraft>;
 /** The run's graph has moved on since the draft began. Merging takes the latest settings for started or conflicting nodes. */
 export function DraftConflict({c, edit}: {c: Colors; edit: RunGraphDraft}) {
   return <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6}}>
-    <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>运行图已更新。合并时，已开始或发生冲突的节点采用最新设置和位置。</Text>
-    <Button c={c} size="sm" tone="outline" icon="GitMerge" title="合并最新运行图" disabled={edit.saving} onPress={edit.mergeLatest}/>
+    <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{tr("运行图已更新。合并时，已开始或发生冲突的节点采用最新设置和位置。")}</Text>
+    <Button c={c} size="sm" tone="outline" icon="GitMerge" title={tr("合并最新运行图")} disabled={edit.saving} onPress={edit.mergeLatest}/>
   </View>;
 }
 

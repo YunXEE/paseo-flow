@@ -1,8 +1,22 @@
 import type { Execution, Message } from "../shared/flow";
+import { tr, trText } from "./i18n";
 
 // The journal stores a status prefix on the first line. Give a heading, list or table its own block.
 export function deliveryMarkdown(text: string) {
-  return text.replace(/^(已交付|提交待验) · /, "$1\n\n");
+  return text.replace(/^(已交付|提交待验) · /, (_, head: string) => (head === "已交付" ? tr("已交付") : tr("提交待验")) + "\n\n");
+}
+
+/** Flow writes its own records in Chinese, and they follow the app language. What people and agents wrote stays as written. */
+export function shownText(m: Pick<Message, "actor" | "text">) {
+  if (m.actor === "system") return trText(m.text);
+  // i18n-ignore: records Flow writes on the user's or the agent's behalf.
+  const record = m.actor === "user" ? m.text === "手动结束本次运行" || m.text.startsWith("确认放行 · ")
+    : m.text.startsWith("等用户答复 · ") || m.text.startsWith("等维护者答复 · ");
+  return record ? trText(m.text) : m.text;
+}
+/** Older runs signed the user's records 你 or 维护者. */
+export function shownAuthor(by: string) {
+  return by === "用户" || by === "你" || by === "维护者" ? tr("用户") : by;
 }
 
 export function formatChatTime(at: string, today: Date): string {
@@ -51,7 +65,7 @@ export function nodeHistory(state:Execution, messages:Message[], nodeId:string) 
   for(const m of messages){
     if(m.node!==nodeId)continue;
     const manifest=m.actor==="system"&&m.text.match(/^已交付清单 · 第 (\d+) 次 · Workspace /);
-    const number=m.visit??(manifest?Number(manifest[1]):m.actor==="system"&&m.text.startsWith("已交付 · ")?manifestVisit:undefined);
+    const number=m.visit??(manifest?Number(manifest[1]):m.actor==="system"&&m.text.startsWith("已交付 · ") /* i18n-ignore: daemon text */?manifestVisit:undefined);
     manifestVisit=manifest?Number(manifest[1]):undefined;
     if(!number){timeline.push(m);continue;}
     const record=visit(number);

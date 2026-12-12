@@ -16,6 +16,7 @@ import { Popover } from "./popover";
 import { runProgress } from "./run-labels";
 import { draftKey, forgetDraft, type FlowDraft } from "./flow-drafts";
 import { useFlowDrafts } from "./flow-draft-storage";
+import { tr, trText } from "./i18n";
 
 type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
 type TemplateTarget = Pick<Drawing, "id" | "name" | "revision"> & { hostId: string; draft: boolean };
@@ -24,7 +25,7 @@ type Entry = { source: LibraryHost; run: RunSummary };
 // Every row's leading mark sits in the same slot, so titles line up across cards.
 const lead = (child: ReactNode) => <View style={{ width: 16, alignItems: "center" }}>{child}</View>;
 const entryKey = ({ source, run }: Entry) => JSON.stringify([source.id, run.id]);
-const draftDetail = (draft: FlowDraft) => "仅存于这台设备 · 保存于 " + shortTime(draft.savedAt);
+const draftDetail = (draft: FlowDraft) => tr("仅存于这台设备 · 保存于 {v}",{v:shortTime(draft.savedAt)});
 
 
 /**
@@ -45,8 +46,8 @@ function sharedOnce(entries: Entry[]): Entry[] {
 // The menu of a running row: the run's graph, and ending the run.
 function RunMenuItems({ c, touch, onOpen, onEnd }: { c: Colors; touch: boolean; onOpen: () => void; onEnd: () => void }) {
   return <>
-    <MenuItem c={c} leading="Route" title="打开运行图" touch={touch} onPress={onOpen}/>
-    <MenuItem c={c} leading="Square" title="结束运行" detail="先确认；已查看的交付会话会归档" touch={touch} onPress={onEnd}/>
+    <MenuItem c={c} leading="Route" title={tr("打开运行图")} touch={touch} onPress={onOpen}/>
+    <MenuItem c={c} leading="Square" title={tr("结束运行")} detail={tr("先确认；已查看的交付会话会归档")} touch={touch} onPress={onEnd}/>
   </>;
 }
 
@@ -59,9 +60,9 @@ function ActiveHosts({ c, compact, dark, hosts, appearances }: { c: Colors; comp
   const [open, setOpen] = useState(false);
   const anchor = useRef<View>(null);
   return <>
-    <DropdownTrigger c={c} anchor={anchor} title={"活跃主机：" + hosts.length} open={open} onPress={() => setOpen(!open)} testID="flow-active-hosts"/>
+    <DropdownTrigger c={c} anchor={anchor} title={tr("活跃主机：{v}",{v:hosts.length})} open={open} onPress={() => setOpen(!open)} testID="flow-active-hosts"/>
     <Popover c={c} open={open} onClose={() => setOpen(false)} anchor={anchor} align="end" width={240} sheet={compact} dim={compact}
-      label="活跃主机" testID="flow-active-hosts-menu">
+      label={tr("活跃主机")} testID="flow-active-hosts-menu">
       {hosts.map(host => {
         const appearance = appearances.get(host.id);
         return <MenuItem key={host.id} c={c} touch={compact} title={host.label} onPress={() => setOpen(false)}
@@ -143,7 +144,7 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
       await source.owner.rpc(closeRun, { run: run.id });
       setEnding(null);
     } catch (cause) {
-      setCloseError(cause instanceof Error ? cause.message : String(cause));
+      setCloseError(trText(cause instanceof Error ? cause.message : String(cause)));
     } finally {
       setClosing(false);
       void cache.invalidateQueries({ queryKey: ["flow-index", source.id] });
@@ -159,10 +160,10 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
     const { source, run } = entry, key = entryKey(entry);
     return <ListRow key={key} c={c} title={run.name} leading={lead(<Icon name="Route" size={16} color={c.foregroundMuted}/>)}
       label={[run.name, source.label, runProgress(run)].join(" · ")}
-      detail={detail(source, ["第 " + (run.round ?? 1) + " 轮", run.completed + "/" + run.total, runProgress(run), run.replica && run.replica.hosts.length + " 台主机"])}
+      detail={detail(source, [tr("第 {v} 轮",{v:(run.round ?? 1)}), run.completed + "/" + run.total, runProgress(run), run.replica && tr("{v} 台主机",{v:run.replica.hosts.length})])}
       onPress={() => open(source, { run: run.id })}
       trailing={<View ref={menu === key ? menuAnchor : undefined} collapsable={false}>
-        <Button c={c} tone="ghost" iconOnly icon="EllipsisVertical" title={"运行菜单 " + run.name} held={menu === key}
+        <Button c={c} tone="ghost" iconOnly icon="EllipsisVertical" title={tr("运行菜单 {name}",{name:run.name})} held={menu === key}
           disabled={!source.owner} onPress={() => setMenu(menu === key ? null : key)}/>
       </View>}/>;
   }
@@ -172,64 +173,64 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
     return <ListRow key={JSON.stringify([source.id, run.id])} c={c} title={run.name}
       label={[run.name, source.label, state].join(" · ")}
       leading={lead(<StatusMark c={c} tone={runStatus(run.status, run.decisions, run.pendingArchive)}/>)}
-      detail={detail(source, [state, run.completed + "/" + run.total + " 节点已完成", run.replica && run.replica.hosts.length + " 台主机", shortTime(run.started)])}
+      detail={detail(source, [state, tr("{completed}/{total} 节点已完成",{completed:run.completed,total:run.total}), run.replica && tr("{v} 台主机",{v:run.replica.hosts.length}), shortTime(run.started)])}
       onPress={() => open(source, { run: run.id })}/>;
   }
   const removing = target && sources.find(s => s.id === target.hostId);
   return <ScrollView ref={ref} testID="flow-library" style={{ flex: 1, backgroundColor: c.surface0 }}
     contentContainerStyle={{ paddingTop: compact ? 12 : 16, paddingHorizontal: 16, paddingBottom: 16, gap: 24, width: "100%", maxWidth: 720, alignSelf: "center" }}>
     <View style={{ gap: 8 }}>
-      <SectionHeader c={c} title="正在运行" detail={complete || live.length ? String(live.length) : undefined}
+      <SectionHeader c={c} title={tr("正在运行")} detail={complete || live.length ? String(live.length) : undefined}
         trailing={<ActiveHosts c={c} compact={compact} dark={dark} hosts={sources.filter(s => s.owner)} appearances={appearances}/>}/>
       {sources.map(s => {
         if (s.error) return <View key={s.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text selectable style={{ flex: 1, minWidth: 0, color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{s.label} · {s.error.message}</Text>
-          <Button c={c} size="sm" tone="outline" title={"重新读取 " + s.label} icon="RotateCw" onPress={s.retry}/></View>;
-        if (!s.owner) return <Label key={s.id} c={c} muted>{s.label} · {s.status === "online" ? "工作台未连接" :
-          s.status === "connecting" ? "正在连接…" : "主机未连接"}</Label>;
+          <Text selectable style={{ flex: 1, minWidth: 0, color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{s.label} · {trText(s.error.message)}</Text>
+          <Button c={c} size="sm" tone="outline" title={tr("重新读取 {label}",{label:s.label})} icon="RotateCw" onPress={s.retry}/></View>;
+        if (!s.owner) return <Label key={s.id} c={c} muted>{s.label} · {s.status === "online" ? tr("工作台未连接") :
+          s.status === "connecting" ? tr("正在连接…") : tr("主机未连接")}</Label>;
         return null;
       })}
-      {sources.some(s => s.loading) && <Label c={c} muted>正在读取运行记录…</Label>}
+      {sources.some(s => s.loading) && <Label c={c} muted>{tr("正在读取运行记录…")}</Label>}
       {live.length > 0 && <ListCard c={c}>{live.map(liveRow)}</ListCard>}
-      {complete && !live.length && <Label c={c} muted>当前没有运行中的 Flow</Label>}
+      {complete && !live.length && <Label c={c} muted>{tr("当前没有运行中的 Flow")}</Label>}
     </View>
     {/* A phone opens the same menu as a bottom sheet, as the sidebar's display menu does. */}
     <Popover c={c} open={!!opened} onClose={() => setMenu(null)} anchor={menuAnchor} align="end" width={240} sheet={compact} dim={compact}
-      label={opened ? "运行菜单 " + opened.run.name : undefined} testID="flow-run-menu">
+      label={opened ? tr("运行菜单 {name}",{name:opened.run.name}) : undefined} testID="flow-run-menu">
       {!!opened && <RunMenuItems c={c} touch={compact} onOpen={() => { setMenu(null); open(opened.source, { run: opened.run.id }); }} onEnd={() => chooseEnd(opened)}/>}
     </Popover>
     <View style={{ gap: 8 }}>
-      <SectionHeader c={c} title="Flow 库" trailing={<Button c={c} title="新建 Flow" tone="primary" icon="Plus" disabled={!selected.owner}
+      <SectionHeader c={c} title={tr("Flow 库")} trailing={<Button c={c} title={tr("新建 Flow")} tone="primary" icon="Plus" disabled={!selected.owner}
         onPress={() => open(selected, { create: "1" })}/>}/>
       {drawings.length > 0 && <ListCard c={c}>{drawings.map(({ source, drawing }) => {
         const draft = !!drafts.find(source.id, drawing.id);
         return <ListRow key={JSON.stringify([source.id, drawing.id])} c={c} title={drawing.name}
           leading={lead(<Icon name="Route" size={16} color={c.foregroundMuted}/>)}
-          detail={detail(source, ["v" + drawing.revision, drawing.nodes.length + " 个节点", draft && "这台设备上有未保存的修改"])}
+          detail={detail(source, ["v" + drawing.revision, tr("{v} 个节点",{v:drawing.nodes.length}), draft && tr("这台设备上有未保存的修改")])}
           onPress={() => open(source, { drawing: drawing.id })}
-          trailing={<Button c={c} tone="ghost" icon="Trash2" iconOnly title={"删除模板 " + drawing.name} disabled={deleting}
+          trailing={<Button c={c} tone="ghost" icon="Trash2" iconOnly title={tr("删除模板 {name}",{name:drawing.name})} disabled={deleting}
             onPress={() => { setTarget({ hostId: source.id, id: drawing.id, name: drawing.name, revision: drawing.revision, draft }); }}/>}/>;
       })}</ListCard>}
-      {complete && !drawings.length && !unsaved.length && <Label c={c} muted>还没有保存的 Flow</Label>}
+      {complete && !drawings.length && !unsaved.length && <Label c={c} muted>{tr("还没有保存的 Flow")}</Label>}
     </View>
-    {unsaved.length > 0 && <View style={{ gap: 8 }}><SectionHeader c={c} title="未保存的草稿"/>
-      <ListCard c={c}>{unsaved.map(({ source, draft }) => <ListRow key={draftKey(draft.host, draft.flow)} c={c} title={draft.name.trim() || "未命名 Flow"}
+    {unsaved.length > 0 && <View style={{ gap: 8 }}><SectionHeader c={c} title={tr("未保存的草稿")}/>
+      <ListCard c={c}>{unsaved.map(({ source, draft }) => <ListRow key={draftKey(draft.host, draft.flow)} c={c} title={draft.name.trim() || tr("未命名 Flow")}
         leading={lead(<Icon name="FilePen" size={16} color={c.foregroundMuted}/>)} detail={detail(source, [draftDetail(draft)])}
         onPress={() => open(source, { drawing: draft.flow })}
-        trailing={<Button c={c} tone="ghost" icon="Trash2" iconOnly title={"丢弃草稿 " + draft.name} onPress={() => setDiscarding(draft)}/>}/>)}
+        trailing={<Button c={c} tone="ghost" icon="Trash2" iconOnly title={tr("丢弃草稿 {name}",{name:draft.name})} onPress={() => setDiscarding(draft)}/>}/>)}
       </ListCard>
     </View>}
     {previous.length > 0 && <ListCard c={c}>
-      <Disclosure c={c} title="运行历史" detail={String(previous.length)} open={history} onToggle={() => expandHistory(!history)}/>
+      <Disclosure c={c} title={tr("运行历史")} detail={String(previous.length)} open={history} onToggle={() => expandHistory(!history)}/>
       {history && previous.map(historyRow)}
     </ListCard>}
-    {ending && <Confirm c={c} title={"结束运行「" + ending.run.name + "」？"} action={closing ? "正在结束…" : "结束运行"} danger={false} busy={closing}
-      error={closeError} message="结束后，已查看的交付会话会归档；没看过的先留着，等你手动归档。运行图、群聊和交付物都能在 Flow 库「运行历史」里回看。"
+    {ending && <Confirm c={c} title={tr("结束运行「{name}」？",{name:ending.run.name})} action={closing ? tr("正在结束…") : tr("结束运行")} danger={false} busy={closing}
+      error={closeError} message={tr("结束后，已查看的交付会话会归档；没看过的先留着，等你手动归档。运行图、群聊和交付物都能在 Flow 库「运行历史」里回看。")}
       onConfirm={() => void end(ending)} onCancel={() => setEnding(null)}/>}
-    {target && <Confirm c={c} title="删除模板" action={deleting ? "正在删除…" : "删除模板"} busy={deleting}
-      message={"删除 " + (removing?.label ?? "") + " 上的模板「" + target.name + "」？运行历史和群聊会保留" + (target.draft ? "，这台设备上未保存的修改会一起丢弃" : "") + "。"}
+    {target && <Confirm c={c} title={tr("删除模板")} action={deleting ? tr("正在删除…") : tr("删除模板")} busy={deleting}
+      message={tr("删除 {v} 上的模板「{name}」？运行历史和群聊会保留{v2}。",{v:(removing?.label ?? ""),name:target.name,v2:(target.draft ? tr("，这台设备上未保存的修改会一起丢弃") : "")})}
       onConfirm={() => { if (removing) void remove(removing, target); }} onCancel={() => setTarget(null)}/>}
-    {discarding && <Confirm c={c} title="丢弃草稿" action="丢弃草稿" message="丢弃这份还没有保存到库中的草稿？"
+    {discarding && <Confirm c={c} title={tr("丢弃草稿")} action={tr("丢弃草稿")} message={tr("丢弃这份还没有保存到库中的草稿？")}
       onConfirm={() => { forgetDraft(discarding.host, discarding.flow); setDiscarding(null); }} onCancel={() => setDiscarding(null)}/>}
   </ScrollView>;
 }

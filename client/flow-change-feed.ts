@@ -1,6 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import type { Query, QueryClient } from "@tanstack/react-query";
 import { flowChanged } from "../shared/flow";
+import { tr } from "./i18n";
 
 /** Each installation owns one stream. A renderer can show several panels backed by the same query cache. */
 export class FlowChangeFeed {
@@ -77,7 +78,7 @@ export function connectFlowChanges(client:PluginClientContext,host:string) {
       if (disposed||attempt!==generation) return;
       generation++; feed.disconnected();
       if (!warned) {
-        warned=true;console.warn("[Flow] 状态订阅中断，已切换定时刷新",host,cause instanceof Error?cause.message:cause);
+        warned=true;console.warn(tr("[Flow] 状态订阅中断，已切换定时刷新"),host,cause instanceof Error?cause.message:cause);
       }
       retry=setTimeout(connect,delay);
       delay=Math.min(delay*2,60000);
@@ -92,6 +93,6 @@ export function connectFlowChanges(client:PluginClientContext,host:string) {
   connect();
   return {feed,dispose() {
     disposed=true;clearTimeout(retry);feed.dispose();
-    void handle?.release().catch(error=>console.warn("[Flow] 释放状态订阅失败",error));
+    void handle?.release().catch(error=>console.warn(tr("[Flow] 释放状态订阅失败"),error));
   }};
 }

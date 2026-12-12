@@ -9,13 +9,14 @@ import { Deliverables } from "./flow-deliverables";
 import { GuidanceFields, type GuidanceGroup } from "./flow-guidance-fields";
 import type { Point } from "./flow-geometry";
 import { hostRpcSources } from "./host-rpc";
+import { shortDate, tr, trText } from "./i18n";
 
 export function createDraftNode(kind:FlowNode["kind"],position:Point):FlowNode {
   const base={id:key(),...position};
-  if(kind==="agent")return {...base,kind,name:"新节点",workspaceId:"",profileId:"",deliverables:[],prompt:"",skill:"",join:"all",next:[]};
+  if(kind==="agent")return {...base,kind,name:tr("新节点"),workspaceId:"",profileId:"",deliverables:[],prompt:"",skill:"",join:"all",next:[]};
   const decision={...base,yes:null,no:null};
-  if(kind==="human")return {...decision,kind,name:"我认为 OK？"};
-  return {...decision,kind,name:"PR 合并？",event:"either",pullRequest:{autoMerge:false}};
+  if(kind==="human")return {...decision,kind,name:tr("我认为 OK？")};
+  return {...decision,kind,name:tr("PR 合并？"),event:"either",pullRequest:{autoMerge:false}};
 }
 
 export interface ProfileList {
@@ -37,10 +38,10 @@ function WorkspaceField({c,label,workspaces,workspaceId,select}:{
   const current=workspaces.find(w=>w.id===workspaceId);
   return <View style={{gap:6}}>
     <Label c={c}>{label}</Label>
-    <Select c={c} label={"选择"+label} value={current?current.projectName+" / "+current.name:workspaceId?"工作区 "+workspaceId:"选择工作区"} open={open} setOpen={setOpen}>
+    <Select c={c} label={tr("选择{label}",{label})} value={current?current.projectName+" / "+current.name:workspaceId?tr("工作区 {workspaceId}",{workspaceId}):tr("选择工作区")} open={open} setOpen={setOpen}>
       {workspaces.map(w=><MenuItem key={w.id} c={c} title={w.name} detail={w.projectName} selected={w.id===workspaceId}
         onPress={()=>{select(w.id);setOpen(false);}}/>)}
-      {!workspaces.length&&<MenuLabel c={c}>暂无可选工作区。</MenuLabel>}
+      {!workspaces.length&&<MenuLabel c={c}>{tr("暂无可选工作区。")}</MenuLabel>}
     </Select>
   </View>;
 }
@@ -54,29 +55,29 @@ function BranchField({c,base,sourceChosen,branches,choose}:{c:Colors;base:string
   const item=(branch:BranchChoice)=><MenuItem key={branch.ref} c={c} title={branch.name} selected={branch.ref===base}
     onPress={()=>{choose(branch.ref);setOpen(false);}}/>;
   return <View style={{gap:6}}>
-    <Label c={c}>来源分支 A</Label>
-    <Select c={c} label="选择来源分支 A" value={shown||"选择来源分支"} open={open} disabled={!sourceChosen}
+    <Label c={c}>{tr("来源分支 A")}</Label>
+    <Select c={c} label={tr("选择来源分支 A")} value={shown||tr("选择来源分支")} open={open} disabled={!sourceChosen}
       setOpen={next=>{setOpen(next);if(next)branches.refresh();}}>
-      {!!local.length&&<MenuLabel c={c}>本地分支</MenuLabel>}
+      {!!local.length&&<MenuLabel c={c}>{tr("本地分支")}</MenuLabel>}
       {local.map(item)}
-      {!!remote.length&&<MenuLabel c={c}>远端分支</MenuLabel>}
+      {!!remote.length&&<MenuLabel c={c}>{tr("远端分支")}</MenuLabel>}
       {remote.map(item)}
-      {branches.loading&&!branches.data&&<MenuLabel c={c}>读取分支中…</MenuLabel>}
-      {!!branches.data&&!local.length&&!remote.length&&<MenuLabel c={c}>{branches.data.git?"这个仓库还没有分支。":"这个项目不在 Git 仓库里。"}</MenuLabel>}
+      {branches.loading&&!branches.data&&<MenuLabel c={c}>{tr("读取分支中…")}</MenuLabel>}
+      {!!branches.data&&!local.length&&!remote.length&&<MenuLabel c={c}>{branches.data.git?tr("这个仓库还没有分支。"):tr("这个项目不在 Git 仓库里。")}</MenuLabel>}
       {!!branches.error&&<MenuLabel c={c} tone={c.statusDanger}>{branches.error}</MenuLabel>}
     </Select>
-    {!sourceChosen&&<Label c={c} muted>先选择项目。</Label>}
-    {!!base&&!!branches.data&&!current&&<Text style={{color:c.statusWarning,fontSize:12}}>仓库里没有「{shown}」，请重新选择。</Text>}
+    {!sourceChosen&&<Label c={c} muted>{tr("先选择项目。")}</Label>}
+    {!!base&&!!branches.data&&!current&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("仓库里没有「{shown}」，请重新选择。",{shown})}</Text>}
   </View>;
 }
 type ProjectList={data?:{projectId:string;name:string;root:string;git:boolean}[];loading:boolean;error?:string;refresh:()=>void};
 type WorktreeList={data?:{git:boolean;worktrees:WorktreeChoice[]};loading:boolean;error?:string;refresh:()=>void};
 // Paths from Paseo and from Git may differ in separators and, on Windows, in case.
 const pathKey=(path:string)=>path.replace(/\\/g,"/").replace(/\/+$/,"").toLowerCase();
-function shortDate(value?:string) {
+function commitDate(value?:string) {
   const at=value?new Date(value):undefined;
   if (!at||Number.isNaN(at.getTime())) return undefined;
-  return (at.getFullYear()!==new Date().getFullYear()?at.getFullYear()+"年":"")+(at.getMonth()+1)+"月"+at.getDate()+"日";
+  return shortDate(at);
 }
 /**
  * 选择工作树: a project on the node's host, then one of its checkouts — the main one or a linked Git worktree — as
@@ -88,18 +89,18 @@ function ProjectField({c,hostName,projects,projectId,requireGit=false,choose}:{c
   const [open,setOpen]=useState(false);
   const project=projects.data?.find(choice=>choice.projectId===projectId);
   return <View style={{gap:6}}>
-    <Label c={c}>项目</Label>
-    <Select c={c} label="选择项目" value={project?.name??"选择项目"} open={open}
+    <Label c={c}>{tr("项目")}</Label>
+    <Select c={c} label={tr("选择项目")} value={project?.name??tr("选择项目")} open={open}
       setOpen={next=>{setOpen(next);if(next)projects.refresh();}}>
       {(projects.data??[]).map(choice=><MenuItem key={choice.projectId} c={c} title={choice.name} selected={choice.projectId===projectId}
-        disabled={requireGit&&!choice.git} note={requireGit&&!choice.git?"非 Git":undefined}
+        disabled={requireGit&&!choice.git} note={requireGit&&!choice.git?tr("非 Git"):undefined}
         onPress={()=>{setOpen(false);if(choice.projectId!==projectId)choose(choice.projectId,choice.root);}}/>)}
-      {projects.loading&&!projects.data&&<MenuLabel c={c}>读取项目中…</MenuLabel>}
-      {!!projects.data&&!projects.data.length&&<MenuLabel c={c}>请先在 {hostName} 的 Paseo 中添加项目。</MenuLabel>}
+      {projects.loading&&!projects.data&&<MenuLabel c={c}>{tr("读取项目中…")}</MenuLabel>}
+      {!!projects.data&&!projects.data.length&&<MenuLabel c={c}>{tr("请先在 {hostName} 的 Paseo 中添加项目。",{hostName})}</MenuLabel>}
       {!!projects.error&&<MenuLabel c={c} tone={c.statusDanger}>{projects.error}</MenuLabel>}
     </Select>
-    {!!projectId&&!!projects.data&&!project&&<Text style={{color:c.statusWarning,fontSize:12}}>原项目在 {hostName} 已不可用，请重新选择。</Text>}
-    {requireGit&&!!project&&!project.git&&<Text style={{color:c.statusWarning,fontSize:12}}>这个项目不在 Git 仓库里，请选择 Git 项目。</Text>}
+    {!!projectId&&!!projects.data&&!project&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("原项目在 {hostName} 已不可用，请重新选择。",{hostName})}</Text>}
+    {requireGit&&!!project&&!project.git&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("这个项目不在 Git 仓库里，请选择 Git 项目。")}</Text>}
   </View>;
 }
 function CheckoutFields({c,hostName,projects,projectId,path,worktrees,chooseProject,chooseWorktree}:{c:Colors;hostName:string;
@@ -112,18 +113,18 @@ function CheckoutFields({c,hostName,projects,projectId,path,worktrees,chooseProj
   return <>
     <ProjectField c={c} hostName={hostName} projects={projects} projectId={projectId} choose={chooseProject}/>
     <View style={{gap:6}}>
-      <Label c={c}>工作树</Label>
-      <Select c={c} label="选择工作树" value={current?.name??(path&&!worktrees.data?path:"选择工作树")} open={showWorktrees} disabled={!projectId}
+      <Label c={c}>{tr("工作树")}</Label>
+      <Select c={c} label={tr("选择工作树")} value={current?.name??(path&&!worktrees.data?path:tr("选择工作树"))} open={showWorktrees} disabled={!projectId}
         setOpen={open=>{setShowWorktrees(open);setQuery("");if(open)worktrees.refresh();}}>
-        <MenuField c={c} label="搜索工作树" placeholder="搜索工作树" value={query} onChangeText={setQuery} onSubmit={()=>{}}/>
-        {shown.map(worktree=><MenuItem key={worktree.path} c={c} title={worktree.name} leading="GitBranch" detail={worktree.main?"项目根目录":undefined}
-          note={shortDate(worktree.date)} selected={worktree===current} onPress={()=>{setShowWorktrees(false);chooseWorktree(worktree.path);}}/>)}
-        {worktrees.loading&&!worktrees.data&&<MenuLabel c={c}>读取工作树中…</MenuLabel>}
-        {!!worktrees.data&&!!list.length&&!shown.length&&<MenuLabel c={c}>没有匹配的工作树。</MenuLabel>}
+        <MenuField c={c} label={tr("搜索工作树")} placeholder={tr("搜索工作树")} value={query} onChangeText={setQuery} onSubmit={()=>{}}/>
+        {shown.map(worktree=><MenuItem key={worktree.path} c={c} title={worktree.name} leading="GitBranch" detail={worktree.main?tr("项目根目录"):undefined}
+          note={commitDate(worktree.date)} selected={worktree===current} onPress={()=>{setShowWorktrees(false);chooseWorktree(worktree.path);}}/>)}
+        {worktrees.loading&&!worktrees.data&&<MenuLabel c={c}>{tr("读取工作树中…")}</MenuLabel>}
+        {!!worktrees.data&&!!list.length&&!shown.length&&<MenuLabel c={c}>{tr("没有匹配的工作树。")}</MenuLabel>}
         {!!worktrees.error&&<MenuLabel c={c} tone={c.statusDanger}>{worktrees.error}</MenuLabel>}
       </Select>
-      {!projectId&&<Label c={c} muted>先选择项目。</Label>}
-      {!!path&&!!worktrees.data&&!current&&<Text style={{color:c.statusWarning,fontSize:12}}>这个工作树已不在项目里，请重新选择。</Text>}
+      {!projectId&&<Label c={c} muted>{tr("先选择项目。")}</Label>}
+      {!!path&&!!worktrees.data&&!current&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("这个工作树已不在项目里，请重新选择。")}</Text>}
     </View>
   </>;
 }
@@ -133,9 +134,9 @@ function WorktreeFields({c,plan,local,sourceChosen,branches,edit}:{
   const {base,branchName,archiveOnMerge}=plan;
   return <View style={{gap:7}}>
     <BranchField c={c} base={base} sourceChosen={sourceChosen} branches={branches} choose={next=>edit({...plan,base:next})}/>
-    <Field c={c} title="新分支 B" value={branchName??""} maxLength={240} hint="例如 fix/input-conflict"
+    <Field c={c} title={tr("新分支 B")} value={branchName??""} maxLength={240} hint={tr("例如 fix/input-conflict")}
       onChange={next=>edit({...plan,branchName:next})}/>
-    {local&&<ToggleRow c={c} title="PR 合并后清理本地工作树" value={!!archiveOnMerge}
+    {local&&<ToggleRow c={c} title={tr("PR 合并后清理本地工作树")} value={!!archiveOnMerge}
       onChange={on=>edit({...plan,archiveOnMerge:on})}/>}
   </View>;
 }
@@ -150,14 +151,14 @@ function RelayField({c,nodes,node,edit}:{c:Colors;nodes:readonly FlowNode[];node
     if (id!==node.relay) edit({relay:id,workspaceId:relaySource(nodes,{...node,relay:id})?.workspaceId??""});
   }
   return <View style={{gap:6}}>
-    <Label c={c}>接力节点</Label>
-    {!!choices.length&&<Select c={c} label="选择接力节点" value={current?.name??"选择接力节点"} open={open} setOpen={setOpen}>
+    <Label c={c}>{tr("接力节点")}</Label>
+    {!!choices.length&&<Select c={c} label={tr("选择接力节点")} value={current?.name??tr("选择接力节点")} open={open} setOpen={setOpen}>
       {choices.map(candidate=><MenuItem key={candidate.id} c={c} title={candidate.name} selected={candidate.id===node.relay}
         onPress={()=>choose(candidate.id)}/>)}
     </Select>}
-    {!choices.length?<Label c={c} muted>这个节点之前还没有同一主机上的任务节点。</Label>:
-      current?<Label c={c} muted>本节点在「{current.name}」的工作区里继续执行。</Label>:
-      !!node.relay&&<Text style={{color:c.statusWarning,fontSize:12}}>原接力节点已不在这个节点之前，请重新选择。</Text>}
+    {!choices.length?<Label c={c} muted>{tr("这个节点之前还没有同一主机上的任务节点。")}</Label>:
+      current?<Label c={c} muted>{tr("本节点在「{name}」的工作区里继续执行。",{name:current.name})}</Label>:
+      !!node.relay&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("原接力节点已不在这个节点之前，请重新选择。")}</Text>}
   </View>;
 }
 type WorkTab="prompt"|"deliverables"|GuidanceGroup;
@@ -166,9 +167,9 @@ function NodeWorkTabs({c,node,hostId,edit,cwd,provider}:{c:Colors;node:WorkNode;
   const [tab,setTab]=useState<WorkTab>("prompt");
   const items=node.deliverables??[];
   return <View style={{gap:8}}>
-    <Segmented<WorkTab> c={c} grow value={tab} onChange={setTab} items={[{key:"prompt",title:"任务说明"},
-      {key:"deliverables",title:items.length?"交付内容 · "+items.length:"交付内容"},{key:"constraints",title:"约束"},{key:"encouragements",title:"鼓励"}]}/>
-    {tab==="prompt"?<Field c={c} title="任务说明" bare value={node.prompt} maxLength={14000} minHeight={140} autoGrow hint="说明这个节点要完成什么" onChange={prompt=>edit({prompt})}/>:
+    <Segmented<WorkTab> c={c} grow value={tab} onChange={setTab} items={[{key:"prompt",title:tr("任务说明")},
+      {key:"deliverables",title:items.length?tr("交付内容 · {v}",{v:items.length}):tr("交付内容")},{key:"constraints",title:tr("约束")},{key:"encouragements",title:tr("鼓励")}]}/>
+    {tab==="prompt"?<Field c={c} title={tr("任务说明")} bare value={node.prompt} maxLength={14000} minHeight={140} autoGrow hint={tr("说明这个节点要完成什么")} onChange={prompt=>edit({prompt})}/>:
       tab==="deliverables"?<Deliverables c={c} items={items} change={deliverables=>edit({deliverables})}/>:
       <GuidanceFields key={tab} c={c} node={node} edit={edit} hostId={hostId} cwd={cwd} provider={provider} only={tab}/>}
   </View>;
@@ -200,7 +201,7 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
   const picking=creating&&!node.worktree;
   const projects=useQuery({queryKey:["flow-projects",remote?.hostId??hostId],enabled:creating&&(!remote||target?.status==="online"),
     queryFn:async()=>(await getPaseoClient(remote?.hostId??hostId).projects.list()).projects,staleTime:15000,retry:false});
-  const profiles=remote?{choices:remoteProfiles.data??[],loading:remoteProfiles.isFetching,error:remoteRpc?remoteProfiles.error?.message:"请连接运行 Flow 插件的执行主机。",
+  const profiles=remote?{choices:remoteProfiles.data??[],loading:remoteProfiles.isFetching,error:remoteRpc?trText(remoteProfiles.error?.message):tr("请连接运行 Flow 插件的执行主机。"),
     refresh:()=>{if(remoteRpc) void remoteProfiles.refetch();}}:localProfiles;
   const workspaces=remote?remoteWorkspaces.data??[]:localWorkspaces;
   const readLocalBranches=useRpc(gitBranchesRpc);
@@ -210,8 +211,8 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
     enabled:!!branchSource&&(!remote||!!remoteRpc),staleTime:15000,retry:false,
     queryFn:()=>remote?remoteRpc!(gitBranchesRpc,branchSource!):readLocalBranches(branchSource!)});
   const branches:BranchList={data:branchQuery.data,loading:branchQuery.isFetching,refresh:()=>{if(branchQuery.isEnabled)void branchQuery.refetch();},
-    error:remote&&!remoteRpc?"连接 "+(target?.label??remote.hostId)+" 后可读取分支。":branchQuery.error?"读取分支失败。"+branchQuery.error.message:undefined};
-  const hostName=remote?target?.label??remote.hostId:hosts.find(host=>host.serverId===hostId)?.label??"当前主机";
+    error:remote&&!remoteRpc?tr("连接 {v} 后可读取分支。",{v:(target?.label??remote.hostId)}):branchQuery.error?tr("读取分支失败。{message}",{message:trText(branchQuery.error.message)}):undefined};
+  const hostName=remote?target?.label??remote.hostId:hosts.find(host=>host.serverId===hostId)?.label??tr("当前主机");
   const projectChoices=projects.data?.filter(project=>project.projectRootPath)
     .map(project=>({projectId:project.projectId,name:project.projectCustomName||project.projectDisplayName,root:project.projectRootPath,
       git:project.projectKind==="git"}));
@@ -219,7 +220,7 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
   const noGit=!!projectChoices?.length&&projectChoices.every(project=>!project.git);
   const worktreeProject=node.worktree?.projectId??(node.worktree&&workspaces.find(w=>w.id===node.workspaceId)?.project);
   const projectList:ProjectList={data:projectChoices,loading:projects.isFetching,refresh:()=>{if(projects.isEnabled)void projects.refetch();},
-    error:remote&&target?.status!=="online"?"连接 "+(target?.label??remote.hostId)+" 后可读取项目。":projects.error?"读取项目失败。"+projects.error.message:undefined};
+    error:remote&&target?.status!=="online"?tr("连接 {v} 后可读取项目。",{v:(target?.label??remote.hostId)}):projects.error?tr("读取项目失败。{message}",{message:trText(projects.error.message)}):undefined};
   // A node saved before 选择工作树 listed checkouts names a workspace (here) or a project (on another host).
   const earlier=!remote&&!node.checkout?workspaces.find(w=>w.id===node.workspaceId):undefined;
   const pickedProject=node.checkout?.projectId??remote?.projectId??earlier?.project;
@@ -228,13 +229,13 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
     enabled:picking&&!!pickedProject&&(!remote||!!remoteRpc),staleTime:15000,retry:false,
     queryFn:()=>remote?remoteRpc!(projectWorktreesRpc,{projectId:pickedProject!}):readLocalWorktrees({projectId:pickedProject!})});
   const worktreeList:WorktreeList={data:worktreeQuery.data,loading:worktreeQuery.isFetching,refresh:()=>{if(worktreeQuery.isEnabled)void worktreeQuery.refetch();},
-    error:remote&&!remoteRpc?"连接 "+(target?.label??remote.hostId)+" 后可读取工作树。":worktreeQuery.error?"读取工作树失败。"+worktreeQuery.error.message:undefined};
+    error:remote&&!remoteRpc?tr("连接 {v} 后可读取工作树。",{v:(target?.label??remote.hostId)}):worktreeQuery.error?tr("读取工作树失败。{message}",{message:trText(worktreeQuery.error.message)}):undefined};
   const pickedPath=node.checkout?.path??earlier?.cwd??projectChoices?.find(project=>project.projectId===pickedProject)?.root;
   function chooseCheckout(checkout:NonNullable<WorkNode["checkout"]>) {
     if (remote) edit({remote:{hostId:remote.hostId,mode:"new"},checkout,workspaceId:""});
     else edit({checkout,workspaceId:""});
   }
-  const localName=hosts.find(host=>host.serverId===hostId)?.label??"当前主机";
+  const localName=hosts.find(host=>host.serverId===hostId)?.label??tr("当前主机");
   function chooseHost(value?:string) {
     setShowHosts(false);
     if (value===remote?.hostId) return;
@@ -275,24 +276,24 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
       cwd={node.checkout?.path??workspaces.find(w=>w.id===node.workspaceId)?.cwd??projectChoices?.find(project=>project.projectId===node.worktree?.projectId)?.root}
       provider={chosen?.provider??(node.profileId?undefined:node.provider)}/>
     <View style={{gap:6}}>
-      <Label c={c}>执行主机</Label>
-      <Select c={c} label="选择执行主机" value={hostName} open={showHosts} setOpen={setShowHosts}>
+      <Label c={c}>{tr("执行主机")}</Label>
+      <Select c={c} label={tr("选择执行主机")} value={hostName} open={showHosts} setOpen={setShowHosts}>
         {(!allowed||allowed.includes(hostId))&&<MenuItem c={c} title={localName} selected={!remote} onPress={()=>chooseHost()}/>}
         {hosts.filter(host=>host.serverId!==hostId&&(!allowed||allowed.includes(host.serverId))).map(host=><MenuItem key={host.serverId} c={c} title={host.label}
           selected={remote?.hostId===host.serverId} onPress={()=>chooseHost(host.serverId)}/>)}
       </Select>
     </View>
     <View style={{gap:6}}>
-      <Label c={c}>执行工作区</Label>
+      <Label c={c}>{tr("执行工作区")}</Label>
       <Segmented<"new"|"reuse"> c={c} grow value={reusing?"reuse":"new"} onChange={chooseMode}
-        items={[{key:"new",title:"新建工作区"},{key:"reuse",title:"沿用工作区"}]}/>
+        items={[{key:"new",title:tr("新建工作区")},{key:"reuse",title:tr("沿用工作区")}]}/>
       {reusing?<>
-        <ToggleRow c={c} title="接力模式" value={relaying} onChange={chooseRelay}
-          detail="接本图中排在这个节点之前、同一主机上的一个节点的工作区。"/>
-        {relaying?<RelayField c={c} nodes={nodes} node={node} edit={edit}/>:workspaceField("工作区")}
+        <ToggleRow c={c} title={tr("接力模式")} value={relaying} onChange={chooseRelay}
+          detail={tr("接本图中排在这个节点之前、同一主机上的一个节点的工作区。")}/>
+        {relaying?<RelayField c={c} nodes={nodes} node={node} edit={edit}/>:workspaceField(tr("工作区"))}
       </>:<>
       <Segmented<"pick"|"worktree"> c={c} grow value={node.worktree?"worktree":"pick"} onChange={chooseCreate}
-        items={[{key:"pick",title:"选择工作树"},{key:"worktree",title:"新建工作树",disabled:!node.worktree&&noGit}]}/>
+        items={[{key:"pick",title:tr("选择工作树")},{key:"worktree",title:tr("新建工作树"),disabled:!node.worktree&&noGit}]}/>
       {node.worktree?<>
         <ProjectField c={c} hostName={hostName} projects={projectList} projectId={worktreeProject} requireGit choose={chooseWorktreeProject}/>
         <WorktreeFields c={c} plan={node.worktree} local={!remote} sourceChosen={!!branchSource} branches={branches} edit={worktree=>edit({worktree})}/>
@@ -302,16 +303,16 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
       </>}
     </View>
     <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
-      <SectionHeader c={c} title="Agent Profile" trailing={<Button c={c} size="sm" tone="ghost" icon="RotateCw" title={profiles.loading?"读取中…":"刷新"}
-        label="刷新 Agent Profiles" disabled={profiles.loading} onPress={profiles.refresh}/>}/>
-      {!!profiles.choices.length&&<Select c={c} label="选择 Agent Profile" value={chosen?.name??"选择 Paseo Agent Profile"} open={showProfiles} setOpen={setShowProfiles}>
+      <SectionHeader c={c} title="Agent Profile" trailing={<Button c={c} size="sm" tone="ghost" icon="RotateCw" title={profiles.loading?tr("读取中…"):tr("刷新")}
+        label={tr("刷新 Agent Profiles")} disabled={profiles.loading} onPress={profiles.refresh}/>}/>
+      {!!profiles.choices.length&&<Select c={c} label={tr("选择 Agent Profile")} value={chosen?.name??tr("选择 Paseo Agent Profile")} open={showProfiles} setOpen={setShowProfiles}>
         {profiles.choices.map(p=><MenuItem key={p.id} c={c} title={p.name} detail={describe(p)} selected={p.id===node.profileId}
           onPress={()=>{edit({profileId:p.id,provider:undefined});setShowProfiles(false);}}/>)}
       </Select>}
       {chosen&&<Label c={c} muted>{describe(chosen)}</Label>}
-      {!profiles.loading&&!profiles.error&&node.profileId&&!chosen&&<Text style={{color:c.statusWarning,fontSize:12}}>原 Profile 在此主机已不可用，请重新选择。</Text>}
+      {!profiles.loading&&!profiles.error&&node.profileId&&!chosen&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("原 Profile 在此主机已不可用，请重新选择。")}</Text>}
       {profiles.error?<Text style={{color:c.statusDanger,fontSize:12}}>{profiles.error}</Text>:
-        !profiles.choices.length&&<Label c={c} muted>{profiles.loading?"正在读取主机配置…":"此主机暂无 Agent Profile。在 Paseo 设置的 Agent Profiles 中新建后，点刷新。"}</Label>}
+        !profiles.choices.length&&<Label c={c} muted>{profiles.loading?tr("正在读取主机配置…"):tr("此主机暂无 Agent Profile。在 Paseo 设置的 Agent Profiles 中新建后，点刷新。")}</Label>}
     </View>
   </>;
 }

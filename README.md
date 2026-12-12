@@ -62,7 +62,7 @@ gh extension install cli/gh-webhook
 gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comment --url "$env:COCO_WEBHOOK_URL" --secret "$env:COCO_WEBHOOK_SECRET"
 ```
 
-长期接收推送时，在 GitHub 仓库的 Webhooks 中填写自己的 HTTPS 入口、`application/json` 和节点提供的密钥，按需订阅 Check runs、Workflow runs 或 Issue comments。代理仅转发对应的 `/hooks/github/owner/repo` 路径，保留原始请求体和签名头，将上游 Host 设为节点所示的 `127.0.0.1:端口`。同一主机上的同一仓库共用该入口，Laptop 和 MacBook 各用自己的地址与密钥。[GitHub 签名验证说明](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+长期接收推送时，在 GitHub 仓库的 Webhooks 中填写自己的 HTTPS 入口、`application/json` 和节点提供的密钥，按需订阅 Check runs、Workflow runs 或 Issue comments。代理仅转发对应的 `/hooks/github/owner/repo` 路径，保留原始请求体和签名头，将上游 Host 设为节点所示的 `127.0.0.1:端口`。同一主机上的同一仓库共用该入口，每台主机各用自己的地址与密钥。[GitHub 签名验证说明](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
 
 ### 自定义来源
 
@@ -139,7 +139,7 @@ gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comme
 首次安装时，在目标主机的终端执行以下命令。Paseo 会从 GitHub 拉取源码，按照锁文件安装运行依赖并加载插件。
 
 ```sh
-paseo plugin install git:YunXEE/CoCoWorkbench --ref <ref>
+paseo plugin install git:YunXEE/paseo-flow --ref <ref>
 paseo plugin ls paseo-flow --json
 ```
 
@@ -160,7 +160,7 @@ paseo plugin ls paseo-flow --json
 
 ### 用 Git 更新开发目录
 
-要检出源码，在平时放仓库的目录执行 `gh repo clone YunXEE/CoCoWorkbench`。要在这个检出目录开发，首次进入仓库后执行 `npm ci --legacy-peer-deps`，再用 `paseo plugin install .` 登记本地目录。
+要检出源码，在平时放仓库的目录执行 `gh repo clone YunXEE/paseo-flow`。要在这个检出目录开发，首次进入仓库后执行 `npm ci --legacy-peer-deps`，再用 `paseo plugin install .` 登记本地目录。
 
 已经用本地检出目录安装的主机，在仓库里执行以下命令即可拉取并热重载。如果这次拉取更新了 `package-lock.json`，在热重载前再执行一次 `npm ci --legacy-peer-deps`。
 
@@ -175,10 +175,10 @@ paseo plugin reload paseo-flow
 
 双端发布时，将同一个 `.tgz` 附到对应标签的 GitHub Release，并对这个文件执行 `npm publish <安装包路径>`。公开 npm 包的内容对所有人可见。npm 发布账号需要拥有该包的发布权限。
 
-把安装包放入 Mac 的「下载」目录，在终端执行以下命令。
+以 macOS 为例，把安装包放入「下载」目录，在终端执行以下命令。
 
 ```sh
-plugin_dir="$HOME/GitProjects/paseo-plugins/CoCoWorkbench"
+plugin_dir="$HOME/paseo-plugins/paseo-flow"
 mkdir -p "$plugin_dir"
 tar -xzf "$HOME/Downloads/flow-workbench-<version>.tgz" -C "$plugin_dir" --strip-components=1
 paseo plugin install "$plugin_dir"
@@ -205,6 +205,10 @@ paseo plugin ls paseo-flow --json
 ~~~json
 {"name":"回归结果","des":"提交能通过项目校验的报告链接","check":{"type":"command","program":"node","args":["tools/check-report.mjs"]}}
 ~~~
+
+## 界面语言
+
+界面跟随 Paseo 应用语言：中文环境显示简体中文，其他语言显示英文。代码里的中文文案就是键，用 `tr()` 包裹，英文写在 `client/i18n-en.ts`。守护进程发来的提示按同一份字典的模板翻译；Agent 和用户写的内容、发给 Agent 的说明保持原文。新增文案时补上英文，`npm test` 会检查遗漏。
 
 ## 本地验证
 

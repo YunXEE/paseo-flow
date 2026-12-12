@@ -8,6 +8,7 @@ import {createDraftNode, WorkFields} from "./flow-node-form";
 import {WebhookFields} from "./flow-webhook-fields";
 import {kindName, nodeKinds, outletName} from "./flow-surface";
 import {Button, Field, Label, Row, Segmented, type Colors} from "./flow-ui";
+import { tr, trText } from "./i18n";
 
 interface Props {
   c:Colors; host:string; run:Run; source:FlowNode; port:OutputPort; busy:boolean;
@@ -26,7 +27,7 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
   function edit(fields:Partial<FlowNode>) {setNode(old=>({...old,...fields} as FlowNode));}
   function save() {
     submit(async()=>{
-      if (!node.name.trim()) throw Error("请填写节点名");
+      if (!node.name.trim()) throw Error(tr("请填写节点名"));
       const checked=nodeSchema.parse(node);
       validateNodeSettings(checked,true);
       const result=await append({run:run.id,source:source.id,port,node:checked});
@@ -34,17 +35,17 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
     });
   }
   return <View style={{gap:10}} testID="flow-run-append-form">
-    <Label c={c}>从「{source.name}」的「{outletName[port]}」出口追加节点</Label>
+    <Label c={c}>{tr("从「{name}」的「{v}」出口追加节点",{name:source.name,v:tr(outletName[port])})}</Label>
     <Segmented<FlowNode["kind"]> c={c} grow disabled={busy} value={node.kind} onChange={kind=>{if (kind!==node.kind) setNode(draft(kind));}}
-      items={nodeKinds.map(kind=>({key:kind,title:kind==="agent"?"任务":kindName[kind]}))}/>
-    <Field c={c} title="节点名" value={node.name} heading maxLength={100} onChange={name=>edit({name})}/>
+      items={nodeKinds.map(kind=>({key:kind,title:kind==="agent"?tr("任务"):tr(kindName[kind])}))}/>
+    <Field c={c} title={tr("节点名")} value={node.name} heading maxLength={100} onChange={name=>edit({name})}/>
     {node.kind==="agent"&&<WorkFields c={c} nodes={attachedNodes} node={node} hostId={host} hosts={runNodeHosts(run,node.id,host)} edit={edit} workspaces={ws.data??[]}
-      profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:profiles.error?.message,refresh:()=>void profiles.refetch()}}/>}
-    {node.kind==="agent"&&ws.error&&<Text style={{color:c.statusDanger}}>{ws.error.message}</Text>}
+      profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:trText(profiles.error?.message),refresh:()=>void profiles.refetch()}}/>}
+    {node.kind==="agent"&&ws.error&&<Text style={{color:c.statusDanger}}>{trText(ws.error.message)}</Text>}
     {node.kind==="webhook"&&<WebhookFields c={c} node={node} edit={edit} nodes={attachedNodes}/>}
-    {!available&&<Label c={c} muted>这个出口已在另一处接上节点。</Label>}
-    {available&&completedOutput(run,source)===port&&<Label c={c} muted>本轮已走到这个出口，追加后会立即进入新节点。</Label>}
-    <Row><Button c={c} tone="primary" title="追加到本次运行" disabled={busy||!available} onPress={save}/>
-      <Button c={c} tone="ghost" title="取消" disabled={busy} onPress={cancel}/></Row>
+    {!available&&<Label c={c} muted>{tr("这个出口已在另一处接上节点。")}</Label>}
+    {available&&completedOutput(run,source)===port&&<Label c={c} muted>{tr("本轮已走到这个出口，追加后会立即进入新节点。")}</Label>}
+    <Row><Button c={c} tone="primary" title={tr("追加到本次运行")} disabled={busy||!available} onPress={save}/>
+      <Button c={c} tone="ghost" title={tr("取消")} disabled={busy} onPress={cancel}/></Row>
   </View>;
 }

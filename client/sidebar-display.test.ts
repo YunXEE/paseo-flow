@@ -6,8 +6,8 @@ import { hostRpcSources } from "./host-rpc";
 import { hostForeground } from "./host-appearance";
 
 const placements = [
-  { key: "win/u", hostId: "win", name: "Umbra", identity: "remote:u" },
-  { key: "mac/u", hostId: "mac", name: "Umbra", identity: "remote:u" },
+  { key: "win/u", hostId: "win", name: "Orbit", identity: "remote:u" },
+  { key: "mac/u", hostId: "mac", name: "Orbit", identity: "remote:u" },
   { key: "win/e", hostId: "win", name: "Empty" },
 ];
 const projects = projectCatalog(placements);
@@ -21,7 +21,7 @@ test("host badges follow the configured identity in each theme and use muted tex
   }
 });
 test("real project placements merge across hosts, keep empty projects, and disambiguate two checkouts on one host", () => {
-  assert.deepEqual(projects.map(p => [p.name, p.placements.length]), [["Empty", 1], ["Umbra", 2]]);
+  assert.deepEqual(projects.map(p => [p.name, p.placements.length]), [["Empty", 1], ["Orbit", 2]]);
   const sameName = projectCatalog([...placements, { ...placements[0], key: "win/u2" }]);
   assert.equal(new Set(sameName.map(p => p.key)).size, 4);
 });

@@ -1,4 +1,5 @@
 import type { PluginClientContext, PluginPanelTargetParams, PluginWorkspaceLayout, PluginWorkspaceLayoutState } from "@getpaseo/plugin/client";
+import { tr } from "./i18n";
 
 export const flowPluginId = "paseo-flow";
 export const taskPanelId = "flow-task";
@@ -72,7 +73,7 @@ export function whenNativeLayoutReady(layout: PluginWorkspaceLayout, signal: Abo
     }
     const cancel = () => finish();
     const ready = () => { if (layout.get().panes.length) finish(); };
-    const deadline = setTimeout(() => finish(new Error("工作区未能打开，请重试。")), 15000);
+    const deadline = setTimeout(() => finish(new Error(tr("工作区未能打开，请重试。"))), 15000);
     signal.addEventListener("abort", cancel, { once: true });
     try { release=layout.subscribe(ready); }
     catch (error) { finish(error instanceof Error?error:new Error(String(error)));return; }
@@ -93,7 +94,7 @@ export function openExplorerPanel(client: Pick<PluginClientContext, "workspaceLa
     layout.open({ panelId: panel.panelId, ...(panel.params && { params: panel.params }) }, { placement: { type: "explorer" } });
   } catch (error) {
     // Paseo throws this for a workspace this client has not loaded from the plugin's host.
-    if (error instanceof Error && error.name === "PluginWorkspaceUnavailableError") throw Error("此客户端还没有载入这个工作区，请刷新后重试。");
+    if (error instanceof Error && error.name === "PluginWorkspaceUnavailableError") throw Error(tr("此客户端还没有载入这个工作区，请刷新后重试。"));
     throw error;
   }
   route?.();

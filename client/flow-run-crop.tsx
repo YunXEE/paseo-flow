@@ -5,6 +5,7 @@ import { deliveredOutputs } from "../shared/flow-topology";
 import { nodeHeight, nodeWidth, routedLinks, routeSignature, toScreen } from "./flow-geometry";
 import { FlowSurface } from "./flow-surface";
 import { nodeStatusLabel, type Colors } from "./flow-ui";
+import { tr } from "./i18n";
 
 // The selected node sits a quarter of the way in and halfway down, so the crop shows where its work goes next.
 const zoom = .9, anchor = {x:.25, y:.5};
@@ -29,7 +30,7 @@ export function RunCrop({c, run, nodeId, select}: {c: Colors; run: Run; nodeId: 
         {graph.nodes.map(candidate => {
           const p = toScreen(candidate, camera), w = nodeWidth * zoom, h = nodeHeight(candidate) * zoom;
           if (p.x + w < 0 || p.y + h < 0 || p.x > width || p.y > height) return null;
-          return <Pressable key={candidate.id} accessibilityRole="button" accessibilityLabel={"查看节点 " + candidate.name}
+          return <Pressable key={candidate.id} accessibilityRole="button" accessibilityLabel={tr("查看节点 {name}",{name:candidate.name})}
             accessibilityHint={nodeStatusLabel(run.states[candidate.id], candidate.kind)} accessibilityState={{selected:candidate.id === nodeId}}
             onPress={() => select(candidate.id)} style={{position:"absolute", left:p.x, top:p.y, width:w, height:h}}/>;
         })}

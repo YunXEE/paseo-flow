@@ -9,6 +9,7 @@ import { phaseTones } from "./run-progress";
 import { StatusMark, type StatusTone } from "./status-mark";
 import { profileIcon } from "./profile-identity";
 import { MenuRow } from "./popover";
+import { shortDate, tr, trText } from "./i18n";
 
 export type Colors=PluginTheme["colors"];
 export type { StatusTone };
@@ -208,12 +209,12 @@ export function Dialog({c,title,message,actions,busy=false,error,onClose}:{c:Col
 export function Confirm({c,title,message,action,busy=false,error,danger=true,onConfirm,onCancel}:{c:Colors;title:string;message:ReactNode;action:string;
   busy?:boolean;error?:string;danger?:boolean;onConfirm:()=>void;onCancel:()=>void}) {
   return <Dialog c={c} title={title} message={message} busy={busy} error={error} onClose={onCancel}
-    actions={[{title:"取消",onPress:onCancel},{title:action,tone:danger?"danger":"primary",onPress:onConfirm}]}/>;
+    actions={[{title:tr("取消"),onPress:onCancel},{title:action,tone:danger?"danger":"primary",onPress:onConfirm}]}/>;
 }
 /** Paseo's toast for an action that failed. A field's own validation stays under the field. */
 export function useFailure() {
   const toast=useToast();
-  return useCallback((cause:unknown)=>{toast.error(cause instanceof Error?cause.message:String(cause));},[toast]);
+  return useCallback((cause:unknown)=>{toast.error(trText(cause instanceof Error?cause.message:String(cause)));},[toast]);
 }
 /**
  * Paseo's menu card, for a list that stays put, such as the @ list over the chat box. Menus that open from a button
@@ -352,26 +353,25 @@ function DescriptionInput(props:TextInputProps) {
 // Paseo's words where Flow means the same thing: "运行中" while work runs, "正在启动" while it starts.
 const phaseLabels={pending:"未开始",running:"运行中",waiting:"待用户答复",blocked:"阻断",done:"已完成"} as const;
 export function nodePhaseLabel(state: Execution) {
-  if (state.phase==="running" && state.launch!=="none") return "正在启动";
-  return phaseLabels[state.phase];
+  if (state.phase==="running" && state.launch!=="none") return tr("正在启动");
+  return tr(phaseLabels[state.phase]);
 }
 // The run room's word for a node's state: a submission waits for acceptance and a human node for the user's choice.
 export function nodeStatusLabel(state: Execution, kind?: FlowNode["kind"]) {
-  if (state.phase==="waiting" && state.pendingSubmission) return "待验收";
-  if (kind==="human" && state.phase==="blocked" && !isWaitingForJoin(state)) return "待你判断";
-  if (state.phase==="blocked" && isWaitingForJoin(state)) return "等待汇合";
+  if (state.phase==="waiting" && state.pendingSubmission) return tr("待验收");
+  if (kind==="human" && state.phase==="blocked" && !isWaitingForJoin(state)) return tr("待你判断");
+  if (state.phase==="blocked" && isWaitingForJoin(state)) return tr("等待汇合");
   return nodePhaseLabel(state);
 }
 export const webhookSourceNames = { github: "GitHub 事件", custom: "自定义" } as const;
 export const runLabels={active:"运行中",ready:"待你结束",closing:"正在结束",closed:"已结束"} as const;
 export function runStatusLabel(status:keyof typeof runLabels,pendingArchive=0) {
-  return pendingArchive > 0 ? runLabels[status] + " · " + pendingArchive + " 个会话待归档" : runLabels[status];
+  return pendingArchive > 0 ? tr("{v} · {pendingArchive} 个会话待归档",{v:tr(runLabels[status]),pendingArchive}) : tr(runLabels[status]);
 }
 /** "12月3日 23:32", with the year once it is not this year's. */
 export function shortTime(value:string|number) {
   const at=new Date(value), now=new Date();
   if(Number.isNaN(at.getTime()))return String(value);
-  const pad=(n:number)=>String(n).padStart(2,"0");
-  return (at.getFullYear()!==now.getFullYear()?at.getFullYear()+"年":"")+(at.getMonth()+1)+"月"+at.getDate()+"日 "+pad(at.getHours())+":"+pad(at.getMinutes());
+  return shortDate(at,true,now);
 }
 export const key=()=>Math.random().toString(36).slice(2,10)+"-"+Date.now().toString(36);

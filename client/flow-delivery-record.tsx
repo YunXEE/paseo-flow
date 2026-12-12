@@ -7,6 +7,7 @@ import { observeVisibleDelivery } from "./flow-delivery-visibility";
 import { deliveryMarkdown } from "./flow-history";
 import { Button, Label, StatusBadge, useFailure, type Colors, type StatusTone } from "./flow-ui";
 import { useHostRpc } from "./owner-rpc";
+import { tr } from "./i18n";
 
 interface Props {
   c:Colors; host:string; owner?:string; run:string; node:string; review:DeliveryReview;
@@ -37,7 +38,7 @@ export function DeliveryRecord({c,host,owner,run,node,review,active,selected,onS
       const ok=await mark({run,node,visit});
       if(ok)setViewedHere(true);
       await refresh();
-      if(!ok)throw Error("交付轮次已变更，请查看最新记录。");
+      if(!ok)throw Error(tr("交付轮次已变更，请查看最新记录。"));
     } catch(e){setFailed(true);failure(e);}
     finally{operation.current=null;setBusy(false);}
   },[active,archived,failure,mark,node,refresh,run,viewed,visit]);
@@ -56,11 +57,11 @@ export function DeliveryRecord({c,host,owner,run,node,review,active,selected,onS
     try {
       const ok=await archive({run,node,visit});
       await refresh();
-      if(!ok)throw Error("当前交付未归档，请核对本轮记录。");
+      if(!ok)throw Error(tr("当前交付未归档，请核对本轮记录。"));
     } catch(e){setFailed(true);failure(e);}
     finally{operation.current=null;setBusy(false);}
   }
-  const status=archived?"已归档":review.archive==="queued"?"正在归档":manual?"待归档":viewed?"已查看":"待查看";
+  const status=archived?tr("已归档"):review.archive==="queued"?tr("正在归档"):manual?tr("待归档"):viewed?tr("已查看"):tr("待查看");
   const waiting=!archived&&review.archive!=="queued"&&(manual||!viewed);
   const tone:StatusTone=archived?"success":review.archive==="queued"?"running":waiting?"needs_input":"idle";
   const canView=active&&!viewed&&!archived, canFile=canArchive&&(manual||viewed);
@@ -72,8 +73,8 @@ export function DeliveryRecord({c,host,owner,run,node,review,active,selected,onS
     <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
       <StatusBadge c={c} tone={tone}>{status}</StatusBadge>
       {(canView||canFile)&&<View style={{flexDirection:"row",alignItems:"center",gap:8,marginLeft:"auto"}}>
-        {canView&&<Button c={c} size="sm" tone="outline" title="查看本次交付" icon="Eye" disabled={busy} onPress={viewDelivery}/>}
-        {canFile&&<Button c={c} size="sm" tone="outline" title="归档本次交付" icon="Archive" disabled={!active||!viewed||busy} onPress={()=>void archiveVisit()}/>}
+        {canView&&<Button c={c} size="sm" tone="outline" title={tr("查看本次交付")} icon="Eye" disabled={busy} onPress={viewDelivery}/>}
+        {canFile&&<Button c={c} size="sm" tone="outline" title={tr("归档本次交付")} icon="Archive" disabled={!active||!viewed||busy} onPress={()=>void archiveVisit()}/>}
       </View>}
     </View>
     {!!review.error&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger}}>{review.error}</Text>}

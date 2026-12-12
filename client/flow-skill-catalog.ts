@@ -2,6 +2,7 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
 import { workspaceSkillsRpc } from "../shared/flow-skills";
 import { hostRpcSources } from "./host-rpc";
+import { trText } from "./i18n";
 
 type Scope = {
   hostId: string; workspaceId?: string | null; cwd?: string | null; provider?: string | null; profileId?: string | null; enabled: boolean; remote?:boolean;
@@ -24,7 +25,7 @@ export function useWorkspaceSkills({ hostId, workspaceId, cwd, provider, profile
     skills: query.data ?? [],
     needsProfile: query.data === null,
     isLoading: enabled && available && query.isLoading,
-    error: query.error?.message ?? null,
+    error: trText(query.error?.message) ?? null,
     retry: () => { if (available) void query.refetch(); },
   };
 }

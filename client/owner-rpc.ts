@@ -4,6 +4,7 @@ import type { PluginRpcContract } from "@getpaseo/plugin";
 import type { ZodType, input as ZodInput, output as ZodOutput } from "zod";
 import type { Run } from "../shared/flow";
 import { hostRpcSources } from "./host-rpc";
+import { tr } from "./i18n";
 
 type Copy = Pick<Run, "replica"> | undefined;
 
@@ -25,7 +26,7 @@ export function useHostRpc<Input extends ZodType, Output extends ZodType>(contra
   return useCallback(async (input: ZodInput<Input>): Promise<ZodOutput<Output>> => {
     if (!host) return local(input as never);
     const rpc = hostRpcSources.get(host);
-    if (!rpc) throw Error("主机 " + host + " 未连接或没有运行 Flow，连接后再操作");
+    if (!rpc) throw Error(tr("主机 {host} 未连接或没有运行 Flow，连接后再操作",{host}));
     return await rpc(contract, input as never) as ZodOutput<Output>;
   }, [local, host, contract]);
 }

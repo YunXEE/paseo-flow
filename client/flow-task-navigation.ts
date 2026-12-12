@@ -3,6 +3,7 @@ import type { AgentRef, PluginClientContext, PluginSidebarViewProps, WorkspaceRe
 import { taskPanelId, revealMaximizedAgent, type WorkspaceBookmark } from "./flow-task-layout";
 import { hostRpcSources } from "./host-rpc";
 import { captureNativeWorkspace, openExplorerPanel, openNativeTask, restoreNativeWorkspace, revealExplorer, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
+import { tr } from "./i18n";
 
 export const taskTargetSchema = z.object({
   run: z.string().min(1), agent: z.string().min(1), view: z.enum(["records", "chat"]),
@@ -141,7 +142,7 @@ export async function openSidebarConversation(navigation: Navigation,
   client: LayoutClient | undefined, workspace: WorkspaceRef, agent: AgentRef, run?: string,
   view: TaskTarget["view"] = "records", active?: PluginSidebarViewProps["active"], delivery?:{node:string;visit:number}, compact = false,
   prepareRun?: (id: string) => void) {
-  if(agent.hostId!==workspace.hostId)throw Error("会话和工作区的主机不同，请刷新侧栏。");
+  if(agent.hostId!==workspace.hostId)throw Error(tr("会话和工作区的主机不同，请刷新侧栏。"));
   const key = workspaceKey(workspace.hostId, workspace.id);
   const signal = begin({ workspace: key, agent: agent.id });
   try {
@@ -195,7 +196,7 @@ export async function openSidebarConversation(navigation: Navigation,
       return;
     }
     sidebar.set(key, agent.id);
-    return request ? "已打开 Agent 会话。连接这台主机上的 Flow 插件后即可查看任务面板。" : undefined;
+    return request ? tr("已打开 Agent 会话。连接这台主机上的 Flow 插件后即可查看任务面板。") : undefined;
   } finally {
     finishOpening(signal);
   }

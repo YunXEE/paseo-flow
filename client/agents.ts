@@ -3,6 +3,7 @@ import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import type { Badge } from "../shared/flow";
 import { workspaceConversations } from "../shared/workspace-agents";
 import type { RowState } from "./sidebar-status";
+import { tr } from "./i18n";
 
 type DeliveryState = Pick<Badge, "phase" | "unviewed" | "pendingArchive" | "waitingFor">;
 
@@ -23,13 +24,14 @@ const waitingStates = {
   reply: { status: "needs_input", state: "待回复" },
 } as const satisfies Record<NonNullable<Badge["waitingFor"]>, RowState>;
 
+const localized = (row: RowState): RowState => ({ ...row, state: tr(row.state) });
 /** A node's Flow state as its sidebar row names it. A node waiting to be archived is done. */
 export function sidebarFlowState(badge: DeliveryState): RowState {
-  if (badge.pendingArchive) return { status: "done", state: "待归档" };
-  if (badge.waitingFor) return waitingStates[badge.waitingFor];
-  if (badge.phase === "blocked") return flowRowStates.blocked;
-  if (badge.unviewed) return { status: "attention", state: "待查看" };
-  return flowRowStates[badge.phase];
+  if (badge.pendingArchive) return { status: "done", state: tr("待归档") };
+  if (badge.waitingFor) return localized(waitingStates[badge.waitingFor]);
+  if (badge.phase === "blocked") return localized(flowRowStates.blocked);
+  if (badge.unviewed) return { status: "attention", state: tr("待查看") };
+  return localized(flowRowStates[badge.phase]);
 }
 
 export type WorkspaceAgent = { id: string; title: string; cwd: string; status: string; flowRun?: string };

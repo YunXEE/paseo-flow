@@ -5,6 +5,7 @@ import type { PaseoWorkspace } from "@getpaseo/client";
 import type { SidebarDisplay } from "./sidebar-display";
 import type { SidebarIcon, SidebarIconName } from "./sidebar-status";
 import { hostForeground, hostGlyph, type HostBadge } from "./host-appearance";
+import { tr } from "./i18n";
 
 export type ServiceSummary = { name: string; health: "healthy" | "unhealthy" | null };
 export type WorkspaceMetadata = {
@@ -22,8 +23,8 @@ export function forgeMetadata(runtime: PaseoWorkspace["githubRuntime"]): Pick<Wo
   const pending = checks.length ? checks.some(c => c.status === "pending") : pr.checksStatus === "pending";
   if (!checks.length && (!pr.checksStatus || pr.checksStatus === "none")) return { request };
   const completed = checks.filter(c => c.status !== "pending").length;
-  return { request, ci: failed ? { state: "failed", label: "检查失败" } : pending ?
-    { state: "running", label: checks.length ? completed + "/" + checks.length : "检查中" } : { state: "passed", label: "检查通过" } };
+  return { request, ci: failed ? { state: "failed", label: tr("检查失败") } : pending ?
+    { state: "running", label: checks.length ? completed + "/" + checks.length : tr("检查中") } : { state: "passed", label: tr("检查通过") } };
 }
 
 export function WorkspaceMetaLine({ data, display, inProject, colors, dark, size, Icon }: {
