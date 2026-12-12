@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { contributeHostRpc,HostRpcSources,hostRpcSources,relayReplicas,servePeerOpenPanel } from "./host-rpc";
+import { adoptHostRpcSources,contributeHostRpc,HostRpcSources,hostRpcSources,relayReplicas,servePeerOpenPanel } from "./host-rpc";
 import { remotePendingRpc,remoteResultRpc,remoteWorkerRpc } from "../shared/flow-remote";
 import { flowChanged } from "../shared/flow";
 import { replicaAckRpc,replicaPullRpc,replicaPushRpc } from "../shared/flow-replica";
@@ -128,4 +128,23 @@ test("a client carries each host's replica copy to the peer it names and acknowl
   assert.equal(pulls.length,settled); // Nothing owed and the live feed is quiet: no polling.
   emit(true);await flush();
   assert.equal(pulls.length,settled+1); // A write on this host wakes the relay.
+});
+
+test("a registry an older Flow made keeps its hosts and gains the methods this version calls",()=>{
+  // Flow 1.5.8 registry: the same fields, without list().
+  class Older {
+    private hosts=new Map<string,unknown>(); private listeners=new Set<(host:string)=>void>();
+    get(host:string) { return (this.hosts.get(host) as {rpc?:unknown}|undefined)?.rpc; }
+    register(host:string,commands:unknown) { this.hosts.set(host,commands); for (const l of this.listeners) l(host); return ()=>{this.hosts.delete(host);}; }
+  }
+  const older=new Older();
+  older.register("laptop",{rpc:"laptop-rpc"});
+  const adopted=adoptHostRpcSources(older as never);
+  assert.ok(adopted===(older as unknown));
+  assert.deepEqual(adopted.list(),["laptop"]);
+  const seen:string[]=[];adopted.subscribe(host=>seen.push(host));
+  adopted.register("macbook",{openScreen(){},rpc:(async()=>true) as never});
+  assert.deepEqual([adopted.list(),seen],[["laptop","macbook"],["macbook"]]);
+  const current=new HostRpcSources();
+  assert.ok(adoptHostRpcSources(current)===current);
 });

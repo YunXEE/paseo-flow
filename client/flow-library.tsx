@@ -6,11 +6,11 @@ import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/cl
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { closeRun, deleteFlow, type Drawing, type listFlows, type RunSummary } from "../shared/flow";
 import { useFlowLibraryHosts } from "./flow-library-hosts";
-import { hostForeground, useHostAppearances } from "./host-appearance";
+import { detectedHostKind, hostForeground, hostGlyph, useHostAppearances, type HostAppearance } from "./host-appearance";
 import { statusPalette } from "./status-colors";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { openLibraryEntry } from "./flow-task-navigation";
-import { Button, Confirm, Disclosure, Label, ListCard, ListRow, MenuItem, SectionHeader, runStatus, runStatusLabel, shortTime, useFailure, type Colors } from "./flow-ui";
+import { Button, Confirm, Disclosure, DropdownTrigger, Label, ListCard, ListRow, MenuItem, SectionHeader, runStatus, runStatusLabel, shortTime, useFailure, type Colors } from "./flow-ui";
 import { StatusMark } from "./status-mark";
 import { Popover } from "./popover";
 import { runProgress } from "./run-labels";
@@ -28,11 +28,11 @@ const draftDetail = (draft: FlowDraft) => "仅存于这台设备 · 保存于 " 
 
 
 /**
- * A run shared by several hosts has a copy on each of them. The library lists it once: the copy on the selected host,
- * else the starting host's, else any connected copy.
+ * A run shared by several hosts has a copy on each of them. The library lists it once, the same whichever host is
+ * selected: the starting host's copy, else the first connected copy.
  */
-function sharedOnce(entries: Entry[], selected: string): Entry[] {
-  const rank = ({ source, run }: Entry) => source.id === selected ? 0 : source.id === run.replica?.home ? 1 : 2;
+function sharedOnce(entries: Entry[]): Entry[] {
+  const rank = ({ source, run }: Entry) => source.id === run.replica?.home ? 0 : 1;
   const best = new Map<string, Entry>();
   for (const entry of entries) {
     if (!entry.run.replica) continue;
@@ -47,6 +47,28 @@ function RunMenuItems({ c, touch, onOpen, onEnd }: { c: Colors; touch: boolean; 
   return <>
     <MenuItem c={c} leading="Route" title="打开运行图" touch={touch} onPress={onOpen}/>
     <MenuItem c={c} leading="Square" title="结束运行" detail="先确认；已查看的交付会话会归档" touch={touch} onPress={onEnd}/>
+  </>;
+}
+
+/**
+ * The connected hosts whose Flow answers. Paseo's header keeps its host picker, but the library reads every host and
+ * shows the same rows whichever one is picked.
+ */
+function ActiveHosts({ c, compact, dark, hosts, appearances }: { c: Colors; compact: boolean; dark: boolean;
+  hosts: readonly LibraryHost[]; appearances: ReadonlyMap<string, HostAppearance | undefined> }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<View>(null);
+  return <>
+    <DropdownTrigger c={c} anchor={anchor} title={"活跃主机：" + hosts.length} open={open} onPress={() => setOpen(!open)} testID="flow-active-hosts"/>
+    <Popover c={c} open={open} onClose={() => setOpen(false)} anchor={anchor} align="end" width={240} sheet={compact} dim={compact}
+      label="活跃主机" testID="flow-active-hosts-menu">
+      {hosts.map(host => {
+        const appearance = appearances.get(host.id);
+        return <MenuItem key={host.id} c={c} touch={compact} title={host.label} onPress={() => setOpen(false)}
+          leading={<Icon name={hostGlyph({ label: host.label, appearance, machineKind: detectedHostKind(host.id) })} size={14}
+            color={hostForeground(appearance, dark, c.foregroundMuted)}/>}/>;
+      })}
+    </Popover>
   </>;
 }
 
@@ -72,7 +94,7 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
   // The open row's ⋯, which its menu hangs from on a wide screen.
   const menuAnchor = useRef<View>(null);
   const multiple = sources.length > 1;
-  const runs = sharedOnce(sources.flatMap(source => (source.index?.runs ?? []).map(run => ({ source, run }))), host.id)
+  const runs = sharedOnce(sources.flatMap(source => (source.index?.runs ?? []).map(run => ({ source, run }))))
     .sort((a, b) => b.run.started.localeCompare(a.run.started));
   const live = runs.filter(({ run }) => run.status !== "closed");
   const previous = runs.filter(({ run }) => run.status === "closed");
@@ -156,16 +178,17 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
   const removing = target && sources.find(s => s.id === target.hostId);
   return <ScrollView ref={ref} testID="flow-library" style={{ flex: 1, backgroundColor: c.surface0 }}
     contentContainerStyle={{ paddingTop: compact ? 12 : 16, paddingHorizontal: 16, paddingBottom: 16, gap: 24, width: "100%", maxWidth: 720, alignSelf: "center" }}>
-    {sources.map(s => {
-      if (s.error) return <View key={s.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text selectable style={{ flex: 1, minWidth: 0, color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{s.label} · {s.error.message}</Text>
-        <Button c={c} size="sm" tone="outline" title={"重新读取 " + s.label} icon="RotateCw" onPress={s.retry}/></View>;
-      if (!s.owner) return <Label key={s.id} c={c} muted>{s.label} · {s.status === "online" ? "工作台未连接" :
-        s.status === "connecting" ? "正在连接…" : "主机未连接"}</Label>;
-      return null;
-    })}
     <View style={{ gap: 8 }}>
-      <SectionHeader c={c} title="正在运行" detail={complete || live.length ? String(live.length) : undefined}/>
+      <SectionHeader c={c} title="正在运行" detail={complete || live.length ? String(live.length) : undefined}
+        trailing={<ActiveHosts c={c} compact={compact} dark={dark} hosts={sources.filter(s => s.owner)} appearances={appearances}/>}/>
+      {sources.map(s => {
+        if (s.error) return <View key={s.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text selectable style={{ flex: 1, minWidth: 0, color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{s.label} · {s.error.message}</Text>
+          <Button c={c} size="sm" tone="outline" title={"重新读取 " + s.label} icon="RotateCw" onPress={s.retry}/></View>;
+        if (!s.owner) return <Label key={s.id} c={c} muted>{s.label} · {s.status === "online" ? "工作台未连接" :
+          s.status === "connecting" ? "正在连接…" : "主机未连接"}</Label>;
+        return null;
+      })}
       {sources.some(s => s.loading) && <Label c={c} muted>正在读取运行记录…</Label>}
       {live.length > 0 && <ListCard c={c}>{live.map(liveRow)}</ListCard>}
       {complete && !live.length && <Label c={c} muted>当前没有运行中的 Flow</Label>}

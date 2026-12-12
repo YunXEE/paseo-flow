@@ -43,7 +43,18 @@ export class HostRpcSources {
 
 const registryKey = Symbol.for("paseo-flow.host-rpc.v1");
 const renderer = globalThis as typeof globalThis & { [registryKey]?: HostRpcSources };
-export const hostRpcSources = renderer[registryKey] ??= new HostRpcSources();
+/**
+ * The renderer keeps one registry for every Flow installation. An older Flow, on another host or loaded before a
+ * plugin reload, may have made it without methods this version calls. Its fields are the same, so it takes this
+ * version's methods.
+ */
+export function adoptHostRpcSources(existing: HostRpcSources | undefined): HostRpcSources {
+  if (!existing) return new HostRpcSources();
+  const methods = Object.getOwnPropertyNames(HostRpcSources.prototype) as (keyof HostRpcSources)[];
+  if (methods.some(name => typeof existing[name] !== "function")) Object.setPrototypeOf(existing, HostRpcSources.prototype);
+  return existing;
+}
+export const hostRpcSources = renderer[registryKey] = adoptHostRpcSources(renderer[registryKey]);
 
 function relayRemoteJobs(origin: string, rpc: HostRpc, feed?:FlowChangeFeed) {
   let disposed=false, reading=false,pending=true,changedWhileReading=false;
