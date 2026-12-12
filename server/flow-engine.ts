@@ -311,7 +311,7 @@ function placeNodes(run: Run, nodes: readonly FlowNode[]) {
     const older = run.graph.nodes.some(node => node.kind === "agent" && node.remote);
     const stranger = !older && nodes.find(node => node.kind === "agent" && node.remote);
     if (stranger) throw Error("「"+stranger.name+"」在其他主机上执行，但本次运行开始时只选了这台主机");
-    const picked = nodes.find(node => node.kind === "agent" && node.remote && node.checkout);
+    const picked = nodes.find(node => node.kind === "agent" && node.remote && (node.checkout || node.worktree?.projectId));
     if (picked) throw Error("「"+picked.name+"」：这次运行开始于 Flow 1.6 之前，其他主机上的节点请选择沿用工作区");
     return;
   }

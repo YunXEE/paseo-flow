@@ -83,7 +83,7 @@ export function contributeFlow(server: PluginServerContext) {
     return list;
   });
   server.handle(projectWorktreesRpc,({projectId},{paseo})=>attach(paseo).projectWorktrees(projectId));
-  server.handle(gitBranchesRpc,({workspaceId},{paseo})=>attach(paseo).gitBranches(workspaceId));
+  server.handle(gitBranchesRpc,(source,{paseo})=>attach(paseo).gitBranches(source));
   server.handle(listFlows,({project,version},{paseo})=>flowIndex(attach(paseo).store.current,project,version??1));
   server.handle(saveFlow,(graph,{paseo})=>attach(paseo).save(graph));
   server.handle(deleteFlow,({flow:id,revision},{paseo})=>attach(paseo).deleteTemplate(id,revision));

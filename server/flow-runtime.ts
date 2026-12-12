@@ -869,7 +869,7 @@ export class FlowRuntime {
             note("工作树有改动或与已合并提交不同，已保留");
             return;
           }
-          const {directory:anchor}=await this.nodeWorkspace(node);
+          const anchor=await this.worktreeSource(node);
           const result=await handle.archive(messageId(id+"/"+gate.id+"/archive-worktree"));
           if(result.error)throw Error(result.error);
           if(existsSync(directory)) { note("工作区已归档，Paseo 保留了工作树目录"); return; }
@@ -918,19 +918,31 @@ export class FlowRuntime {
       throw Error("「"+node.name+"」所选 Workspace 已失效");
     return {handle,directory};
   }
-  /** The checkouts of a project on this host that 选择工作树 offers. */
-  async projectWorktrees(projectId:string) {
+  private async project(projectId:string) {
     const {projects}=await this.api!.projects.list();
     const project=projects.find(project=>project.projectId===projectId);
     if (!project?.projectRootPath) throw Error("这台主机上找不到这个项目");
+    return {...project,projectRootPath:project.projectRootPath};
+  }
+  /** The repository a node's new worktree branches off: its project's, or a workspace's in nodes saved before Flow 1.6.4. */
+  private async worktreeSource(n:WorkNode) {
+    return n.worktree?.projectId ? (await this.project(n.worktree.projectId)).projectRootPath : (await this.nodeWorkspace(n)).directory;
+  }
+  /** The checkouts of a project on this host that 选择工作树 offers. */
+  async projectWorktrees(projectId:string) {
+    const project=await this.project(projectId);
     const root=project.projectRootPath;
     const directory={git:false,worktrees:[{path:root,name:project.projectCustomName||project.projectDisplayName||root,main:true}]};
     if (project.projectKind!=="git") return directory;
     try { return {git:true,worktrees:await repositoryWorktrees(root)}; } catch { return directory; }
   }
-  /** The branches a new worktree in a workspace on this host can start from. */
-  async gitBranches(workspaceId:string) {
-    return repositoryBranches((await this.nodeWorkspace({name:"仓库工作区",workspaceId})).directory);
+  /** The branches a new worktree of a project, or of a workspace's repository, on this host can start from. */
+  async gitBranches(source:{projectId:string}|{workspaceId:string}) {
+    if ("projectId" in source) {
+      const project=await this.project(source.projectId);
+      return project.projectKind==="git" ? repositoryBranches(project.projectRootPath) : {git:false,local:[],remote:[]};
+    }
+    return repositoryBranches((await this.nodeWorkspace({name:"仓库工作区",workspaceId:source.workspaceId})).directory);
   }
   private async prepareNodes(nodes: FlowNode[], run?: Run): Promise<LaunchProfile[]> {
     const directories=new Map<string,string>(), checkouts=new Map<string,Awaited<ReturnType<FlowRuntime["projectWorktrees"]>>>();
@@ -945,6 +957,8 @@ export class FlowRuntime {
           throw Error("「"+node.name+"」选择的工作树已不存在，请重新选择");
         if (!directories.has(node.workspaceId)) directories.set(node.workspaceId,path);
       }
+      if (node.kind==="agent" && !node.remote && node.worktree?.projectId && !directories.has(node.workspaceId))
+        directories.set(node.workspaceId,(await this.project(node.worktree.projectId)).projectRootPath);
     }
     const tasks = nodes.filter((n): n is WorkNode => n.kind === "agent" && !n.remote);
     const missing = tasks.filter(n => {
@@ -1108,8 +1122,7 @@ export class FlowRuntime {
     const branchName=reserved ?? worktree.branchName?.trim();
     if (!base || base.startsWith("-")) throw Error("请填写有效的来源分支 A");
     if (!branchName || branchName.startsWith("-")) throw Error("请填写有效的新分支 B");
-    const {directory}=await this.nodeWorkspace(n);
-    const root=await repository(directory);
+    const root=await repository(await this.worktreeSource(n));
     const gitDir=(await git(root,["rev-parse","--path-format=absolute","--git-common-dir"])).trim();
     return this.locked("git-worktree:"+gitDir,async()=>{
       const refName=await this.fetchWorktreeSource(root,base);

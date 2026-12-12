@@ -1188,7 +1188,7 @@ test("旧版 Provider 草图能打开和保存；新运行选用 Profile，已�
 test("远端节点按工作区模式提示缺项，新建模式只需要项目和 Profile",()=>{
   const node:WorkNode={...work("CoCoFlow对接调整"),workspaceId:"",remote:{hostId:"mac",mode:"existing"}};
   assert.throws(()=>validateDrawing(graph(node),true),{message:/选择执行工作区$/});
-  assert.throws(()=>validateDrawing(graph({...node,worktree:{base:"main",branchName:"fix/a"}}),true),{message:/选择仓库工作区$/});
+  assert.throws(()=>validateDrawing(graph({...node,worktree:{base:"main",branchName:"fix/a"}}),true),{message:/选择新建工作树的项目$/});
   const draft:WorkNode={...node,remote:{hostId:"mac",mode:"new"}};
   validateDrawing(graph(draft));
   assert.throws(()=>validateDrawing(graph(draft),true),{message:/选择新建工作区所在的工作树$/});
@@ -1695,4 +1695,43 @@ test("选择工作树的节点在所选项目的工作树里新建工作区；�
   assert.equal(state.ownWorkspace,true);
   assert.equal(mock.parents.get(state.workspaceId!),"wt");
   assert.equal(state.phase,"running");
+});
+
+test("新建工作树从所选项目的仓库分出，来源分支按项目读取，非 Git 项目没有分支",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-project-worktree-")), root=join(dir,"repo");
+  await mkdir(root);
+  await git(root,["init","-b","main"]);
+  await git(root,["-c","user.name=Flow","-c","user.email=flow@example.invalid","commit","--allow-empty","-m","a"]);
+  await git(root,["branch","dev"]);
+  const runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  // The host has no workspace of the repository yet: the project alone is the source.
+  const workspaces=new Map<string,{directory:string;projectId:string}>();
+  const mock=native(root,workspaces);
+  const sources:string[]=[];
+  mock.api.workspaces.create=(async({source})=>{
+    assert(source.kind==="worktree"&&source.action==="branch-off"&&source.cwd&&source.branchName&&source.refName);
+    sources.push(source.cwd);
+    const id="worktree", directory=join(dir,id);
+    await git(root,["worktree","add","-b",source.branchName,directory,source.refName]);
+    workspaces.set(id,{directory,projectId:"project"});
+    return {id,directory};
+  }) as typeof mock.api.workspaces.create;
+  const api={...mock.api,projects:{list:async()=>({projects:[
+    {projectId:"project",projectRootPath:root,projectKind:"git",projectDisplayName:"Repo"},
+    {projectId:"notes",projectRootPath:dir,projectKind:"non_git",projectDisplayName:"Notes"},
+  ]})}} as unknown as PaseoApi;
+  runtime.attach(api);
+  assert.deepEqual((await runtime.gitBranches({projectId:"project"})).local.map(branch=>branch.name).sort(),["dev","main"]);
+  assert.deepEqual(await runtime.gitBranches({projectId:"notes"}),{git:false,local:[],remote:[]});
+  const node:WorkNode={...work("A"),workspaceId:"",deliverables:[],worktree:{base:"refs/heads/dev",branchName:"fix/a",projectId:"project"}};
+  assert.throws(()=>validateDrawing(graph({...node,workspaceId:"ws"}),true),/多种执行工作区/);
+  assert.throws(()=>validateDrawing(graph({...node,worktree:{base:"main",branchName:"fix/a"}}),true),/选择新建工作树的项目$/);
+  const saved=runtime.save(graph(node));
+  const state=runtime.store.run(await runtime.start(saved.id,saved.revision,"project-worktree")).states.A;
+  assert.equal(sources.length,1);
+  assert.equal(state.workspaceId,"worktree");
+  assert.equal(state.worktreeBranch,"fix/a");
+  assert.equal((await git(join(dir,"worktree"),["branch","--show-current"])).trim(),"fix/a");
+  assert.equal(await git(join(dir,"worktree"),["rev-parse","HEAD"]),await git(root,["rev-parse","dev"]));
 });
