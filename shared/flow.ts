@@ -109,6 +109,8 @@ const workFields = { name:common.name, kind: z.literal("agent"), workspaceId: z.
   reuse:z.boolean().optional(),
   // 接力: run in the workspace of this upstream agent node. An empty string means relay is on and no node is chosen yet.
   relay:z.union([id,z.literal("")]).optional(),
+  // 新建工作区 › 选择工作树: Flow creates the node's workspace in this checkout of a project on the node's host.
+  checkout:z.object({projectId:z.string().min(1).max(160), path:z.string().min(1).max(1024)}).strict().optional(),
   profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(), allowMentionAll:z.boolean().optional(),
   prompt: z.string().max(14000), skill: z.string().max(guidanceValueLimits.skill).default(""), join: joinSchema,
 };
@@ -410,6 +412,12 @@ export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({})
 /** A branch a new worktree can start from: `name` as the menu shows it, `ref` as 来源分支 A stores it. */
 const branchChoiceSchema = z.object({ name:z.string(), ref:z.string() });
 export type BranchChoice = z.infer<typeof branchChoiceSchema>;
+/** A checkout of a project: its main one, or a linked Git worktree. `date` is its last commit's. */
+const worktreeChoiceSchema = z.object({ path:z.string(), name:z.string(), main:z.boolean(), date:z.string().optional() });
+export type WorktreeChoice = z.infer<typeof worktreeChoiceSchema>;
+/** The checkouts of a project on this host, from `git worktree list`; a project outside Git has only its directory. */
+export const projectWorktreesRpc = defineRpc({ name:"flow.project-worktrees", input:z.object({ projectId:z.string().min(1) }).strict(),
+  output:z.object({ git:z.boolean(), worktrees:z.array(worktreeChoiceSchema) }) });
 /** The local and remote-tracking branches of a workspace's repository; `git` is false outside Git. */
 export const gitBranchesRpc = defineRpc({ name:"flow.git-branches", input:z.object({ workspaceId:z.string().min(1) }).strict(),
   output:z.object({ git:z.boolean(), local:z.array(branchChoiceSchema), remote:z.array(branchChoiceSchema) }) });
@@ -582,6 +590,8 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   if (n.worktree && n.remote?.mode==="new") throw Error("请为「"+n.name+"」选择新建工作树的仓库工作区");
   if (n.relay==="") throw Error("请为「"+n.name+"」选择接力节点");
   if ((n.reuse || n.relay) && n.worktree) throw Error("「"+n.name+"」同时选择了沿用工作区和新建工作树");
+  if (n.checkout && (n.worktree || n.reuse || n.relay !== undefined || n.workspaceId || n.remote?.mode === "existing" || n.remote?.projectId))
+    throw Error("「"+n.name+"」同时指定了多种执行工作区");
   if (!n.prompt.trim()) throw Error("请填写「"+n.name+"」的任务说明");
   if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
@@ -590,10 +600,10 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
     try{scopePath(path);}catch(error){throw Error("交付项「"+item.name+"」："+(error instanceof Error?error.message:String(error)));}
   }
   const legacyProvider=existing?.kind==="agent" && !existing.profileId && existing.provider;
-  if (n.remote?.mode==="new" && !n.remote.projectId) throw Error("请为「"+n.name+"」选择新建工作区所在项目");
+  if (n.remote?.mode==="new" && !n.remote.projectId && !n.checkout) throw Error("请为「"+n.name+"」选择新建工作区所在的工作树");
   if (n.remote?.mode==="existing" && n.remote.projectId) throw Error("「"+n.name+"」的沿用模式须直接选择工作区");
   if (n.remote?.projectId && n.workspaceId) throw Error("「"+n.name+"」同时指定了新建和沿用工作区");
-  if (!n.relay && !n.workspaceId && n.remote?.mode!=="new") throw Error("请为「"+n.name+"」选择"+(n.worktree?"仓库工作区":"执行工作区"));
+  if (!n.relay && !n.workspaceId && !n.checkout && n.remote?.mode!=="new") throw Error("请为「"+n.name+"」选择"+(n.worktree?"仓库工作区":"执行工作区"));
   if (!n.profileId && !(legacyProvider && n.provider === legacyProvider)) throw Error("请为「"+n.name+"」选择 Paseo Agent Profile");
 }
 

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentCommitTitles, categorySchema, categoryFilterSchema, requestSchema, snapshotSchema } from "../shared/changes";
 import { applyNumstat, classify, diff, history, parseNames, selectCommits, snapshot, sidebar } from "./changes";
-import { pointer, repositoryBranches, safePath } from "./git";
+import { pointer, repositoryBranches, repositoryWorktrees, safePath, samePath } from "./git";
 
 test("ownership uses Agent commit titles rather than workspace labels, preserving plus signs inside a title", () => {
   const title = "【玩家】fix: A + B + 【项目整理】docs: 规范";
@@ -283,5 +283,26 @@ test("a new worktree starts from the repository's local or remote-tracking branc
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(plain, { recursive: true, force: true });
+  }
+});
+
+test("选择工作树 lists the main checkout first, then linked worktrees with their branch and last commit date", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "flow-worktrees-")), root = join(parent, "main"), linked = join(parent, "feature-wt");
+  await mkdir(root);
+  const run = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  try {
+    run("init", "-b", "main");
+    run("config", "user.email", "flow@example.invalid");
+    run("config", "user.name", "Flow");
+    await writeFile(join(root, "a.txt"), "a");
+    run("add", ".");
+    run("commit", "-m", "a");
+    run("worktree", "add", "-b", "feature", linked);
+    const worktrees = await repositoryWorktrees(root);
+    assert.deepEqual(worktrees.map(w => [w.name, w.main]), [["main", true], ["feature", false]]);
+    assert.ok(samePath(worktrees[0].path, root) && samePath(worktrees[1].path, linked));
+    assert.ok(worktrees.every(w => w.date && !Number.isNaN(Date.parse(w.date))));
+  } finally {
+    await rm(parent, { recursive: true, force: true });
   }
 });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "@getpaseo/client";
@@ -1190,9 +1191,11 @@ test("远端节点按工作区模式提示缺项，新建模式只需要项目�
   assert.throws(()=>validateDrawing(graph({...node,worktree:{base:"main",branchName:"fix/a"}}),true),{message:/选择仓库工作区$/});
   const draft:WorkNode={...node,remote:{hostId:"mac",mode:"new"}};
   validateDrawing(graph(draft));
-  assert.throws(()=>validateDrawing(graph(draft),true),{message:/选择新建工作区所在项目$/});
+  assert.throws(()=>validateDrawing(graph(draft),true),{message:/选择新建工作区所在的工作树$/});
   const configured:WorkNode={...draft,remote:{hostId:"mac",mode:"new",projectId:"cocoflow"}};
   validateDrawing(graph(configured),true);
+  // Flow 1.6.3 stores the chosen checkout instead of the project alone.
+  validateDrawing(graph({...draft,checkout:{projectId:"cocoflow",path:"/Users/me/cocoflow"}}),true);
   assert.throws(()=>validateDrawing(graph({...configured,profileId:undefined}),true),{message:/选择 Paseo Agent Profile$/});
 });
 test("接力只接同一主机上、排在前面的任务节点；沿用须选工作区；运行前接力节点取来源的工作区",()=>{
@@ -1668,4 +1671,28 @@ test("多主机运行：运行图只在发起主机修改，新节点只能放�
 test("副本同步使用的 Flow 版本号与插件版本一致",async()=>{
   const manifest=JSON.parse(await readFile(join(process.cwd(),"package.json"),"utf8")) as {version:string};
   assert.equal(flowVersion,manifest.version);
+});
+
+test("选择工作树的节点在所选项目的工作树里新建工作区；工作树不在项目里时不能开始",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-checkout-")), root=join(dir,"repo"), linked=join(dir,"repo-feature");
+  await mkdir(root);
+  const git=(...args:string[])=>execFileSync("git",["-C",root,...args],{encoding:"utf8"});
+  git("init","-b","main");git("config","user.email","flow@example.invalid");git("config","user.name","Flow");
+  await writeFile(join(root,"a.txt"),"a");git("add",".");git("commit","-m","a");git("worktree","add","-b","feature",linked);
+  const runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  // Paseo knows the linked worktree's directory; the mock only creates workspaces in known directories.
+  const mock=native(root,new Map([["ws",{directory:root,projectId:"project"}],["wt",{directory:linked,projectId:"project"}]]));
+  const api={...mock.api,projects:{list:async()=>({projects:[{projectId:"project",projectRootPath:root,projectKind:"git",projectDisplayName:"Repo"}]})}} as unknown as PaseoApi;
+  runtime.attach(api);
+  const picked=(path:string):WorkNode=>({...work("A"),workspaceId:"",deliverables:[],checkout:{projectId:"project",path}});
+  assert.throws(()=>validateDrawing(graph({...picked(linked),workspaceId:"ws"}),true),/多种执行工作区/);
+  const missing=runtime.save(graph(picked(join(dir,"gone"))));
+  await assert.rejects(runtime.start(missing.id,missing.revision,"gone"),/选择的工作树已不存在/);
+  const saved=runtime.save({...graph(picked(linked)),revision:missing.revision});
+  const id=await runtime.start(saved.id,saved.revision,"checkout");
+  const state=runtime.store.run(id).states.A;
+  assert.equal(state.ownWorkspace,true);
+  assert.equal(mock.parents.get(state.workspaceId!),"wt");
+  assert.equal(state.phase,"running");
 });

@@ -11,7 +11,7 @@ import {
 } from "../shared/flow";
 import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, deliveryCounts, finish, makeRun, recordBlock, retry, validateCurrent } from "./flow-engine";
 import { FlowStore } from "./flow-store";
-import { git, repository, repositoryBranches } from "./git";
+import { git, repository, repositoryBranches, repositoryWorktrees, samePath } from "./git";
 import { canPreview, captureArtifact } from "./flow-artifacts";
 import type { Artifact, DecisionClaim, Receipt, SubmittedItem } from "../shared/flow";
 import { findLaunchProfile, launchConfig, snapshotProfiles } from "./flow-profiles";
@@ -895,13 +895,13 @@ export class FlowRuntime {
     });
     return created.id;
   }
-  // A task placed on this host by a run of several hosts can ask for a new workspace in one of this host's projects.
-  private async createProjectWorkspace(r: Run, n: WorkNode, projectId: string) {
+  // 选择工作树 creates the node's workspace in the chosen checkout of a project on this host, by default its root.
+  private async createProjectWorkspace(r: Run, n: WorkNode, projectId: string, path?: string) {
     const {projects}=await this.api!.projects.list();
     const project=projects.find(project=>project.projectId===projectId);
     if (!project?.projectRootPath) throw Error("「"+n.name+"」所在主机找不到选择的项目");
     const created=await this.api!.workspaces.create({title:r.graph.name+" · "+n.name,
-      source:{kind:"directory",path:project.projectRootPath,projectId},idempotencyKey:messageId(r.id+"/"+n.id+"/workspace")});
+      source:{kind:"directory",path:path ?? project.projectRootPath,projectId},idempotencyKey:messageId(r.id+"/"+n.id+"/workspace")});
     this.store.update(r.id,run=>{
       const state=run.states[n.id];
       state.workspaceId=created.id;
@@ -918,15 +918,32 @@ export class FlowRuntime {
       throw Error("「"+node.name+"」所选 Workspace 已失效");
     return {handle,directory};
   }
+  /** The checkouts of a project on this host that 选择工作树 offers. */
+  async projectWorktrees(projectId:string) {
+    const {projects}=await this.api!.projects.list();
+    const project=projects.find(project=>project.projectId===projectId);
+    if (!project?.projectRootPath) throw Error("这台主机上找不到这个项目");
+    const root=project.projectRootPath;
+    const directory={git:false,worktrees:[{path:root,name:project.projectCustomName||project.projectDisplayName||root,main:true}]};
+    if (project.projectKind!=="git") return directory;
+    try { return {git:true,worktrees:await repositoryWorktrees(root)}; } catch { return directory; }
+  }
   /** The branches a new worktree in a workspace on this host can start from. */
   async gitBranches(workspaceId:string) {
     return repositoryBranches((await this.nodeWorkspace({name:"仓库工作区",workspaceId})).directory);
   }
   private async prepareNodes(nodes: FlowNode[], run?: Run): Promise<LaunchProfile[]> {
-    const directories=new Map<string,string>();
+    const directories=new Map<string,string>(), checkouts=new Map<string,Awaited<ReturnType<FlowRuntime["projectWorktrees"]>>>();
     for (const node of nodes) {
       if (node.kind==="agent" && !node.remote && node.workspaceId && !directories.has(node.workspaceId)) {
         directories.set(node.workspaceId,(await this.nodeWorkspace(node)).directory);
+      }
+      if (node.kind==="agent" && !node.remote && node.checkout) {
+        const {projectId,path}=node.checkout;
+        if (!checkouts.has(projectId)) checkouts.set(projectId,await this.projectWorktrees(projectId));
+        if (!checkouts.get(projectId)!.worktrees.some(worktree=>samePath(worktree.path,path)))
+          throw Error("「"+node.name+"」选择的工作树已不存在，请重新选择");
+        if (!directories.has(node.workspaceId)) directories.set(node.workspaceId,path);
       }
     }
     const tasks = nodes.filter((n): n is WorkNode => n.kind === "agent" && !n.remote);
@@ -1039,6 +1056,8 @@ export class FlowRuntime {
         (!n.worktree && repairOwner && repairOwner.workspaceId) || undefined);
       if (!workspaceId && n.worktree) {
         workspaceId=await this.createWorktree(r,n,n.worktree);
+      } else if (!workspaceId && n.checkout && !r.remoteSource) {
+        workspaceId=await this.createProjectWorkspace(r,n,n.checkout.projectId,n.checkout.path);
       } else if (!workspaceId && r.replica && n.remote?.mode==="new" && n.remote.projectId) {
         workspaceId=await this.createProjectWorkspace(r,n,n.remote.projectId);
       } else if (!workspaceId && !r.remoteSource) {

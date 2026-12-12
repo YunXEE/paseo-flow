@@ -177,13 +177,14 @@ export function MenuLabel({ c, children, tone }: { c: Colors; children: ReactNod
 }
 
 /** A text field drawn as a row's own fill, so what you type lines up with the labels above it. */
-export function MenuField({ c, value, onChangeText, onSubmit, label, autoFocus = false }: {
-  c: Colors; value: string; onChangeText: (text: string) => void; onSubmit: () => void; label: string; autoFocus?: boolean;
+export function MenuField({ c, value, onChangeText, onSubmit, label, placeholder, autoFocus = false }: {
+  c: Colors; value: string; onChangeText: (text: string) => void; onSubmit: () => void; label: string; placeholder?: string; autoFocus?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
   return <View style={{ flexDirection: "row", alignItems: "center", minHeight: 28, marginHorizontal: 4, paddingHorizontal: 8, paddingVertical: 4,
     borderWidth: 1, borderColor: focused ? c.accent : borderAccent(c), borderRadius: 6, backgroundColor: c.surface2 }}>
     <TextInput autoFocus={autoFocus} accessibilityLabel={label} value={value} onChangeText={onChangeText} onSubmitEditing={onSubmit}
+      placeholder={placeholder} placeholderTextColor={c.foregroundMuted}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={{ flex: 1, minWidth: 0, paddingVertical: 0, paddingHorizontal: 0, color: c.foreground, fontSize: 12, lineHeight: 18, outlineWidth: 0 }}/>
   </View>;

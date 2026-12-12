@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, open, realpath, readFile } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 
 let running = 0;
 const waiting: Array<() => void> = [];
@@ -61,6 +61,37 @@ export async function repositoryBranches(directory: string) {
     local: lines(heads).map(name => ({ name, ref: names.some(remote => name.startsWith(remote + "/")) ? "refs/heads/" + name : name })),
     remote: lines(tracking).filter(name => !name.endsWith("/HEAD") && names.some(remote => name.startsWith(remote + "/"))).map(name => ({ name, ref: name })),
   };
+}
+/** Paths are compared as the host's file system does: without regard to case on Windows. */
+export function samePath(a: string, b: string) {
+  const left = resolve(a), right = resolve(b);
+  return left === right || (process.platform === "win32" && left.toLowerCase() === right.toLowerCase());
+}
+/**
+ * The checkouts of a repository from `git worktree list`: the main one first, then linked worktrees, most recently
+ * committed first. Bare and prunable entries are left out.
+ */
+export async function repositoryWorktrees(root: string) {
+  const blocks = (await git(root, ["worktree", "list", "--porcelain"])).split(/\r?\n\r?\n/);
+  const entries = blocks.map((block, index) => {
+    const fields = new Map(block.split(/\r?\n/).filter(Boolean).map(line => {
+      const at = line.indexOf(" ");
+      return at < 0 ? [line, ""] as const : [line.slice(0, at), line.slice(at + 1)] as const;
+    }));
+    const path = fields.get("worktree"), branch = fields.get("branch")?.replace(/^refs\/heads\//, "");
+    if (!path || fields.has("bare") || fields.has("prunable")) return null;
+    return { path: resolve(path), name: branch || basename(path), main: index === 0, head: fields.get("HEAD") ?? "" };
+  }).filter(entry => !!entry);
+  const commits = [...new Set(entries.map(entry => entry.head).filter(head => /^[0-9a-f]{40,64}$/.test(head) && !/^0+$/.test(head)))];
+  const dates = new Map<string, string>();
+  if (commits.length) try {
+    for (const line of (await git(root, ["log", "--no-walk=unsorted", "--format=%H %cI", ...commits])).split(/\r?\n/)) {
+      const [hash, date] = line.split(" ");
+      if (hash && date) dates.set(hash, date);
+    }
+  } catch { /* A worktree without a readable commit is listed without a date. */ }
+  return entries.map(({ head, ...entry }) => ({ ...entry, ...(dates.has(head) && { date: dates.get(head)! }) }))
+    .sort((a, b) => Number(b.main) - Number(a.main) || (b.date ?? "").localeCompare(a.date ?? ""));
 }
 export function safePath(root: string, path: string): string {
   if (!path || path.includes("\0") || isAbsolute(path)) throw new Error("文件路径必须位于仓库内。");
