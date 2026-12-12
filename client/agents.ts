@@ -4,8 +4,7 @@ import type { Badge } from "../shared/flow";
 import { workspaceConversations } from "../shared/workspace-agents";
 import type { RowState } from "./sidebar-status";
 
-type AgentState = Pick<PluginAgentSnapshot, "status" | "attentionReason" | "requiresAttention" | "backgroundWork">;
-type DeliveryState = Pick<Badge, "phase" | "unviewed" | "pendingArchive">;
+type DeliveryState = Pick<Badge, "phase" | "unviewed" | "pendingArchive" | "waitingFor">;
 
 export function showAgentInSidebar(agent: Pick<PluginAgentSnapshot, "background" | "parentAgent" | "parentAgentId" | "labels">) {
   return !agent.background && !agent.parentAgent && !agent.parentAgentId && !agent.labels["paseo.parent-agent-id"]?.trim();
@@ -14,29 +13,21 @@ export function showAgentInSidebar(agent: Pick<PluginAgentSnapshot, "background"
 const flowRowStates = {
   pending: { status: "pending", state: "未开始" },
   running: { status: "running", state: "运行中" },
-  waiting: { status: "needs_input", state: "待维护者答复" },
-  blocked: { status: "needs_input", state: "阻断" },
+  waiting: { status: "needs_input", state: "待回复" },
+  blocked: { status: "failed", state: "阻断" },
   done: { status: "done", state: "已完成" },
 } as const satisfies Record<Badge["phase"], RowState>;
+const waitingStates = {
+  decision: { status: "needs_input", state: "等你决定" },
+  delivery: { status: "needs_input", state: "待确认交付" },
+  reply: { status: "needs_input", state: "待回复" },
+} as const satisfies Record<NonNullable<Badge["waitingFor"]>, RowState>;
 
-const agentRowStates = {
-  initializing: { status: "running", state: "正在启动" },
-  running: { status: "running", state: "运行中" },
-  idle: { status: "idle", state: "空闲" },
-  error: { status: "failed", state: "错误" },
-  closed: { status: "done", state: "已关闭" },
-} as const satisfies Record<AgentState["status"], RowState>;
-
-export function sidebarAgentState(agent: AgentState, waitingForInput = false): RowState {
-  if (waitingForInput || agent.attentionReason === "permission") return { status: "needs_input", state: "需要输入" };
-  if (agent.status === "error" || agent.attentionReason === "error") return agentRowStates.error;
-  if (agent.status === "running" || agent.backgroundWork.count > 0) return agentRowStates.running;
-  if (agent.requiresAttention && agent.attentionReason === "finished") return { status: "attention", state: "待查看" };
-  return agentRowStates[agent.status];
-}
-
+/** A node's Flow state as its sidebar row names it. A node waiting to be archived is done. */
 export function sidebarFlowState(badge: DeliveryState): RowState {
   if (badge.pendingArchive) return { status: "done", state: "待归档" };
+  if (badge.waitingFor) return waitingStates[badge.waitingFor];
+  if (badge.phase === "blocked") return flowRowStates.blocked;
   if (badge.unviewed) return { status: "attention", state: "待查看" };
   return flowRowStates[badge.phase];
 }

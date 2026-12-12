@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import { parseHTML } from "linkedom";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
 import { closeOldNativeTasks, revealExplorer, showExplorerPanel, watchNativeRepositoryExplorer, whenNativeLayoutReady } from "./flow-native-layout";
-import { installRepositoryExplorer, installTaskSplit, revealMaximizedAgent } from "./flow-task-layout";
+import { installRepositoryExplorer, revealMaximizedAgent } from "./flow-task-layout";
 import { currentTaskRequest, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
 
 function hostLayout(ws: WorkspaceRef, visible: boolean, ready = true) {
@@ -185,10 +185,11 @@ test("cold navigation cancels the waiting host and restores a collapsed Explorer
   assert.equal(dock(b.layout), b.changes);
 });
 
-test("the native categorized Explorer still opens when no host DOM is available",()=>{
+test("a Flow project's Explorer still shows Paseo's changes when no host DOM is available",()=>{
   const ws=workspace("no-host-dom"), h=hostLayout(ws,true);
+  h.layout.focus(h.files);
   const stop=installRepositoryExplorer(ws,true,h.layout);
-  assert.equal(h.layout.get().tabs.find(t=>t.id===dock(h.layout))?.panelId,"paseo-flow/workspace-changes");
+  assert.equal(dock(h.layout),h.changes);
   stop();
   assert.equal(h.listeners.size,0);
 });
@@ -198,23 +199,22 @@ test("native project modes preserve a manually chosen Explorer tab and remove on
   const old = h.add("paseo-flow/agent-flow-task", "dock", { agentId: "old" });
   await openSidebarConversation(route, h.client, ws, agent(ws, "node"), "run");
   const task = dock(h.layout);
+  // Flow 1.5.8 and earlier saved a categorized changes tab in the Explorer.
+  const retired = h.add("paseo-flow/workspace-changes", "dock");
   const stop = watchNativeRepositoryExplorer(h.layout, true);
-  const categorized = h.layout.get().tabs.find(t => t.panelId === "paseo-flow/workspace-changes");
-  assert.ok(categorized);
+  assert.ok(!h.layout.get().tabs.some(t => t.id === retired));
   assert.equal(dock(h.layout), task);
   closeOldNativeTasks(h.layout);
   assert.ok(!h.layout.get().tabs.some(t => t.id === old));
   h.layout.focus(h.files);
   await Promise.resolve();
-  assert.equal(dock(h.layout), categorized.id);
-  await openSidebarWorkspace(route, ws, false, h.client);
-  assert.equal(dock(h.layout), categorized.id);
-  stop();
-  const nativeChanges = watchNativeRepositoryExplorer(h.layout, false);
   assert.equal(dock(h.layout), h.changes);
-  nativeChanges();
-  const nativeProject = watchNativeRepositoryExplorer(h.layout, null);
-  assert.ok(!h.layout.get().tabs.some(t => t.id === categorized.id));
+  await openSidebarWorkspace(route, ws, false, h.client);
+  assert.equal(dock(h.layout), h.changes);
+  stop();
+  const stale = h.add("paseo-flow/agent-changes", "dock", { agentId: "a1" });
+  const nativeProject = watchNativeRepositoryExplorer(h.layout, false);
+  assert.ok(!h.layout.get().tabs.some(t => t.id === stale));
   assert.ok(h.layout.get().tabs.some(t => t.id === task));
   nativeProject();
   assert.equal(h.listeners.size, 0);
@@ -288,13 +288,8 @@ test("a selected agent behind another maximized pane restores Paseo's split only
   assert.deepEqual(pressed, ["workspace-deck-entry-owner:same-id"]);
 });
 
-test("the desktop task split and repository tabs only add stylesheets scoped to their workspace deck", t => {
+test("a Flow project's repository tabs only add a stylesheet scoped to its workspace deck", t => {
   const document = hostDocument(t, "");
-  const stopSplit = installTaskSplit("host", "same-id")!;
-  const split = document.head.querySelector("style")!.textContent!;
-  assert.match(split, /workspace-deck-entry-host:same-id/);
-  assert.match(split, /width:50% !important/);
-  stopSplit();
   const ws = workspace("css"), h = hostLayout(ws, true);
   const stop = installRepositoryExplorer(ws, true, h.layout);
   const rules = document.head.querySelector("style")!.textContent!;
@@ -304,13 +299,12 @@ test("the desktop task split and repository tabs only add stylesheets scoped to 
   stop();
   assert.equal(document.head.querySelector("style"), null);
   assert.equal(h.listeners.size, 0);
-  installRepositoryExplorer(ws, null, h.layout)();
+  installRepositoryExplorer(ws, false, h.layout)();
   assert.equal(document.head.querySelector("style"), null);
 });
 
-test("hosts without :has() keep Paseo's own Explorer width and tabs", t => {
+test("hosts without :has() keep Paseo's own Explorer tabs", t => {
   const document = hostDocument(t, "", false);
-  assert.equal(installTaskSplit("host", "same-id"), undefined);
   const h = hostLayout(workspace("plain-css"), true);
   installRepositoryExplorer(workspace("plain-css"), true, h.layout)();
   assert.equal(document.head.querySelector("style"), null);

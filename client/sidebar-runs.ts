@@ -1,0 +1,112 @@
+import type { WorkspaceIndicator } from "@getpaseo/plugin";
+import type { Badge, RunSummary } from "../shared/flow";
+import { sidebarFlowState } from "./agents";
+import type { RowState, RowStatus } from "./sidebar-status";
+
+/**
+ * A workspace as the sidebar sorts it. `hostId` and `id` match the workspace named by a Flow badge; `order` ranks it by
+ * when it entered its status, newest first.
+ */
+export type RunGroupWorkspace = { key: string; hostId: string; id: string; status: WorkspaceIndicator; order: number };
+export type RunGroupRow = { key: string; status: RowStatus; order: number; badge?: Badge; flowState?: RowState };
+export type RunGroup = {
+  key: string; title: string; host?: string; run?: RunSummary; rows: RunGroupRow[];
+  /** Every node has finished: the group sinks and starts folded. */
+  finished: boolean;
+  other?: true;
+};
+
+export const otherGroupKey = "other";
+export const maxGroupRows = 7;
+const rank: Record<RowStatus, number> = { needs_input: 0, failed: 1, attention: 2, running: 3, waiting: 3, pending: 4, idle: 5, done: 5 };
+const finishedRank = rank.done;
+const time = (date?: string | null) => date ? Date.parse(date) || 0 : 0;
+const place = (host: string, id: string) => JSON.stringify([host, id]);
+const byUrgency = (a: RunGroupRow, b: RunGroupRow) => rank[a.status] - rank[b.status] || a.order - b.order || a.key.localeCompare(b.key);
+const urgency = (group: RunGroup) => group.rows.length ? Math.min(...group.rows.map(r => rank[r.status]))
+  : !group.run || group.run.status === "ready" || group.run.status === "closing" ? finishedRank : rank.running;
+const latest = (group: RunGroup) => Math.min(Infinity, ...group.rows.map(r => r.order));
+
+/**
+ * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node. Nodes that wait to be
+ * archived leave the sidebar, and so do the workspaces they own; a run left with no rows keeps only its title.
+ */
+export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
+  badges: readonly { host: string; badges: readonly Badge[] }[],
+  indexes: readonly { host: string; runs: readonly RunSummary[] }[],
+  options: { titleOnly?: boolean } = {}): RunGroup[] {
+  // A run shared by several hosts is one group under the host that started it, opened from that host's copy when it's here.
+  const summaries = new Map<string, { host: string; run: RunSummary }>();
+  const shared = new Map<string, string>();
+  for (const { host, runs } of indexes) for (const run of runs) {
+    const home = run.replica?.home ?? host, key = place(home, run.id);
+    if (run.replica) shared.set(place(host, run.id), home);
+    if (!summaries.has(key) || host === home) summaries.set(key, { host, run });
+  }
+  const flows = new Map<string, { badge: Badge; state: RowState; run: string; host: string }>();
+  const hidden = new Set<string>();
+  for (const { host, badges: list } of badges) for (const badge of list) {
+    const home = shared.get(place(host, badge.run));
+    const workspace = place(host, badge.workspace), run = place(badge.originHost ?? home ?? host, badge.run);
+    const origin = home ? summaries.get(run)?.host ?? host : badge.originHost ?? host;
+    const state = sidebarFlowState(badge);
+    if (badge.pendingArchive || summaries.get(run)?.run.status === "closed") {
+      if (badge.ownWorkspace) hidden.add(workspace);
+      continue;
+    }
+    const current = flows.get(workspace);
+    if (!current || rank[state.status] < rank[current.state.status]) flows.set(workspace, { badge, state, run, host: origin });
+  }
+  const groups = new Map<string, RunGroup>();
+  const other: RunGroupRow[] = [];
+  for (const w of workspaces) {
+    const at = place(w.hostId, w.id), flow = flows.get(at);
+    if (!flow) {
+      if (!hidden.has(at)) other.push({ key: w.key, status: w.status, order: w.order });
+      continue;
+    }
+    let group = groups.get(flow.run);
+    if (!group) {
+      const summary = summaries.get(flow.run)?.run;
+      groups.set(flow.run, group = { key: flow.run, title: summary?.name ?? flow.badge.tag, host: flow.host, run: summary, rows: [], finished: false });
+    }
+    group.rows.push({ key: w.key, status: flow.state.status, order: w.order, badge: flow.badge, flowState: flow.state });
+  }
+  if (options.titleOnly !== false) for (const [key, { host, run }] of summaries) {
+    if (run.status !== "closed" && !groups.has(key)) groups.set(key, { key, title: run.name, host, run, rows: [], finished: false });
+  }
+  const runs = [...groups.values()];
+  for (const group of runs) {
+    group.rows.sort(byUrgency);
+    group.finished = urgency(group) >= finishedRank;
+  }
+  // The same Flow running twice at once shows as two groups; the later one is 「#2」.
+  const siblings = new Map<string, RunGroup[]>();
+  for (const group of runs) if (group.run) {
+    const flow = JSON.stringify([group.host, group.run.flow]);
+    siblings.set(flow, [...siblings.get(flow) ?? [], group]);
+  }
+  for (const list of siblings.values()) if (list.length > 1) {
+    list.sort((a, b) => time(a.run!.started) - time(b.run!.started) || a.key.localeCompare(b.key));
+    list.forEach((group, i) => { if (i) group.title += " #" + (i + 1); });
+  }
+  runs.sort((a, b) => urgency(a) - urgency(b) || latest(a) - latest(b)
+    || time(b.run?.started) - time(a.run?.started) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
+  if (other.length) runs.push({ key: otherGroupKey, title: "其他工作区", rows: other.sort(byUrgency), finished: false, other: true });
+  return runs;
+}
+
+/**
+ * The rows a group shows. Unfinished rows always show; finished rows fill the group up to seven and the rest wait
+ * behind 「显示更多」. A folded group shows none, not even the open workspace.
+ */
+export function visibleGroupRows(rows: readonly RunGroupRow[], { collapsed, more, active }: { collapsed: boolean; more: boolean; active?: string }) {
+  if (collapsed) return { rows: [], overflow: false };
+  const open = rows.filter(r => rank[r.status] < finishedRank).length;
+  const room = Math.max(0, maxGroupRows - open);
+  const done = rows.length - open;
+  if (done <= room) return { rows: [...rows], overflow: false };
+  if (more) return { rows: [...rows], overflow: true };
+  let left = room;
+  return { rows: rows.filter(r => rank[r.status] < finishedRank || r.key === active || left-- > 0), overflow: true };
+}

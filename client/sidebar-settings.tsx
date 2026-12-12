@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { defineSettings } from "@getpaseo/plugin";
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { useToast } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsInput, useToast, type SettingsInputHandle } from "@getpaseo/plugin/client/ui";
 import { Button, Field, Row } from "./flow-ui";
 import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleControls, sidebarStyleSchema, type SidebarStyle } from "./sidebar-style";
 import { SidebarStyleEdits } from "./sidebar-style-edits";
@@ -59,19 +59,23 @@ export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {
   const c = theme.colors;
   const [json, setJson] = useState<string | null>(null);
   const [jsonError, setJsonError] = useState("");
-  const [hex, setHex] = useState<string | null>(null);
+  const hexInput = useRef<SettingsInputHandle>(null), [hexError, setHexError] = useState(false);
   const accent = style.accent ?? c.accent;
+  // The phone's hex field keeps what you type until it is a color, and shows the accent again when it changes elsewhere.
+  useEffect(() => {
+    const input = hexInput.current;
+    if (input && input.getText().toLowerCase() !== accent.toLowerCase()) { input.replaceText(accent); setHexError(false); }
+  }, [accent]);
   function importStyle() {
     try {
       change(sidebarStyleSchema.parse(JSON.parse(json ?? "")));
       setJson(null);
       setJsonError("");
-      setHex(null);
     } catch { setJsonError("请输入有效的侧栏样式 JSON"); }
   }
   if (settings.status !== "ready") return <View style={{ padding: 16, flexDirection: "row", alignItems: "center", gap: 8 }}>
     <Text style={{ flex: 1, minWidth: 0, color: c.foregroundMuted }}>{settings.status === "loading" ? "正在读取本机侧栏样式…" : settings.error}</Text>
-    {settings.status === "error" && <Button c={c} size="sm" tone="outline" icon="RefreshCw" title="重新读取" onPress={() => void settings.reload()}/>}
+    {settings.status === "error" && <Button c={c} size="sm" tone="outline" icon="RotateCw" title="重新读取" onPress={() => void settings.reload()}/>}
     {settings.status === "invalid" && <Button c={c} size="sm" tone="outline" title="恢复默认样式" onPress={() => void settings.reset()}/>}
   </View>;
   return <ScrollView contentContainerStyle={{ padding: 16, gap: 16, width: "100%", maxWidth: 560 }}>
@@ -86,20 +90,22 @@ export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {
       {layout.platform === "web" && <input type="range" aria-label={name} value={style[key]} min={min} max={max} step={1}
         style={{ width: "100%", margin: 0, accentColor: accent }} onChange={event => change({ [key]: event.currentTarget.valueAsNumber })}/>}
     </View>)}
-    <View style={{ gap: 6 }}>
+    {layout.platform === "web" ? <View style={{ gap: 6 }}>
       <Text style={{ color: c.foreground }}>强调色</Text>
       <Row>
-        {layout.platform === "web"
-          ? <input type="color" aria-label="强调色" value={accent} onChange={event => change({ accent: event.currentTarget.value })}
-              style={{ cursor: "pointer", width: 48, height: 32, border: 0, backgroundColor: "transparent" }}/>
-          : <TextInput accessibilityLabel="强调色" value={hex ?? accent} maxLength={7} autoCapitalize="none" autoCorrect={false}
-              onChangeText={value => { setHex(value); if (/^#[0-9a-f]{6}$/i.test(value)) change({ accent: value }); }}
-              onBlur={() => setHex(null)} style={{ color: c.foreground, padding: 6, borderWidth: 1, borderColor: c.border }}/>}
-        <Button c={c} size="sm" tone="outline" title="跟随主题" active={style.accent === null} onPress={() => { setHex(null); change({ accent: null }); }}/>
+        <input type="color" aria-label="强调色" value={accent} onChange={event => change({ accent: event.currentTarget.value })}
+          style={{ cursor: "pointer", width: 48, height: 32, border: 0, backgroundColor: "transparent" }}/>
+        <Button c={c} size="sm" tone="outline" title="跟随主题" active={style.accent === null} onPress={() => change({ accent: null })}/>
       </Row>
-    </View>
+    </View> : <View style={{ gap: 8 }}>
+      <SettingsCard>
+        <SettingsInput ref={hexInput} label="强调色" initialValue={accent} placeholder="#20744A" error={hexError ? "请输入六位色值，例如 #20744A" : null}
+          onChangeText={value => { const ok = /^#[0-9a-f]{6}$/i.test(value); setHexError(!ok && value.length > 0); if (ok) change({ accent: value }); }}/>
+      </SettingsCard>
+      <Row><Button c={c} size="sm" tone="outline" title="跟随主题" active={style.accent === null} onPress={() => change({ accent: null })}/></Row>
+    </View>}
     <Row>
-      <Button c={c} size="sm" tone="outline" icon="RotateCcw" title="恢复默认样式" onPress={() => { setHex(null); change(defaultSidebarStyle); }}/>
+      <Button c={c} size="sm" tone="outline" icon="RotateCcw" title="恢复默认样式" onPress={() => change(defaultSidebarStyle)}/>
       <Button c={c} size="sm" tone="ghost" icon="Braces" title="导入样式 JSON" active={json !== null} onPress={() => {
         setJson(json === null ? JSON.stringify(style, null, 2) : null);
         setJsonError("");
@@ -112,7 +118,7 @@ export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {
     </>}
     {edits.failed && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Text accessibilityRole="alert" style={{ flex: 1, minWidth: 0, color: c.statusDanger }}>{settings.saveError || "本机侧栏样式保存失败"}</Text>
-      <Button c={c} size="sm" tone="outline" icon="RefreshCw" title="重试保存" onPress={() => change({})}/>
+      <Button c={c} size="sm" tone="outline" icon="RotateCw" title="重试保存" onPress={() => change({})}/>
     </View>}
   </ScrollView>;
 }

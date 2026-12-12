@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
-import { drawingEntries, canEditPendingNode, maxFlowNodes, type Drawing, type FlowNode, type Run } from "../shared/flow";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ScrollView, Text, View, type TextInput } from "react-native";
+import { drawingEntries, canEditPendingNode, maxFlowNodes, runNodeHosts, type Drawing, type FlowNode, type Run } from "../shared/flow";
 import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
 import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
-import { Button, Disclosure, Field, Label, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodePhaseLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Button, Disclosure, Field, Input, Label, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodePhaseLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { createDraftNode, WorkFields, type ProfileList } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
@@ -27,12 +27,15 @@ export function blank():Drawing {
 interface Props {
   c:Colors; host:string; drawing:Drawing; update:(g:Drawing)=>void; workspaces:WorkspaceChoice[]; profiles:ProfileList;
   dirty:boolean; saving:boolean; onSave:()=>void; preferredWidth?:number; rememberWidth?:(w:number)=>void; actions?:ReactNode; children?:ReactNode;
-  runEdit?:{base:Drawing; run:Run; initialNode?:string; readOnly:boolean; summary:string; historyVersion:string};
+  runEdit?:{base:Drawing; run:Run; initialNode?:string; readOnly:boolean; summary:string; historyVersion:string;
+    // The run's graph view: only the canvas, with the apply button at the end of its zoom bar. The selected node's
+    // settings are edited in the Flow task beside it, which shares the selection through these two.
+    graphOnly?:boolean; selectedNode?:string; onSelectNode?:(id:string)=>void};
 }
 export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children,runEdit}:Props) {
   const [selection,select]=useState<Selection>(()=>runEdit?.initialNode?{node:runEdit.initialNode}:null);
   const [width,setWidth]=useState(0),[details,showDetails]=useState(false),[advanced,setAdvanced]=useState(true);
-  const [dragged,setDragged]=useState<number|null>(null),[editingTitle,setEditingTitle]=useState(false);
+  const [dragged,setDragged]=useState<number|null>(null);
   const [notice,setNotice]=useState("");
   const copied=useSyncExternalStore(subscribeClipboard,clipboardSnapshot,clipboardSnapshot);
   const lastSize=useRef<number|null>(null),titleInput=useRef<TextInput>(null);
@@ -69,7 +72,10 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     if(!s||!("node" in s)||s.node!==n?.id)setAdvanced(true);
     select(s);
     setNotice("");
+    if(s&&"node" in s&&typeof s.node==="string")runEdit?.onSelectNode?.(s.node);
   }
+  const shared=runEdit?.selectedNode;
+  useEffect(()=>{if(shared&&!(selection&&"node" in selection&&selection.node===shared))select({node:shared});},[shared]);
   function copy() {
     if(!selectedNodes.length)return;
     clipboard={host,nodes:selectedNodes};
@@ -146,7 +152,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
         const next=on?[...entries.filter(id=>id!==n.id),n.id]:entries.filter(id=>id!==n.id);
         change({...g,entry:next[0]??null,entries:next});
       }}/>}
-      {n.kind==="agent"&&<WorkFields c={c} node={n} hostId={host} edit={edit} profiles={profiles} workspaces={workspaces}/>}
+      {n.kind==="agent"&&<WorkFields c={c} nodes={g.nodes} node={n} hostId={host} hosts={runEdit&&runNodeHosts(runEdit.run,n.id,host)} edit={edit} profiles={profiles} workspaces={workspaces}/>}
       {n.kind==="webhook"&&<WebhookFields c={c} node={n} nodes={g.nodes} edit={edit}/>}
       {runEdit&&mergeSetting}
       <View style={{borderTopWidth:1,borderColor:c.border}}>
@@ -163,14 +169,25 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
         <Label c={c} muted>{g.nodes.length+" 个节点 · "+allLinks.length+" 条连线"}</Label>
         <Label c={c} muted>{runEdit?(readOnly?"选择节点查看运行状态和出线。":"从工具栏选择节点，在画布空白处点击放置。"):"选择节点，编辑任务、交付内容和 Agent Profile。"}</Label></>}
   </ScrollView>;
+  if(runEdit?.graphOnly)return <View style={{flex:1,minHeight:0,minWidth:0,gap:7}}>
+    <View pointerEvents={busy?"none":"auto"} style={{flex:1,minWidth:0,minHeight:0}}>
+      <FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit.run.states} delivered={delivered} readOnly={readOnly}
+        removableLinks={removableLinks} disconnect={disconnect}
+        move={move} copy={copy} paste={paste} canPaste={copied?.host===host}
+        undo={undo} redo={redo} canUndo={history.canUndo} canRedo={history.canRedo}
+        note={notice||runEdit.summary} trailing={!readOnly&&<>
+          {n&&!savedNode&&<Button c={c} testID="flow-delete-node" tone="outline" icon="Trash2" title="删除节点" disabled={busy} onPress={remove}/>}
+          <Button c={c} tone="primary" title={saving?"应用中…":saveLabel} label={saveLabel} disabled={saveDisabled} onPress={onSave}/></>}/>
+    </View>
+    {children}
+  </View>;
   return <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{flex:1,minHeight:0,minWidth:0,gap:7}}>
     {(!runEdit||actions)&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
       {!runEdit&&<View style={{flexDirection:"row",alignItems:"center",flexGrow:1,flexShrink:1,flexBasis:wide?260:170,maxWidth:wide?420:undefined,
-        minWidth:140,borderBottomWidth:1,borderColor:editingTitle?c.accent:c.border}}>
-        <TextInput ref={titleInput} accessibilityLabel="Flow 名称" value={g.name} onChangeText={name=>change({...g,name},"name")} maxLength={100}
-          onFocus={()=>setEditingTitle(true)} onBlur={()=>setEditingTitle(false)} placeholder="输入 Flow 名称" placeholderTextColor={c.foregroundMuted}
-          style={{flex:1,minWidth:0,fontWeight:"500",fontSize:18,color:c.foreground,paddingHorizontal:4,paddingVertical:7}}/>
-        <Button c={c} size="sm" tone="ghost" iconOnly icon="PencilLine" title="重命名 Flow" onPress={()=>titleInput.current?.focus()}/>
+        minWidth:140,gap:4}}>
+        <Input ref={titleInput} c={c} flush accessibilityLabel="Flow 名称" value={g.name} onChangeText={name=>change({...g,name},"name")} maxLength={100}
+          placeholder="输入 Flow 名称" style={{flex:1,minWidth:0}} inputStyle={{fontWeight:"500",fontSize:16,lineHeight:22,paddingHorizontal:8,paddingVertical:5}}/>
+        <Button c={c} size="sm" tone="ghost" iconOnly icon="Pencil" title="重命名 Flow" onPress={()=>titleInput.current?.focus()}/>
       </View>}
       {!!actions&&<View style={{flexDirection:"row",alignItems:"center",gap:8,marginLeft:"auto"}}>{actions}</View>}
     </View>}

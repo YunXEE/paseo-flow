@@ -3,8 +3,9 @@ import type { LaunchProfile, ProfileChoice, WorkNode } from "../shared/flow";
 
 type HostProfile = NonNullable<Awaited<ReturnType<PaseoApi["config"]["get"]>>["config"]["agentProfiles"]>[number];
 
-function summary({id,name,provider,model,modeId,thinkingOptionId}:HostProfile):ProfileChoice {
-  return {id,name,provider,model,modeId,thinkingOptionId};
+function summary({id,name,provider,model,modeId,thinkingOptionId,icon,color}:HostProfile):ProfileChoice {
+  return {id,name,provider,model,modeId,thinkingOptionId,
+    ...(icon&&icon.length<=64&&{icon}),...(color&&color.length<=32&&{color})};
 }
 export async function profileChoices(api:PaseoApi) {
   const {config}=await api.config.get();

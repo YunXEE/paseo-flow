@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { successorPosition } from "../shared/flow-layout";
 import { deliveredOutputs, forwardPredecessors } from "../shared/flow-topology";
-import { mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordCompletion } from "./flow-delivery-review";
+import { approveUpstream, mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordCompletion } from "./flow-delivery-review";
 import {
-  drawingEntries, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
-  canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, webhookModeNames,
-  type Attachment, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type Run, type RunGraphEdit, type RunSummary,
+  drawingEntries, progressKey, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
+  canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
+  assignOwners, isHomeCopy, ownsNode,
+  type Attachment, type Crossing, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type MessageRef, type OutputPort,
+  type Replica, type Run, type RunGraphEdit, type RunSummary,
 } from "../shared/flow";
 
 export function append(run: Run, actor: Message["actor"], by: string, text: string, node: string | null = null, originSeq?: number) {
@@ -24,21 +26,122 @@ export function flowIndex(db: Database, project?: string, version:1|2=2) {
     completed:r.graph.nodes.filter(n => r.states[n.id]?.phase === "done").length, total:r.graph.nodes.length,
     pendingArchive:r.graph.nodes.filter(n => deliveryReview(r,n.id)?.archive === "manual").length,
     decisions:r.graph.nodes.filter(n => n.kind === "human" && r.states[n.id]?.phase === "blocked" && !isWaitingForJoin(r.states[n.id])).length,
+    round:runRound(r), ...runAttention(r), progress:runProgress(r),
+    ...(r.replica && {replica:{home:r.replica.home, hosts:r.replica.hosts}}),
   }));
   return {drawings, runs};
 }
-function fresh(): Execution {
+/** How many nodes stand at each step of the progress bar. Nodes that have not started fill the rest. */
+export function runProgress(r: Run) {
+  const counts = {done:0, running:0, waiting:0, joining:0, blocked:0};
+  for (const n of r.graph.nodes) {
+    const key = progressKey(r.states[n.id], n.kind);
+    if (key !== "pending") counts[key]++;
+  }
+  return counts;
+}
+/** A run's round is its delivery count: the most deliveries any one node has made, and at least the first. */
+export function runRound(r: Run) {
+  return Math.max(1, ...deliveryCounts(r).values());
+}
+/** How many times each node has delivered, counting each visit once. */
+export function deliveryCounts(r: Run) {
+  const delivered = new Map<string, Set<number>>();
+  for (const m of r.messages) {
+    if (m.actor !== "system" || !m.node || !m.visit || !m.text.startsWith("已交付 · ")) continue;
+    const visits = delivered.get(m.node) ?? new Set<number>();
+    visits.add(m.visit);
+    delivered.set(m.node, visits);
+  }
+  return new Map([...delivered].map(([node, visits]) => [node, visits.size]));
+}
+/**
+ * The nodes that hold a running run for the user: `waiting` ask, wait for a choice or for a delivery to be
+ * confirmed, and `blocked` stopped. `urgent` names the state when exactly one node holds the run.
+ */
+export function runAttention(r: Run) {
+  let waiting = 0, blocked = 0, label = "";
+  if (r.status === "closed" || r.status === "closing") return {waiting, blocked};
+  for (const n of r.graph.nodes) {
+    const s = r.states[n.id];
+    if (!s) continue;
+    const stopped = s.phase === "blocked" && s.visit > 0 && !isWaitingForJoin(s);
+    if (n.kind === "agent" && stopped) { blocked++; label = "阻断"; }
+    else if (n.kind === "agent" && s.phase === "waiting") { waiting++; label = s.pendingSubmission ? "待确认交付" : "待回复"; }
+    else if (n.kind === "human" && stopped) { waiting++; label = "等你决定"; }
+  }
+  return {waiting, blocked, ...(waiting + blocked === 1 && {urgent:label})};
+}
+export function fresh(): Execution {
   return { phase:"pending", visit:0, agentId:null, turns:[], nullTurnOpen:false, launch:"none", delivery:0,
     reason:"", result:"", arrivals:{}, queued:0, from:null, archived:false, commits:[], artifacts:[], receipts:[] };
 }
-export function makeRun(graph: Drawing, key: string): Run {
+export function makeRun(graph: Drawing, key: string, replica?: Replica): Run {
   const snapshot = structuredClone(graph);
   snapshot.nodes = snapshot.nodes.map(normalizeNodeGuidance);
   const r: Run = { id:randomUUID(), graph:snapshot, started:new Date().toISOString(), status:"active",
-    ended:null, states:Object.fromEntries(graph.nodes.map(n=>[n.id,fresh()])), messages:[], descendants:[], archivePending:[], archiveScanned:false, error:"", launchKey:key };
+    ended:null, states:Object.fromEntries(graph.nodes.map(n=>[n.id,fresh()])), messages:[], descendants:[], archivePending:[], archiveScanned:false, error:"", launchKey:key,
+    ...(replica && {replica}) };
   append(r,"system","Flow","开始运行「"+graph.name+"」");
-  for (const entry of drawingEntries(graph)) enter(r,entry,null);
+  dispatch(r,null,undefined,0,drawingEntries(graph));
   return r;
+}
+
+/** How a message is named on every copy of a run: by the host that wrote it and its number there. */
+export function messageRef(run: Run, seq: number): MessageRef {
+  const message = run.messages[seq-1];
+  return message?.author ?? {host:run.replica?.self ?? "", seq};
+}
+/** The number this copy gave a message, once it has the message. */
+export function localSeq(run: Run, ref: MessageRef): number | undefined {
+  if (ref.host === run.replica?.self) return run.messages[ref.seq-1] ? ref.seq : undefined;
+  return run.messages.find(m => m.author?.host === ref.host && m.author.seq === ref.seq)?.seq;
+}
+
+/**
+ * Enters the targets this copy runs, and records a crossing for the targets other hosts run. A human "yes" is
+ * recorded even without such targets: each host archives the approved sessions it runs.
+ */
+function dispatch(run: Run, source: string | null, port: OutputPort | undefined, visit: number, targets: readonly string[], handoff?: Handoff, choice?: boolean) {
+  for (const target of targets) if (ownsNode(run, target)) enter(run, target, source, handoff);
+  const elsewhere = targets.filter(target => !ownsNode(run, target));
+  if (!run.replica || (!elsewhere.length && choice !== true)) return;
+  run.replica.crossings.push({id:randomUUID(), source, ...(port && {port}), visit, targets:elsewhere,
+    ...(handoff && {agents:handoff.agents, suggestions:handoff.suggestions.map(seq => messageRef(run, seq))}),
+    ...(choice !== undefined && {choice}), by:run.replica.self});
+}
+
+/**
+ * Enters this copy's targets of a crossing another host recorded. It waits until this copy shows the source's
+ * finished visit, knows every target, and has every message the crossing cites.
+ */
+export function applyCrossing(run: Run, crossing: Crossing): boolean {
+  const replica = run.replica!;
+  if (replica.applied.includes(crossing.id)) return true;
+  if (run.status === "active" || run.status === "ready") {
+    if (crossing.source && (run.states[crossing.source]?.visit ?? 0) < crossing.visit) return false;
+    if (crossing.targets.some(target => !replica.owners[target] || !run.states[target])) return false;
+    const suggestions = (crossing.suggestions ?? []).map(ref => localSeq(run, ref));
+    if (suggestions.some(seq => seq === undefined)) return false;
+    const handoff = crossing.source ? {agents:crossing.agents ?? {}, suggestions:suggestions as number[]} : undefined;
+    const gate = run.graph.nodes.find(node => node.id === crossing.source);
+    if (crossing.choice && gate) approveUpstream(run, gate, crossing.agents ?? {});
+    const mine = crossing.targets.filter(target => replica.owners[target] === replica.self);
+    if (mine.length) run.status = "active";
+    for (const target of mine) enter(run, target, crossing.source, handoff);
+  }
+  replica.applied.push(crossing.id);
+  return true;
+}
+
+/** Whether a crossing still waits for the host of one of its targets. */
+export function crossingsInFlight(run: Run): boolean {
+  const replica = run.replica;
+  if (!replica) return false;
+  return replica.crossings.some(crossing => crossing.targets.some(target => {
+    const owner = replica.owners[target];
+    return owner === replica.self ? !replica.applied.includes(crossing.id) : !replica.peers[owner]?.applied?.includes(crossing.id);
+  }));
 }
 
 function takeJoinedHandoff(run: Run, id: string, required: Set<string>, trigger: string) {
@@ -106,7 +209,7 @@ export function recoverJoinWaits(run: Run) {
   if (run.status !== "active") return;
   const waiting = run.graph.nodes.filter(node => {
     const state = run.states[node.id];
-    return node.join === "all" && (isWaitingForJoin(state) ||
+    return node.join === "all" && ownsNode(run, node.id) && (isWaitingForJoin(state) ||
       (state.phase === "done" && Object.values(state.arrivals).some(count => count > 0)));
   });
   if (!waiting.length) return;
@@ -165,16 +268,25 @@ export function finish(r: Run, id: string, visit: number, summary: string, choic
   if (n.kind === "human" && choice === false && suggestion) r.messages[r.messages.length-1].suggestion = suggestion;
   recordCompletion(r,n,choice);
   const handoff=outgoingHandoff(r,n);
-  const dest=outputTargets(n,s.lastExit);
+  const exit=s.lastExit;
+  const dest=outputTargets(n,exit);
   if (s.queued>0) { s.queued--; activate(s,n,null,r.messages.length,s.queuedHandoffs?.shift() ?? undefined); }
-  for (const target of dest) enter(r,target,id,handoff);
+  dispatch(r,id,exit,visit,dest,handoff,n.kind==="agent" ? undefined : choice);
   settleRun(r);
   return entry;
 }
 
-function settleRun(run: Run) {
-  if (Object.values(run.states).some(s => s.phase === "running" || s.phase==="waiting" || (s.phase === "blocked" && !isWaitingForJoin(s)))) return;
-  const incomplete = Object.entries(run.states).filter(([, s]) => Object.values(s.arrivals).some(Boolean));
+/**
+ * Marks a quiet run ready, and a join that can no longer complete as waiting. A copy of a replicated run counts the
+ * nodes every host runs, and the crossings still on their way. Only the starting host notes that the run is ready.
+ */
+export function settleRun(run: Run) {
+  if (Object.values(run.states).some(s => s.phase === "running" || s.phase==="waiting" || (s.phase === "blocked" && !isWaitingForJoin(s))) ||
+      crossingsInFlight(run)) {
+    if (run.replica && run.status === "ready") run.status = "active";
+    return;
+  }
+  const incomplete = Object.entries(run.states).filter(([id, s]) => ownsNode(run, id) && Object.values(s.arrivals).some(Boolean));
   if (incomplete.length) {
     for (const [id, state] of incomplete) {
       // An incomplete future visit cannot turn an already delivered visit into a failure.
@@ -184,9 +296,48 @@ function settleRun(run: Run) {
       state.joinWaiting = true;
       append(run, "system", "Flow", joinWaitReason, id);
     }
-  } else if (run.status !== "ready") {
+  } else if (run.status === "active" && !Object.values(run.states).some(s => Object.values(s.arrivals).some(Boolean))) {
     run.status = "ready";
-    append(run, "system", "Flow", "本次路径已完成，等待你手动结束");
+    if (isHomeCopy(run)) append(run, "system", "Flow", "本次路径已完成，等待你手动结束");
+  }
+}
+
+/**
+ * Where each node of the edited graph runs. A new node must run on a host of this run, and a node keeps its host.
+ * A run started on one host takes no tasks on other hosts, except an older run that already sends tasks there.
+ */
+function placeNodes(run: Run, nodes: readonly FlowNode[]) {
+  if (!run.replica) {
+    const older = run.graph.nodes.some(node => node.kind === "agent" && node.remote);
+    const stranger = !older && nodes.find(node => node.kind === "agent" && node.remote);
+    if (stranger) throw Error("「"+stranger.name+"」在其他主机上执行，但本次运行开始时只选了这台主机");
+    return;
+  }
+  const {home, hosts, owners: placed} = run.replica;
+  const owners = assignOwners(nodes, home, placed);
+  for (const node of nodes) {
+    if (node.kind === "agent" && placed[node.id] && (node.remote?.hostId ?? home) !== placed[node.id])
+      throw Error("运行中不能更换「"+node.name+"」所在的主机");
+    if (!hosts.includes(owners[node.id])) throw Error("「"+node.name+"」所在的主机不在本次运行的主机里");
+  }
+  return owners;
+}
+function adoptOwners(run: Run, owners: Record<string,string> | undefined) {
+  if (!run.replica || !owners) return;
+  run.replica.owners = owners;
+  run.replica.graphRevision++;
+}
+
+/** A join changed to "any" before it started: enter it once per arrival it already collected. */
+export function releaseJoin(run: Run, id: string) {
+  const state = run.states[id];
+  const {arrivals, arriving} = state;
+  state.arrivals = {};
+  delete state.arriving;
+  delete state.joinWaiting;
+  state.phase = "pending";
+  for (const [source,count] of Object.entries(arrivals)) {
+    for (let i=0; i<count; i++) enter(run,id,source,arriving?.[source]?.[i] ?? undefined);
   }
 }
 
@@ -258,8 +409,10 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
     nodes.set(source.id, next);
     links.push(link);
   }
-  const graph = {...run.graph, nodes:[...nodes.values()]};
+  const graph = {...run.graph, nodes:withRelayWorkspaces([...nodes.values()])};
   validateDrawingTopology(graph);
+  validateRelays(graph.nodes);
+  const owners = placeNodes(run, graph.nodes);
   const incoming = new Set(graph.nodes.flatMap(outputs));
   const roots = edit.nodes.filter(n => !incoming.has(n.id));
   const oldNodes = new Map(run.graph.nodes.map(n => [n.id, n]));
@@ -270,6 +423,7 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
 
   // Install all predecessors before delivering even the first arrival of this edit.
   run.graph = graph;
+  adoptOwners(run, owners);
   for (const node of edit.nodes) run.states[node.id] = fresh();
   (run.graphEdits ??= []).push({request:edit.request, signature:incrementSignature(edit), nodes:edit.nodes.map(n => n.id), links});
   const changes = [];
@@ -280,19 +434,13 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
   if (changes.length) append(run, "system", "Flow", "更新运行图 · " + changes.join("，"));
   if (!roots.length && !handoffs.length && !releaseArrivals.length) return;
   run.status = "active";
-  for (const id of releaseArrivals) {
-    const state = run.states[id];
-    const {arrivals, arriving} = state;
-    state.arrivals = {};
-    delete state.arriving;
-    delete state.joinWaiting;
-    state.phase = "pending";
-    for (const [source,count] of Object.entries(arrivals)) {
-      for (let i=0; i<count; i++) enter(run,id,source,arriving?.[source]?.[i] ?? undefined);
-    }
+  // Another host releases the joins it runs when it adopts this graph.
+  for (const id of releaseArrivals) if (ownsNode(run, id)) releaseJoin(run, id);
+  dispatch(run, null, undefined, 0, roots.map(root => root.id));
+  for (const link of handoffs) {
+    const source = graph.nodes.find(node => node.id === link.source)!;
+    dispatch(run, link.source, link.port, run.states[link.source].visit, [link.target], outgoingHandoff(run, source));
   }
-  for (const root of roots) enter(run, root.id, null);
-  for (const link of handoffs) enter(run, link.target, link.source);
   settleRun(run);
 }
 
@@ -303,23 +451,27 @@ export function checkSuccessor(run: Run, at: Attachment, node: FlowNode) {
   if (run.graph.nodes.length>=maxFlowNodes) throw Error("本次运行已达到 "+maxFlowNodes+" 个节点");
   if (node.id in run.states || outputs(node).length) throw Error("只能追加一个全新的、尚未连线的节点");
   validateNodeSettings(node,true);
-  return source;
+  const nodes=[...run.graph.nodes.map(n=>n.id===source.id?addOutputTarget(n,at.port,node.id):n),node];
+  validateRelays(nodes);
+  return {source, owners:placeNodes(run,nodes)};
 }
 
 export function attachSuccessor(run: Run, at: Attachment, node: FlowNode) {
-  const source=checkSuccessor(run,at,node);
+  const {source,owners}=checkSuccessor(run,at,node);
   const handoff=completedOutput(run,source)===at.port;
-  const positioned={...normalizeNodeGuidance(node),...successorPosition(run.graph.nodes,source,at.port,node)};
+  const [settled]=withRelayWorkspaces([node],[...run.graph.nodes,node]);
+  const positioned={...normalizeNodeGuidance(settled),...successorPosition(run.graph.nodes,source,at.port,node)};
   if (source.kind==="agent") source.next.push(node.id);
   else if (at.port!=="next") source[at.port]=node.id;
   run.graph.nodes.push(positioned);
+  adoptOwners(run,owners);
   run.states[node.id]=fresh();
   (run.extensions??=[]).push({...at,node:node.id});
   const outlet={next:"后继",yes:"是",no:"否"}[at.port];
   append(run,"system","Flow","从「"+source.name+"」的「"+outlet+"」出口追加节点「"+node.name+"」",source.id);
   if (handoff) {
     run.status="active";
-    enter(run,node.id,source.id);
+    dispatch(run,source.id,at.port,run.states[source.id].visit,[node.id],outgoingHandoff(run,source));
   }
 }
 
@@ -342,7 +494,7 @@ export function retry(r: Run, n: FlowNode, visit: number, note?: string) {
   delete s.requiredAction;
   s.delivery=r.messages.length;delete s.replyTo;delete s.remindedAt;delete s.lastInteractionAt;
   s.retryNote=retryNote;
-  append(r,"system","维护者","重试说明 · "+retryNote,n.id);
+  append(r,"system","用户","重试说明 · "+retryNote,n.id);
 }
 export function validateCurrent(r: Run, id: string, visit: number, agentId: string) {
   const s=r.states[id];

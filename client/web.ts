@@ -6,12 +6,6 @@ type Style = { getPropertyValue(name: string): string; setProperty(name: string,
 type Element = { textContent: string | null; appendChild(child: Element): unknown; remove(): void };
 type Doc = { head: Element; createElement(tag: string): Element };
 declare const document: Doc;
-/** Paseo sizes controls for touch when the primary pointer is coarse. Native apps are always touch. */
-export function coarsePointer(platform:string):boolean {
-  if(platform!=="web")return true;
-  const media=(globalThis as {matchMedia?:(query:string)=>{matches:boolean}}).matchMedia;
-  return !!media?.("(pointer: coarse)").matches;
-}
 /** Measure the textarea itself so wrapped lines use the same font, padding and width as the caret. */
 export function fitDescriptionInput(platform:string,view:unknown):void {
   if(platform!=="web"||!view)return;
@@ -114,14 +108,58 @@ export function canvasPaletteDrag(platform:string,view:unknown,kind:FlowNode["ki
   el.draggable=true;el.addEventListener("dragstart",start);
   return ()=>{el.draggable=previous;el.removeEventListener("dragstart",start);};
 }
-export const readyAgentDiffMarker = "categorized-agent-pill-ready-";
+/** Whether the user has text selected on the page, so a press that ends a drag-select does not also toggle a card. */
+export function hasTextSelection(platform:string):boolean {
+  if(platform!=="web"||typeof window==="undefined")return false;
+  return !!window.getSelection()?.toString();
+}
 
-// Paseo renders one composer track per pane. Keep Workspace diff as the fallback
-// until that track has task/agent data, even when its native button remounts.
-export function installAgentComposerDiffStyle(platform: string, doc = typeof document === "undefined" ? null : document) {
-  if (platform !== "web" || !doc?.head || globalThis.CSS?.supports?.("selector(:has(*))")===false) return () => {};
-  const style = doc.createElement("style");
-  style.textContent = `[data-testid="composer-track-scroll"]:has([data-testid^="${readyAgentDiffMarker}"]) [data-testid="composer-diff-stat-pill"] { display: none !important; }`;
-  doc.head.appendChild(style);
-  return () => style.remove();
+// Paseo's menu keys, for a popover layer on the desktop. Items take focus from the arrows only, as in Paseo's popovers.
+type MenuElement = { tagName:string; getAttribute(name:string):string|null; closest(selector:string):MenuElement|null;
+  querySelectorAll(selector:string):ArrayLike<MenuElement>; contains(node:unknown):boolean; focus():void; click():void;
+  ownerDocument:{ activeElement:unknown; addEventListener(name:string,fn:(e:CanvasInputEvent)=>void,capture:boolean):void;
+    removeEventListener(name:string,fn:(e:CanvasInputEvent)=>void,capture:boolean):void } };
+const menuItems = '[role="menuitem"],[role="checkbox"]';
+/**
+ * Arrows, Home and End move between the items of the surface that holds focus, Enter and Space choose one, ArrowRight opens
+ * a submenu and moves into it. ArrowLeft asks `back` to close the innermost submenu, and Escape asks `escape`.
+ */
+export function popoverKeys(platform:string,view:unknown,on:{escape():void;back?():boolean}) {
+  if(platform!=="web"||!view)return ()=>{};
+  const root=view as MenuElement, doc=root.ownerDocument;
+  const enabled=(surface:MenuElement)=>Array.from(surface.querySelectorAll(menuItems)).filter(item=>item.getAttribute("aria-disabled")!=="true");
+  const consume=(e:CanvasInputEvent)=>{e.preventDefault();e.stopPropagation();};
+  // Stepping out of a submenu puts focus back on the row that opened it.
+  function owner(surfaces:MenuElement[],surface:MenuElement|null) {
+    const at=surface?surfaces.indexOf(surface):-1;
+    return at>0?surfaces[at-1].querySelectorAll('[aria-expanded="true"]')[0]??null:null;
+  }
+  function key(e:CanvasInputEvent) {
+    const active=doc.activeElement as MenuElement|null;
+    const inside=!!active&&root.contains(active);
+    const surfaces=Array.from(root.querySelectorAll('[role="menu"]'));
+    const surface=inside?active!.closest('[role="menu"]'):null;
+    if(e.key==="Escape"){consume(e);const back=owner(surfaces,surface);on.escape();back?.focus();return;}
+    if(!inside||/^(INPUT|TEXTAREA)$/.test(active!.tagName)||!surface)return;
+    const items=enabled(surface), at=items.indexOf(active!);
+    let next:number|null=null;
+    if(e.key==="ArrowDown")next=at<0?0:(at+1)%items.length;
+    else if(e.key==="ArrowUp")next=at<0?items.length-1:(at-1+items.length)%items.length;
+    else if(e.key==="Home")next=0;
+    else if(e.key==="End")next=items.length-1;
+    if(next!==null){consume(e);items[next]?.focus();return;}
+    if((e.key==="Enter"||e.key===" ")&&at>=0){consume(e);active!.click();return;}
+    if(e.key==="ArrowRight"&&at>=0&&active!.getAttribute("aria-haspopup")){
+      consume(e);active!.click();
+      // React renders the submenu after this event, so look for it once the event is done.
+      setTimeout(()=>{
+        const opened=Array.from(root.querySelectorAll('[role="menu"]')).pop();
+        if(opened&&opened!==surface)enabled(opened)[0]?.focus();
+      },0);
+      return;
+    }
+    if(e.key==="ArrowLeft"){const back=owner(surfaces,surface);if(on.back?.()){consume(e);back?.focus();}}
+  }
+  doc.addEventListener("keydown",key,true);
+  return ()=>doc.removeEventListener("keydown",key,true);
 }

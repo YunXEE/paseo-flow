@@ -4,10 +4,29 @@ import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../sh
 import { alignLegacyPortRows } from "../shared/flow-layout";
 import { arrowAtMidpoint, contains, duplicateNodes, fitCamera, lineHit, links, movePositions, nodeHeight, nodesInBox, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, routeSignature, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
 import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
+import { placeArrows, routeHops, type RoutePoint } from "./flow-route";
 
 const actor=(id:string,x=0,y=0):WorkNode=>({id,x,y,name:id,kind:"agent",workspaceId:"ws",provider:"codex",skill:"",prompt:"",next:[],join:"any"});
 const gate:FlowNode={id:"gate",x:-450,y:100,name:"Gate",kind:"human",yes:null,no:null};
 const graph:Drawing={id:"g",project:"p",revision:3,name:"G",entry:"a",nodes:[actor("a"),gate]};
+// Two collinear segments that share more than a pixel would draw as one line.
+function overlap(a:readonly RoutePoint[],b:readonly RoutePoint[]){
+  for(let i=1;i<a.length;i++) for(let j=1;j<b.length;j++){
+    const [p,q,r,s]=[a[i-1],a[i],b[j-1],b[j]];
+    if(p.y===q.y&&r.y===s.y&&p.y===r.y&&Math.min(Math.max(p.x,q.x),Math.max(r.x,s.x))-Math.max(Math.min(p.x,q.x),Math.min(r.x,s.x))>1) return true;
+    if(p.x===q.x&&r.x===s.x&&p.x===r.x&&Math.min(Math.max(p.y,q.y),Math.max(r.y,s.y))-Math.max(Math.min(p.y,q.y),Math.min(r.y,s.y))>1) return true;
+  }
+  return false;
+}
+// Whether any segment passes through the inside of the node box.
+function crosses(points:readonly RoutePoint[],node:FlowNode){
+  const x0=node.x,x1=node.x+nodeWidth,y0=node.y,y1=node.y+nodeHeight(node);
+  return points.slice(1).some((q,i)=>{
+    const p=points[i];
+    if(p.y===q.y) return p.y>y0&&p.y<y1&&Math.max(p.x,q.x)>x0&&Math.min(p.x,q.x)<x1;
+    return p.x>x0&&p.x<x1&&Math.max(p.y,q.y)>y0&&Math.min(p.y,q.y)<y1;
+  });
+}
 test("框选后整组移动保持间距，复制只重接组内连线和 PR 来源",()=>{
   const task:WorkNode={...actor("task",0,0),next:["hook","outside"],worktree:{base:"refs/heads/main",branchName:"fix/source",branchMode:"exact"},
     deliverables:[{id:"pr",name:"PR",des:"",check:{type:"github-pr"}}]};
@@ -28,6 +47,13 @@ test("框选后整组移动保持间距，复制只重接组内连线和 PR 来�
   assert.deepEqual(copy[1].kind==="webhook"&&copy[1].pullRequest,{autoMerge:false,node:"copy1",item:"pr"});
   assert.deepEqual(task.next,["hook","outside"]);
   assert.deepEqual(links(duplicateNodes([task],{x:0,y:0},nodes,()=>"single")),[]);
+  // A relay follows its source into the copy; a source left behind leaves relay on with no node chosen.
+  const relay:WorkNode={...actor("relay",0,200),relay:"task"};
+  let j=0;
+  const relays=duplicateNodes([task,relay],{x:0,y:0},nodes,()=>"r"+ ++j);
+  assert.equal(relays[1].kind==="agent"&&relays[1].relay,"r1");
+  const alone=duplicateNodes([relay],{x:0,y:0},nodes,()=>"alone")[0];
+  assert.equal(alone.kind==="agent"&&alone.relay,"");
 });
 test("画布从判断的同一出口可反复接线，删除单条连线或节点保留其余分支",()=>{
   const existing=setLink(graph,{source:"gate",port:"yes",target:"a"});
@@ -188,9 +214,27 @@ test("回路和回退连线均有正交路径可选中，菱形角落的空白�
     assert(points.some(p=>p.y>gate.y+nodeHeight(gate)));
   }
   assert(!contains(gate,gate));assert(contains(gate,{x:gate.x+84,y:gate.y+50}));
-  const first={...gate,id:"first",x:300,yes:"left"},second={...gate,id:"second",x:100,no:"left"};
-  const paths=routedLinks([first,second,actor("left",-300,30)]);
-  assert.notEqual(Math.max(...paths[0].points.map(p=>p.y)),Math.max(...paths[1].points.map(p=>p.y)));
+  // Returns into one target may share the last track; returns into different targets keep apart.
+  const first={...gate,id:"first",x:300,yes:"left"},second={...gate,id:"second",x:100,no:"other"};
+  const paths=routedLinks([first,second,actor("left",-300,30),actor("other",-300,300)]);
+  assert.equal(paths.length,2);
+  assert(!overlap(paths[0].points,paths[1].points));
+  for(const {points} of paths) for(let i=1;i<points.length;i++) assert(points[i].x===points[i-1].x||points[i].y===points[i-1].y);
+});
+test("新走线绕开中间的节点，交叉处横线跨过，每条线一个箭头",()=>{
+  const a={...actor("a",0,0),next:["c"]},b=actor("b",300,-20),c=actor("c",600,0);
+  const nodes=[a,b,c];
+  const [path]=routedLinks(nodes);
+  assert(!crosses(path.points,b));
+  assert.deepEqual(path.points[0],portAt(a,"next"));
+  assert.deepEqual(path.points.at(-1),portAt(c,"in"));
+  assert.equal(routedLinks(nodes,true)[0].points.length,2);
+  const tangle=routedLinks([{...a,next:["c"]},{...actor("d",300,-200),next:["e"]},c,actor("e",300,200)]);
+  const arrows=placeArrows(tangle);
+  assert.equal(arrows.length,tangle.length);
+  tangle.forEach((edge,i)=>assert(arrows[i]&&lineHit(edge.points,arrows[i]!,1)));
+  const across=[{x:0,y:50},{x:200,y:50}],down=[{x:100,y:0},{x:100,y:100}];
+  assert.deepEqual(routeHops([{points:across},{points:down}]),[[[100]],[[]]]);
 });
 test("改名或改任务说明不重算连线，移动、改类型或接线才重算",()=>{
   const linked=setLink(graph,{source:"gate",port:"yes",target:"a"});

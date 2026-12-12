@@ -2,6 +2,7 @@ import type { PluginClientContext, PluginPanelLocation } from "@getpaseo/plugin/
 import { showExplorerPanel, type LayoutClient } from "./flow-native-layout";
 import { connectFlowChanges, type FlowChangeFeed } from "./flow-change-feed";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
+import { replicaAckRpc, replicaPullRpc, replicaPushRpc } from "../shared/flow-replica";
 
 type HostRpc = PluginClientContext["rpc"];
 // Flow 1.5.0 to 1.5.2 call openPanel on a peer's commands. This installation answers through the layout API and never calls it.
@@ -22,6 +23,8 @@ export class HostRpcSources {
   private hosts = new Map<string, HostCommands>();
   private listeners = new Set<(host: string) => void>();
   get(host: string): HostRpc | undefined { return this.hosts.get(host)?.rpc; }
+  /** The hosts whose Flow installation is connected to this renderer. */
+  list(): string[] { return [...this.hosts.keys()]; }
   getCommands(host: string) { return this.hosts.get(host); }
   subscribe(listener: (host: string) => void) {
     this.listeners.add(listener);
@@ -102,8 +105,59 @@ function relayRemoteJobs(origin: string, rpc: HostRpc, feed?:FlowChangeFeed) {
   return ()=>{disposed=true;stopChanges?.();clearInterval(timer);};
 }
 
+/**
+ * Carries this host's copies of replicated runs to the other connected hosts. Daemons don't call each other's
+ * plugin RPCs, so each connected client relays. Another client relaying the same copy is harmless.
+ */
+export function relayReplicas(host: string, rpc: HostRpc, feed?:FlowChangeFeed, sources:HostRpcSources=hostRpcSources) {
+  let disposed=false, reading=false, again=false, pending=true;
+  const failed=new Set<string>();
+  function warn(operation:string, peer:string, error:unknown) {
+    const key=operation+":"+peer;
+    if (disposed || failed.has(key)) return;
+    failed.add(key);
+    console.warn("[Flow replica]",{host,peer,operation},error instanceof Error ? error.message : error);
+  }
+  async function poll() {
+    if (disposed) return;
+    if (reading) { again=true; return; }
+    reading=true;
+    try {
+      for (let round=0; round<20 && !disposed; round++) {
+        const peers=sources.list().filter(peer=>peer!==host);
+        if (!peers.length) { pending=false; break; }
+        const updates=await rpc(replicaPullRpc,{peers});
+        failed.delete("pull:"+host);
+        pending=updates.length>0;
+        let moved=false;
+        for (const update of updates) {
+          const target=sources.get(update.peer);
+          if (!target || disposed) continue;
+          try {
+            if (!await target(replicaPushRpc,update.payload)) continue;
+            await rpc(replicaAckRpc,{run:update.run,peer:update.peer,hash:update.hash,journal:update.journal});
+            failed.delete("push:"+update.peer);
+            moved=true;
+          } catch (error) { warn("push",update.peer,error); }
+        }
+        if (!moved) break;
+      }
+    } catch (error) { pending=true; warn("pull",host,error); }
+    finally {
+      reading=false;
+      if (again && !disposed) { again=false; void poll(); }
+    }
+  }
+  const stopChanges=feed?.observe(originChanged=>{ if (originChanged || !feed.live) void poll(); });
+  const stopHosts=sources.subscribe(()=>void poll());
+  // A peer that was offline or not ready takes the copy on a later round.
+  const timer=setInterval(()=>{ if (pending || !feed?.live) void poll(); },3000);
+  void poll();
+  return ()=>{disposed=true;stopChanges?.();stopHosts();clearInterval(timer);};
+}
+
 export function contributeHostRpc(client: PluginClientContext, onHostReady?:(host:string)=>void) {
-  let disposed = false, remove: (() => void) | undefined, stopRelay: (() => void) | undefined, stopChanges:(()=>void)|undefined;
+  let disposed = false, remove: (() => void) | undefined, stopRelay: (() => void) | undefined, stopReplicas: (() => void) | undefined, stopChanges:(()=>void)|undefined;
   let retry:ReturnType<typeof setTimeout>|undefined, delay=3000;
   async function connect() {
     let host:string;
@@ -128,8 +182,9 @@ export function contributeHostRpc(client: PluginClientContext, onHostReady?:(hos
       workspaceLayout:client.workspaceLayout.bind(client),taskPanelParams:true,flowChanges:updates?.feed,
     });
     stopRelay=relayRemoteJobs(host,rpc,updates?.feed);
+    stopReplicas=relayReplicas(host,rpc,updates?.feed);
     onHostReady?.(host);
   }
   void connect();
-  return () => { disposed=true;clearTimeout(retry);stopRelay?.();remove?.();stopChanges?.(); };
+  return () => { disposed=true;clearTimeout(retry);stopRelay?.();stopReplicas?.();remove?.();stopChanges?.(); };
 }

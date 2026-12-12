@@ -2,11 +2,10 @@ import type { PluginClientContext, PluginPanelTargetParams, PluginWorkspaceLayou
 
 export const flowPluginId = "paseo-flow";
 export const taskPanelId = "flow-task";
-export const workspaceChangesPanelId = "workspace-changes";
-export const agentChangesPanelId = "agent-changes";
 const taskPanel = `${flowPluginId}/${taskPanelId}`;
 const oldTaskPanel = `${flowPluginId}/agent-flow-task`;
-const changesPanel = `${flowPluginId}/${workspaceChangesPanelId}`;
+// Flow 1.5.8 and earlier had categorized changes tabs in the Explorer. A saved layout can still hold them.
+const retiredPanels = new Set([`${flowPluginId}/workspace-changes`, `${flowPluginId}/agent-changes`]);
 const filesPanel = "paseo/files";
 const nativeChangesPanel = "paseo/changes";
 
@@ -130,29 +129,18 @@ function nextFrame() {
   });
 }
 
-export function watchNativeRepositoryExplorer(layout: PluginWorkspaceLayout, categorized: boolean | null) {
+// A Flow project shows Paseo's own changes view in place of its Files tab. Every project drops the
+// retired categorized tabs.
+export function watchNativeRepositoryExplorer(layout: PluginWorkspaceLayout, repository: boolean) {
   let queued = false;
   let stopped = false;
   function update() {
     const { pane, tabs, selected } = explorerTabs(layout.get());
     if (!pane) return;
-    const custom = tabs.find(tab => tab.panelId === changesPanel);
+    for (const tab of tabs) if (retiredPanels.has(tab.panelId)) layout.close(tab.id);
+    if (!repository) return;
     const native = tabs.find(tab => tab.panelId === nativeChangesPanel);
-    if (categorized === null) {
-      if (custom && native) layout.close(custom.id);
-      return;
-    }
-    let target = categorized ? custom?.id : native?.id;
-    if (categorized && !target) {
-      // The owner can still be registering its panels after a reload. Retry on the next change.
-      try {
-        target = layout.open({ panelId: workspaceChangesPanelId },
-          { placement: { type: "explorer" }, intent: "background" }).tabId;
-      } catch { return; }
-    }
-    if (target && (selected?.panelId === filesPanel || selected?.panelId === (categorized ? nativeChangesPanel : changesPanel))) {
-      layout.focus(target);
-    }
+    if (native && (selected?.panelId === filesPanel || retiredPanels.has(selected?.panelId ?? ""))) layout.focus(native.id);
   }
   // A single native command may update visibility, tab membership and selection in succession.
   const stop = layout.subscribe(() => {

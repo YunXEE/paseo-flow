@@ -1,52 +1,46 @@
-import type { PluginAgentCommandContext, PluginClientContext, PluginGlobalCommandContext, PluginWorkspaceCommandContext, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { AgentChangesPanel, WorkspaceChangesPanel } from "./client/panel";
-import { contributeAgentPills } from "./client/pill";
+import type { PluginClientContext, PluginGlobalCommandContext, PluginSidebarItemProps, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { WorkbenchScreen } from "./client/flow-workbench";
-import { FlowLibrary } from "./client/flow-library";
 import { TaskPanel } from "./client/flow-task-panel";
 import { taskTargetSchema, type TaskTarget } from "./client/flow-task-navigation";
-import { taskPanelId, workspaceChangesPanelId } from "./client/flow-task-layout";
+import { taskPanelId } from "./client/flow-task-layout";
 import { FlowSidebar } from "./client/flow-sidebar";
 import { SidebarSettings } from "./client/sidebar-settings";
 import { ProjectSettings } from "./client/project-settings";
 import { FlowDataSettings } from "./client/flow-data-settings";
 import { contributeHostRpc } from "./client/host-rpc";
+import { observeProjectSettings } from "./client/project-mode";
 import { contributeDeliveryTimeline } from "./client/flow-delivery-timeline";
+import { RunGraphHeaderClaim, RunGraphPanel, runGraphPanelId, runGraphParams } from "./client/flow-run-graph";
+
+// The Flow library's row at the top of the sidebar, under Paseo's own entries. The Flow view has its own icon for it.
+function LibraryItem({currentScreen, openScreen}: PluginSidebarItemProps) {
+  return <SidebarRow icon="Route" label="Flow 库" active={currentScreen?.screenId === "flow"} onPress={() => openScreen({screenId:"flow", params:{}})}/>;
+}
 
 export default function contribute(client: PluginClientContext) {
   const name="Flow";
-  client.addScreen({ id:"flow",title:name,Component:p=><WorkbenchScreen {...p} client={client}/> });
+  client.addScreen({ id:"flow",title:"Flow 库",Component:p=><WorkbenchScreen {...p} client={client}/> });
+  client.addSidebarHeaderItem({id:"flow-library",title:"Flow 库",Component:LibraryItem});
   client.addSidebarView({id:"flow-workspace-status",title:name,Component:p=><FlowSidebar {...p} client={client}/>});
-  client.addScreen({id:"sidebar-style",title:"侧栏实时调样",Component:SidebarSettings});
   client.addSettingsScreen({id:"sidebar-style",title:"侧栏样式",icon:"SlidersHorizontal",Component:SidebarSettings});
   client.addSettingsScreen({id:"project-settings",title:"项目设置",icon:"FolderCog",Component:ProjectSettings});
   client.addSettingsScreen({id:"flow-data",title:"Flow 数据",icon:"Database",Component:p=><FlowDataSettings key={p.host.id} {...p}/>});
-  client.addWorkspacePanel({id:"workbench",title:name,icon:"Workflow",locations:["workspace","explorer"],Component:p=><FlowLibrary {...p} client={client}/>});
-  // minWidth keeps the task readable without Paseo's markup. While the task is selected on desktop,
-  // installTaskSplit also widens the Explorer to half of the workspace.
-  client.addWorkspacePanel({id:taskPanelId,title:"Flow 任务",icon:"Workflow",locations:["explorer"],minWidth:480,
+  // The Explorer keeps only the Flow task, beside the node's conversation. It opens at least 640 wide; Paseo narrows it
+  // in small windows so the conversation keeps 360.
+  client.addWorkspacePanel({id:taskPanelId,title:"Flow 任务",icon:"Route",locations:["explorer"],minWidth:640,
     params:taskTargetSchema.partial(),Component:(p:PluginWorkspacePanelProps<Partial<TaskTarget>>)=><TaskPanel {...p} client={client}/>});
-  client.addWorkspacePanel({ id: workspaceChangesPanelId, title: "分类更改", icon: "Files", locations: ["explorer"], Component: WorkspaceChangesPanel });
-  client.addAgentPanel({ id: "agent-changes", title: "Agent 更改", icon: "GitCompareArrows", locations: ["explorer"], Component: AgentChangesPanel });
-  const flow = {id:"flow", title:"打开 Flow", icon:"Workflow", context:"global"} as const;
-  const workspace = {id:"workspace-changes", title:"打开分类更改（Workspace）", icon:"Files", context:"workspace"} as const;
-  const agent = {id:"agent-changes", title:"打开分类更改（当前 Agent）", icon:"GitCompareArrows", context:"agent"} as const;
-  const openAgentChanges = ({workspaceLayout,agent:current}:PluginAgentCommandContext) => {
-    workspaceLayout.open({panelId:agent.id,params:{agentId:current.id}},{placement:{type:"explorer"}});
-  };
-  client.addAction({...flow,run:({openScreen}:PluginGlobalCommandContext)=>openScreen({screenId:"flow"})});
-  client.addAction({...workspace,run:({workspaceLayout}:PluginWorkspaceCommandContext)=>{
-    workspaceLayout.open({panelId:workspace.id},{placement:{type:"explorer"}});
-  }});
-  client.addAction({...agent,run:openAgentChanges});
-  for (const [action,combo] of [[flow.id,"Mod+Alt+Shift+F"],[workspace.id,"Mod+Alt+Shift+G"],[agent.id,"Mod+Alt+Shift+A"]]) {
-    client.addKeybinding({action,combo});
-    client.addCommandCenterItem({id:action,action});
-  }
-  client.addSlashCommand({ name: "changes", description: "在右侧打开当前 Agent 的分类更改与资产版本", argumentHint: "", context: "agent",
-    onSubmit: openAgentChanges });
-  const pills = contributeAgentPills(client);
-  const stopHostRpc = contributeHostRpc(client,pills.attach);
+  // A node workspace opens its run's graph as a tab in the middle, from the 「运行图」 header button.
+  client.addWorkspacePanel({id:runGraphPanelId,title:"运行图",icon:"Route",locations:["workspace"],params:runGraphParams,
+    identity:p=>p.run,Component:p=><RunGraphPanel {...p} client={client}/>});
+  const stopClaims = client.addComposerPillItem({id:"run-graph-button",title:"运行图",Component:p=><RunGraphHeaderClaim {...p} client={client}/>});
+  const flow = {id:"flow", title:"打开 Flow 库", icon:"Route", context:"global"} as const;
+  client.addAction({...flow,run:({openScreen}:PluginGlobalCommandContext)=>openScreen({screenId:"flow",params:{}})});
+  client.addKeybinding({action:flow.id,combo:"Mod+Alt+Shift+F"});
+  client.addCommandCenterItem({id:flow.id,action:flow.id});
+  // Project mode queries follow the host's settings revision once the host's identity is known.
+  let stopSettings: (() => void) | undefined;
+  const stopHostRpc = contributeHostRpc(client, host => { stopSettings?.(); stopSettings = observeProjectSettings(client, host, () => {}); });
   const stopTimeline = contributeDeliveryTimeline(client);
-  return () => { stopTimeline(); stopHostRpc(); pills.dispose(); };
+  return () => { stopTimeline(); stopHostRpc(); stopSettings?.(); stopClaims(); };
 }

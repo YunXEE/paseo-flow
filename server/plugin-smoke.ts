@@ -8,7 +8,6 @@ import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { applyRunGraph,badgesRpc,catalogRpc,flowChanged,getRun,humanAction,listFlows,mergeFlowPullRequest,profilesRpc,setBroadcastPermission,updateDecision } from "../shared/flow";
 import { changesRpc,gitAvailableRpc,historyRpc,sidebarRpc } from "../shared/changes";
 import { projectModeRpc } from "../shared/project-mode";
-import { projectIconRpc } from "../shared/project-icon";
 
 const client=new DaemonClient({url:process.env.PASEO_URL||"ws://127.0.0.1:6767/ws",clientId:"flow-smoke",clientType:"cli",
   localCredential:async()=>(await readFile(join(process.env.PASEO_HOME||join(homedir(),".paseo"),"local-credential"),"utf8")).trim(),reconnect:{enabled:false},connectTimeoutMs:10000});
@@ -46,22 +45,16 @@ try{
   assert(bundle.includes("sidebar-style") && !bundle.includes("sidebar-preview.html"), "侧栏调样应从设置打开");
   assert(bundle.includes("flow-workspace-status") && !bundle.includes("sidebar-workspace-row-") && !bundle.includes('"flow-workspaces"'));
   assert(bundle.includes("flow-library") && bundle.includes("agent-flow-task") && bundle.includes("workspace-deck-entry-"));
-  assert(bundle.includes("flow-run-expand") && bundle.includes("flow-run-fullscreen"));
+  // The run graph opens as a tab from the header button, and the sidebar groups node workspaces by run.
+  assert(bundle.includes("run-graph-button") && bundle.includes("coco-run-group") && !bundle.includes("flow-run-fullscreen"));
   assert(bundle.includes(updateDecision.name) && bundle.includes(setBroadcastPermission.name));
   await assert.rejects(rpc(humanAction.name,{run:randomUUID(),node:"probe",visit:1,action:"retry",suggestion:"  "}),/请填写重试说明/);
   await assert.rejects(rpc(updateDecision.name,{run:randomUUID(),action:"add",text:"检查入口"}),/找不到这次运行/);
   assert(bundle.includes(mergeFlowPullRequest.name) && !bundle.includes("flow.local-webhook"));
   await assert.rejects(rpc(mergeFlowPullRequest.name,{run:randomUUID(),node:"pr",visit:1}),/找不到这次运行/);
   await assert.rejects(rpc(applyRunGraph.name,{run:randomUUID(),request:randomUUID(),nodes:[],links:[],moves:[]}),/找不到这次运行/);
-  const directory=await client.listHosts();
-  const projects=(await client.listProjects()).projects;
-  const iconSamples=[projects.find(p=>p.projectCustomIconRevision),projects.find(p=>!p.projectCustomIconRevision)].filter(p=>p!=null);
-  for(const record of iconSamples){
-    const expected=await client.getProjectIcon(record.projectId);
-    const actual=projectIconRpc.output.parse(await rpc(projectIconRpc.name,{host:directory.self.serverId,project:record.projectId}));
-    assert.equal(actual.identity,record.projectKey||JSON.stringify([directory.self.serverId,record.projectId]));
-    assert.equal(actual.image,expected.icon?"data:"+expected.icon.mimeType+";base64,"+expected.icon.data:null);
-  }
+  // The sidebar draws project icons with Paseo's ProjectIcon, so Flow no longer answers sidebar.project-icon.
+  await assert.rejects(rpc("sidebar.project-icon",{host:"probe",project:"probe"}));
   const ws=catalogRpc.output.parse(await rpc(catalogRpc.name,{}));
   const profiles=profilesRpc.output.parse(await rpc(profilesRpc.name,{}));
   const native=(await client.getDaemonConfig()).config.agentProfiles??[];
@@ -108,7 +101,7 @@ try{
   }
   const absent=await client.fetchAgent(randomUUID()).catch((e:Error)=>String(e.message));
   console.log(JSON.stringify({plugin:"running",daemonVersion,flowSubscription,clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
-    projectIconsChecked:iconSamples.length,nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
+    nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
     libraryFlows:library.drawings.length,activeRuns:liveRuns.length,liveRuns,
     task:state&&{name:task!.node,visit:state.visit,receipts:state.receipts.length,snapshots:state.artifacts.length,commits:state.commits.map(v=>[v.visit,v.hash.slice(0,10)])},
     diffMode:mode.aggregateCommits?"aggregate":"native",gitHead,commitFiles,absentAgentResponse:absent===null?"null":typeof absent==="string"?absent:"record"},null,2));

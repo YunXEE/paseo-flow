@@ -62,7 +62,8 @@ export function RunningMark({ children, size }: { children: ReactNode; size: num
     <Animated.View style={[style, { transform: [{ rotate: rotation }] }]}>{children}</Animated.View>;
 }
 
-export function StatusMark({ c, tone, label }: { c: Colors; tone: StatusTone; label?: string }) {
+/** The mark sits on `ink`, the surface its alert strokes are knocked out in. */
+export function StatusMark({ c, tone, label, ink = c.surface0 }: { c: Colors; tone: StatusTone; label?: string; ink?: string }) {
   const palette = statusPalette(c);
   const a11y = label ? { accessible: true, accessibilityRole: "image" as const, accessibilityLabel: label } : {};
   if (tone === "running") {
@@ -79,7 +80,6 @@ export function StatusMark({ c, tone, label }: { c: Colors; tone: StatusTone; la
   }
   if (tone === "needs_input") {
     // Lucide's circle-alert filled with the amber dot color, its strokes knocked out in the surface color.
-    const ink = c.surface0;
     return <View {...a11y} testID="flow-status-needs_input" style={[center, { width: slot, height: slot }]}>
       <View style={{ width: 12, height: 12, borderRadius: 6, borderWidth: 1, borderColor: ink, backgroundColor: palette.needs_input }}>
         <View style={{ position: "absolute", left: 4.25, top: 2, width: 1.5, height: 3.5, borderRadius: .75, backgroundColor: ink }}/>

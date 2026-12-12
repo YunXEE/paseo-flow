@@ -1,94 +1,98 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useHosts, useRpc } from "@getpaseo/plugin/client";
+import { homeHost } from "./owner-rpc";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   applyRunGraph, canEditPendingNode, deliveryReview, getRun, nodeSchema, profilesRpc, validateNodeSettings, type Drawing, type Run,
 } from "../shared/flow";
 import { FlowEditor } from "./flow-editor";
+import { selectRunNode, useRunSelection } from "./flow-run-selection";
 import { links } from "./flow-geometry";
 import { hasRunGraphChanges, rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
-import { Button, key, runStatusLabel, type Colors } from "./flow-ui";
+import { Button, key, runStatusLabel, useFailure, type Colors } from "./flow-ui";
+import type { ProfileList } from "./flow-node-form";
 import { useFlowWorkspaces } from "./flow-workspaces";
 
-interface Props {
-  c: Colors;
-  host: string;
-  run: Run;
-  initialNode?: string;
-  onApplied: () => Promise<unknown>;
-  onDirtyChange?: (dirty: boolean) => void;
-  onSavingChange?: (saving: boolean) => void;
-}
 interface Draft {
   base: Drawing;
   graph: Drawing;
   version: number;
   request: string;
 }
+// One unsaved edit per run on this device. The full graph and the task's node tab edit the same draft.
+interface Entry { draft: Draft | null; saving: boolean; notice: string; epoch: number }
+const idle: Entry = {draft:null, saving:false, notice:"", epoch:0};
+const entries = new Map<string, Entry>();
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+const read = (id: string) => entries.get(id) ?? idle;
+function write(id: string, patch: Partial<Entry> | ((entry: Entry) => Partial<Entry>)) {
+  const previous = read(id);
+  entries.set(id, {...previous, ...(typeof patch === "function" ? patch(previous) : patch)});
+  listeners.forEach(listener => listener());
+}
 
-export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyChange, onSavingChange}: Props) {
+/** Drops the run's unsaved graph edit on this device. */
+export function discardRunDraft(host: string, run: string) {
+  const id = host + ":" + run;
+  if (!read(id).saving) write(id, {draft:null, notice:""});
+}
+
+/** The run's unsaved graph edit, and the actions that change, merge and apply it. */
+export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promise<unknown>) {
+  const id = host + ":" + run.id;
+  const entry = useSyncExternalStore(subscribe, () => read(id), () => read(id));
   const apply = useRpc(applyRunGraph), readRun = useRpc(getRun), readProfiles = useRpc(profilesRpc);
-  const cache = useQueryClient();
-  const readOnly = run.status === "closed" || run.status === "closing";
+  const cache = useQueryClient(), failure = useFailure();
+  // Only the host that started a run of several hosts edits its graph.
+  const home = homeHost(run), hosts = useHosts();
+  const readOnly = run.status === "closed" || run.status === "closing" || !!home;
   const version = (run.graphEdits?.length ?? 0) + (run.extensions?.length ?? 0);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [saving, setSaving] = useState(false), [epoch, setEpoch] = useState(0);
-  const [error, setError] = useState(""), [notice, setNotice] = useState("");
-  const inFlight = useRef(false);
+  const {draft, saving, notice, epoch} = entry;
   const base = draft?.base ?? run.graph, graph = draft?.graph ?? run.graph;
   const changes = useMemo(() => runGraphChanges(base, graph), [base, graph]);
   const dirty = hasRunGraphChanges(changes);
-  const hasStartedEdits = changes.updates?.some(update => !canEditPendingNode(run.states[update.node]));
+  const hasStartedEdits = !!changes.updates?.some(update => !canEditPendingNode(run.states[update.node]));
   const needsProfiles = !readOnly && (changes.nodes.some(node => node.kind === "agent") ||
     run.graph.nodes.some(node => node.kind === "agent" && canEditPendingNode(run.states[node.id])));
   const workspaces = useFlowWorkspaces(host, graph.nodes.some(node => node.kind === "agent"));
-  const profiles = useQuery({
+  const profileQuery = useQuery({
     queryKey:["flow-native-profiles", host], queryFn:() => readProfiles({}), enabled:needsProfiles, staleTime:15000, retry:false,
   });
-  useLayoutEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   // A response can be lost after a commit. Polling the same owner's run can acknowledge it as well.
   const acknowledged = !!draft && !!run.graphEdits?.some(edit => edit.request === draft.request);
   useEffect(() => {
-    if (!acknowledged || saving) return;
-    setDraft(null);
-    setError("");
-    setNotice("已应用到本次运行");
-    setEpoch(previous => previous + 1);
-  }, [acknowledged, saving]);
+    if (!acknowledged || read(id).saving) return;
+    write(id, previous => ({draft:null, notice:"已应用到本次运行", epoch:previous.epoch + 1}));
+  }, [acknowledged, saving, id]);
+  const draftVersion = draft?.version;
+  useEffect(() => {
+    if (!dirty && !saving && draftVersion !== undefined && draftVersion !== version) write(id, {draft:null});
+  }, [dirty, saving, draftVersion, version, id]);
 
-  const draftVersion=draft?.version;
-  useEffect(()=>{
-    if(!dirty && !saving && draftVersion!==undefined && draftVersion!==version) setDraft(null);
-  },[dirty,saving,draftVersion,version]);
-
-  function update(graph: Drawing) {
-    if (readOnly || inFlight.current) return;
+  function update(next: Drawing) {
+    if (readOnly || read(id).saving) return;
     // Keep draft rows visible while their content is still empty and produces no saved change.
-    setDraft({base, graph, version:draftVersion ?? version, request:key()});
-    setError("");
-    setNotice("");
+    write(id, {draft:{base, graph:next, version:draftVersion ?? version, request:key()}, notice:""});
   }
   function mergeLatest() {
-    if (!draft || inFlight.current) return;
+    if (!draft || read(id).saving) return;
     try {
       const merged = rebaseRunDraft(run.graph, changes, run.states);
       const remaining = runGraphChanges(run.graph, merged);
-      setDraft(hasRunGraphChanges(remaining)
-        ? {base:run.graph, graph:merged, version, request:key()} : null);
-      setEpoch(previous => previous + 1);
-      setError("");
+      write(id, previous => ({draft:hasRunGraphChanges(remaining) ? {base:run.graph, graph:merged, version, request:key()} : null,
+        epoch:previous.epoch + 1}));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      failure(e);
     }
   }
   async function save() {
-    if (!draft || !dirty || readOnly || inFlight.current) return;
-    inFlight.current = true;
-    setSaving(true);
-    onSavingChange?.(true);
-    setError("");
-    setNotice("");
+    if (!draft || !dirty || readOnly || read(id).saving) return;
+    write(id, {saving:true, notice:""});
     let committed = false;
     try {
       const nodes = changes.nodes.map(node => {
@@ -111,39 +115,63 @@ export function RunGraphEditor({c, host, run, initialNode, onApplied, onDirtyCha
         if (!fresh.graphEdits?.some(edit => edit.request === draft.request)) throw Error("尚未读到这次修改，可重试读取。");
         cache.setQueryData(queryKey, fresh);
       }
-      setDraft(null);
-      setEpoch(previous => previous + 1);
-      setNotice("已应用到本次运行");
+      write(id, previous => ({draft:null, epoch:previous.epoch + 1, notice:"已应用到本次运行"}));
       void cache.invalidateQueries({queryKey:["flow-index", host]});
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      setError((committed ? "修改已写入，读取最新运行图时出错。 " : "") + message);
+      failure((committed ? "修改已写入，读取最新运行图时出错。 " : "") + message);
     } finally {
-      inFlight.current = false;
-      setSaving(false);
-      onSavingChange?.(false);
+      write(id, {saving:false});
     }
   }
   const counts = [changes.nodes.length && changes.nodes.length+" 个新节点", changes.links.length && changes.links.length+" 条新连线",
     changes.moves.length && changes.moves.length+" 处位置调整", changes.updates?.length && changes.updates.length+" 个节点设置"].filter(Boolean);
   const destinations = new Set(links(graph.nodes).map(edge => edge.target));
   const roots = changes.nodes.filter(node => !destinations.has(node.id)).length;
-  const summary = readOnly ? runStatusLabel(run.status,run.graph.nodes.filter(n=>deliveryReview(run,n.id)?.archive==="manual").length) : dirty
+  const closed = run.status === "closed" || run.status === "closing";
+  const summary = home && !closed ? "运行图只能在发起主机 "+(hosts.find(item => item.serverId === home)?.label || home)+" 上修改"
+    : readOnly ? runStatusLabel(run.status,run.graph.nodes.filter(n=>deliveryReview(run,n.id)?.archive==="manual").length) : dirty
     ? counts.join(" · ") + (roots ? "，其中 "+roots+" 个无前驱节点将在应用时启动" : "")
     : notice || "无前驱的新节点将在应用时启动";
+  const profiles: ProfileList = {
+    choices:profileQuery.data ?? [], loading:profileQuery.isFetching, error:profileQuery.error?.message, refresh:() => void profileQuery.refetch(),
+  };
+  return {base, graph, version, draft, dirty, saving, error:workspaces.error?.message || "", notice, epoch, readOnly, summary,
+    stale:!!draft && (draft.version !== version || hasStartedEdits) && !acknowledged && !readOnly,
+    profiles, workspaces:workspaces.data ?? [], update, mergeLatest, save};
+}
+export type RunGraphDraft = ReturnType<typeof useRunGraphDraft>;
 
+/** The run's graph has moved on since the draft began. Merging takes the latest settings for started or conflicting nodes. */
+export function DraftConflict({c, edit}: {c: Colors; edit: RunGraphDraft}) {
+  return <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6}}>
+    <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>运行图已更新。合并时，已开始或发生冲突的节点采用最新设置和位置。</Text>
+    <Button c={c} size="sm" tone="outline" icon="GitMerge" title="合并最新运行图" disabled={edit.saving} onPress={edit.mergeLatest}/>
+  </View>;
+}
+
+interface Props {
+  c: Colors;
+  host: string;
+  run: Run;
+  onApplied: () => Promise<unknown>;
+}
+
+/**
+ * The run's graph in the middle of the window: one canvas card with the toolbar, the canvas and the zoom bar, whose end
+ * holds 「应用到本次运行」. A node picked here is the one the Flow task beside it shows, and the other way round.
+ */
+export function RunGraphEditor({c, host, run, onApplied}: Props) {
+  const edit = useRunGraphDraft(host, run, onApplied);
+  const {dirty, saving} = edit;
+  const selected = useRunSelection(host, run.id, () => undefined);
   return <View testID="flow-run-editor" style={{flex:1, minHeight:0, minWidth:0, padding:8}}>
-    <FlowEditor c={c} host={host} drawing={graph} update={update} profiles={{
-      choices:profiles.data ?? [], loading:profiles.isFetching, error:profiles.error?.message, refresh:() => void profiles.refetch(),
-    }} workspaces={workspaces.data ?? []}
-      dirty={dirty} saving={saving} onSave={() => void save()}
-      runEdit={{base, run, initialNode, readOnly, summary, historyVersion:(draft?.version ?? version)+"-"+epoch}}>
-      {draft && (draft.version !== version || hasStartedEdits) && !acknowledged && !readOnly && <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6}}>
-      <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>运行图已更新。合并时，已开始或发生冲突的节点采用最新设置和位置。</Text>
-      <Button c={c} size="sm" tone="outline" icon="GitMerge" title="合并最新运行图" disabled={saving} onPress={mergeLatest}/></View>}
-      {!!(error || workspaces.error) && <Text selectable style={{color:c.statusDanger}}>
-        {error || workspaces.error?.message}
-      </Text>}
+    <FlowEditor c={c} host={host} drawing={edit.graph} update={edit.update} profiles={edit.profiles} workspaces={edit.workspaces}
+      dirty={dirty} saving={saving} onSave={() => void edit.save()}
+      runEdit={{base:edit.base, run, initialNode:selected, readOnly:edit.readOnly, summary:edit.summary, historyVersion:(edit.draft?.version ?? edit.version)+"-"+edit.epoch,
+        graphOnly:true, selectedNode:selected, onSelectNode:id => selectRunNode(host, run.id, id)}}>
+      {edit.stale && <DraftConflict c={c} edit={edit}/>}
+      {!!edit.error && <Text selectable style={{color:c.statusDanger}}>{edit.error}</Text>}
     </FlowEditor>
   </View>;
 }

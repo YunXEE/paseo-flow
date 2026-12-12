@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { drawingEntries, type Drawing, type FlowNode, type OutputPort, type Run } from "../shared/flow";
-import { Button, Segmented, controlHeight, tokens, type Colors, type Interaction } from "./flow-ui";
+import { Button, MenuItem, Segmented, controlHeight, tokens, type Colors, type Interaction } from "./flow-ui";
+import { Popover } from "./popover";
 import { contains, distance, fitCamera, lineHit, middle, movePositions, nodeHeight, nodeSelection, nodesInBox, nodeWidth, outletAt, place, portAt,
   reverseLinkAt, route, routedLinks, routeSignature, sameLink, selectedIds, selectionBox, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
-import { FlowSurface, kindName, nodeKinds, outletColor } from "./flow-surface";
+import { FlowSurface, kindName, outletColor } from "./flow-surface";
 import { canvasDesktopInput, canvasPaletteDrag, type CanvasInput } from "./web";
 
 type Kind = FlowNode["kind"];
@@ -24,22 +26,27 @@ interface Props {
   remove:()=>void; undo:()=>void; redo:()=>void; canUndo:boolean; canRedo:boolean;
   copy:()=>void; paste:(position:Point)=>void; canPaste:boolean;
   readOnly?:boolean; states?:Run["states"]; delivered?:ReadonlyMap<string,OutputPort>;
-  // Shown at the end of the zoom bar.
+  // Shown at the end of the zoom bar. `note` sits before it and hides on a phone-wide canvas.
   trailing?:ReactNode;
+  note?:string;
 }
+// The two judge nodes share one toolbar pill. Its menu picks which one the pill places.
+const judges={human:"由你选「是」或「否」",webhook:"等外部事件，比如 PR 合并"} as const;
+type Judge=keyof typeof judges;
 // A node shape to drag onto the canvas, or to press and then place with a tap. It reads as a pill like the other toolbar controls.
-function ShapeTool({kind,active,c,grow,onPress}:{kind:Kind;active:boolean;c:Colors;grow:boolean;onPress:()=>void}) {
+function ShapeTool({kind,active,c,onPress,title=kindName[kind],menu=false}:{kind:Kind;active:boolean;c:Colors;onPress:()=>void;title?:string;menu?:boolean}) {
   const ref=useRef<View>(null);
   useEffect(()=>canvasPaletteDrag(Platform.OS,ref.current,kind),[kind]);
-  const tone=kind==="agent"?c.accent:kind==="human"?c.statusWarning:c.statusSuccess;
+  const tone=kind==="agent"?c.accent:c.statusWarning;
   const t=tokens(c), height=controlHeight("sm");
-  return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={"放置"+kindName[kind]} accessibilityState={{selected:active}}
-    onPress={onPress} style={state=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:6,paddingHorizontal:12,height,overflow:"hidden",
-      borderWidth:1,borderColor:active?c.accent:t.outline,borderRadius:height/2,...(grow?{flexGrow:1,flexBasis:0}:null),
+  return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={menu?"选择判断节点 · "+title:"放置"+title} accessibilityState={{selected:active,expanded:menu?active:undefined}}
+    onPress={onPress} style={state=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:8,paddingHorizontal:16,height,overflow:"hidden",
+      borderWidth:1,borderColor:active?c.accent:t.outline,borderRadius:height/2,
       backgroundColor:(state as Interaction).hovered&&!active?t.highlight:"transparent"})}>
     {active&&<View style={{position:"absolute",left:0,right:0,top:0,bottom:0,backgroundColor:c.accent,opacity:.22}}/>}
     <View style={{width:kind==="agent"?14:10,height:10,borderColor:tone,borderWidth:1.5,borderRadius:kind==="agent"?2:0,
-      transform:[{rotate:kind==="agent"?"0deg":"45deg"}]}}/><Text style={{fontSize:12,fontWeight:"500",color:c.foreground}}>{kindName[kind]}</Text>
+      transform:[{rotate:kind==="agent"?"0deg":"45deg"}]}}/><Text style={{fontSize:14,fontWeight:"500",color:c.foreground}}>{title}</Text>
+    {menu&&<View style={{transform:[{translateY:1}]}}><Icon name="ChevronDown" size={14} color={c.foregroundMuted}/></View>}
   </Pressable>;
 }
 export function FlowCanvas(props:Props) {
@@ -50,6 +57,8 @@ export function FlowCanvas(props:Props) {
   const [camera,drawCamera]=useState(cameraRef.current);
   function view(v:Camera){cameraRef.current=v;drawCamera(v);}
   const [tool,setTool]=useState<Tool>("select"),[snap,snapping]=useState(true);
+  const [judge,setJudge]=useState<Judge>("human"),[judging,openJudges]=useState(false);
+  const judgeAnchor=useRef<View>(null);
   const points=useRef(new Map<number,Point>()),gesture=useRef<Gesture|null>(null);
   const [ghost,setGhost]=useState<ReadonlyMap<string,Point>|null>(null);
   const [marquee,setMarquee]=useState<{start:Point;end:Point}|null>(null);
@@ -60,16 +69,19 @@ export function FlowCanvas(props:Props) {
   const lookup=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
   // Typing a name or a task description leaves the routes as they are.
   const routeKey=routeSignature(nodes);
-  const edges=useMemo(()=>routedLinks(nodes),[routeKey]);
+  // A large graph reroutes as a whole in tens of milliseconds, too slow for every frame of a drag.
+  // While a node moves, its lines take the quick shapes; the full routing returns when it is dropped.
+  const quick=!!ghost&&nodes.length>24;
+  const edges=useMemo(()=>routedLinks(nodes,quick),[routeKey,quick]);
   function wiring(w:Wire|null){wireRef.current=w;setWire(w);if(!w)setCursor(null);}
   function reset(){gesture.current=null;points.current.clear();setGhost(null);setMarquee(null);wiring(null);}
   function choose(t:Tool){reset();setTool(t);}
-  function frame(){view(fitCamera(g.nodes,sizeRef.current));}
+  function frame(){view(fitCamera(g.nodes,sizeRef.current,50,ghost?undefined:edges));}
   function resize(s:Size){
     const old=sizeRef.current;
     if(!s.width||!s.height||(s.width===old.width&&s.height===old.height))return;
     sizeRef.current=s;setSize(s);
-    if(graphId.current!==g.id){graphId.current=g.id;view(fitCamera(g.nodes,s));}
+    if(graphId.current!==g.id){graphId.current=g.id;view(fitCamera(g.nodes,s,50,ghost?undefined:edges));}
     else view({...cameraRef.current,x:cameraRef.current.x+(s.width-old.width)/2,y:cameraRef.current.y+(s.height-old.height)/2});
   }
   function nodeAt(p:Point){return nodes.slice().reverse().find(n=>contains(n,p)||distance(portAt(n,"in"),p)<=portHitRadius/cameraRef.current.zoom);}
@@ -229,13 +241,25 @@ export function FlowCanvas(props:Props) {
     <Button c={c} size="sm" tone="ghost" iconOnly icon="Copy" title="复制" disabled={!canCopy} onPress={props.copy}/>
     <Button c={c} size="sm" tone="ghost" iconOnly icon="ClipboardPaste" title="粘贴" disabled={!props.canPaste} onPress={paste}/>
   </View>;
-  const shapes=!props.readOnly&&<View style={{flexDirection:"row",alignItems:"center",gap:6}}>
-    {nodeKinds.map(k=><ShapeTool key={k} kind={k} c={c} grow={narrow} active={tool===k} onPress={()=>choose(tool===k?"select":k)}/>)}</View>;
+  const shapes=!props.readOnly&&<View style={{flexDirection:"row",alignItems:"center",gap:6,zIndex:2}}>
+    {/* On a narrow canvas each pill sits in a slot that takes an even share; the pill only stretches across its slot,
+        since growing inside that column would take its height. */}
+    <View style={narrow?{flexGrow:1,flexBasis:0}:undefined}>
+      <ShapeTool kind="agent" title="运行节点" c={c} active={tool==="agent"} onPress={()=>{openJudges(false);choose(tool==="agent"?"select":"agent");}}/>
+    </View>
+    <View ref={judgeAnchor} collapsable={false} style={narrow?{flexGrow:1,flexBasis:0}:undefined}>
+      <ShapeTool kind={judge} menu c={c} active={judging||tool===judge} onPress={()=>openJudges(!judging)}/>
+    </View>
+    <Popover c={c} open={judging} onClose={()=>openJudges(false)} anchor={judgeAnchor} width={240} label="判断节点" testID="flow-judge-menu">
+      {(Object.keys(judges) as Judge[]).map(k=><MenuItem key={k} c={c} leading="Diamond" title={kindName[k]} detail={judges[k]} selected={k===judge}
+        onPress={()=>{setJudge(k);openJudges(false);choose(k);}}/>)}
+    </Popover></View>;
   const hint=reverse?"拖回来源出口以断开连线":forward?"松开或点目标节点":tool==="pan"?"拖动画布":tool==="box"?"在空白处拖动框选":tool!=="select"?"点画布放置"+kindName[tool]:"";
-  // A phone-wide zoom bar shows its view buttons as icons so the editor's toggle still fits.
+  // A phone-wide zoom bar shows its view buttons as icons so the editor's toggle still fits. On a narrow canvas the bar's end
+  // (the note and the editor's buttons) takes its own row, as the shapes do above, so its buttons never run past the edge.
   const tight=size.width<440;
   return <View style={{flex:1,minWidth:0,minHeight:215,borderColor:c.border,borderWidth:1,borderRadius:8,overflow:"hidden"}}>
-    <View style={{backgroundColor:c.surface1,paddingHorizontal:8,paddingVertical:6,gap:6,borderBottomWidth:1,borderColor:c.border}}>
+    <View style={{backgroundColor:c.surface1,paddingHorizontal:8,paddingVertical:6,gap:6,borderBottomWidth:1,borderColor:c.border,zIndex:2}}>
       {narrow?<><View style={{flexDirection:"row",alignItems:"center",gap:8}}>{tools}{commands}</View>{shapes}</>:
         <View style={{flexDirection:"row",alignItems:"center",gap:8}}>{tools}{shapes}{commands}</View>}
     </View>
@@ -252,13 +276,16 @@ export function FlowCanvas(props:Props) {
       {!g.nodes.length&&tool==="select"&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,top:"46%",alignItems:"center"}}>
         <Text style={{color:c.foregroundMuted,backgroundColor:c.surface0,fontSize:13,padding:6}}>把节点拖到这里，或选择形状后点画布放置</Text></View>}
     </View>
-    <View style={{flexDirection:"row",alignItems:"center",gap:4,paddingHorizontal:8,paddingVertical:4,borderTopWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
+    <View style={{flexDirection:"row",flexWrap:narrow?"wrap":"nowrap",alignItems:"center",gap:4,paddingHorizontal:8,paddingVertical:4,borderTopWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
       <Button c={c} size="sm" tone="ghost" iconOnly icon="Minus" title="缩小" onPress={()=>zoom(.8)}/>
       <Text style={{color:c.foreground,minWidth:40,textAlign:"center",fontSize:12}}>{camera.zoom<.01?"<1":Math.round(camera.zoom*100)}%</Text>
       <Button c={c} size="sm" tone="ghost" iconOnly icon="Plus" title="放大" onPress={()=>zoom(1.25)}/>
       <Button c={c} size="sm" tone="ghost" icon="Scan" title="适合画面" iconOnly={tight} onPress={frame}/>
       {!props.readOnly&&<Button c={c} size="sm" tone="ghost" icon="Grid3x3" title="网格吸附" iconOnly={tight} active={snap} onPress={()=>snapping(!snap)}/>}
-      {!!props.trailing&&<View style={{marginLeft:"auto",flexDirection:"row",alignItems:"center",gap:4}}>{props.trailing}</View>}
+      {!!props.trailing&&<View style={{marginLeft:"auto",flexShrink:1,minWidth:0,flexDirection:"row",alignItems:"center",gap:8,
+        ...(narrow?{flexBasis:"100%",justifyContent:"flex-end"}:null)}}>
+        {!!props.note&&!tight&&<Text numberOfLines={1} style={{flexShrink:1,minWidth:0,color:c.foregroundMuted,fontSize:12}}>{props.note}</Text>}
+        {props.trailing}</View>}
     </View>
   </View>;
 }

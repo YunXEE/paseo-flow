@@ -4,11 +4,10 @@ import type { PluginClientContext, PluginWorkspacePanelProps } from "@getpaseo/p
 import { Label } from "./flow-ui";
 import { RunRoom } from "./flow-run";
 import { currentTaskRequest, resumeTaskSelection, subscribeTaskSelection, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
-import { installTaskSplit } from "./flow-task-layout";
-import { agentChangesPanelId, closeOldNativeTasks, showExplorerPanel } from "./flow-native-layout";
+import { closeOldNativeTasks } from "./flow-native-layout";
 
 export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { client: PluginClientContext }) {
-  const { client, host, workspaceId, tab, theme, navigation } = p;
+  const { client, host, workspaceId, tab, theme } = p;
   const marker = useRef<View>(null);
   const live = useSyncExternalStore(subscribeTaskSelection, () => taskSelection(host.id, workspaceId));
   const intent = useSyncExternalStore(subscribeTaskSelection, () => currentTaskRequest(host.id, workspaceId));
@@ -19,9 +18,6 @@ export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { 
     [routeRun,routeAgent,routeView,node,visit,intent,p.revision]);
   const saved = taskTargetSchema.safeParse(tab.state).data;
   const target = params ?? live ?? saved;
-  useLayoutEffect(() => {
-    if (p.layout.platform === "web" && !p.layout.compact) return installTaskSplit(host.id,workspaceId);
-  }, [host.id,workspaceId,p.layout.platform,p.layout.compact]);
   useEffect(() => {
     if (p.layout.platform !== "web" || p.layout.compact) return;
     closeOldNativeTasks(client.workspaceLayout(workspaceId));
@@ -40,9 +36,7 @@ export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { 
   return <View ref={marker} testID="coco-flow-task" style={{flex:1,minHeight:0,minWidth:0}}>
     {target ? <RunRoom key={JSON.stringify([host.id,workspaceId,target.run,target.agent])} c={theme.colors} host={host.id} runId={target.run}
     taskWorkspace={workspaceId} initialAgent={target.agent} initialView={target.view} request={request} setTabTitle={tab.setTitle}
-    openAgent={(agentId,serverId) => navigation?.openAgent({ agentId, serverId:serverId??host.id })}
-    openChanges={(nodeWorkspace,agentId) => showExplorerPanel(client, { workspaceId:nodeWorkspace, panelId:agentChangesPanelId, params:{agentId} },
-      nodeWorkspace === workspaceId ? undefined : () => navigation?.openWorkspace({ workspaceId:nodeWorkspace, serverId:host.id }))}/> :
+    compact={p.layout.compact}/> :
     <Label c={theme.colors} muted>在侧栏展开工作区，选择一个 Flow 任务。</Label>}
   </View>;
 }

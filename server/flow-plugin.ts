@@ -13,6 +13,7 @@ import { workspaceSkills } from "./flow-skills";
 import { dirname, join } from "node:path";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remoteArtifactRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 import { RemoteFlowWorker } from "./flow-remote-worker";
+import { peerInfoRpc, replicaAckRpc, replicaPullRpc, replicaPushRpc } from "../shared/flow-replica";
 
 export function flowChatPage(run: Run, nodeId: string, after: number, contextOnly=false) {
   const node = run.graph.nodes.find(node => node.id === nodeId);
@@ -62,6 +63,10 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(remoteArtifactRpc,({run,sha,offset})=>worker.artifact(run,sha,offset));
   server.handle(remoteArchiveRpc,(remote,{paseo})=>worker.archive(remote,paseo));
   server.handle(remoteArchiveResultRpc,(remote,{paseo})=>attach(paseo).receiveRemoteArchive(remote));
+  server.handle(peerInfoRpc,(_,{paseo})=>attach(paseo).peerInfo());
+  server.handle(replicaPullRpc,({peers},{paseo})=>attach(paseo).replicaPull(peers));
+  server.handle(replicaPushRpc,(payload,{paseo})=>attach(paseo).receiveReplica(payload));
+  server.handle(replicaAckRpc,({run,peer,hash,journal},{paseo})=>attach(paseo).acknowledgeReplica(run,peer,hash,journal));
   server.handle(profilesRpc,(_,{paseo})=>profileChoices(paseo));
   server.handle(workspaceSkillsRpc,(scope,{paseo})=>workspaceSkills(paseo,scope));
   server.handle(catalogRpc,async(_,{paseo})=>{
@@ -80,7 +85,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(saveFlow,(graph,{paseo})=>attach(paseo).save(graph));
   server.handle(deleteFlow,({flow:id,revision},{paseo})=>attach(paseo).deleteTemplate(id,revision));
   server.handle(clearFlowCache,(_,{paseo})=>attach(paseo).clearCache());
-  server.handle(startFlow,async({flow:id,revision,request},{paseo})=>({id:await attach(paseo).start(id,revision,request)}));
+  server.handle(startFlow,async({flow:id,revision,request,hosts},{paseo})=>({id:await attach(paseo).start(id,revision,request,undefined,hosts)}));
   server.handle(getRun,({run},{paseo})=>publicRun(attach(paseo).store.run(run)));
   server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
   server.handle(applyRunGraph,async({run,...edit},{paseo})=>({run:await attach(paseo).applyGraph(run,edit)}));
@@ -109,7 +114,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(archiveFlowWorkspace,async({workspace},{paseo})=>{await attach(paseo).archiveWorkspace(workspace);return true;});
   server.handle(mergeFlowPullRequest,async({run,node,visit},{paseo})=>{await attach(paseo).mergePullRequest(run,node,visit);return true;});
   server.handle(webhookIntegration,({run,node,visit,action},{paseo})=>attach(paseo).externalWebhook(run,node,visit,action));
-  server.handle(sendChat,async({run,text,target},{paseo})=>{await attach(paseo).chat(run,"你","user",text,null,target);return true;});
+  server.handle(sendChat,async({run,text,target},{paseo})=>{await attach(paseo).chat(run,"用户","user",text,null,target);return true;});
   server.handle(closeRun,async({run},{paseo})=>{await attach(paseo).close(run);return true;});
   server.handle(badgesRpc,(_,{paseo})=>[...attach(paseo).badges(),...worker.flow.badges().filter(badge=>badge.originHost)]);
   const messages=defineAgentTool({name:"flow_read_chat",title:"读取 Flow 群聊",description:"On a native Paseo mention, use contextOnly=true for current maintainer decisions, visit, deliverables and replyTo without chat history. To read the shared journal, use after=0 or a previous sequence. Cite user messages by sequence.",
@@ -123,10 +128,10 @@ export function contributeFlow(server: PluginServerContext) {
       await owner.chat(a.run,r.graph.nodes.find(n=>n.id===a.node)!.name,"agent",text,a.node,target);return {text:"已发到本次 Flow 群聊"};
     }});
   const report=z.object({visit:z.number().int().positive(),summary:z.string().trim().min(1).max(8000),deliveries:z.array(submittedItemSchema).max(64).default([]),commits:z.array(z.string().regex(/^[0-9a-f]{7,64}$/i)).max(32).default([]),artifacts:z.array(z.string().min(1).max(512)).max(8).default([])});
-  const wait=defineAgentTool({name:"flow_wait",title:"等待维护者答复",
+  const wait=defineAgentTool({name:"flow_wait",title:"等待用户答复",
     description:"Pause for a maintainer decision. Write one direct question the maintainer can answer, then end the turn.",
     input:z.object({visit:z.number().int().positive(),question:maintainerRequestText.describe("The one-line question displayed to the maintainer.")}),
-    async execute({visit,question},{agent,paseo}){await withAgent(agent.id,paseo).wait(agent.id,visit,question);return {text:"等待维护者答复，请结束本轮。"};}});
+    async execute({visit,question},{agent,paseo}){await withAgent(agent.id,paseo).wait(agent.id,visit,question);return {text:"等待用户答复，请结束本轮。"};}});
   const block=defineAgentTool({name:"flow_block",title:"报告节点阻断",description:"Report an objective blocker. Explain the cause in summary and tell the maintainer what to do before retrying in requiredAction.",
     input:report.extend({requiredAction:maintainerRequestText.describe("One actionable sentence shown separately to the maintainer.")}),
     async execute({visit,summary,requiredAction,deliveries,commits,artifacts},{agent,paseo}){
@@ -138,12 +143,12 @@ export function contributeFlow(server: PluginServerContext) {
     input:report.extend({decisions:z.array(decisionClaimSchema).max(64).default([]),replyTo:z.number().int().positive().optional()}),
     async execute({visit,summary,deliveries,commits,artifacts,decisions,replyTo},{agent,paseo}){
       const status=await withAgent(agent.id,paseo).report(agent.id,visit,summary,false,commits,artifacts,deliveries,decisions,replyTo);
-      return {text:({submitted:"交付已记录",pending:"交付待维护者确认",answered:"答问已结束",blocked:"阻断已记录"})[status]};
+      return {text:({submitted:"交付已记录",pending:"交付待用户确认",answered:"答问已结束",blocked:"阻断已记录"})[status]};
     }});
   const tools=[messages,chat,finish,block,wait];
   server.addHook("agent.open.before",async ({request},{paseo})=>{
     if(request.purpose==="history"||!withAgent(request.agentId,paseo).find(request.agentId))return;
-    const instructions="收到 Flow 点名时，先用 flow_read_chat(contextOnly=true) 读取当前维护者判据和 replyTo。已交付节点只答问时，用该 replyTo 调用 flow_finish。";
+    const instructions="收到 Flow 点名时，先用 flow_read_chat(contextOnly=true) 读取当前用户决策和 replyTo。已交付节点只答问时，用该 replyTo 调用 flow_finish。";
     const prompt="appendSystemPrompt" in request && Array.isArray(request.appendSystemPrompt) ?
       {appendSystemPrompt:[...request.appendSystemPrompt,instructions]} : {};
     return {...request,...prompt,tools:[...request.tools,...tools]};

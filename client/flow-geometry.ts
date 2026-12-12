@@ -1,5 +1,8 @@
 import { outputTargets, withOutputTargets, type Drawing, type FlowNode, type OutputPort } from "../shared/flow";
 import {gridStep, nodeHeight, nodeWidth} from "../shared/flow-layout";
+import { arrowAtMidpoint, orthoRoutes } from "./flow-route";
+
+export { arrowAtMidpoint };
 
 export interface Point { x: number; y: number }
 export interface Size { width: number; height: number }
@@ -62,6 +65,8 @@ export function duplicateNodes(nodes:readonly FlowNode[],at:Point,existing:reado
       const {base,archiveOnMerge}=node.worktree;
       node={...node,worktree:{base,archiveOnMerge}};
     }
+    // A relay follows its source into the copy. A source left behind leaves relay on with no node chosen.
+    if(node.kind==="agent" && node.relay) node={...node,relay:ids.get(node.relay)??""};
     if(node.kind==="webhook" && node.pullRequest?.node) {
       const source=ids.get(node.pullRequest.node);
       node={...node,pullRequest:source?{...node.pullRequest,node:source}:{autoMerge:node.pullRequest.autoMerge}};
@@ -69,28 +74,17 @@ export function duplicateNodes(nodes:readonly FlowNode[],at:Point,existing:reado
     return node;
   });
 }
-export function arrowAtMidpoint(points:Point[]) {
-  let length=0;
-  for(let i=1;i<points.length;i++) length+=distance(points[i-1],points[i]);
-  let remaining=length/2;
-  for(let i=1;i<points.length;i++) {
-    const a=points[i-1], b=points[i], segment=distance(a,b);
-    if (remaining>=segment) {remaining-=segment;continue;}
-    const dx=(b.x-a.x)/segment, dy=(b.y-a.y)/segment;
-    return {x:a.x+remaining*dx,y:a.y+remaining*dy,dx,dy};
-  }
-  return null;
-}
 const clampZoom = (value: number) => Math.max(.00001, Math.min(3, value));
 export function zoomAt(camera: Camera, previous: Point, desired: number, anchor = previous): Camera {
   const world = toWorld(previous, camera), zoom = clampZoom(desired);
   return { x:anchor.x-world.x*zoom, y:anchor.y-world.y*zoom, zoom };
 }
-export function fitCamera(nodes: FlowNode[], size: Size, padding=50): Camera {
+/** Frames the nodes and their lines. Pass the routes already drawn to skip routing them again. */
+export function fitCamera(nodes: readonly FlowNode[], size: Size, padding=50, routes?: readonly RoutedLink[]): Camera {
   if (!nodes.length) return {x:size.width / 2, y:size.height / 2, zoom:1};
   let left = Math.min(...nodes.map(n=>n.x)), top = Math.min(...nodes.map(n=>n.y));
   let right = Math.max(...nodes.map(n=>n.x+nodeWidth)), bottom = Math.max(...nodes.map(n=>n.y+nodeHeight(n)));
-  for(const line of routedLinks(nodes))for(const p of line.points){
+  for(const line of routes ?? routedLinks(nodes))for(const p of line.points){
     left=Math.min(left,p.x);right=Math.max(right,p.x);top=Math.min(top,p.y);bottom=Math.max(bottom,p.y);
   }
   const zoom = clampZoom(Math.min(1.2,(Math.max(64,size.width-padding*2))/(right-left),(Math.max(64,size.height-padding*2))/(bottom-top)));
@@ -143,7 +137,7 @@ export function contains(n: FlowNode, p: Point, margin = 0): boolean {
   const dx = Math.abs(p.x - n.x - w) / (w+margin), dy = Math.abs(p.y - n.y - h) / (h+margin);
   return n.kind==="agent" ? dx <= 1 && dy <= 1 : dx+dy <= 1;
 }
-export function links(nodes: FlowNode[]): Link[] {
+export function links(nodes: readonly FlowNode[]): Link[] {
   return nodes.flatMap(node => outputPorts(node).flatMap(port =>
     outputTargets(node, port).map(target => ({source:node.id, port, target}))));
 }
@@ -204,8 +198,15 @@ export function route(source: FlowNode, port: Output, target: Point, targetNode?
 export function routeSignature(nodes: readonly FlowNode[]): string {
   return nodes.map(n => [n.id, n.kind, n.x, n.y, ...outputPorts(n).map(port => outputTargets(n, port).join(" "))].join(",")).join(";");
 }
+/**
+ * Every link of the graph, routed together so lines go around nodes and keep apart from each other.
+ * `quick` takes the older per-link Z shapes, which cost almost nothing, for frames that redraw while a node is dragged.
+ */
+export function routedLinks(nodes: readonly FlowNode[], quick = false): RoutedLink[] {
+  return quick ? quickLinks(nodes) : orthoRoutes(nodes);
+}
 // Reserve a separate horizontal track where return paths would cover one another.
-export function routedLinks(nodes: FlowNode[]): RoutedLink[] {
+function quickLinks(nodes: readonly FlowNode[]): RoutedLink[] {
   const lookup = new Map(nodes.map(n=>[n.id,n]));
   const tracks = new Map<number,{left:number;right:number}[]>();
   return links(nodes).flatMap(edge=>{

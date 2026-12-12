@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { contributeHostRpc,hostRpcSources,servePeerOpenPanel } from "./host-rpc";
+import { contributeHostRpc,HostRpcSources,hostRpcSources,relayReplicas,servePeerOpenPanel } from "./host-rpc";
 import { remotePendingRpc,remoteResultRpc,remoteWorkerRpc } from "../shared/flow-remote";
 import { flowChanged } from "../shared/flow";
+import { replicaAckRpc,replicaPullRpc,replicaPushRpc } from "../shared/flow-replica";
 
 const flush=()=>new Promise<void>(resolve=>setImmediate(resolve));
 
@@ -26,6 +27,7 @@ test("host registration retries cold startup, resumes the same visit after a pee
     openPanel(){assert.fail("this installation never calls the retired openPanel");},openScreen(){},workspaceLayout(){},
     async rpc(contract:{name:string},input:unknown) {
       if (contract.name===remotePendingRpc.name) {reads++;return {jobs:results.length?[]:[job],archives:[]};}
+      if (contract.name===replicaPullRpc.name) return []; // No replicated runs on this host.
       assert.equal(contract.name,remoteResultRpc.name);results.push(input);return true;
     },
   } as unknown as PluginClientContext;
@@ -93,4 +95,37 @@ test("Flow 1.5.0 to 1.5.2 peers open panels here through the layout API",()=>{
     ["layout","w"],["open",{panelId:"flow-task"},{placement:{type:"explorer"}}],["show"],
     ["layout","w"],["open",{panelId:"agent-changes",params:{agentId:"a"}},undefined],
   ]);
+});
+
+test("a client carries each host's replica copy to the peer it names and acknowledges only what the peer took",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","setInterval"]});
+  t.mock.method(console,"warn",()=>{});
+  const sources=new HostRpcSources();
+  const payload={run:"r"} as never;
+  let offline=true, owed=true;
+  const pulls:unknown[]=[], pushes:string[]=[], acks:unknown[]=[];
+  const home=async (contract:{name:string},input:unknown)=>{
+    if (contract.name===replicaPullRpc.name) {pulls.push(input);return owed?[{run:"r",peer:"b",payload,hash:"h1",journal:3,more:false}]:[];}
+    assert.equal(contract.name,replicaAckRpc.name);acks.push(input);owed=false;return true;
+  };
+  let emit!:(originChanged:boolean)=>void;
+  const feed={live:true,observe(listener:(originChanged:boolean)=>void){emit=listener;return ()=>{};}};
+  sources.register("a",{openScreen(){},rpc:home as never});
+  const stop=relayReplicas("a",home as never,feed as never,sources);
+  t.after(stop);
+  await flush();
+  assert.deepEqual(pulls,[]); // Nobody else is connected yet.
+  sources.register("b",{openScreen(){},rpc:(async (contract:{name:string})=>{
+    assert.equal(contract.name,replicaPushRpc.name);pushes.push("b");
+    if (offline) throw Error("peer restarting");
+    return true;
+  }) as never});
+  await flush();await flush();
+  assert.deepEqual([pulls,pushes,acks],[[{peers:["b"]}],["b"],[]]);
+  offline=false;t.mock.timers.tick(3000);await flush();await flush();await flush();
+  assert.deepEqual(acks,[{run:"r",peer:"b",hash:"h1",journal:3}]);
+  const settled=pulls.length;t.mock.timers.tick(9000);await flush();
+  assert.equal(pulls.length,settled); // Nothing owed and the live feed is quiet: no polling.
+  emit(true);await flush();
+  assert.equal(pulls.length,settled+1); // A write on this host wakes the relay.
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useAgent, usePaseo, useRpc, useTabState, useWorkspace, type PluginAgentPanelProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { z } from "zod";
@@ -8,6 +8,7 @@ import { listWorkspaceAgents } from "./agents";
 import { sameDataset, selectionKey } from "./view-state";
 import { useProjectMode } from "./project-mode";
 import { useFlowVisibility } from "./flow-delivery-visibility";
+import { Input } from "./flow-ui";
 import { useWorkspaceGitRefresh } from "./git-refresh";
 
 const stateSchema = z.object({ cwd: z.string(), scope: z.enum(["agent", "workspace", "repository"]), mode: z.enum(["working", "commit", "pending"]), overviewVersion: z.number().default(0),
@@ -92,8 +93,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
       </View>
       {editingPath ? <View style={box}>
         <Text style={muted}>仓库目录</Text>
-        <TextInput value={pathDraft} onChangeText={setPathDraft} accessibilityLabel="仓库目录" placeholder="绝对路径" placeholderTextColor={c.foregroundMuted}
-          style={{ ...text, borderWidth: 1, borderColor: c.border, borderRadius: 4, padding: 8 }} />
+        <Input c={c} size="sm" value={pathDraft} onChangeText={setPathDraft} accessibilityLabel="仓库目录" placeholder="绝对路径" />
         {button("应用目录", () => { save({ ...settings, cwd: pathDraft.trim() }); setEditingPath(false); })}
       </View> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
@@ -157,8 +157,7 @@ export function ChangesPanel({ theme, layout, tab, context, workspaceId, host }:
             </Pressable> : null}
           </Pressable>)}
         </View>
-        <TextInput value={searchDraft} onChangeText={setSearchDraft} placeholder="搜索文件或路径" accessibilityLabel="搜索文件或路径" placeholderTextColor={c.foregroundMuted}
-          style={{ ...text, borderWidth: 1, borderColor: c.border, borderRadius: 5, padding: 9 }} />
+        <Input c={c} size="sm" value={searchDraft} onChangeText={setSearchDraft} placeholder="搜索文件或路径" accessibilityLabel="搜索文件或路径" />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
           {settings.mode === "working" ? button(settings.includeUnchanged ? "☑ 显示未更改" : "☐ 显示未更改", () => { save({ ...settings, includeUnchanged: !settings.includeUnchanged }); setOffset(0); }) : null}
           {settings.category ? button(`${settings.lfsOnly ? "LFS" : categoryLabels[settings.category]} ×`, () => { save({ ...settings, category: null, lfsOnly: false }); setOffset(0); }) : null}

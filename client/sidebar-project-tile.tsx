@@ -1,49 +1,54 @@
-import { useRef, useState } from "react";
-import { Image, Platform, Pressable, Text, View } from "react-native";
+import { useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, View } from "react-native";
 import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import { SidebarArtwork } from "./sidebar-artwork";
-import { SidebarRowStatusMark, type SidebarIcon } from "./sidebar-status";
+import { SidebarRowStatusMark, type RowStatus, type SidebarIcon } from "./sidebar-status";
+import { StatusMark, type StatusTone } from "./status-mark";
 import type { statusPalette } from "./status-colors";
 
-// Paseo keys its generated initials by project identity, including cross-host equivalents.
-const identityColors = ["#7a6aa8", "#3d7ea6", "#388068", "#a4673a", "#b05c80", "#6a70b8", "#368080", "#b06260", "#8f7838", "#5179b0"];
-export const projectTileSize = 20;
+// Paseo's workspace row: its 16pt project icon, with its status on a corner badge.
+export const projectTileSize = 16;
 export const sidebarIconGap = 8;
 export const workspaceTreeAxis = sidebarIconGap + projectTileSize / 2;
-export function projectColor(key: string) {
-  let hash = 0;
-  for (const c of key) hash = (31 * hash + c.charCodeAt(0)) >>> 0;
-  return identityColors[hash % identityColors.length];
+const cornerTones: Partial<Record<RowStatus, StatusTone>> = { needs_input: "needs_input", failed: "failed", attention: "success", running: "running", waiting: "running" };
+
+/**
+ * The status on the icon's bottom-right corner, as Paseo draws it: a 12pt shell in the row's color straddles the corner and
+ * holds the alert or a 6pt dot; the running ring is wider and carries its own 1pt knockout. Idle and finished rows show none.
+ */
+function CornerBadge({ status, label, backdrop, colors }: { status: RowStatus; label: string; backdrop: string; colors: PluginTheme["colors"] }) {
+  const tone = cornerTones[status];
+  if (!tone) return null;
+  const size = tone === "running" ? 14 : 12, offset = tone === "running" ? -5 : -4;
+  return <View testID="coco-project-corner" style={{ position: "absolute", right: offset, bottom: offset, width: size, height: size, borderRadius: size / 2,
+    backgroundColor: backdrop, alignItems: "center", justifyContent: "center" }}>
+    <View testID={"coco-workspace-status-" + status} style={{ position: "absolute", left: (size - 14) / 2, top: (size - 14) / 2 }}>
+      <StatusMark c={colors} tone={tone} label={label} ink={backdrop}/>
+    </View>
+  </View>;
 }
 
 export function ProjectTile(p: {
-  name: string; projectName: string; identity: string; image?: string | null; status: WorkspaceIndicator; label: string;
+  name: string; icon: ReactNode; status: WorkspaceIndicator; label: string;
   selected: boolean; expanded: boolean; expandable: boolean; top: number; backdrop: string;
   nested?: boolean;
   colors: PluginTheme["colors"]; palette: ReturnType<typeof statusPalette>; Icon: SidebarIcon; onPress: () => void;
 }) {
   const [hover, setHover] = useState(false), [focus, setFocus] = useState(false);
-  const [failedImage, setFailedImage] = useState<string | null>(null);
   const pressAction = useRef<(() => void) | null>(null);
   const arrow = p.expandable && (p.expanded || hover || focus);
-  const hasImage = !!p.image && failedImage !== p.image;
   const statusMark = <SidebarRowStatusMark status={p.status} label={p.label} color={p.palette[p.status]}
     dim={p.palette.dim} backdrop={p.backdrop} size={p.nested ? 12 : 14} Icon={p.Icon}/>;
-  // The art and the hover arrow share the Figma button mask; its status badge overhangs that mask.
+  // Paseo draws the project icon itself; the hover arrow takes the Figma button mask. The status badge overhangs both.
   const mark = <View pointerEvents="none" testID="coco-project-tile"
     style={{ position: "absolute", left: sidebarIconGap, top: p.top, width: projectTileSize, height: projectTileSize }}>
     {p.nested && !arrow ? <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
       {statusMark}
-    </View> : <View testID="coco-project-mask" style={{ width: "100%", height: "100%", borderRadius: 7, overflow: "hidden",
-      alignItems: "center", justifyContent: "center", backgroundColor: arrow || hasImage ? p.colors.surface2 : projectColor(p.identity) }}>
-      {arrow ? <SidebarArtwork name="down" size={10} sideways={!p.expanded} Icon={p.Icon}/> :
-        hasImage ? <Image accessibilityLabel={p.projectName + " 项目图标"} source={{ uri: p.image! }} resizeMode="cover"
-          style={{ width: "100%", height: "100%" }} onError={() => setFailedImage(p.image ?? null)}/> :
-          <Text style={{ color: "#fff", fontSize: 11, lineHeight: 16, fontWeight: "600" }}>{Array.from(p.projectName.trim())[0]?.toUpperCase()}</Text>}
-    </View>}
-    {!p.nested && !arrow && <View testID="coco-project-corner" style={{ position: "absolute", right: -6, bottom: p.selected ? -7 : -5 }}>
-      {statusMark}
-    </View>}
+    </View> : arrow ? <View testID="coco-project-mask" style={{ width: "100%", height: "100%", borderRadius: projectTileSize / 4, overflow: "hidden",
+      alignItems: "center", justifyContent: "center", backgroundColor: p.colors.surface2 }}>
+      <SidebarArtwork name="down" size={10} sideways={!p.expanded} Icon={p.Icon}/>
+    </View> : p.icon}
+    {!p.nested && !arrow && <CornerBadge status={p.status} label={p.label} backdrop={p.backdrop} colors={p.colors}/>}
   </View>;
   const hitArea = { width: sidebarIconGap * 2 + projectTileSize, alignSelf: "stretch" } as const;
   return <Pressable accessibilityRole="button" accessibilityLabel={p.expandable ? (p.expanded ? "收起" : "展开") + p.name : "打开项目工作区 " + p.name}

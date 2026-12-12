@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputProps } from "react-native";
+import { Platform, Pressable, ScrollView, Text, View, type TextInputProps } from "react-native";
 import { guidanceValueLimits, maxGuidanceItems, readNodeGuidance, type NodeGuidance, type WorkNode } from "../shared/flow";
 import { useWorkspaceSkills } from "./flow-skill-catalog";
-import { AddRow, Button, Row, Segmented, mono, type Colors } from "./flow-ui";
+import { AddRow, Button, Input, Row, Segmented, mono, type Colors } from "./flow-ui";
 
 const groups = { constraints:"约束", encouragements:"鼓励" } as const;
-type Group = keyof typeof groups;
+export type GuidanceGroup = keyof typeof groups;
+type Group = GuidanceGroup;
+// `only` shows one list, chosen by a tab outside, in place of the lists' own switch.
 type Props = {
-  c:Colors; node:WorkNode; hostId:string; cwd?:string; provider?:string; edit?:(patch:Partial<WorkNode>)=>void;
+  c:Colors; node:WorkNode; hostId:string; cwd?:string; provider?:string; edit?:(patch:Partial<WorkNode>)=>void; only?:Group;
 };
 const same = (a:NodeGuidance, b:NodeGuidance) => a.kind === b.kind && a.value.trim() === b.value.trim();
 const display = (item:NodeGuidance) => item.kind === "skill" && !item.value.startsWith("/") ? "/" + item.value : item.value;
@@ -24,13 +26,14 @@ function matchingSkills(skills:{name:string;description:string}[], query:string)
   return ranked.flat();
 }
 
-export function GuidanceFields({c,node,hostId,cwd,provider,edit}:Props) {
+export function GuidanceFields({c,node,hostId,cwd,provider,edit,only}:Props) {
   const editable = !!edit;
   const {skill,constraints,encouragements}=node;
   const items=useMemo(()=>!editable||skill
     ? readNodeGuidance({skill,constraints,encouragements})
     : {constraints:constraints??[],encouragements:encouragements??[]},[editable,skill,constraints,encouragements]);
-  const [group,setGroup] = useState<Group>(()=>!edit&&!items.constraints.length?"encouragements":"constraints");
+  const [chosen,setGroup] = useState<Group>(()=>!edit&&!items.constraints.length?"encouragements":"constraints");
+  const group = only ?? chosen;
   const [active,setActive] = useState<NodeGuidance|null>(null);
   const [index,setIndex] = useState(0), [dismissed,setDismissed] = useState(false), [error,setError] = useState("");
   const list = useRef<ScrollView>(null);
@@ -100,14 +103,13 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit}:Props) {
   if (!edit && !items.constraints.length && !items.encouragements.length) return null;
   const notice=error || (item && duplicateMessage(item));
   return <View testID="flow-node-guidance" style={{gap:8,minWidth:0}}>
-    <Segmented<Group> c={c} size="sm" value={group} onChange={key=>{if(group!==key){setGroup(key);openItem(null);}}}
-      items={(Object.keys(groups) as Group[]).map(key=>({key,title:groups[key]}))}/>
+    {!only&&<Segmented<Group> c={c} size="sm" value={group} onChange={key=>{if(group!==key){setGroup(key);openItem(null);}}}
+      items={(Object.keys(groups) as Group[]).map(key=>({key,title:groups[key]}))}/>}
     {entries.map((entry,i)=>i===editing?<View key={i} style={{gap:6}}>
-      <TextInput autoFocus accessibilityLabel={"编辑第 "+(i+1)+" 条"+label} value={display(entry)}
-        placeholder={"填写"+label+"，或输入 / 选择 Skill"} placeholderTextColor={c.foregroundMuted} multiline
+      <Input c={c} autoFocus accessibilityLabel={"编辑第 "+(i+1)+" 条"+label} value={display(entry)}
+        placeholder={"填写"+label+"，或输入 / 选择 Skill"} multiline
         maxLength={guidanceValueLimits.text} onChangeText={value=>updateItem({kind:"text",value})} onKeyPress={onKeyPress}
-        style={{minHeight:38,maxHeight:100,backgroundColor:c.surface0,borderWidth:1,borderRadius:6,borderColor:c.border,padding:8,
-          fontSize:13,lineHeight:19,color:c.foreground,textAlignVertical:"top"}}/>
+        inputStyle={{minHeight:46,maxHeight:120}}/>
       {showSkills&&<View style={{minWidth:0,borderWidth:1,borderColor:c.border,borderRadius:6,backgroundColor:c.surface0}}>
         {matches.length ? <ScrollView ref={list} keyboardShouldPersistTaps="always" nestedScrollEnabled style={{maxHeight:168}}>
           {matches.map((skill,j)=><Pressable key={skill.name} accessibilityRole="button" accessibilityLabel={"选择 Skill "+skill.name}
@@ -120,7 +122,7 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit}:Props) {
           <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
             <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{!cwd?"选择 Workspace 后可查找 Skill。":catalog.needsProfile?"为此节点选择 Agent Profile 后可查找 Skill。":
               catalog.isLoading?"正在读取 Workspace Skill…":catalog.error??(query?"没有匹配的 Skill。":"当前 Workspace 没有可用的 Skill。")}</Text>
-            {!!catalog.error&&<Button c={c} size="sm" tone="ghost" icon="RefreshCw" title="重新读取 Skill" onPress={catalog.retry}/>}
+            {!!catalog.error&&<Button c={c} size="sm" tone="ghost" icon="RotateCw" title="重新读取 Skill" onPress={catalog.retry}/>}
           </View>
         </View>}
       </View>}
@@ -132,7 +134,7 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit}:Props) {
       <Text selectable={!edit} style={{flex:1,minWidth:0,fontSize:13,lineHeight:19,paddingVertical:5,color:c.foreground,
         fontFamily:entry.kind==="skill"?mono:undefined}}>{display(entry).trim()?display(entry):"空白"+label}</Text>
       {edit&&<>
-        <Button c={c} size="sm" tone="ghost" iconOnly icon="PencilLine" title={"编辑"+label+" "+(i+1)} onPress={()=>openItem(entry)}/>
+        <Button c={c} size="sm" tone="ghost" iconOnly icon="Pencil" title={"编辑"+label+" "+(i+1)} onPress={()=>openItem(entry)}/>
         <Button c={c} size="sm" tone="ghost" iconOnly icon="Trash2" title={"移除"+label+" "+(i+1)} onPress={()=>removeItem(i)}/>
       </>}
     </View>)}

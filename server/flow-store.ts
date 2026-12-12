@@ -55,26 +55,28 @@ export class FlowStore {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
-  change<T>(fn: (db: Database)=>T, run?:string): T {
+  /** A quiet change records bookkeeping that no client shows, such as what a peer host already took. */
+  change<T>(fn: (db: Database)=>T, run?:string, quiet=false): T {
     const next=structuredClone(this.db);
     const result=fn(next);
-    this.write(next,run);
+    this.write(next,run,quiet);
     return result;
   }
-  clearRecords() {
-    this.write({...this.db,drawings:[],runs:[]});
+  clearRecords(departed: string[] = []) {
+    this.write({...this.db,drawings:[],runs:[],...(departed.length && {departed:[...(this.db.departed??[]),...departed].slice(-4000)})});
   }
-  private write(next: Database, run?:string) {
+  private write(next: Database, run?:string, quiet=false) {
     mkdirSync(dirname(this.file),{recursive:true});
     writeFileSync(this.file+".tmp",JSON.stringify(next),"utf8");
     renameSync(this.file+".tmp",this.file);
     this.db=next;
+    if (quiet) return;
     for (const notify of this.listeners) {
       try { notify(run); }
       catch (error) { console.warn("[Flow] 写入后通知客户端失败",error instanceof Error?error.message:error); }
     }
   }
-  update<T>(id: string, fn:(r: Run)=>T): T {
-    return this.change(db=>{const r=db.runs.find(x=>x.id===id);if (!r) throw Error("找不到这次运行");return fn(r);},id);
+  update<T>(id: string, fn:(r: Run)=>T, quiet=false): T {
+    return this.change(db=>{const r=db.runs.find(x=>x.id===id);if (!r) throw Error("找不到这次运行");return fn(r);},id,quiet);
   }
 }

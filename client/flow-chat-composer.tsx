@@ -1,40 +1,77 @@
-import { useState } from "react";
-import { View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ScrollView, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
+import { TextInput } from "@getpaseo/plugin/client/ui";
 import { broadcastTarget } from "../shared/flow";
 import { recipientLabel } from "./flow-chat-target";
-import { Button, Field, Label, Row, type Colors } from "./flow-ui";
+import { Button, Label, Menu, MenuItem, ProfileAvatar, type Colors } from "./flow-ui";
 
 interface Props {
   c:Colors; draft:string; write:(value:string)=>void; target?:string; select:(id?:string)=>void;
-  recipients:{id:string;name:string}[]; closed:boolean; busy:boolean; send:()=>void; close?:()=>void;
+  recipients:{id:string;name:string}[]; avatar:(id:string)=>ReactNode; closed:boolean; busy:boolean; send:()=>void;
 }
 
-export function ChatComposer({c,draft,write,target,select,recipients,closed,busy,send,close}:Props) {
-  const [picking,setPicking]=useState(false), [width,setWidth]=useState(0);
-  const narrow=width>0&&width<420;
+/**
+ * One box with the send button inside it, gray at rest and green while you type. An @ at the start pops up the
+ * list of who can be addressed, floating over the chat just above the box: typing more filters it, the arrow keys
+ * and Enter pick, or a click.
+ * Picking writes the mention into the text and remembers which node it means, for nodes that share a name.
+ */
+export function ChatComposer({c,draft,write,target,select,recipients,avatar,closed,busy,send}:Props) {
+  const [active,setActive]=useState(0);
+  const list=useRef<ScrollView>(null),rows=useRef<{y:number;height:number}[]>([]),seen=useRef({top:0,height:0});
   const typed=draft.match(/^\s*[@＠]([^\s，,:：]*)$/u)?.[1];
-  const options=typed===undefined || picking ? recipients : recipients.filter(n=>n.name.includes(typed));
-  function choose(id?:string) {
+  const options=typed===undefined?[]:[...(!typed||"全员".includes(typed)?[broadcastTarget]:[]),
+    ...recipients.filter(n=>n.name.includes(typed)).map(n=>n.id)];
+  useEffect(()=>setActive(0),[typed]);
+  // Keep the item the arrow keys are on inside the list when it scrolls.
+  useEffect(()=>{
+    const row=rows.current[active],view=seen.current;
+    if(!row||!view.height)return;
+    if(row.y<view.top)list.current?.scrollTo({y:row.y,animated:false});
+    else if(row.y+row.height>view.top+view.height)list.current?.scrollTo({y:row.y+row.height-view.height,animated:false});
+  },[active]);
+  // A node named on two lines is mentioned on one; the remembered target still routes it.
+  const mention=(id:string)=>"@"+(id===broadcastTarget?"全员":(recipients.find(n=>n.id===id)?.name??id).replace(/\s+/g," "));
+  const blocked=busy||!draft.trim()||(closed&&!target&&!/^\s*[@＠]/u.test(draft));
+  function choose(id:string) {
     select(id);
-    if(typed!==undefined)write("");
-    setPicking(false);
+    write(mention(id)+" ");
   }
-  // The message comes first. Under it, who it goes to sits on the left and sending on the right.
-  return <View style={{gap:8,paddingTop:4}} onLayout={event=>setWidth(event.nativeEvent.layout.width)}>
-    <Field c={c} title="群聊消息" hint={closed?"@ 仍在的会话继续答问":"发到群聊，或 @ 会话让它回复"} value={draft} onChange={write} multi maxLength={8000}/>
+  function change(value:string) {
+    if(target&&!value.trimStart().startsWith(mention(target)))select(undefined);
+    write(value);
+  }
+  function key(event:NativeSyntheticEvent<TextInputKeyPressEventData>) {
+    if(!options.length)return;
+    const name=event.nativeEvent.key;
+    if(name!=="ArrowDown"&&name!=="ArrowUp"&&name!=="Enter")return;
+    event.preventDefault();
+    if(name==="Enter")choose(options[Math.min(active,options.length-1)]);
+    else setActive(index=>(index+(name==="ArrowDown"?1:options.length-1))%options.length);
+  }
+  return <View style={{gap:6,paddingTop:4}}>
     {closed&&<Label c={c} muted>Flow 已结束，仍可点名未归档的会话答问。</Label>}
-    <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
-      <Button c={c} title={target?recipientLabel(target,recipients):"@ 选择收件人"} tone="outline" disabled={busy} active={!!target||picking}
-        icon={narrow&&!target?"AtSign":undefined} iconOnly={narrow&&!target} onPress={()=>setPicking(!picking)}/>
-      {target&&<Button c={c} title="取消点名" tone="ghost" icon="X" iconOnly disabled={busy} onPress={()=>choose()}/>}
-      <View style={{marginLeft:"auto",flexDirection:"row",alignItems:"center",gap:8}}>
-        {close&&<Button c={c} title="手动结束 Flow" tone="ghost" onPress={close}/>}
-        <Button c={c} title="发送消息" tone="primary" icon="Send" disabled={busy||!draft.trim()||(closed&&!target&&!/^\s*[@＠]/u.test(draft))} onPress={send}/>
+    <View style={{zIndex:10}}>
+      {options.length>0&&<Menu c={c} label="@ 名单" style={{position:"absolute",left:0,right:0,bottom:"100%",marginBottom:4,zIndex:10}}>
+        <ScrollView ref={list} style={{maxHeight:266}} keyboardShouldPersistTaps="handled"
+          onLayout={event=>{seen.current.height=event.nativeEvent.layout.height;}} scrollEventThrottle={16}
+          onScroll={event=>{seen.current.top=event.nativeEvent.contentOffset.y;}}>
+          {options.map((id,index)=><View key={id} onLayout={event=>{rows.current[index]=event.nativeEvent.layout;}}>{id===broadcastTarget?
+            <MenuItem c={c} leading={<ProfileAvatar c={c} source="all"/>} title="@全员" note="所有会话" active={index===active}
+              disabled={busy} onHover={()=>setActive(index)} onPress={()=>choose(id)}/>:
+            <MenuItem c={c} leading={avatar(id)} title={recipientLabel(id,recipients).slice(1)} active={index===active}
+              disabled={busy} onHover={()=>setActive(index)} onPress={()=>choose(id)}/>}</View>)}
+        </ScrollView>
+      </Menu>}
+      {/* Paseo's composer: a surface1 card with a hairline border, its text in the content size. */}
+      <View style={{gap:4,paddingTop:16,paddingHorizontal:16,paddingBottom:12,borderRadius:16,borderWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
+        <TextInput accessibilityLabel="群聊消息" value={draft} onChangeText={change} onKeyPress={key} multiline maxLength={8000} editable={!busy}
+          placeholder={closed?"@ 仍在的会话继续答问":"发到群聊，或 @ 会话让它回复"} placeholderTextColor={c.foregroundMuted}
+          style={{minHeight:21,maxHeight:160,padding:0,outlineWidth:0,color:c.foreground,fontSize:15,lineHeight:21,textAlignVertical:"top"}}/>
+        <View style={{flexDirection:"row",justifyContent:"flex-end"}}>
+          <Button c={c} tone="primary" iconOnly icon="ArrowUp" title="发送消息" disabled={blocked} onPress={send}/>
+        </View>
       </View>
     </View>
-    {(picking||typed!==undefined)&&<Row>
-      {(picking||!typed||"全员".includes(typed))&&<Button c={c} size="sm" tone="outline" title="@全员" disabled={busy||!recipients.length} onPress={()=>choose(broadcastTarget)}/>}
-      {options.map(n=><Button key={n.id} c={c} size="sm" tone="outline" title={recipientLabel(n.id,recipients)} disabled={busy} onPress={()=>choose(n.id)}/>)}
-    </Row>}
   </View>;
 }

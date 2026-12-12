@@ -20,7 +20,7 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
   const graph:Drawing={id:"template",name:"协作",revision:1,entry:entries[0],entries,nodes};
   const seed=makeRun(graph,"start");
   const store=new FlowStore(path);
-  append(seed,"user","维护者","测试聊天频道旧消息");
+  append(seed,"user","用户","测试聊天频道旧消息");
   store.change(db=>db.runs.push(seed));
   type Send=PaseoAgentSendOptions & {agent:string;text:string};
   const sent:Send[]=[], attempts:Send[]=[];
@@ -47,7 +47,7 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
   return {runtime,run,id,seed:seed.id,sent,attempts,failing,reopen,archived,directory};
 }
 
-test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存档可定向点名及答问",async t=>{
+test("Flow 回合总带当前决策与相邻图，普通群聊不推送，旧存档可定向点名及答问",async t=>{
   const a=agentNode("A",["B"]), b=agentNode("B"), c=agentNode("C");
   a.deliverables=[{id:"proof",name:"交接说明",des:"说明下一步",check:{type:"url"}}];
   const f=await fixture(t,[a,b,c],["A","C"]);
@@ -60,7 +60,7 @@ test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存
   assert.match(brief,/SG 是唯一播放入口/);
   assert.doesNotMatch(brief,/测试聊天频道旧消息/);
   const count=f.sent.length;
-  await rt.chat(f.seed,"维护者","user","普通发言",null);
+  await rt.chat(f.seed,"用户","user","普通发言",null);
   assert.equal(f.sent.length,count);
   await rt.chat(f.seed,"A","agent","@全员 请核对","A");
   assert.equal(f.sent.at(-1)!.text,"@全员 请核对");
@@ -71,13 +71,13 @@ test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存
   await rt.chat(f.seed,"A","agent","@C 请单独核对","A");
   assert.equal(f.run().messages.at(-1)!.target,"C");
   assert.equal(f.sent.at(-1)!.agent,cId);
-  await rt.chat(f.seed,"维护者","user","@A 先试 A",null);
+  await rt.chat(f.seed,"用户","user","@A 先试 A",null);
   const source=f.run().messages.at(-1)!.seq;
   assert.equal(f.sent.at(-1)!.agent,aId);
   await assert.rejects(rt.report(aId,1,"已经理解",false,[],[],[],[{text:"允许试 A",sourceSeq:source}]),/尚缺/);
   assert.equal(f.run().decisions!.length,1);
   const evidence=[{itemId:"proof",value:"https://example.com/proof"}];
-  await assert.rejects(rt.report(aId,1,"交付",false,[],[],evidence,[{text:"允许试 A",sourceSeq:1}]),/维护者的原话/);
+  await assert.rejects(rt.report(aId,1,"交付",false,[],[],evidence,[{text:"允许试 A",sourceSeq:1}]),/用户的原话/);
   assert.equal(f.run().states.A.phase,"running");
   assert.equal(await rt.report(aId,1,"交付",false,[],[],evidence,[{text:"若可行就改数据库",sourceSeq:source}]),"submitted");
   const claim=f.run().decisions!.at(-1)!;
@@ -85,7 +85,7 @@ test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存
   assert.equal(claim.node,"A");
   assert.equal(claim.visit,1);
   rt.editDecision(f.seed,"update",claim.id,"保留现有数据库",claim.text);
-  await rt.chat(f.seed,"维护者","user","你是怎么理解的？",null,"A");
+  await rt.chat(f.seed,"用户","user","你是怎么理解的？",null,"A");
   const ask=f.run().messages.at(-1)!.seq;
   const answerPrompt=f.sent.at(-1)!;
   assert.equal(answerPrompt.agent,aId);
@@ -102,7 +102,7 @@ test("Flow 回合总带当前判据与相邻图，普通群聊不推送，旧存
   await assert.rejects(rt.report(cId,1,"他人的点名",false,[],[],[],[],ask));
   rt.editDecision(f.seed,"delete",claim.id,undefined,"保留现有数据库");
   const reopened=f.reopen();
-  await reopened.chat(f.seed,"维护者","user","@A 再复查",null);
+  await reopened.chat(f.seed,"用户","user","@A 再复查",null);
   assert.equal(f.sent.at(-1)!.text,"@A 再复查");
   assert(!flowChatPage(f.run(),"A",0).decisions.some(d=>d.id===claim.id));
   await reopened.report(aId,1,"重复理解",false,[],[],[],[{text:claim.text,sourceSeq:source}],f.run().messages.at(-1)!.seq);
@@ -150,8 +150,8 @@ test("@全员逐个发送原文给当时未归档的会话，重启只补送失�
   assert.deepEqual(final.map(m=>m.agent).sort(),[...named,retry].sort());
   assert.equal(final.find(m=>m.agent===retry)?.messageId,failed.messageId);
 
-  const instruction="由维护者广播的一句原话";
-  await reopened.chat(f.seed,"维护者","user",instruction,null,"@all");
+  const instruction="由用户广播的一句原话";
+  await reopened.chat(f.seed,"用户","user",instruction,null,"@all");
   const userSends=f.sent.filter(m=>m.text===instruction);
   assert.deepEqual(userSends.map(m=>m.agent).sort(),[...named,retry,writer,f.id("replaced"),f.id("later")].sort());
   assert(userSends.every(m=>m.sourceAgentId===undefined && m.sourceAgentServerId===undefined));
@@ -172,14 +172,14 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(f.run().states.B.visit,0);
   await assert.rejects(rt.chat(id,"A","agent","仍然自行工作","A"),/已收尾/);
   await assert.rejects(rt.report(a,1,"自行结束",false),/交付权/);
-  await rt.chat(id,"维护者","user","普通消息",null);
+  await rt.chat(id,"用户","user","普通消息",null);
   assert.equal(f.run().states.A.phase,"waiting");
-  await rt.chat(id,"维护者","user","保留数据库",null,"A");
+  await rt.chat(id,"用户","user","保留数据库",null,"A");
   assert.equal(f.run().states.A.phase,"running");
   assert.equal(f.run().states.A.reason,"");
   assert.equal(await rt.report(a,1,"仅摘要提交",false),"pending");
   const firstId=f.run().states.A.pendingSubmission!.id!;
-  await rt.chat(id,"维护者","user","再补充实际结果",null,"A");
+  await rt.chat(id,"用户","user","再补充实际结果",null,"A");
   await rt.report(a,1,"修订后的提交",false);
   const secondId=f.run().states.A.pendingSubmission!.id!;
   assert.notEqual(firstId,secondId);
@@ -205,14 +205,14 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(stored.states.B.requiredAction,requiredAction);
   assert.equal(stored.messages.at(-1)?.text,"阻断 · "+reason+"\n需要你处理："+requiredAction);
   await assert.rejects(reopened.chat(id,"B","agent","自行唤醒 A","B","A"),/已收尾/);
-  await reopened.chat(id,"维护者","user","解释失败位置",null,"B");
+  await reopened.chat(id,"用户","user","解释失败位置",null,"B");
   assert.equal(f.run().states.B.phase,"blocked");
   const ask=f.run().messages.at(-1)!.seq;
   await reopened.report(b,1,"编译尚未恢复",false,[],[],[],[],ask);
   await assert.rejects(reopened.chat(id,"B","agent","仍然继续发言","B"),/已收尾/);
   assert.equal(f.run().states.B.phase,"blocked");
   await reopened.close(id);
-  await reopened.chat(id,"维护者","user","还在吗？",null,"B");
+  await reopened.chat(id,"用户","user","还在吗？",null,"B");
   await reopened.report(b,1,"在",false,[],[],[],[],f.run().messages.at(-1)!.seq);
   assert.equal(f.run().status,"closed");
 });
@@ -252,7 +252,7 @@ test("自选附件不能放行没有作者校验的交付；人工只确认最�
   const old=f.run().states.A.pendingSubmission!;
   assert.equal(old.artifacts?.[0].path,firstFile);
   assert.equal(f.run().states.A.receipts.length,0);
-  await rt.chat(f.seed,"维护者","user","替换这份说明",null,"A");
+  await rt.chat(f.seed,"用户","user","替换这份说明",null,"A");
   assert.equal(f.run().states.A.pendingSubmission,undefined);
   assert.equal(await submit("第二版",secondFile),"pending");
   assert.equal(f.run().states.B.visit,0);

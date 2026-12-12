@@ -1,22 +1,25 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRpc } from "@getpaseo/plugin/client";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { archiveDelivery, markDeliveryViewed, type DeliveryReview } from "../shared/flow";
 import { observeVisibleDelivery } from "./flow-delivery-visibility";
 import { deliveryMarkdown } from "./flow-history";
-import { Button, Label, StatusBadge, type Colors, type StatusTone } from "./flow-ui";
+import { Button, Label, StatusBadge, useFailure, type Colors, type StatusTone } from "./flow-ui";
+import { useHostRpc } from "./owner-rpc";
 
 interface Props {
-  c:Colors; host:string; run:string; node:string; review:DeliveryReview;
+  c:Colors; host:string; owner?:string; run:string; node:string; review:DeliveryReview;
   active:boolean; selected:boolean; onSelect:()=>void; summary:string; author?:string;
 }
 
-export function DeliveryRecord({c,host,run,node,review,active,selected,onSelect,summary,author}:Props) {
-  const mark=useRpc(markDeliveryViewed),archive=useRpc(archiveDelivery),cache=useQueryClient();
+export function DeliveryRecord({c,host,owner,run,node,review,active,selected,onSelect,summary,author}:Props) {
+  // A node another host runs keeps its review on that host.
+  const mark=useHostRpc(markDeliveryViewed,owner),archive=useHostRpc(archiveDelivery,owner),cache=useQueryClient();
   const {visit}=review,marker=useRef<View>(null),operation=useRef<"view"|"archive"|null>(null);
-  const [viewedHere,setViewedHere]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  // A failed view or archive shows as a toast; `failed` only stops the record from marking itself viewed again until you ask.
+  const [viewedHere,setViewedHere]=useState(false),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false);
+  const failure=useFailure();
   const [attempt,retry]=useState(0);
   const viewed=review.viewed||viewedHere;
   const archived=review.archive==="archived",manual=review.archive==="manual";
@@ -29,32 +32,32 @@ export function DeliveryRecord({c,host,run,node,review,active,selected,onSelect,
   ]),[cache,host,run]);
   const acknowledge=useCallback(async()=>{
     if(!active||viewed||archived||operation.current)return;
-    operation.current="view";setBusy(true);setError("");
+    operation.current="view";setBusy(true);setFailed(false);
     try {
       const ok=await mark({run,node,visit});
       if(ok)setViewedHere(true);
       await refresh();
       if(!ok)throw Error("交付轮次已变更，请查看最新记录。");
-    } catch(e){setError(e instanceof Error?e.message:String(e));}
+    } catch(e){setFailed(true);failure(e);}
     finally{operation.current=null;setBusy(false);}
-  },[active,archived,mark,node,refresh,run,viewed,visit]);
+  },[active,archived,failure,mark,node,refresh,run,viewed,visit]);
   useLayoutEffect(()=>{
-    if(!active||!selected||!canObserve||viewed||archived||error||!marker.current)return;
+    if(!active||!selected||!canObserve||viewed||archived||failed||!marker.current)return;
     return observeVisibleDelivery(marker.current as unknown as HTMLElement,()=>void acknowledge());
-  },[active,selected,canObserve,viewed,archived,error,acknowledge,attempt]);
+  },[active,selected,canObserve,viewed,archived,failed,acknowledge,attempt]);
   function viewDelivery(){
     if(!canObserve){void acknowledge();return;}
-    onSelect();setError("");retry(v=>v+1);
+    onSelect();setFailed(false);retry(v=>v+1);
     (marker.current as unknown as HTMLElement|null)?.scrollIntoView({block:"nearest"});
   }
   async function archiveVisit(){
     if(!active||!viewed||!canArchive||operation.current)return;
-    operation.current="archive";setBusy(true);setError("");
+    operation.current="archive";setBusy(true);setFailed(false);
     try {
       const ok=await archive({run,node,visit});
       await refresh();
       if(!ok)throw Error("当前交付未归档，请核对本轮记录。");
-    } catch(e){setError(e instanceof Error?e.message:String(e));}
+    } catch(e){setFailed(true);failure(e);}
     finally{operation.current=null;setBusy(false);}
   }
   const status=archived?"已归档":review.archive==="queued"?"正在归档":manual?"待归档":viewed?"已查看":"待查看";
@@ -73,6 +76,6 @@ export function DeliveryRecord({c,host,run,node,review,active,selected,onSelect,
         {canFile&&<Button c={c} size="sm" tone="outline" title="归档本次交付" icon="Archive" disabled={!active||!viewed||busy} onPress={()=>void archiveVisit()}/>}
       </View>}
     </View>
-    {!!(error||review.error)&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger}}>{error||review.error}</Text>}
+    {!!review.error&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger}}>{review.error}</Text>}
   </View>;
 }

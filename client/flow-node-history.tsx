@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
@@ -6,11 +6,11 @@ import { deliveryReview, type Artifact, type Execution, type FlowNode, type Mess
 import { DeliveryRecord } from "./flow-delivery-record";
 import { deliveryMarkdown, nodeHistory } from "./flow-history";
 import { Preview } from "./flow-preview";
-import { Button, Heading, Label, Row, type Colors, type Interaction } from "./flow-ui";
+import { nodeHost } from "./owner-rpc";
+import { Button, Heading, Label, Row, useFailure, type Colors, type Interaction } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 
 type Visit = ReturnType<typeof nodeHistory>["visits"][number];
-export type RecordedCommit=Execution["commits"][number];
 function webLink(value:string){
   if(!/^https?:\/\/\S+$/i.test(value.trim()))return null;
   try{return new URL(value).href;}catch{return null;}
@@ -24,9 +24,10 @@ function shownEventText(message:Message, request?:Execution) {
     if (!request.requiredAction&&message.text===cause) return "节点已阻断";
   }
   if (request?.phase==="waiting"&&(
-    (message.actor==="agent"&&message.text==="等维护者答复 · "+request.reason)||
-    (message.actor==="system"&&message.text==="等待维护者 · "+request.reason)
-  )) return "已请求维护者答复";
+    // Runs recorded before the rename say 维护者 where newer ones say 用户.
+    (message.actor==="agent"&&["等用户答复 · ","等维护者答复 · "].some(prefix=>message.text===prefix+request.reason))||
+    (message.actor==="system"&&["等待用户 · ","等待维护者 · "].some(prefix=>message.text===prefix+request.reason))
+  )) return "已请求用户答复";
   return message.text;
 }
 // Events hang off a thin rail, one dot each: muted for Flow's own records, accented for people and agents.
@@ -44,18 +45,19 @@ function Events({c,events,request}:{c:Colors;events:Message[];request?:Execution
 
 interface HistoryProps {
   c:Colors;host:string;run:Run;node:FlowNode;active:boolean;requestShown?:boolean;readingVisit?:number;
-  onReadVisit:(visit?:number)=>void;renderCommit:(commit:RecordedCommit)=>ReactNode;
+  onReadVisit:(visit?:number)=>void;
 }
-export function SubmissionEvidence({c,run,node,record,renderCommit}:Pick<HistoryProps,"c"|"run"|"node"|"renderCommit"> & {
-  record:Pick<Visit,"visit"|"receipts"|"commits"|"artifacts">;
+// The delivered items and files of one visit. Commits stay out of the card, as in the Flow design: 节点更改 shows them.
+export function SubmissionEvidence({c,run,node,record}:Pick<HistoryProps,"c"|"run"|"node"> & {
+  record:Pick<Visit,"visit"|"receipts"|"artifacts">;
 }) {
-  const [preview,show]=useState<Artifact|null>(null),[commit,showCommit]=useState<RecordedCommit|null>(null);
-  const [error,fail]=useState("");
+  const [preview,show]=useState<Artifact|null>(null);
+  const failure=useFailure();
   const remote=node.kind==="agent"?node.remote:undefined;
   const binding=run.states[node.id].remoteVisits?.find(value=>value.visit===record.visit);
   const items=node.kind==="agent"?node.deliverables??[]:[];
   const previewed=new Set<Artifact>();
-  const showArtifact=(a:Artifact)=>{show(preview?.sha===a.sha&&preview.path===a.path?null:a);showCommit(null);};
+  const showArtifact=(a:Artifact)=>show(preview?.sha===a.sha&&preview.path===a.path?null:a);
   return <>
       {record.receipts.map((r,i)=>{
         const item=items.find(v=>v.id===r.itemId);
@@ -66,22 +68,19 @@ export function SubmissionEvidence({c,run,node,record,renderCommit}:Pick<History
           {!!item?.des&&<Text style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{item.des}</Text>}
           {file?<Button c={c} size="sm" tone="outline" title={file.path} icon="FileText" active={preview?.sha===file.sha} onPress={()=>showArtifact(file)}/>:
             url?<Text accessibilityRole="link" selectable style={{color:statusPalette(c).running,fontSize:13,textDecorationLine:"underline"}}
-              onPress={()=>void openExternalUrl(url).catch(e=>fail(String(e)))}>{url}</Text>:
+              onPress={()=>void openExternalUrl(url).catch(failure)}>{url}</Text>:
             item?.check?.type==="file" || item?.check?.type==="commit" ? <Text selectable style={{color:c.foreground,fontSize:13}}>{r.value}</Text> :
             <View style={{alignSelf:"stretch"}}><Markdown>{r.value}</Markdown></View>}
         </View>;
       })}
-      {(record.artifacts.some(a=>!previewed.has(a))||record.commits.length>0)&&<Row>
+      {record.artifacts.some(a=>!previewed.has(a))&&<Row>
         {record.artifacts.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} size="sm" tone="outline" title={"预览 "+a.name} icon="Eye"
-          active={preview?.sha===a.sha} onPress={()=>showArtifact(a)}/>)}
-        {record.commits.map((v,i)=><Button key={v.cwd+v.hash+i} c={c} size="sm" tone="outline" title={"Commit "+v.hash.slice(0,10)} icon="GitCommitHorizontal"
-          active={commit?.hash===v.hash} onPress={()=>{showCommit(commit?.hash===v.hash?null:v);show(null);}}/>)}</Row>}
-      {preview&&<Preview c={c} run={run.id} a={preview} remote={remote&&binding?{hostId:remote.hostId,workerRun:binding.workerRun}:undefined}/>}
-      {commit&&renderCommit(commit)}
-      {!!error&&<Text style={{color:c.statusDanger}}>{error}</Text>}
+          active={preview?.sha===a.sha} onPress={()=>showArtifact(a)}/>)}</Row>}
+      {preview&&<Preview c={c} run={run.id} a={preview} owner={nodeHost(run,node.id)}
+        remote={remote&&binding&&!run.replica?{hostId:remote.hostId,workerRun:binding.workerRun}:undefined}/>}
   </>;
 }
-function VisitRecord({c,host,run,node,record,current,active,requestShown,readingVisit,onReadVisit,renderCommit}:HistoryProps & {record:Visit;current:boolean}) {
+function VisitRecord({c,host,run,node,record,current,active,requestShown,readingVisit,onReadVisit}:HistoryProps & {record:Visit;current:boolean}) {
   const [open,setOpen]=useState<boolean>();
   const expanded=open??(readingVisit!==undefined?readingVisit===record.visit:current), state=run.states[node.id];
   const latest=deliveryReview(run,node.id);
@@ -95,19 +94,19 @@ function VisitRecord({c,host,run,node,record,current,active,requestShown,reading
       style={state=>({flexDirection:"row",alignItems:"center",gap:8,paddingVertical:5,paddingHorizontal:6,marginHorizontal:-6,borderRadius:6,
         backgroundColor:state.pressed||(state as Interaction).hovered?c.surface1:"transparent"})}>
       <Icon name={expanded?"ChevronDown":"ChevronRight"} size={14} color={c.foregroundMuted}/>
-      <Text style={{color:c.foreground,fontSize:13,fontWeight:"600"}}>第 {record.visit} 次</Text>
+      <Text style={{color:c.foreground,fontSize:13,lineHeight:18,fontWeight:"700"}}>第 {record.visit} 次</Text>
       {current&&<Text style={{color:c.foregroundMuted,fontSize:12}}>当前</Text>}
       <View style={{flex:1,height:1,marginLeft:4,backgroundColor:c.border}}/>
     </Pressable>
     {expanded&&<>
       {current&&!requestShown&&!!state.reason&&state.phase!=="waiting"&&<Text selectable style={{color:c.statusWarning,fontSize:14,lineHeight:22}}>{state.reason}</Text>}
-      {review&&<DeliveryRecord c={c} host={host} run={run.id} node={node.id} review={review} active={active} selected={readingVisit===record.visit}
+      {review&&<DeliveryRecord c={c} host={host} owner={nodeHost(run,node.id)} run={run.id} node={node.id} review={review} active={active} selected={readingVisit===record.visit}
         onSelect={()=>onReadVisit(record.visit)} summary={delivery?.text||state.result||"第 "+record.visit+" 次交付已完成。"}
         author={delivery&&delivery.by+" · "+new Date(delivery.at).toLocaleString()}/>}
       <Events c={c} events={delivery?record.events.filter(m=>m!==delivery):record.events} request={current&&requestShown?state:undefined}/>
       {current&&!review&&!!state.result&&!record.events.some(m=>m.actor==="system"&&m.text.endsWith(" · "+state.result))&&
         <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{state.result}</Text>}
-      <SubmissionEvidence c={c} run={run} node={node} record={record} renderCommit={renderCommit}/>
+      <SubmissionEvidence c={c} run={run} node={node} record={record}/>
       {remaining.map(i=><View key={i.id}><Label c={c} muted>{i.name} · 待交付</Label>{!!i.des&&<Label c={c} muted>{i.des}</Label>}</View>)}
     </>}
   </View>;

@@ -7,8 +7,6 @@ import { WorkspaceOwnership } from "./server/ownership";
 import { contributeFlow } from "./server/flow-plugin";
 import { projectModeRpc } from "./shared/project-mode";
 import { contributeProjectModes } from "./server/project-mode";
-import { projectIconRpc } from "./shared/project-icon";
-import { sidebarProjectIcon } from "./server/sidebar-project-icon";
 
 export default function contribute(server: PluginServerContext) {
   const ownership = new WorkspaceOwnership();
@@ -20,7 +18,6 @@ export default function contribute(server: PluginServerContext) {
     const mode = await projectMode(paseo, cwd, workspaceId);
     if (!mode.aggregateCommits) throw new Error(mode.configError ?? "此工作区使用 Paseo 原生 diff。");
   }
-  server.handle(projectIconRpc, ({ host, project }) => sidebarProjectIcon(host, project));
   const available=new AsyncCache<boolean>(15000,128);
   server.handle(gitAvailableRpc,({cwd})=>available.get(cwd,()=>inGitWorkTree(cwd)));
   server.handle(projectModeRpc, ({cwd, workspaceId}, { paseo }) => projectMode(paseo, cwd, workspaceId));

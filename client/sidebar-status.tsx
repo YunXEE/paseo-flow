@@ -6,15 +6,16 @@ import { RunningMark } from "./status-mark";
 import type { HostGlyph } from "./host-appearance";
 
 export const statusLabels = {
-  needs_input: "需要输入", failed: "失败", attention: "待查看", running: "运行中", done: "已完成",
+  needs_input: "需要输入", failed: "失败", attention: "待查看", running: "运行中", waiting: "等待中", done: "已完成",
 } satisfies Record<WorkspaceIndicator, string>;
 
 export const groupIcons = {
-  needs_input: "CircleAlert", failed: "CircleX", attention: "CircleCheck", running: "CircleDot", done: "CircleCheck",
+  needs_input: "CircleAlert", failed: "CircleX", attention: "CircleCheck", running: "CircleDot", waiting: "CircleDashed", done: "CircleCheck",
 } as const satisfies Record<WorkspaceIndicator, string>;
 export type SidebarIconName = typeof groupIcons[WorkspaceIndicator] | "ChevronDown" | "ChevronRight" | "ChevronLeft"
   | "EllipsisVertical" | "Archive" | "Trash2" | "ExternalLink" | "Circle" | "GitBranch" | "Folder" | HostGlyph | "Globe" | "Settings" | "Settings2"
-  | "Type" | "CircleDashed" | "Check" | "Plus" | "Pin" | "Captions" | "EyeOff" | "Diff" | "Clock" | "GitPullRequest" | "GitMerge";
+  | "Type" | "CircleDashed" | "Check" | "Plus" | "Pin" | "Captions" | "EyeOff" | "Diff" | "Clock" | "GitPullRequest" | "GitMerge"
+  | "ChevronUp" | "SlidersHorizontal" | "Route" | "Copy" | "Pencil" | "PinOff";
 export type SidebarIcon = JSXElementConstructor<{
   name?: SidebarIconName;
   svg?: string; rotate?: number; size: number; color?: string;

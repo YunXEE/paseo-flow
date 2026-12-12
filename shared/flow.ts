@@ -44,10 +44,10 @@ export const deliveryItemSchema = z.object({ id:id.default(newItemId), name:z.st
 export type DeliveryItem = z.infer<typeof deliveryItemSchema>;
 export const submittedItemSchema = z.object({ itemId:id, value:z.string().trim().min(1).max(8000) });
 export type SubmittedItem = z.infer<typeof submittedItemSchema>;
-export const maintainerRequestText = z.string({error:"请用一句话写明需要维护者做什么"})
-  .trim().min(1,"请写明需要维护者做什么").max(4000,"说明最多 4000 字")
-  .regex(/^[^\r\n\u2028\u2029]+$/u,"请将给维护者的说明单独写成一行");
-const decisionText = z.string().trim().min(1).max(2000).regex(/^[^\r\n]+$/, "每条判据请单独写一行");
+export const maintainerRequestText = z.string({error:"请用一句话写明需要用户做什么"})
+  .trim().min(1,"请写明需要用户做什么").max(4000,"说明最多 4000 字")
+  .regex(/^[^\r\n\u2028\u2029]+$/u,"请将给用户的说明单独写成一行");
+const decisionText = z.string().trim().min(1).max(2000).regex(/^[^\r\n]+$/, "每条决策请单独写一行");
 export const decisionClaimSchema = z.object({text:decisionText, sourceSeq:z.number().int().positive()}).strict();
 export type DecisionClaim = z.infer<typeof decisionClaimSchema>;
 export const decisionSchema = z.object({
@@ -57,8 +57,9 @@ export const decisionSchema = z.object({
 export type FlowDecision = z.infer<typeof decisionSchema>;
 export const receiptSchema = z.object({ itemId:id, visit:z.number().int(), value:z.string(), sha256:z.string().optional(), bytes:z.number().optional() });
 export type Receipt = z.infer<typeof receiptSchema>;
+// `icon` and `color` are the Paseo profile's own icon key and identity color name, shown beside its agents.
 const profileChoiceSchema = z.object({ id:z.string(), name:z.string(), provider:z.string(), model:z.string().optional(),
-  modeId:z.string().optional(), thinkingOptionId:z.string().optional() });
+  modeId:z.string().optional(), thinkingOptionId:z.string().optional(), icon:z.string().max(64).optional(), color:z.string().max(32).optional() });
 export type ProfileChoice = z.infer<typeof profileChoiceSchema>;
 const publicLaunchProfileSchema = profileChoiceSchema.extend({ workspaceId:z.string().optional(), model:z.string(), options:z.record(z.string(),z.unknown()).optional() });
 const launchProfileSchema = publicLaunchProfileSchema.extend({ systemPrompt:z.string().optional() });
@@ -104,6 +105,10 @@ const workFields = { name:common.name, kind: z.literal("agent"), workspaceId: z.
   worktree:z.object({base:z.string().trim().max(240), createFrom:z.string().trim().max(240).optional(),
     branchName:z.string().trim().max(240).optional(), branchMode:z.literal("exact").optional(),
     archiveOnMerge:z.boolean().optional()}).strict().optional(),
+  // 沿用工作区: run in the chosen workspace itself. Without it, Flow creates a new workspace in that workspace's checkout.
+  reuse:z.boolean().optional(),
+  // 接力: run in the workspace of this upstream agent node. An empty string means relay is on and no node is chosen yet.
+  relay:z.union([id,z.literal("")]).optional(),
   profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(), allowMentionAll:z.boolean().optional(),
   prompt: z.string().max(14000), skill: z.string().max(guidanceValueLimits.skill).default(""), join: joinSchema,
 };
@@ -199,8 +204,11 @@ const messageSchema = z.object({ seq: z.number().int(), originSeq: z.number().in
   target:chatTargetSchema.optional(), replyTo:z.number().int().positive().optional(), deliveredTo:z.record(z.string(),z.number().int().positive()).optional(),
   sourceAgentId:z.string().optional(), sourceAgentServerId:z.string().optional(), originRoutesMention:z.literal(true).optional(),
   nativeRecipients:z.record(z.string(),z.string()).optional(), skippedRecipients:z.array(z.string()).optional(),
-  pendingTimelineAgent:z.string().optional() });
+  pendingTimelineAgent:z.string().optional(),
+  // A message another host wrote into a replicated run: that host and the message's number there.
+  author:z.object({host:z.string().min(1).max(160), seq:z.number().int().positive()}).strict().optional() });
 export type Message = z.infer<typeof messageSchema>;
+export { messageSchema };
 export const nativeDeliveryKind = "flow-node-delivery";
 export const nativeDeliverySchema = z.object({
   run:id, node:id, agent:z.string().min(1), visit:z.number().int().positive(), seq:z.number().int().positive(),
@@ -229,6 +237,10 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   from: z.string().nullable(), joinWaiting:z.boolean().optional(), lastExit:outputSchema.optional(), webhook: z.object({key:z.string().uuid(), accepted:localWebhookEventSchema.optional(), since:z.string().optional()}).optional(),
   review:deliveryReviewSchema.optional(), sessionStartVisit:z.number().int().positive().optional(), handoff:handoffSchema.optional(),
   workspaceId:z.string().min(1).optional(),
+  // Flow created this node's own workspace in its project's checkout, and archives it with the node's session.
+  ownWorkspace:z.boolean().optional(),
+  // A node that relays from this one still worked in its own workspace when this node archived. The last of them closes it.
+  workspaceKept:z.boolean().optional(),
   worktreeBranch:z.string().min(1).optional(),
   pullRequest:z.object({url:z.string().url(), head:z.string().optional(), mergeable:z.boolean().optional(),
     dispatched:z.array(z.string()).optional(), watcher:z.string().optional(), cleanup:z.string().optional()}).optional(),
@@ -239,13 +251,97 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
     resultSeq:z.number().int().nonnegative().optional(), decisionIds:z.array(id).optional(), approveSubmission:id.optional() })).optional(),
   archived: z.boolean(), commits: z.array(recordedCommitSchema).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
+export { executionSchema };
 export function canEditPendingNode(state?: Execution): boolean {
   return !!state && state.visit === 0 && state.agentId === null && (state.phase === "pending" || isWaitingForJoin(state));
+}
+/**
+ * Where a node stands in its run's progress. "blocked" is only stuck for an agent: a human node waits there for
+ * the user's choice, a webhook for its event, and a join for its other branches.
+ */
+export type ProgressKey = Execution["phase"] | "joining";
+export function progressKey(state?: Execution, kind?: FlowNode["kind"]): ProgressKey {
+  if (!state) return "pending";
+  if (state.phase !== "blocked") return state.phase;
+  if (isWaitingForJoin(state)) return "joining";
+  return kind === "human" || kind === "webhook" ? "waiting" : "blocked";
 }
 export const joinWaitReason = "汇合还缺前驱交付，请核对所选路径";
 export function isWaitingForJoin(state: Execution): boolean {
   // Earlier runs recorded the pending arrivals and the reason without a dedicated flag.
   return state.phase === "blocked" && (state.joinWaiting ?? (state.reason === joinWaitReason && Object.values(state.arrivals).some(Boolean)));
+}
+const hostId = z.string().min(1).max(160);
+export const messageRefSchema = z.object({host:hostId, seq:z.number().int().positive()}).strict();
+export type MessageRef = z.infer<typeof messageRefSchema>;
+/**
+ * A node's finished visit, or an entry, as the hosts of a replicated run exchange it. The host that runs each target
+ * enters it. Suggestions name chat messages by their author host and number there.
+ */
+export const crossingSchema = z.object({
+  id:z.string().min(1).max(400), source:id.nullable(), port:outputSchema.optional(), visit:z.number().int().nonnegative(),
+  targets:z.array(id).max(maxFlowNodes), agents:z.record(z.string(),z.number().int().positive()).optional(),
+  suggestions:z.array(messageRefSchema).optional(), choice:z.boolean().optional(), by:hostId,
+}).strict();
+export type Crossing = z.infer<typeof crossingSchema>;
+const replicaSchema = z.object({
+  // Fixed when the run starts: the host that started it, and every host that keeps a live copy of it.
+  home:hostId, hosts:z.array(hostId).min(2).max(16),
+  // The host this copy is on.
+  self:hostId,
+  // The host that runs each node. Only that host writes the node's state; the other copies mirror it.
+  owners:z.record(z.string(),hostId),
+  graphRevision:z.number().int().nonnegative(),
+  crossings:z.array(crossingSchema), applied:z.array(z.string()),
+  deletedDecisions:z.array(z.string()).optional(),
+  // Per peer: how much of this copy's own journal it has, what this copy last delivered to it, and the crossings it applied.
+  peers:z.record(z.string(),z.object({journal:z.number().int().nonnegative(), sent:z.string().optional(), applied:z.array(z.string()).optional()}).strict()),
+}).strict();
+export type Replica = z.infer<typeof replicaSchema>;
+/** Whether this copy runs the node. A run on a single host runs every node. */
+export function ownsNode(run: Pick<Run,"replica">, node: string): boolean {
+  return !run.replica || run.replica.owners[node] === run.replica.self;
+}
+/** Whether this is the copy on the host that started the run. */
+export function isHomeCopy(run: Pick<Run,"replica">): boolean {
+  return !run.replica || run.replica.home === run.replica.self;
+}
+/**
+ * Where each node of a replicated run runs. A task runs on its configured host. A gate runs on the host of the tasks
+ * before it when they share one, otherwise on the starting host. Nodes already placed keep their host.
+ */
+export function assignOwners(nodes: readonly FlowNode[], home: string, placed: Readonly<Record<string,string>> = {}): Record<string,string> {
+  const owners: Record<string,string> = {...placed};
+  for (const node of nodes) if (node.kind === "agent" && !owners[node.id]) owners[node.id] = node.remote?.hostId ?? home;
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const node of nodes) {
+      if (owners[node.id]) continue;
+      const before = nodes.filter(candidate => outputs(candidate).includes(node.id));
+      if (before.some(candidate => !owners[candidate.id])) continue;
+      const hosts = new Set(before.map(candidate => owners[candidate.id]));
+      owners[node.id] = hosts.size === 1 ? [...hosts][0] : home;
+      changed = true;
+    }
+  }
+  for (const node of nodes) owners[node.id] ??= home;
+  return owners;
+}
+/** Whether this copy runs the node. A run on one host runs every node, except the tasks an older run sends to another host. */
+export function runsHere(run: Pick<Run,"replica">, node: FlowNode): boolean {
+  return run.replica ? run.replica.owners[node.id] === run.replica.self : !(node.kind === "agent" && node.remote);
+}
+/**
+ * The hosts a node of a running run may use: the run's hosts for a new node, and its own host once the run placed it.
+ * A run on one host keeps new tasks on it, except an older run that already sends tasks to other hosts.
+ */
+export function runNodeHosts(run: Pick<Run,"replica"|"graph">, node: string, self: string): string[] | undefined {
+  if (run.replica) return run.replica.owners[node] ? [run.replica.owners[node]] : run.replica.hosts;
+  return run.graph.nodes.some(candidate => candidate.kind === "agent" && candidate.remote) ? undefined : [self];
+}
+/** The hosts a template's tasks run on, besides the one it is started on. */
+export function drawingHosts(nodes: readonly FlowNode[]): string[] {
+  return [...new Set(nodes.flatMap(node => node.kind === "agent" && node.remote ? [node.remote.hostId] : []))];
 }
 export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(launchProfileSchema).optional(), workspaceId: z.string().optional(), cwd: z.string().optional(), started: z.string(),
   decisions:z.array(decisionSchema).optional(), decisionRevision:z.number().int().nonnegative().optional(),
@@ -260,14 +356,14 @@ export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(l
     pendingDecisionIds:z.array(id).optional(), decisionRevision:z.number().int().nonnegative().optional(), confirmedSubmission:id.optional() }).optional(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
-  error: z.string(), launchKey: z.string() });
+  error: z.string(), launchKey: z.string(), replica:replicaSchema.optional() });
 export type Run = z.infer<typeof runSchema>;
 /** A remote session exists once its execution host has acknowledged its binding. */
 export function chatMembers(run:Run) {
   return run.graph.nodes.flatMap(node=>{
     const state=run.states[node.id];
     if(node.kind!=="agent" || !state?.agentId || state.archived || state.launch!=="none" ||
-        (node.remote && !state.remoteVisits?.some(binding=>binding.visit===state.visit)))return [];
+        (node.remote && !run.replica && !state.remoteVisits?.some(binding=>binding.visit===state.visit)))return [];
     return [{id:node.id,name:node.name,agent:state.agentId}];
   });
 }
@@ -303,12 +399,17 @@ export function deliveryReview(run: Run, nodeId: string): DeliveryReview | undef
   }
   return {...last, archive:state.archived || last.archive === "archived" ? "archived" : "manual"};
 }
-export const dbSchema = z.object({ version: z.literal(1), portGridAligned: z.literal(true).optional(), drawings: z.array(drawingSchema), runs: z.array(runSchema) });
+export const dbSchema = z.object({ version: z.literal(1), portGridAligned: z.literal(true).optional(), drawings: z.array(drawingSchema), runs: z.array(runSchema),
+  // Replicated runs this host left after it was no longer needed. Their copies on other hosts no longer sync here.
+  departed: z.array(z.string()).max(4000).optional() });
 export type Database = z.infer<typeof dbSchema>;
 export const profilesRpc = defineRpc({ name:"flow.profiles", input:z.object({}), output:z.array(profileChoiceSchema) });
 export const catalogRpc = defineRpc({ name:"flow.workspaces", input:z.object({}), output:z.array(z.object({id:z.string(), project:z.string(), projectName:z.string(), name:z.string(), cwd:z.string()})) });
 const runSummarySchema = z.object({ id, flow:id, project:z.string().optional(), workspaceId:z.string().optional(), name:z.string(), status:runSchema.shape.status,
-  started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int(), pendingArchive:z.number().int().optional() });
+  started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int(), pendingArchive:z.number().int().optional(),
+  round:z.number().int().optional(), waiting:z.number().int().optional(), blocked:z.number().int().optional(), urgent:z.string().optional(),
+  progress:z.object({ done:z.number().int(), running:z.number().int(), waiting:z.number().int(), joining:z.number().int(), blocked:z.number().int() }).optional(),
+  replica:z.object({home:z.string(), hosts:z.array(z.string())}).optional() });
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional(), version:z.literal(2).optional() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(runSummarySchema) }) });
@@ -317,7 +418,9 @@ export const deleteFlow = defineRpc({name:"flow.delete-template",input:z.object(
 export const clearFlowCache = defineRpc({name:"flow.clear-cache",input:z.object({}),output:z.object({
   templates:z.number().int().nonnegative(),runs:z.number().int().nonnegative(),previewsCleared:z.boolean(),
 })});
-export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id, revision:z.number().int(), request:id }), output:z.object({ id }) });
+export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id, revision:z.number().int(), request:id,
+  // Every host that keeps a live copy of the run, this one included. Required when a task runs on another host.
+  hosts:z.array(hostId).max(16).optional() }), output:z.object({ id }) });
 const publicProfilesSchema = z.array(publicLaunchProfileSchema).optional();
 export const getRun = defineRpc({ name:"flow.run", input:z.object({ run:id }), output:runSchema.extend({ profiles:publicProfilesSchema }) });
 export function publicRun(run: Run) {
@@ -348,7 +451,9 @@ export const setBroadcastPermission = defineRpc({name:"flow.set-broadcast-permis
 }).strict(),output:z.boolean()});
 export const closeRun = defineRpc({ name:"flow.close", input:z.object({ run:id }), output:z.boolean() });
 export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), output:z.array(z.object({ agent:z.string(), node:z.string(),
-  nodeId:id.optional(), visit:z.number().int().nonnegative().optional(), tag:z.string(), run:z.string(), originHost:id.optional(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string(), pendingArchive:z.boolean().optional(), unviewed:z.boolean().optional() })) });
+  nodeId:id.optional(), visit:z.number().int().nonnegative().optional(), tag:z.string(), run:z.string(), originHost:id.optional(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string(), ownWorkspace:z.boolean().optional(), pendingArchive:z.boolean().optional(), unviewed:z.boolean().optional(),
+  // What a waiting node waits for: the user's choice at the gate after it, its delivery's acceptance, or a reply.
+  waitingFor:z.enum(["decision","delivery","reply"]).optional() })) });
 export type Badge = z.infer<typeof badgesRpc.output>[number];
 
 export function outputTargets(node: FlowNode, port: OutputPort): string[] {
@@ -396,6 +501,50 @@ export function outputs(node: FlowNode): string[] {
   return node.kind === "agent" ? node.next : [...outputTargets(node,"yes"), ...outputTargets(node,"no")];
 }
 
+/** The agent nodes some path of the graph leads from to this node, in graph order. */
+export function upstreamAgents(nodes: readonly FlowNode[], id: string): WorkNode[] {
+  const seen = new Set<string>(), queue = [id];
+  while (queue.length) {
+    const target = queue.pop()!;
+    for (const node of nodes) if (!seen.has(node.id) && outputs(node).includes(target)) { seen.add(node.id); queue.push(node.id); }
+  }
+  return nodes.filter((node): node is WorkNode => node.kind === "agent" && node.id !== id && seen.has(node.id));
+}
+
+/** The node at the end of a relay chain, whose workspace the relay runs in. Undefined without relay, or when the chain breaks or loops. */
+export function relaySource(nodes: readonly FlowNode[], node: WorkNode): WorkNode | undefined {
+  const seen = new Set([node.id]);
+  let current = node;
+  while (current.relay) {
+    const next = nodes.find(candidate => candidate.id === current.relay);
+    if (next?.kind !== "agent" || seen.has(next.id)) return;
+    seen.add(next.id);
+    current = next;
+  }
+  return current === node ? undefined : current;
+}
+
+/** A relay node takes its source's configured workspace, which resolves its Agent Profile. It runs in the workspace the source got. */
+export function withRelayWorkspaces<T extends FlowNode>(list: readonly T[], scope: readonly FlowNode[] = list): T[] {
+  return list.map(node => {
+    const source = node.kind === "agent" ? relaySource(scope, node) : undefined;
+    return source && source.workspaceId !== (node as WorkNode).workspaceId ? {...node, workspaceId:source.workspaceId} : node;
+  });
+}
+
+/** Relay continues in one workspace, so its source must be an agent node on the same host that runs before it. */
+export function validateRelays(nodes: readonly FlowNode[]) {
+  for (const node of nodes) {
+    if (node.kind !== "agent" || !node.relay) continue;
+    const source = nodes.find(candidate => candidate.id === node.relay);
+    if (source?.kind !== "agent") throw Error("「"+node.name+"」的接力节点已不存在，请重新选择");
+    if ((node.remote?.hostId ?? "") !== (source.remote?.hostId ?? "")) throw Error("「"+node.name+"」：接力只能沿用同一主机上节点的工作区");
+    if (!upstreamAgents(nodes, node.id).some(candidate => candidate.id === source.id))
+      throw Error("「"+node.name+"」须排在接力节点「"+source.name+"」之后");
+    if (!relaySource(nodes, node)) throw Error("「"+node.name+"」的接力关系形成了循环");
+  }
+}
+
 export function freeOutputs(node: FlowNode): OutputPort[] {
   if (node.kind === "agent") return node.next.length ? [] : ["next"];
   return (["yes", "no"] as const).filter(port => node[port] === null);
@@ -423,6 +572,8 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   if (new Set(items.map(item=>item.id)).size !== items.length) throw Error("「"+n.name+"」有重复的交付项 ID");
   if (!runnable) return;
   if (n.worktree && n.remote?.mode==="new") throw Error("请为「"+n.name+"」选择新建工作树的仓库工作区");
+  if (n.relay==="") throw Error("请为「"+n.name+"」选择接力节点");
+  if ((n.reuse || n.relay) && n.worktree) throw Error("「"+n.name+"」同时选择了沿用工作区和新建工作树");
   if (!n.prompt.trim()) throw Error("请填写「"+n.name+"」的任务说明");
   if (items.some(item=>!item.name.trim())) throw Error("请为「"+n.name+"」的每个交付项命名");
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
@@ -434,10 +585,7 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   if (n.remote?.mode==="new" && !n.remote.projectId) throw Error("请为「"+n.name+"」选择新建工作区所在项目");
   if (n.remote?.mode==="existing" && n.remote.projectId) throw Error("「"+n.name+"」的沿用模式须直接选择工作区");
   if (n.remote?.projectId && n.workspaceId) throw Error("「"+n.name+"」同时指定了新建和沿用工作区");
-  if (!n.workspaceId && n.remote?.mode!=="new") {
-    const choice=n.remote?"在「执行工作区」中选择已有工作区，或切换到「运行时新建工作区」":"选择执行工作区";
-    throw Error("请为「"+n.name+"」"+choice);
-  }
+  if (!n.relay && !n.workspaceId && n.remote?.mode!=="new") throw Error("请为「"+n.name+"」选择"+(n.worktree?"仓库工作区":"执行工作区"));
   if (!n.profileId && !(legacyProvider && n.provider === legacyProvider)) throw Error("请为「"+n.name+"」选择 Paseo Agent Profile");
 }
 
@@ -465,6 +613,7 @@ export function validateDrawing(g: Drawing, runnable = false): void {
   if (!runnable) return;
   const entries=drawingEntries(g);
   if (!entries.length || !g.nodes.some(n => n.kind === "agent" || n.kind === "webhook")) throw Error("请添加任务或 Webhook 节点并指定起点");
+  validateRelays(g.nodes);
   for(const node of g.nodes) if(node.kind==="webhook"){
     if (node.pullRequest && !pullRequestInput(g.nodes,node)) throw Error("请为「"+node.name+"」绑定一个上游 GitHub PR 链接交付项");
     if (!node.pullRequest && !node.source) throw Error("请为「"+node.name+"」选择 Webhook 来源");

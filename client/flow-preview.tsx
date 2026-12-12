@@ -1,12 +1,12 @@
 import { createElement, useMemo, useState } from "react";
 import { Image, Platform, Text, View } from "react-native";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRpc } from "@getpaseo/plugin/client";
 import { HtmlFrame, Markdown } from "@getpaseo/plugin/client/ui";
 import { artifactRpc, type Artifact } from "../shared/flow";
 import { formatBytes } from "../shared/changes";
 import { remoteArtifactRpc } from "../shared/flow-remote";
 import { hostRpcSources } from "./host-rpc";
+import { useHostRpc } from "./owner-rpc";
 import { decodeArtifactText, emptyText, nextText, type TextCursor } from "./flow-artifact-text";
 import { Button, Label, type Colors } from "./flow-ui";
 
@@ -16,8 +16,9 @@ type PartProps = { a: Artifact; c: Colors; read: Read; queryKey: readonly unknow
 // Images, pages and videos need the whole file. Larger ones load when the user asks.
 const autoPreviewBytes = 4 * 1024 * 1024;
 
-export function Preview({run,a,c,remote}:{run:string;a:Artifact;c:Colors;remote?:Remote}) {
-  const rpc=useRpc(artifactRpc);
+// `owner` is the host that ran the node, in a run shared by several hosts. Its previews stay on that host.
+export function Preview({run,a,c,remote,owner}:{run:string;a:Artifact;c:Colors;remote?:Remote;owner?:string}) {
+  const rpc=useHostRpc(artifactRpc,owner);
   // Each call reads one piece of up to 192 KiB.
   const read:Read=async offset=>{
     const peer=remote?hostRpcSources.get(remote.hostId):undefined;
@@ -26,7 +27,7 @@ export function Preview({run,a,c,remote}:{run:string;a:Artifact;c:Colors;remote?
     if(part.next<=offset||part.total!==a.bytes)throw Error("预览内容不完整");
     return part;
   };
-  const queryKey=["flow-preview",run,a.sha,remote];
+  const queryKey=["flow-preview",run,a.sha,remote,owner];
   const paged=a.mime.startsWith("text/")&&a.mime!=="text/html";
   return <View style={{padding:8,gap:5,backgroundColor:c.surface1}}>
     <Label c={c}>{a.name}　·　第 {a.visit} 次交付</Label>

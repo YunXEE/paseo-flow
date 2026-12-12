@@ -1,11 +1,14 @@
-import { Children, isValidElement, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, Switch, Text, TextInput, View, processColor, type PressableStateCallbackType, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
+import { Children, forwardRef, isValidElement, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { Platform, Pressable, Switch, Text, TextInput, View, processColor, type PressableStateCallbackType, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Modal, type ModalComponent } from "@getpaseo/plugin/client/ui";
-import { isWaitingForJoin, type Execution, type FlowNode, type Run } from "../shared/flow";
-import { coarsePointer, fitDescriptionInput } from "./web";
-import { statusPalette } from "./status-colors";
+import { Icon, Modal, TextInput as PaseoInput, useToast, type ModalComponent } from "@getpaseo/plugin/client/ui";
+import { isWaitingForJoin, progressKey, type Execution, type FlowNode, type ProgressKey, type Run } from "../shared/flow";
+import { fitDescriptionInput } from "./web";
+import { borderAccent, statusPalette, translucent } from "./status-colors";
+import { phaseTones } from "./run-progress";
 import { StatusMark, type StatusTone } from "./status-mark";
+import { profileIcon } from "./profile-identity";
+import { MenuRow } from "./popover";
 
 export type Colors=PluginTheme["colors"];
 export type { StatusTone };
@@ -25,33 +28,32 @@ function mix(from:string,to:string,amount:number) {
 type Tokens={dim:boolean;raised:string;outline:string;highlight:string};
 const tokenCache=new WeakMap<Colors,Tokens>();
 // Paseo keeps two more surfaces than it hands to plugins: filled controls sit on surface3 and outlines on borderAccent.
-// Both step from surface2 and border toward the text color by about as much as Paseo's own palettes do.
+// Filled controls step from surface2 toward the text color, and outlines take the shared borderAccent.
 export function tokens(c:Colors):Tokens {
   let found=tokenCache.get(c);
   if(!found){
     const dim=statusPalette(c).dim;
-    found={dim,raised:mix(c.surface2,c.foreground,dim?.13:.075),outline:dim?mix(c.border,c.foreground,.05):c.border,
+    found={dim,raised:mix(c.surface2,c.foreground,dim?.13:.075),outline:borderAccent(c),
       highlight:dim?"rgba(255,255,255,0.08)":"rgba(0,0,0,0.06)"};
     tokenCache.set(c,found);
   }
   return found;
 }
-let touchSizing:boolean|undefined;
-// Like Paseo, controls are touch-sized on phones and touch-first screens, read once at startup.
-export function controlHeight(size:"md"|"sm"="md") {
-  touchSizing??=coarsePointer(Platform.OS);
-  return size==="md"?touchSizing?44:32:touchSizing?32:28;
+// Every control is 32 high, as in the Flow design. `sm` only sets smaller words and icons.
+export function controlHeight(_size:"md"|"sm"="md") {
+  return 32;
 }
 const fill={position:"absolute",left:0,right:0,top:0,bottom:0} as const;
 
 /**
  * Paseo's button. `primary` is the one accent action on a surface, `secondary` the everyday filled button,
  * `outline` a low-key row action, `ghost` chrome such as Back, and `danger` the confirm inside a destructive dialog.
- * `active` marks a pressed toggle. `grow` shares a row equally with the other growing buttons.
+ * `active` marks a pressed toggle. `held` keeps the pressed look while the menu it opened is showing.
+ * `grow` shares a row equally with the other growing buttons.
  */
 export type ButtonTone="primary"|"secondary"|"outline"|"ghost"|"danger";
-export function Button({c,title,onPress,active=false,disabled=false,tone="secondary",icon,size="md",grow=false,iconOnly=false,label,testID}:{c:Colors;title:string;onPress:()=>void;
-  active?:boolean;disabled?:boolean;tone?:ButtonTone;icon?:string;size?:"md"|"sm";grow?:boolean;iconOnly?:boolean;label?:string;testID?:string}) {
+export function Button({c,title,onPress,active=false,held=false,disabled=false,tone="secondary",icon,size="md",grow=false,iconOnly=false,label,testID}:{c:Colors;title:string;onPress:()=>void;
+  active?:boolean;held?:boolean;disabled?:boolean;tone?:ButtonTone;icon?:string;size?:"md"|"sm";grow?:boolean;iconOnly?:boolean;label?:string;testID?:string}) {
   const t=tokens(c), height=controlHeight(size);
   const solid=tone==="primary"||tone==="danger";
   const background=tone==="primary"?c.accent:tone==="danger"?c.statusDanger:tone==="secondary"?t.raised:"transparent";
@@ -63,7 +65,7 @@ export function Button({c,title,onPress,active=false,disabled=false,tone="second
       ...(grow?{flexGrow:1,flexShrink:1,flexBasis:0,minWidth:0}:null),
       opacity:disabled?.5:state.pressed?.85:1})}>
     {state=>{
-      const hovered=!disabled&&!!(state as Interaction).hovered;
+      const hovered=!disabled&&(held||!!(state as Interaction).hovered);
       // Paseo's accent is a deep green, too dark for text on the dark theme, so a pressed toggle shows it in the border and a wash.
       const ink=solid||active||(tone==="ghost"?hovered:true)?strong:c.foregroundMuted;
       return <>
@@ -135,9 +137,11 @@ export function Disclosure({c,title,detail,open,onToggle,inset=16}:{c:Colors;tit
   return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{expanded:open}} onPress={onToggle}
     style={state=>({flexDirection:"row",alignItems:"center",gap:8,minHeight:controlHeight(),paddingHorizontal:inset,
       backgroundColor:state.pressed||(state as Interaction).hovered?tokens(c).highlight:"transparent"})}>
-    <Text style={{flex:1,color:c.foreground,fontSize:14}}>{title}</Text>
-    {!!detail&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{detail}</Text>}
-    <View style={{transform:[{rotate:open?"90deg":"0deg"}]}}><Icon name="ChevronRight" size={14} color={c.foregroundMuted}/></View>
+    {state=><>
+      <Text style={{flex:1,color:c.foreground,fontSize:14,lineHeight:20}}>{title}</Text>
+      {!!detail&&<Text style={{color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{detail}</Text>}
+      <Icon name={open?"ChevronDown":"ChevronRight"} size={14} color={(state as Interaction).hovered?c.foreground:c.foregroundMuted}/>
+    </>}
   </Pressable>;
 }
 /** One choice out of a few, in Paseo's recessed track with a raised thumb. */
@@ -184,18 +188,77 @@ export function AddRow({c,title,onPress,disabled=false}:{c:Colors;title:string;o
     <Text style={{color:c.foregroundMuted,fontSize:14}}>{title}</Text>
   </Pressable>;
 }
-/** Paseo confirms destructive actions in a dialog. Hosts without one get the same content in place. */
+export interface DialogAction { title:string; tone?:ButtonTone; onPress:()=>void }
+/**
+ * Paseo's dialog, centered on a desktop and a sheet on a phone: a message over a row of buttons that share its width.
+ * Closing it any other way, by Escape, the backdrop, or its close button, is `onClose`.
+ */
+export function Dialog({c,title,message,actions,busy=false,error,onClose}:{c:Colors;title:string;message:ReactNode;actions:readonly DialogAction[];
+  busy?:boolean;error?:string;onClose:()=>void}) {
+  const body=<>
+    {typeof message==="string"?<Text style={{color:c.foreground,fontSize:14,lineHeight:21}}>{message}</Text>:message}
+    {!!error&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger,fontSize:12,lineHeight:17}}>{error}</Text>}
+    <Group>{actions.map(a=><Button key={a.title} c={c} title={a.title} tone={a.tone} grow disabled={busy} onPress={a.onPress}/>)}</Group>
+  </>;
+  const Shell=Modal as ModalComponent|undefined;
+  if(Shell)return <Shell title={title} open onOpenChange={open=>{if(!open&&!busy)onClose();}}><Shell.Content>{body}</Shell.Content></Shell>;
+  return <Card c={c}><Heading c={c}>{title}</Heading>{body}</Card>;
+}
+/** A dialog that asks before an action: 取消, then the action in red, or in the accent where nothing is lost. */
 export function Confirm({c,title,message,action,busy=false,error,danger=true,onConfirm,onCancel}:{c:Colors;title:string;message:ReactNode;action:string;
   busy?:boolean;error?:string;danger?:boolean;onConfirm:()=>void;onCancel:()=>void}) {
-  const body=<>
-    <Text style={{color:c.foreground,fontSize:14,lineHeight:21}}>{message}</Text>
-    {!!error&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger,fontSize:12,lineHeight:17}}>{error}</Text>}
-    <Group><Button c={c} title="取消" grow disabled={busy} onPress={onCancel}/>
-      <Button c={c} title={action} tone={danger?"danger":"primary"} grow disabled={busy} onPress={onConfirm}/></Group>
-  </>;
-  const Dialog=Modal as ModalComponent|undefined;
-  if(Dialog)return <Dialog title={title} open onOpenChange={open=>{if(!open&&!busy)onCancel();}}><Dialog.Content>{body}</Dialog.Content></Dialog>;
-  return <Card c={c}><Heading c={c}>{title}</Heading>{body}</Card>;
+  return <Dialog c={c} title={title} message={message} busy={busy} error={error} onClose={onCancel}
+    actions={[{title:"取消",onPress:onCancel},{title:action,tone:danger?"danger":"primary",onPress:onConfirm}]}/>;
+}
+/** Paseo's toast for an action that failed. A field's own validation stays under the field. */
+export function useFailure() {
+  const toast=useToast();
+  return useCallback((cause:unknown)=>{toast.error(cause instanceof Error?cause.message:String(cause));},[toast]);
+}
+/**
+ * Paseo's menu card, for a list that stays put, such as the @ list over the chat box. Menus that open from a button
+ * use Popover, which draws the same card.
+ */
+export function Menu({c,children,label,style}:{c:Colors;children:ReactNode;label?:string;style?:StyleProp<ViewStyle>}) {
+  const dim=tokens(c).dim;
+  return <View accessibilityRole="menu" accessibilityLabel={label} style={[{paddingVertical:4,borderRadius:8,borderWidth:1,borderColor:borderAccent(c),
+    backgroundColor:c.surface1,shadowColor:"#000",shadowOpacity:dim?.2:.04,shadowRadius:dim?8:16,shadowOffset:{width:0,height:4},elevation:dim?8:4},style]}>{children}</View>;
+}
+/**
+ * One item of a Menu or Popover, drawn by Paseo's menu row: an icon or avatar in front, a title with an optional line of
+ * detail, and a note on the right. `selected` is the current choice and gets the check. `active` is the item the
+ * keyboard is on, drawn as the mouse's hover.
+ */
+export function MenuItem({c,leading,title,detail,note,selected,active=false,disabled=false,destructive=false,touch=false,onPress,onHover,testID}:{c:Colors;leading?:ReactNode;title:string;
+  detail?:string;note?:string;selected?:boolean;active?:boolean;disabled?:boolean;destructive?:boolean;touch?:boolean;onPress:()=>void;onHover?:()=>void;testID?:string}) {
+  return <MenuRow c={c} Icon={Icon} testID={testID} label={title} detail={detail} selected={selected} active={active} disabled={disabled} destructive={destructive} touch={touch}
+    onPress={onPress} onHoverIn={onHover} leading={typeof leading==="string"?<Icon name={leading} size={14} color={c.foregroundMuted}/>:leading}
+    trailing={note?<View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+      <Text numberOfLines={1} style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{note}</Text>
+      {selected&&<Icon name="Check" size={16} color={c.foregroundMuted}/>}
+    </View>:undefined}/>;
+}
+/**
+ * Paseo's select-style trigger: the outline pill with a value and a chevron, which opens a Popover from `anchor`. It
+ * fits its value unless its container stretches it, and then the chevron sits at the end. `center` keeps a short
+ * value in the middle of a stretched pill instead. `style` places the trigger in its row.
+ */
+export function DropdownTrigger({c,title,label,leading,open,onPress,anchor,center=false,disabled=false,style,testID}:{c:Colors;title:string;label?:string;
+  leading?:ReactNode;open:boolean;onPress:()=>void;anchor:Ref<View>;center?:boolean;disabled?:boolean;style?:StyleProp<ViewStyle>;testID?:string}) {
+  return <View ref={anchor} collapsable={false} style={style}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label??title} aria-expanded={open} aria-haspopup="menu" disabled={disabled} onPress={onPress}
+      style={state=>({minHeight:32,flexDirection:"row",alignItems:"center",justifyContent:center?"center":"flex-start",gap:8,paddingHorizontal:16,
+        borderRadius:16,borderWidth:1,borderColor:tokens(c).outline,backgroundColor:"transparent",opacity:disabled?.5:state.pressed?.85:1})}>
+      {leading}
+      <Text numberOfLines={1} style={{flexGrow:center?0:1,flexShrink:1,color:c.foreground,fontSize:14,lineHeight:20,fontWeight:"500"}}>{title}</Text>
+      <View style={{transform:[{translateY:1}]}}><Icon name="ChevronDown" size={14} color={c.foregroundMuted}/></View>
+    </Pressable>
+  </View>;
+}
+/** Who wrote a chat message, or whom the @ list names: an Agent's profile icon in its color, the flow, or everyone. */
+export function ProfileAvatar({c,source,icon,color}:{c:Colors;source:"profile"|"flow"|"all";icon?:string;color?:string}) {
+  return <Icon name={source==="flow"?"Route":source==="all"?"AtSign":profileIcon(icon)} size={16}
+    color={source==="profile"&&color?color:c.foregroundMuted}/>;
 }
 // `label` names the tab for assistive tech when its visible title is a short form.
 export interface TabItem { key:string; title:string; label?:string; disabled?:boolean }
@@ -213,30 +276,9 @@ export function Tabs({c,items,active,onSelect,trailing}:{c:Colors;items:readonly
     {trailing&&<View style={{marginLeft:"auto"}}>{trailing}</View>}
   </View>;
 }
-// A pressable pill for something waiting on the maintainer: its status mark and a short text.
-export function Chip({c,tone,title,onPress}:{c:Colors;tone:StatusTone;title:string;onPress:()=>void}) {
-  const t=tokens(c), height=controlHeight("sm");
-  return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
-    style={state=>({flexDirection:"row",alignItems:"center",gap:6,height,maxWidth:"100%",paddingLeft:8,paddingRight:12,borderRadius:height/2,
-      borderWidth:1,borderColor:t.outline,backgroundColor:state.pressed||(state as Interaction).hovered?t.highlight:"transparent"})}>
-    <StatusMark c={c} tone={tone}/>
-    <Text numberOfLines={1} style={{color:c.foreground,fontSize:12,fontWeight:"500",flexShrink:1}}>{title}</Text>
-  </Pressable>;
-}
-// "blocked" is only stuck for an agent. A human node waits there for the maintainer's choice, a webhook for its event,
-// and a join for its other branches.
-export type PhaseKey=Execution["phase"]|"joining";
-export function phaseKey(state?:Execution,kind?:FlowNode["kind"]):PhaseKey {
-  if(!state)return "pending";
-  if(state.phase!=="blocked")return state.phase;
-  if(isWaitingForJoin(state))return "joining";
-  return kind==="human"||kind==="webhook"?"waiting":"blocked";
-}
-// Status colors follow Paseo's sidebar dots: blue runs, amber waits for the maintainer, red is stuck.
-export function phaseTones(c:Colors):Record<PhaseKey,string> {
-  const palette=statusPalette(c);
-  return {pending:c.foregroundMuted,running:palette.running,waiting:palette.needs_input,blocked:palette.failed,joining:c.foregroundMuted,done:c.statusSuccess};
-}
+export type PhaseKey=ProgressKey;
+export const phaseKey=progressKey;
+export { phaseTones };
 export const phaseTone=(c:Colors,state?:Execution,kind?:FlowNode["kind"])=>phaseTones(c)[phaseKey(state,kind)];
 /** The Paseo mark for a node's state. A join waiting on other branches rests like a node that has not started. */
 export function phaseStatus(key:PhaseKey):StatusTone {
@@ -249,23 +291,57 @@ export function runStatus(status:Run["status"],decisions=0,pendingArchive=0):Sta
   if(status==="closing")return "running";
   return status==="ready"||pendingArchive>0?"success":"idle";
 }
-/** A labelled text input. `trailing` puts a small action at the end of the label line. */
-export function Field({c,title,value,onChange,multi=false,autoGrow=false,hint,heading=false,maxLength,minHeight,trailing}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;autoGrow?:boolean;hint?:string;heading?:boolean;maxLength?:number;minHeight?:number;trailing?:ReactNode}) {
+type FieldSize="md"|"sm";
+const fieldText={md:{fontSize:14,lineHeight:20},sm:{fontSize:12,lineHeight:17}} as const;
+/**
+ * Paseo's text field: a surface2 fill with no line at rest, a faint line under the pointer, and a firmer line inside the
+ * accent ring while it has focus. `md` is 32 high and `sm` 28; a multiline field pads its text by 12 and starts at three
+ * lines. `flush` is Paseo's borderless field, which only fills in while it has focus.
+ */
+export function fieldStyle(c:Colors,{size="md",multiline=false,hovered=false,focused=false,flush=false}:
+  {size?:FieldSize;multiline?:boolean;hovered?:boolean;focused?:boolean;flush?:boolean}):TextStyle {
+  const text=fieldText[size];
+  if(flush)return {...text,color:c.foreground,borderRadius:8,borderWidth:0,outlineWidth:0,backgroundColor:focused?c.surface2:"transparent"};
+  const dim=tokens(c).dim, md=size==="md", height=md?32:28, inset=md?12:8;
+  return {...text,color:c.foreground,backgroundColor:c.surface2,borderWidth:1,borderRadius:md?8:6,paddingHorizontal:inset,
+    paddingVertical:multiline?inset:(height-text.lineHeight-2)/2,minHeight:multiline?text.lineHeight*3+inset*2+2:height,
+    borderColor:focused?translucent(c.foreground,dim?.11:.18):hovered?translucent(c.foreground,dim?.06:.09):"transparent",
+    textAlignVertical:multiline?"top":"center",
+    ...(focused?{outlineColor:c.accent,outlineStyle:"solid",outlineWidth:2,outlineOffset:1}:{outlineWidth:0})};
+}
+function useFieldState(onFocus?:TextInputProps["onFocus"],onBlur?:TextInputProps["onBlur"]) {
+  const [focused,setFocused]=useState(false),[hovered,setHovered]=useState(false);
+  return {focused,hovered,pointer:{onPointerEnter:()=>setHovered(true),onPointerLeave:()=>setHovered(false)},
+    input:{onFocus:((event)=>{setFocused(true);onFocus?.(event);}) as NonNullable<TextInputProps["onFocus"]>,
+    onBlur:((event)=>{setFocused(false);onBlur?.(event);}) as NonNullable<TextInputProps["onBlur"]>}};
+}
+/** A Paseo text field without a label, for search boxes and inline edits. `style` places it and `inputStyle` adjusts its text. */
+export const Input=forwardRef<TextInput,Omit<TextInputProps,"style"|"placeholderTextColor">&{c:Colors;size?:FieldSize;flush?:boolean;
+  style?:StyleProp<ViewStyle>;inputStyle?:StyleProp<TextStyle>}>(function Input({c,size="md",flush=false,style,inputStyle,onFocus,onBlur,...props},ref) {
+  const state=useFieldState(onFocus,onBlur);
+  return <View {...state.pointer} style={style}>
+    <PaseoInput ref={ref} {...props} {...state.input} placeholderTextColor={c.foregroundMuted}
+      style={[fieldStyle(c,{size,multiline:!!props.multiline,flush,focused:state.focused,hovered:state.hovered}),inputStyle]}/>
+  </View>;
+});
+/** A labelled Paseo text field. `heading` labels it like a section, and `bare` leaves the label out where a tab or header above already names it. */
+export function Field({c,title,value,onChange,multi=false,autoGrow=false,hint,heading=false,bare=false,maxLength,minHeight,trailing}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;autoGrow?:boolean;hint?:string;heading?:boolean;bare?:boolean;maxLength?:number;minHeight?:number;trailing?:ReactNode}) {
   const multiline=multi||autoGrow;
+  const state=useFieldState();
   const props:TextInputProps={accessibilityLabel:title,value,onChangeText:onChange,multiline,maxLength,placeholder:hint,placeholderTextColor:c.foregroundMuted,
-    style:{backgroundColor:c.surface0,borderWidth:1,borderColor:c.border,borderRadius:6,padding:8,color:c.foreground,fontSize:13,
-      minHeight:minHeight??(multiline?70:34),textAlignVertical:multiline?"top":"center"}};
-  const label=<Label c={c} muted={!heading}>{title}</Label>;
-  return <View style={{gap:6}}>
-    {trailing?<View style={{flexDirection:"row",alignItems:"center",gap:8}}><View style={{flex:1,minWidth:0}}>{label}</View>{trailing}</View>:label}
-    {autoGrow?<DescriptionInput {...props}/>:<TextInput {...props}/>}
+    ...state.input,style:[fieldStyle(c,{multiline,focused:state.focused,hovered:state.hovered}),minHeight!==undefined&&{minHeight}]};
+  const label=heading?<Text accessibilityRole="header" style={{color:c.foreground,fontSize:16,lineHeight:21,fontWeight:"500"}}>{title}</Text>:
+    <Text style={{color:c.foregroundMuted,fontSize:14,lineHeight:20}}>{title}</Text>;
+  return <View style={{gap:8}}>
+    {bare?null:trailing?<View style={{flexDirection:"row",alignItems:"center",gap:8}}><View style={{flex:1,minWidth:0}}>{label}</View>{trailing}</View>:label}
+    <View {...state.pointer}>{autoGrow?<DescriptionInput {...props}/>:<PaseoInput {...props}/>}</View>
   </View>;
 }
 function DescriptionInput(props:TextInputProps) {
   const input=useRef<TextInput>(null), lastWidth=useRef(0);
   const [nativeHeight,setNativeHeight]=useState<number>();
   useLayoutEffect(()=>fitDescriptionInput(Platform.OS,input.current),[props.value]);
-  return <TextInput {...props} ref={input} multiline scrollEnabled={false}
+  return <PaseoInput {...props} ref={input} multiline scrollEnabled={false}
     onLayout={event=>{
       const width=event.nativeEvent.layout.width;
       if(width!==lastWidth.current){lastWidth.current=width;fitDescriptionInput(Platform.OS,input.current);}
@@ -274,12 +350,12 @@ function DescriptionInput(props:TextInputProps) {
     style={[props.style,{lineHeight:20,flexShrink:0},nativeHeight!==undefined&&{height:nativeHeight}]}/>;
 }
 // Paseo's words where Flow means the same thing: "运行中" while work runs, "正在启动" while it starts.
-const phaseLabels={pending:"未开始",running:"运行中",waiting:"待维护者答复",blocked:"阻断",done:"已完成"} as const;
+const phaseLabels={pending:"未开始",running:"运行中",waiting:"待用户答复",blocked:"阻断",done:"已完成"} as const;
 export function nodePhaseLabel(state: Execution) {
   if (state.phase==="running" && state.launch!=="none") return "正在启动";
   return phaseLabels[state.phase];
 }
-// The run room's word for a node's state: a submission waits for acceptance and a human node for the maintainer's choice.
+// The run room's word for a node's state: a submission waits for acceptance and a human node for the user's choice.
 export function nodeStatusLabel(state: Execution, kind?: FlowNode["kind"]) {
   if (state.phase==="waiting" && state.pendingSubmission) return "待验收";
   if (kind==="human" && state.phase==="blocked" && !isWaitingForJoin(state)) return "待你判断";

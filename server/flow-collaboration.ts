@@ -3,20 +3,20 @@ import { broadcastTarget, outputs, type DecisionClaim, type Message, type Run, t
 
 export function decisionLine(text:string) {
   const line=text.trim();
-  if (!line || line.length>2000 || /[\r\n]/.test(line)) throw Error("每条判据须为单行，最多 2000 字");
+  if (!line || line.length>2000 || /[\r\n]/.test(line)) throw Error("每条决策须为单行，最多 2000 字");
   return line;
 }
 
 /** Run inside the submission transaction, after all delivery checks succeed. */
 export function appendDecisions(run:Run, node:string, agent:string, visit:number, items:DecisionClaim[]) {
   if (!items.length) return;
-  if (items.length>64) throw Error("一次最多声明 64 条判据");
+  if (items.length>64) throw Error("一次最多声明 64 条决策");
   const at=new Date().toISOString();
   const claims=new Set(run.decisionClaimKeys);
   const before=claims.size;
   for (const item of items) {
     const source=run.messages.find(m=>m.seq===item.sourceSeq);
-    if (source?.actor!=="user") throw Error("判据须引用本次 Flow 维护者的原话消息编号");
+    if (source?.actor!=="user") throw Error("决策须引用本次 Flow 用户的原话消息编号");
     const text=decisionLine(item.text);
     const signature=createHash("sha256").update(JSON.stringify([node,source.originSeq??source.seq,text])).digest("hex");
     if(claims.has(signature))continue;
@@ -40,10 +40,10 @@ export function flowContext(run:Run,node:WorkNode) {
   const decisions=run.decisions??[];
   const members=run.remoteSource?.members ?? run.graph.nodes;
   const lines=decisions.map(item=>{
-    const author=item.node ? (members.find(n=>n.id===item.node)?.name ?? item.node)+" · 第 "+item.visit+" 次" : "维护者";
-    return "- "+item.text+"　—— "+author+(item.updatedAt?"（维护者已修改）":"");
+    const author=item.node ? (members.find(n=>n.id===item.node)?.name ?? item.node)+" · 第 "+item.visit+" 次" : "用户";
+    return "- "+item.text+"　—— "+author+(item.updatedAt?"（用户已修改）":"");
   });
-  return [graph,"维护者判据（当前全部）",...(lines.length?lines:["（暂无）"])].join("\n");
+  return [graph,"用户决策（当前全部）",...(lines.length?lines:["（暂无）"])].join("\n");
 }
 
 export function chatAddress(run:Run,text:string,explicit?:string) {

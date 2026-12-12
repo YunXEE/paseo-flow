@@ -1,4 +1,4 @@
-import { drawingEntries, deliveryReview, isWaitingForJoin, joinWaitReason, outputTargets, type DeliveryReview, type Execution, type FlowNode, type Handoff, type OutputPort, type Run, type RunGraphEdit } from "../shared/flow";
+import { drawingEntries, deliveryReview, isWaitingForJoin, joinWaitReason, outputTargets, ownsNode, type DeliveryReview, type Execution, type FlowNode, type Handoff, type OutputPort, type Run, type RunGraphEdit } from "../shared/flow";
 import { forwardPredecessors } from "../shared/flow-topology";
 
 export function mergeHandoffs(handoffs: Handoff[]): Handoff {
@@ -49,12 +49,15 @@ export function recordCompletion(run: Run, node: FlowNode, choice?: boolean) {
   if (node.kind === "agent") {
     // A previously unseen session held for manual archive stays manual across later visits.
     state.review = {visit:state.visit, viewed:false, archive:state.review?.archive === "manual" ? "manual" : "none"};
-  } else if (choice) {
-    const upstream = ancestors(forwardPredecessors(run), node.id);
-    for (const [id, visit] of Object.entries(state.handoff?.agents ?? {})) {
-      const review = deliveryReview(run, id);
-      if (upstream.has(id) && review?.visit === visit) scheduleArchive(run, id, review);
-    }
+  } else if (choice) approveUpstream(run, node, state.handoff?.agents ?? {});
+}
+
+/** A passed gate schedules the archive of the sessions it approved. Each host archives the sessions it runs. */
+export function approveUpstream(run: Run, gate: FlowNode, agents: Readonly<Record<string, number>>) {
+  const upstream = ancestors(forwardPredecessors(run), gate.id);
+  for (const [id, visit] of Object.entries(agents)) {
+    const review = deliveryReview(run, id);
+    if (upstream.has(id) && ownsNode(run, id) && review?.visit === visit) scheduleArchive(run, id, review);
   }
 }
 
@@ -212,6 +215,7 @@ export function restoreDeliveryReviews(run: Run) {
 
 export function scheduleClosedDeliveries(run: Run) {
   for (const node of run.graph.nodes) {
+    if (!ownsNode(run, node.id)) continue;
     const review = deliveryReview(run, node.id);
     if (!review) continue;
     if (review.visit !== run.states[node.id].visit) run.states[node.id].review = review;

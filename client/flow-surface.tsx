@@ -1,9 +1,10 @@
-import { Fragment, memo, useMemo } from "react";
+import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import {freeOutputs, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { nodeStatusLabel, phaseKey, phaseStatus, phaseTones, webhookSourceNames, type Colors, type PhaseKey } from "./flow-ui";
 import { StatusMark } from "./status-mark";
-import { arrowAtMidpoint, nodeHeight, nodeWidth, outputPorts, portAt, sameLink, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
+import { nodeHeight, nodeWidth, outputPorts, portAt, sameLink, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
+import { placeArrows, routeHops, type Arrow } from "./flow-route";
 
 export const kindName = {agent:"Agent",human:"人工判断",webhook:"Webhook"} as const;
 export const nodeKinds = Object.keys(kindName) as FlowNode["kind"][];
@@ -31,26 +32,69 @@ const Grid=memo(function Grid({camera,size,c}:{camera:Camera;size:Size;c:Colors}
   };
   return <>{axis(true)}{axis(false)}</>;
 });
+// A focused crop keeps the selected node and its own lines at full strength and fades the rest.
+const dimmed=.3;
+function Faded({dim,children}:{dim:boolean;children:ReactNode}) {
+  return dim?<View pointerEvents="none" style={{position:absolute,left:0,top:0,right:0,bottom:0,opacity:dimmed}}>{children}</View>:<>{children}</>;
+}
+// Where a horizontal line jumps over the crossings it was given, in screen coordinates: one arc per crossing,
+// and one wider arc for crossings too close together. An arc that would reach the end of its segment is left out.
+function jumps(a:Point,b:Point,crossings:readonly number[],radius:number) {
+  const dir=Math.sign(b.x-a.x)||1, groups:[number,number][]=[];
+  for(const x of [...crossings].sort((p,q)=>(p-q)*dir)){
+    const last=groups[groups.length-1];
+    if(last&&Math.abs(x-last[1])<2*radius+2)last[1]=x;else groups.push([x,x]);
+  }
+  return groups.map(([x0,x1])=>[x0-dir*radius,x1+dir*radius] as const).filter(([s,e])=>(s-a.x)*dir>=.5&&(b.x-e)*dir>=.5);
+}
 // Points are in world coordinates, so a stored route keeps its identity while the camera stays put.
-const Wire=memo(function Wire({route,camera,tone,weight,preview=false}:{route:Point[];camera:Camera;tone:string;weight:number;preview?:boolean}) {
-  const points=route.map(p=>toScreen(p,camera));
-  const arrow=preview?null:arrowAtMidpoint(points);
-  // Arrows shrink with the drawing, so a zoomed-out graph does not turn into rows of chevrons.
-  const side=Math.max(4,Math.min(8,Math.round(10*camera.zoom))), tipOffset=side/Math.SQRT2, stroke=side<6?1.5:2;
-  return <>
-    {points.slice(1).map((b,i)=>{const a=points[i];return <View key={i} style={{position:absolute,
-      left:Math.min(a.x,b.x)-weight/2,top:Math.min(a.y,b.y)-weight/2,
-      width:Math.abs(a.x-b.x)+weight,height:Math.abs(a.y-b.y)+weight,borderRadius:weight,backgroundColor:tone}}/>;})}
-    {arrow&&<View testID="flow-wire-arrow" style={{position:absolute,
-      left:arrow.x-side/2-arrow.dx*tipOffset,top:arrow.y-side/2-arrow.dy*tipOffset,width:side,height:side,
-      borderRightWidth:stroke,borderTopWidth:stroke,borderColor:tone,transform:[{rotate:(45+Math.atan2(arrow.dy,arrow.dx)*180/Math.PI)+"deg"}]}}/>}
-  </>;
+// The arrow is a small filled triangle; a horizontal segment jumps over the vertical lines it crosses.
+// The jumps are drawn in a second pass (`jumps`) above every line, so each jump and its shadow sit over the line they cross.
+const Wire=memo(function Wire({route,camera,tone,weight,arrow,hops,preview=false,dim=false,jumps:jumpLayer=false}:{route:Point[];camera:Camera;tone:string;weight:number;
+  arrow?:Arrow|null;hops?:readonly (readonly number[])[];preview?:boolean;dim?:boolean;jumps?:boolean}) {
+  const z=camera.zoom, points=route.map(p=>toScreen(p,camera));
+  // Arrows shrink with the drawing, so a zoomed-out graph does not turn into rows of arrow heads.
+  const side=Math.max(4,Math.min(8,Math.round(10*z))), half=side*.55;
+  const head=!preview&&arrow?toScreen(arrow,camera):null;
+  // About 4–9 px on screen, never more than 8 world units, and never tighter than twice the line width.
+  const radius=Math.max(Math.min(8*z,Math.max(4,Math.min(9,7*z))),weight*2), drop=Math.max(1,weight*.8);
+  const pieces:{a:Point;b:Point;arc?:boolean}[]=[];
+  points.slice(1).forEach((b,i)=>{
+    const a=points[i], crossings=preview?undefined:hops?.[i];
+    if(!crossings?.length||Math.abs(a.y-b.y)>.5){pieces.push({a,b});return;}
+    let from=a;
+    for(const [s,e] of jumps(a,b,crossings.map(x=>x*z+camera.x),radius)){
+      pieces.push({a:from,b:{x:s,y:a.y}},{a:{x:s,y:a.y},b:{x:e,y:a.y},arc:true});
+      from={x:e,y:a.y};
+    }
+    pieces.push({a:from,b});
+  });
+  return <Faded dim={dim}>
+    {/* A jump is the top of a whole ring (a stadium when crossings merge): a whole ring keeps the border as thick as the line,
+       where a box with three rounded borders renders its curve thinner. The clip shows the top half and joins the line below.
+       A darker copy just below it is the shadow the jump casts on the line it passes over. */}
+    {pieces.map(({a,b,arc},i)=>{
+      if(!arc)return jumpLayer?null:<View key={i} style={{position:absolute,left:Math.min(a.x,b.x)-weight/2,top:Math.min(a.y,b.y)-weight/2,
+        width:Math.abs(a.x-b.x)+weight,height:Math.abs(a.y-b.y)+weight,borderRadius:weight,backgroundColor:tone}}/>;
+      if(!jumpLayer)return null;
+      const left=Math.min(a.x,b.x)-weight/2,top=a.y-radius-weight/2,width=Math.abs(b.x-a.x)+weight;
+      const ring=(color:string)=><View style={{width,height:2*radius+weight,borderWidth:weight,borderColor:color,borderRadius:radius+weight/2}}/>;
+      return <Fragment key={i}>
+        <View testID="flow-wire-jump-shadow" style={{position:absolute,left,top:top+drop,width,height:radius,overflow:"hidden",opacity:.45}}>{ring("#000")}</View>
+        <View testID="flow-wire-jump" style={{position:absolute,left,top,width,height:radius+weight,overflow:"hidden"}}>{ring(tone)}</View>
+      </Fragment>;
+    })}
+    {!jumpLayer&&head&&arrow&&<View testID="flow-wire-arrow" style={{position:absolute,left:head.x-side/2,top:head.y-half,width:0,height:0,
+      borderTopWidth:half,borderBottomWidth:half,borderLeftWidth:side,borderTopColor:"transparent",borderBottomColor:"transparent",borderLeftColor:tone,
+      transform:[{rotate:Math.atan2(arrow.dy,arrow.dx)*180/Math.PI+"deg"}]}}/>}
+  </Faded>;
 });
 // In a run the fill says how far a node got: tinted while it holds the run, faintly green when done, outlined before it starts.
 // Text that would be too small to read is left out, and the selected node gets a ring that shows at any zoom.
-// Once its text is readable, a started node shows its Paseo status mark; smaller, a colored stripe stands in for it.
-const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,delivered,run}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
-  state?:Execution;tones:Record<PhaseKey,string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>;run:boolean}){
+// In a run the input port carries the node's Paseo status mark, the idle mark before it starts; zoomed out too far
+// to read, a dot in the status color stands in for it.
+const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,delivered,run,dim=false}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
+  state?:Execution;tones:Record<PhaseKey,string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>;run:boolean;dim?:boolean}){
   const phase=state?.phase, key=phaseKey(state,n.kind);
   const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
   const live=run&&key!=="pending"&&key!=="done", idle=run&&key==="pending";
@@ -62,27 +106,27 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
   const kind = n.kind === "webhook" ? n.pullRequest ? "GitHub PR" : n.source ? webhookSourceNames[n.source.kind] : "Webhook" : kindName[n.kind];
   const caption=[n.kind==="agent" ? null : kind, state ? nodeStatusLabel(state,n.kind) : null].filter(Boolean).join(" · ");
   const line=selected||hover?2:1, diamond=h/Math.SQRT2;
-  const mark=run&&readable&&state&&key!=="pending"?<StatusMark c={c} tone={phaseStatus(key)}/>:null;
   const showCaption=!!caption&&(!run||z>=.7);
-  return <>
+  return <Faded dim={dim}>
     {run&&selected&&z<.6&&<View style={{position:absolute,left:x-5,top:y-5,width:w+10,height:h+10,borderRadius:8*z+5,borderWidth:2,borderColor:c.foreground,opacity:.5}}/>}
     {n.kind==="agent"?<View style={{position:absolute,left:x,top:y,width:w,height:h,backgroundColor:fill,
       borderColor:color,borderWidth:line,borderStyle,borderRadius:8*z,overflow:"hidden"}}>
-      {wash}
-      {phase && phase!=="pending" && !mark && <View testID={"flow-status-stripe-"+n.id}
-        style={{position:absolute,left:0,top:7*z,bottom:7*z,width:3*z,backgroundColor:tone,borderRadius:3}}/>}</View>:
+      {wash}</View>:
       <View style={{position:absolute,left:x+(w-diamond)/2,top:y+(h-diamond)/2,width:diamond,height:diamond,transform:[{scaleX:w/h}]}}>
         <View style={{width:diamond,height:diamond,backgroundColor:fill,borderColor:color,borderWidth:line,borderStyle,transform:[{rotate:"45deg"}],overflow:"hidden"}}>
           {wash}</View></View>}
     {entry&&readable&&<Text numberOfLines={1} style={{position:absolute,left:x+9*z,top:y-17*z,color:c.accent,fontSize:10*z,fontWeight:"600"}}>起点</Text>}
     {readable&&<View style={{position:absolute,left:x+(n.kind==="agent"?14:21)*z,top:y,
       width:w-(n.kind==="agent"?26:42)*z,height:h,justifyContent:"center",alignItems:n.kind==="agent"?"flex-start":"center"}}>
-      {(mark||showCaption)&&<View style={{flexDirection:"row",alignItems:"center",gap:4,maxWidth:"100%"}}>{mark}
-        {showCaption&&<Text numberOfLines={1} style={{color:run?c.foregroundMuted:tone,fontSize:10*z,fontWeight:"500",flexShrink:1}}>{caption}</Text>}</View>}
+      {showCaption&&<Text numberOfLines={1} style={{color:run?c.foregroundMuted:tone,fontSize:10*z,fontWeight:"500",maxWidth:"100%"}}>{caption}</Text>}
       <Text numberOfLines={2} style={{color:idle?c.foregroundMuted:c.foreground,fontSize:14*z,fontWeight:"600",textAlign:n.kind==="agent"?"left":"center"}}>{n.name}</Text>
     </View>}
     {(["in",...outputPorts(n)] as const).map(port=>{
       const p=toScreen(portAt(n,port),v),radius=Math.max(run?1.5:3,5*z);
+      if(run&&port==="in")return readable?<View key={port} testID={"flow-port-"+n.id+"-in"} style={{position:absolute,left:p.x-7,top:p.y-7,width:14,height:14,
+          borderRadius:7,backgroundColor:c.surface0,alignItems:"center",justifyContent:"center"}}><StatusMark c={c} tone={phaseStatus(key)}/></View>:
+        <View key={port} testID={"flow-port-"+n.id+"-in"} style={{position:absolute,left:p.x-radius,top:p.y-radius,width:radius*2,height:radius*2,borderRadius:radius,
+          backgroundColor:key==="pending"?c.surface0:tone,borderWidth:key==="pending"?1:0,borderColor:c.foregroundMuted}}/>;
       const tint=port==="in"?c.foregroundMuted:delivered?runOutletColor(c,delivered.get(n.id),port):outletColor(c,port);
       const labelOffset=canAppend&&port!=="in"&&freeOutputs(n).includes(port)?Math.max(12,8*z):8*z;
       return <Fragment key={port}><View testID={"flow-port-"+n.id+"-"+port} style={{position:absolute,left:p.x-radius,top:p.y-radius,width:radius*2,height:radius*2,
@@ -91,21 +135,28 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
           backgroundColor:c.surface0,fontSize:10*z,fontWeight:"700"}}>{outletName[port]}</Text>}
       </Fragment>;
     })}
-  </>;
+  </Faded>;
 });
-export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,delivered,canAppend=false}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
-  routes:RoutedLink[];selection:Selection;entry:readonly string[];preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean}) {
+// Lines thicken with the drawing, so they keep their weight against the nodes when zoomed in and stay fine when zoomed out.
+export const wireWeight=(zoom:number)=>Math.max(1.2,Math.min(2.8,1.7*zoom));
+export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,delivered,canAppend=false,focus}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
+  routes:RoutedLink[];selection:Selection;entry:readonly string[];preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean;
+  focus?:string}) {
   const tones=useMemo(()=>phaseTones(c),[c]);
+  const marks=useMemo(()=>({arrows:placeArrows(routes),hops:routeHops(routes)}),[routes]);
   const selected=new Set(selectedIds(selection));
   return <View pointerEvents="none" style={{position:absolute,left:0,right:0,top:0,bottom:0,overflow:"hidden"}}>
     <Grid c={c} size={size} camera={camera}/>
-    {routes.map(e=>{const active=selection&&"source" in selection&&sameLink(selection,e);
-      return <Wire key={JSON.stringify([e.source,e.port,e.target])} route={e.points} camera={camera}
-        tone={delivered?runOutletColor(c,delivered.get(e.source),e.port):active?c.accent:e.port==="next"?c.foregroundMuted:outletColor(c,e.port)} weight={active?3:1.7}/>;})}
-    {preview&&<Wire route={preview.points} camera={camera} tone={preview.tone} weight={2.5} preview/>}
+    {[false,true].map(jumps=>routes.map((e,i)=>{
+      if(jumps&&!marks.hops[i].some(x=>x.length))return null;
+      const active=selection&&"source" in selection&&sameLink(selection,e);
+      return <Wire key={(jumps?"jumps:":"")+JSON.stringify([e.source,e.port,e.target])} route={e.points} camera={camera} arrow={marks.arrows[i]} hops={marks.hops[i]}
+        tone={delivered?runOutletColor(c,delivered.get(e.source),e.port):active?c.accent:e.port==="next"?c.foregroundMuted:outletColor(c,e.port)} weight={wireWeight(camera.zoom)+(active?1.3:0)}
+        dim={!!focus&&e.source!==focus&&e.target!==focus} jumps={jumps}/>;}))}
+    {preview&&<Wire route={preview.points} camera={camera} tone={preview.tone} weight={wireWeight(camera.zoom)+.8} preview/>}
     {nodes.map(n=>{const p=toScreen(n,camera);
       if(p.x+nodeWidth*camera.zoom < -20||p.y+nodeHeight(n)*camera.zoom < -20||p.x>size.width+20||p.y>size.height+20)return null;
       return <Tile key={n.id} n={n} c={c} v={camera} selected={selected.has(n.id)}
-        entry={entry.includes(n.id)} hover={target===n.id} state={states?.[n.id]} tones={tones} canAppend={canAppend} delivered={delivered} run={!!states}/>;})}
+        entry={entry.includes(n.id)} hover={target===n.id} state={states?.[n.id]} tones={tones} canAppend={canAppend} delivered={delivered} run={!!states} dim={!!focus&&n.id!==focus}/>;})}
   </View>;
 }

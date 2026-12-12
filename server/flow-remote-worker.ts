@@ -88,7 +88,7 @@ export class RemoteFlowWorker {
     const pending=new Set(run.remoteSource?.pendingDecisionIds);
     const decisions=(run.decisions??[]).filter(d=>pending.has(d.id)).map(d=>{
       const original=run.messages.find(m=>m.seq===d.sourceSeq && m.actor==="user")?.originSeq;
-      if(!original)throw Error("远端判据缺少原群用户消息");
+      if(!original)throw Error("远端决策缺少原群用户消息");
       return {...d,sourceSeq:original,visit:job.visit};
     });
     const progress={contextSeq:run.remoteContextSeq,resultSeq:run.messages.length,archived:state.archived,decisions,
