@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { PaseoApi, PaseoWorkspace, PaseoWorkspaceUpdate } from "@getpaseo/client";
+import type { PaseoApi, PaseoWorkspace, PaseoWorkspaceUpdate } from "./paseo-types";
 import { watchSidebarDirectory, type HostDirectory } from "./sidebar-directory-stream";
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));

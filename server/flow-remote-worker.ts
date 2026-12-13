@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoApi } from "./paseo-types";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
 import type { Run } from "../shared/flow";
 import { readArtifact } from "./flow-artifacts";

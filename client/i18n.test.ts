@@ -75,11 +75,13 @@ test("daemon messages are translated by template and keep names and unknown caus
   english("en");
   try {
     assert.equal(trText("请为「新节点」选择新建工作树的项目"), "Choose the project for the new worktree of “新节点”");
+    assert.equal(trText("加锁「Art/Ship.fbx」失败：missing protocol\n解锁「Art/Old.png」失败：lock not found"),
+      "Couldn't lock “Art/Ship.fbx”: missing protocol\nCouldn't unlock “Art/Old.png”: lock not found");
     assert.equal(trText("请为「测试结果」选择 Webhook 来源"), "Choose a webhook source for “测试结果”");
     assert.equal(trText("阻断 · 命令超时\n需要你处理：请在运行主机安装并登录 GitHub CLI (gh)"),
       "Blocked · The command timed out\nWhat you need to do: Install GitHub CLI (gh) on the run host and sign in");
     assert.equal(trText("更新运行图 · 新增 2 个节点，新增 1 条连线"), "Run graph updated · added 2 nodes, added 1 connection");
-    assert.equal(trText("读取项目失败。无法识别 Paseo 本机端点"), "Couldn't read projects. Couldn't find this host's Paseo endpoint");
+    assert.equal(trText("读取项目失败。工作区目录不可用"), "Couldn't read projects. The workspace folder isn't available");
     assert.equal(trText("GitHub 合并受阻 · BLOCKED\n未解决的审查线程：2"), "GitHub merge blocked · BLOCKED\nUnresolved review threads: 2");
     assert.equal(trText("connect ECONNREFUSED 127.0.0.1:6767"), "connect ECONNREFUSED 127.0.0.1:6767");
     assert.equal(trText("某个 Agent 写的话，含逗号，也原样保留"), "某个 Agent 写的话，含逗号，也原样保留");

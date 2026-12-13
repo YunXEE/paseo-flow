@@ -22,12 +22,19 @@ test("the sidebar groups workspaces by run and orders groups by their most urgen
   assert.deepEqual(groups[2].rows.map(r => r.key), ["h:plain"]);
 });
 
-test("nodes waiting to be archived leave the sidebar and a run left without rows keeps its title", () => {
+test("viewed nodes waiting to be archived leave the sidebar and a run left without rows keeps its title", () => {
   const groups = sidebarRunGroups([w("n1", 0), w("shared", 1)],
     [{ host: "h", badges: [badge("n1", "r1", { phase: "done", pendingArchive: true }), badge("shared", "r1", { phase: "done", pendingArchive: true, ownWorkspace: undefined })] }],
     [{ host: "h", runs: [run("r1", { status: "ready", completed: 4, progress: { done: 4, running: 0, waiting: 0, joining: 0, blocked: 0 } })] }]);
   assert.deepEqual(groups.map(g => [g.title, g.rows.map(r => r.key), g.finished]), [["Run r1", [], true], ["其他工作区", ["h:shared"], false]]);
   assert.equal(runGroupDetail(groups[0].run!), "4/4");
+  // Unviewed, it stays; with background workspaces shown, a viewed one comes back as 待归档.
+  const unviewed = sidebarRunGroups([w("n1", 0)], [{ host: "h", badges: [badge("n1", "r1", { phase: "done", pendingArchive: true, unviewed: true })] }],
+    [{ host: "h", runs: [run("r1")] }]);
+  assert.deepEqual(unviewed[0].rows.map(r => [r.key, r.flowState?.state]), [["h:n1", "待查看"]]);
+  const background = sidebarRunGroups([w("n1", 0)], [{ host: "h", badges: [badge("n1", "r1", { phase: "done", pendingArchive: true })] }],
+    [{ host: "h", runs: [run("r1")] }], { background: true });
+  assert.deepEqual(background[0].rows.map(r => [r.key, r.flowState?.state]), [["h:n1", "待归档"]]);
   assert.equal(runGroupDetail(run("r2", { waiting: 1, blocked: 1, progress: { done: 2, running: 1, waiting: 1, joining: 0, blocked: 1 } })), "2/4");
 });
 

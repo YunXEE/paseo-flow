@@ -1,4 +1,4 @@
-import type { PaseoAgentConfig, PaseoApi } from "@getpaseo/client";
+import type { PaseoAgentConfig, PaseoApi } from "./paseo-types";
 import type { LaunchProfile, ProfileChoice, WorkNode } from "../shared/flow";
 
 type HostProfile = NonNullable<Awaited<ReturnType<PaseoApi["config"]["get"]>>["config"]["agentProfiles"]>[number];

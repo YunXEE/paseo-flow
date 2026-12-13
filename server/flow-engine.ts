@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { successorPosition } from "../shared/flow-layout";
 import { deliveredOutputs, forwardPredecessors } from "../shared/flow-topology";
-import { approveUpstream, mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordCompletion } from "./flow-delivery-review";
+import { mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordCompletion, settleArchives } from "./flow-delivery-review";
 import {
   drawingEntries, progressKey, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
   canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
@@ -98,14 +98,11 @@ export function localSeq(run: Run, ref: MessageRef): number | undefined {
   return run.messages.find(m => m.author?.host === ref.host && m.author.seq === ref.seq)?.seq;
 }
 
-/**
- * Enters the targets this copy runs, and records a crossing for the targets other hosts run. A human "yes" is
- * recorded even without such targets: each host archives the approved sessions it runs.
- */
+/** Enters the targets this copy runs, and records a crossing for the targets other hosts run. */
 function dispatch(run: Run, source: string | null, port: OutputPort | undefined, visit: number, targets: readonly string[], handoff?: Handoff, choice?: boolean) {
   for (const target of targets) if (ownsNode(run, target)) enter(run, target, source, handoff);
   const elsewhere = targets.filter(target => !ownsNode(run, target));
-  if (!run.replica || (!elsewhere.length && choice !== true)) return;
+  if (!run.replica || !elsewhere.length) return;
   run.replica.crossings.push({id:randomUUID(), source, ...(port && {port}), visit, targets:elsewhere,
     ...(handoff && {agents:handoff.agents, suggestions:handoff.suggestions.map(seq => messageRef(run, seq))}),
     ...(choice !== undefined && {choice}), by:run.replica.self});
@@ -124,14 +121,32 @@ export function applyCrossing(run: Run, crossing: Crossing): boolean {
     const suggestions = (crossing.suggestions ?? []).map(ref => localSeq(run, ref));
     if (suggestions.some(seq => seq === undefined)) return false;
     const handoff = crossing.source ? {agents:crossing.agents ?? {}, suggestions:suggestions as number[]} : undefined;
-    const gate = run.graph.nodes.find(node => node.id === crossing.source);
-    if (crossing.choice && gate) approveUpstream(run, gate, crossing.agents ?? {});
     const mine = crossing.targets.filter(target => replica.owners[target] === replica.self);
     if (mine.length) run.status = "active";
     for (const target of mine) enter(run, target, crossing.source, handoff);
   }
   replica.applied.push(crossing.id);
   return true;
+}
+
+/**
+ * The nodes that work, wait, collect a join, or that some path of the graph leads to from them, including the targets
+ * of crossings still on their way. A delivered task outside this set is unreachable: no unfinished node can send work
+ * back to it.
+ */
+export function reachableNodes(run: Run): Set<string> {
+  const nodes = new Map(run.graph.nodes.map(node => [node.id, node]));
+  const live = new Set(run.graph.nodes.filter(node => {
+    const state = run.states[node.id];
+    return state && (state.phase === "running" || state.phase === "waiting" || state.phase === "blocked" || state.queued > 0 ||
+      Object.values(state.arrivals).some(Boolean));
+  }).map(node => node.id));
+  if (run.replica && crossingsInFlight(run)) for (const crossing of run.replica.crossings) for (const target of crossing.targets) live.add(target);
+  for (const work = [...live]; work.length;) {
+    const node = nodes.get(work.pop()!);
+    for (const target of node ? outputs(node) : []) if (!live.has(target)) { live.add(target); work.push(target); }
+  }
+  return live;
 }
 
 /** Whether a crossing still waits for the host of one of its targets. */
@@ -242,6 +257,8 @@ function activate(s: Execution, n: FlowNode, from: string | null, delivery:numbe
   if (handoff) s.handoff = handoff;
   else delete s.handoff;
   if (n.kind === "agent") nextAgentSession(s);
+  // A new visit declares its own paths.
+  delete s.declaration; delete s.claimNotice;
   if (n.join === "all") s.joinWaiting = false;
   s.visit++; s.from=from; s.result=""; s.reason=""; s.launch="needed";
   s.phase=n.kind === "human" ? "blocked" : "running";
@@ -266,7 +283,7 @@ export function finish(r: Run, id: string, visit: number, summary: string, choic
   append(r,"system",n.name,(choice===undefined?"已交付":choice?"是":"否")+" · "+summary,id);
   const entry = r.messages[r.messages.length-1];
   if (n.kind === "human" && choice === false && suggestion) r.messages[r.messages.length-1].suggestion = suggestion;
-  recordCompletion(r,n,choice);
+  recordCompletion(r,n);
   const handoff=outgoingHandoff(r,n);
   const exit=s.lastExit;
   const dest=outputTargets(n,exit);
@@ -281,6 +298,7 @@ export function finish(r: Run, id: string, visit: number, summary: string, choic
  * nodes every host runs, and the crossings still on their way. Only the starting host notes that the run is ready.
  */
 export function settleRun(run: Run) {
+  if (run.status === "active" || run.status === "ready") settleArchives(run, reachableNodes(run));
   if (Object.values(run.states).some(s => s.phase === "running" || s.phase==="waiting" || (s.phase === "blocked" && !isWaitingForJoin(s))) ||
       crossingsInFlight(run)) {
     if (run.replica && run.status === "ready") run.status = "active";
@@ -434,6 +452,8 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
   if (links.length) changes.push("新增 " + links.length + " 条连线");
   if (positionChanges) changes.push("调整 " + positionChanges + " 个节点的位置");
   if (changes.length) append(run, "system", "Flow", "更新运行图 · " + changes.join("，"));
+  // A new link back to a delivered task makes it reachable again.
+  settleArchives(run, reachableNodes(run));
   if (!roots.length && !handoffs.length && !releaseArrivals.length) return;
   run.status = "active";
   // Another host releases the joins it runs when it adopts this graph.
@@ -493,7 +513,7 @@ export function retry(r: Run, n: FlowNode, visit: number, note?: string) {
   const retryNote=note?.trim();
   if (!retryNote || retryNote.length>4000) throw Error("请填写 1 至 4000 字的重试说明");
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";
-  delete s.requiredAction;
+  delete s.requiredAction;delete s.declaration;delete s.claimNotice;
   s.delivery=r.messages.length;delete s.replyTo;delete s.remindedAt;delete s.lastInteractionAt;
   s.retryNote=retryNote;
   append(r,"system","用户","重试说明 · "+retryNote,n.id);

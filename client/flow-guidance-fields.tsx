@@ -121,7 +121,7 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit,only}:Props) {
           </Pressable>)}
         </ScrollView> : <View style={{padding:8,gap:5}}>
           <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
-            <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{!cwd?tr("选择 Workspace 后可查找 Skill。"):catalog.needsProfile?tr("为此节点选择 Agent Profile 后可查找 Skill。"):
+            <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{!cwd?tr("选择 Workspace 后可查找 Skill。"):catalog.noConversation?tr("Skill 要从这个 Workspace 里已有的 Agent 会话读取，目前还没有可用的会话。"):
               catalog.isLoading?tr("正在读取 Workspace Skill…"):catalog.error??(query?tr("没有匹配的 Skill。"):tr("当前 Workspace 没有可用的 Skill。"))}</Text>
             {!!catalog.error&&<Button c={c} size="sm" tone="ghost" icon="RotateCw" title={tr("重新读取 Skill")} onPress={catalog.retry}/>}
           </View>

@@ -11,7 +11,7 @@ export async function resolveCommit(cwd:string,ref:string) {
   return (await git(cwd,["rev-parse","--verify",ref+"^{commit}"])).trim();
 }
 /** Rejects a commit that is a merge, is not on the current branch, or touches a path outside the allowed scope. */
-export async function checkCommitScope(cwd:string,hash:string,scope:readonly string[]) {
+export async function checkCommitScope(cwd:string,hash:string,scope:readonly string[],label="允许路径") {
   const short=hash.slice(0,8);
   const parents=(await git(cwd,["rev-list","--parents","-n","1",hash])).trim().split(/\s+/).length-1;
   if(parents>1)throw Error("提交 "+short+" 是合并提交，请交付实际改动的提交");
@@ -20,8 +20,8 @@ export async function checkCommitScope(cwd:string,hash:string,scope:readonly str
   // Without rename detection a move lists both the deleted and the added path, so both sides are checked.
   const changed=(await git(cwd,["diff-tree","--no-commit-id","--name-only","-r","-z","--root","--no-renames",hash])).split("\0").filter(Boolean);
   const outside=changed.filter(path=>!inCommitScope(path,scope));
-  if(outside.length)throw Error("提交 "+short+" 改动了允许路径以外的 "+outside.length+" 个文件："+outside.slice(0,20).join("、")
-    +(outside.length>20?" 等":"")+"。允许路径："+scope.join("、"));
+  if(outside.length)throw Error("提交 "+short+" 改动了"+label+"以外的 "+outside.length+" 个文件："+outside.slice(0,20).join("、")
+    +(outside.length>20?" 等":"")+"。"+label+"："+scope.join("、"));
 }
 async function deliveredCommits(cwd:string,value:string,check:Extract<DeliveryCheck,{type:"commit"}>) {
   const scope=check.paths?.length?check.paths.map(scopePath):null,hashes:string[]=[];

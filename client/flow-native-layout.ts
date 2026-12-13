@@ -3,6 +3,9 @@ import { tr } from "./i18n";
 
 export const flowPluginId = "paseo-flow";
 export const taskPanelId = "flow-task";
+/** Flow 更改, which the LFS composer pill opens. */
+export const changesPanelId = "flow-changes";
+const changesPanel = `${flowPluginId}/${changesPanelId}`;
 const taskPanel = `${flowPluginId}/${taskPanelId}`;
 const oldTaskPanel = `${flowPluginId}/agent-flow-task`;
 // Flow 1.5.8 and earlier had categorized changes tabs in the Explorer. A saved layout can still hold them.
@@ -130,18 +133,25 @@ function nextFrame() {
   });
 }
 
-// A Flow project shows Paseo's own changes view in place of its Files tab. Every project drops the
-// retired categorized tabs.
-export function watchNativeRepositoryExplorer(layout: PluginWorkspaceLayout, repository: boolean) {
+/** Whether a workspace's Explorer still waits for its first tidy on this client. */
+export interface FirstExplorerVisit { pending(): boolean; done(): void }
+// Paseo opens its Files and Changes tabs in every Explorer. The first time a workspace's Explorer shows on this client,
+// Flow leaves only Flow 任务 there; the user can open Paseo's tabs again, and Flow leaves them alone after that. Every
+// workspace drops the retired categorized tabs.
+export function watchNativeExplorer(layout: PluginWorkspaceLayout, visit: FirstExplorerVisit) {
   let queued = false;
   let stopped = false;
   function update() {
     const { pane, tabs, selected } = explorerTabs(layout.get());
     if (!pane) return;
     for (const tab of tabs) if (retiredPanels.has(tab.panelId)) layout.close(tab.id);
-    if (!repository) return;
-    const native = tabs.find(tab => tab.panelId === nativeChangesPanel);
-    if (native && (selected?.panelId === filesPanel || retiredPanels.has(selected?.panelId ?? ""))) layout.focus(native.id);
+    if (!visit.pending()) return;
+    visit.done();
+    // The task opens first, so the Explorer never empties while Paseo's tabs close.
+    if (!tabs.some(tab => isTask(tab.panelId))) layout.open({ panelId: taskPanelId }, { placement: { type: "explorer" } });
+    for (const tab of tabs) if (tab.panelId === filesPanel || tab.panelId === nativeChangesPanel) layout.close(tab.id);
+    // A pill that opened Flow 更改 is what showed the Explorer, so it stays in front of Flow 任务.
+    if (selected?.panelId === changesPanel) layout.focus(selected.id);
   }
   // A single native command may update visibility, tab membership and selection in succession.
   const stop = layout.subscribe(() => {

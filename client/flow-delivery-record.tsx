@@ -3,7 +3,7 @@ import { Platform, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { archiveDelivery, markDeliveryViewed, type DeliveryReview } from "../shared/flow";
-import { observeVisibleDelivery } from "./flow-delivery-visibility";
+import { canWatchVisibility, observeVisibleDelivery, scrollIntoView } from "./web";
 import { deliveryMarkdown } from "./flow-history";
 import { Button, Label, StatusBadge, useFailure, type Colors, type StatusTone } from "./flow-ui";
 import { useHostRpc } from "./owner-rpc";
@@ -25,7 +25,7 @@ export function DeliveryRecord({c,host,owner,run,node,review,active,selected,onS
   const viewed=review.viewed||viewedHere;
   const archived=review.archive==="archived",manual=review.archive==="manual";
   const canArchive=manual||review.archive==="none";
-  const canObserve=Platform.OS==="web"&&typeof IntersectionObserver!=="undefined";
+  const canObserve=canWatchVisibility(Platform.OS);
   const refresh=useCallback(()=>Promise.all([
     cache.invalidateQueries({queryKey:["flow-room",host,run]}),
     cache.invalidateQueries({queryKey:["flow-index",host]}),
@@ -44,12 +44,12 @@ export function DeliveryRecord({c,host,owner,run,node,review,active,selected,onS
   },[active,archived,failure,mark,node,refresh,run,viewed,visit]);
   useLayoutEffect(()=>{
     if(!active||!selected||!canObserve||viewed||archived||failed||!marker.current)return;
-    return observeVisibleDelivery(marker.current as unknown as HTMLElement,()=>void acknowledge());
+    return observeVisibleDelivery(Platform.OS,marker.current,()=>void acknowledge());
   },[active,selected,canObserve,viewed,archived,failed,acknowledge,attempt]);
   function viewDelivery(){
     if(!canObserve){void acknowledge();return;}
     onSelect();setFailed(false);retry(v=>v+1);
-    (marker.current as unknown as HTMLElement|null)?.scrollIntoView({block:"nearest"});
+    scrollIntoView(Platform.OS,marker.current);
   }
   async function archiveVisit(){
     if(!active||!viewed||!canArchive||operation.current)return;

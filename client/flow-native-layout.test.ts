@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import test, { type TestContext } from "node:test";
-import { parseHTML } from "linkedom";
+import test from "node:test";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
-import { closeOldNativeTasks, revealExplorer, showExplorerPanel, watchNativeRepositoryExplorer, whenNativeLayoutReady } from "./flow-native-layout";
-import { installRepositoryExplorer, revealMaximizedAgent } from "./flow-task-layout";
+import { closeOldNativeTasks, revealExplorer, showExplorerPanel, watchNativeExplorer, whenNativeLayoutReady } from "./flow-native-layout";
 import { currentTaskRequest, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
 
 function hostLayout(ws: WorkspaceRef, visible: boolean, ready = true) {
@@ -185,38 +183,69 @@ test("cold navigation cancels the waiting host and restores a collapsed Explorer
   assert.equal(dock(b.layout), b.changes);
 });
 
-test("a Flow project's Explorer still shows Paseo's changes when no host DOM is available",()=>{
-  const ws=workspace("no-host-dom"), h=hostLayout(ws,true);
-  h.layout.focus(h.files);
-  const stop=installRepositoryExplorer(ws,true,h.layout);
-  assert.equal(dock(h.layout),h.changes);
+const firstVisit = () => {
+  const seen = new Set<string>();
+  return (key: string) => ({ pending: () => !seen.has(key), done: () => { seen.add(key); } });
+};
+
+test("a workspace's first Explorer leaves only Flow 任务, and Paseo's tabs the user opens again stay", async () => {
+  const visit = firstVisit(), hidden = hostLayout(workspace("hidden"), false);
+  const waiting = watchNativeExplorer(hidden.layout, visit("hidden"));
+  assert.deepEqual(hidden.opened, []);
+  assert.ok(hidden.layout.get().tabs.some(t => t.id === hidden.files));
+  hidden.layout.explorer.show();
+  await Promise.resolve();
+  assert.deepEqual(hidden.layout.get().tabs.filter(t => t.paneId === "dock").map(t => t.panelId), ["paseo-flow/flow-task"]);
+  waiting();
+  assert.equal(hidden.listeners.size, 0);
+
+  const h = hostLayout(workspace("shown"), true);
+  const stop = watchNativeExplorer(h.layout, visit("shown"));
+  const task = dock(h.layout);
+  assert.deepEqual(h.layout.get().tabs.filter(t => t.paneId === "dock").map(t => t.id), [task]);
+  const files = h.add("paseo/files", "dock");
+  h.layout.focus(files);
+  await Promise.resolve();
+  assert.equal(dock(h.layout), files);
   stop();
-  assert.equal(h.listeners.size,0);
+  // Another client of the same workspace, or a later launch, finds it already tidied.
+  const again = hostLayout(workspace("shown"), true);
+  watchNativeExplorer(again.layout, visit("shown"))();
+  assert.ok(again.layout.get().tabs.some(t => t.id === again.files));
 });
 
-test("native project modes preserve a manually chosen Explorer tab and remove only the plugin's retired tabs", async () => {
+test("a pill that opens Flow 更改 in a first Explorer keeps it in front of Flow 任务", async () => {
+  const h = hostLayout(workspace("pill"), true);
+  const changes = h.add("paseo-flow/flow-changes", "dock", { view: "lfs" });
+  h.layout.focus(changes);
+  const stop = watchNativeExplorer(h.layout, firstVisit()("pill"));
+  assert.deepEqual(h.layout.get().tabs.filter(t => t.paneId === "dock").map(t => t.panelId), ["paseo-flow/flow-changes", "paseo-flow/flow-task"]);
+  assert.equal(dock(h.layout), changes);
+  stop();
+});
+
+test("a tidied Explorer keeps a manually chosen tab and removes only the plugin's retired tabs", async () => {
   const ws = workspace("project"), h = hostLayout(ws, true), route = nav();
   const old = h.add("paseo-flow/agent-flow-task", "dock", { agentId: "old" });
   await openSidebarConversation(route, h.client, ws, agent(ws, "node"), "run");
   const task = dock(h.layout);
   // Flow 1.5.8 and earlier saved a categorized changes tab in the Explorer.
   const retired = h.add("paseo-flow/workspace-changes", "dock");
-  const stop = watchNativeRepositoryExplorer(h.layout, true);
+  const tidied = { pending: () => false, done: () => assert.fail("already tidied") };
+  const stop = watchNativeExplorer(h.layout, tidied);
   assert.ok(!h.layout.get().tabs.some(t => t.id === retired));
   assert.equal(dock(h.layout), task);
   closeOldNativeTasks(h.layout);
   assert.ok(!h.layout.get().tabs.some(t => t.id === old));
   h.layout.focus(h.files);
   await Promise.resolve();
-  assert.equal(dock(h.layout), h.changes);
-  await openSidebarWorkspace(route, ws, false, h.client);
-  assert.equal(dock(h.layout), h.changes);
+  assert.equal(dock(h.layout), h.files);
   stop();
   const stale = h.add("paseo-flow/agent-changes", "dock", { agentId: "a1" });
-  const nativeProject = watchNativeRepositoryExplorer(h.layout, false);
+  const later = watchNativeExplorer(h.layout, tidied);
   assert.ok(!h.layout.get().tabs.some(t => t.id === stale));
   assert.ok(h.layout.get().tabs.some(t => t.id === task));
-  nativeProject();
+  later();
   assert.equal(h.listeners.size, 0);
 });
 
@@ -253,59 +282,3 @@ test("a peer installation sees the task request and the workbench opens on the w
   assert.equal(peer.currentTaskRequest("local", ws.id), undefined);
 });
 
-function hostDocument(t: TestContext, body: string, hasSelector = true) {
-  const { document } = parseHTML("<html><head></head><body>" + body + "</body></html>");
-  const saved = new Map(["document", "CSS"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const));
-  Object.defineProperty(globalThis, "document", { configurable: true, value: document });
-  Object.defineProperty(globalThis, "CSS", { configurable: true, value: { supports: () => hasSelector } });
-  t.after(() => {
-    for (const [key, descriptor] of saved) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
-  });
-  for (const el of Array.from(document.querySelectorAll("*"))) Object.assign(el, {
-    getClientRects: () => el.closest("[hidden]") ? [] : [{}],
-    getBoundingClientRect: () => el.closest('[hidden],[data-testid="split-group-child-hidden"]') ? { width: 0, height: 0 } : { width: 300, height: 240 },
-  });
-  return document;
-}
-
-test("a selected agent behind another maximized pane restores Paseo's split only in its own deck", t => {
-  const maximized = (host: string, hidden = "") => `<main data-testid="workspace-deck-entry-${host}:same-id" ${hidden}>
-    <div data-testid="split-group-child-hidden"><section data-testid="workspace-pane-main">
-      <button data-testid="workspace-tab-agent_child" aria-selected="true"></button></section></div>
-    <div data-testid="split-group-child"><section data-testid="workspace-pane-right">
-      <button data-testid="workspace-tab-agent_front" aria-selected="true"></button>
-      <button data-testid="workspace-restore-pane"></button></section></div></main>`;
-  const document = hostDocument(t, maximized("owner") + maximized("other") + maximized("background", "hidden"));
-  const pressed: string[] = [];
-  for (const button of Array.from(document.querySelectorAll<HTMLElement>('[data-testid="workspace-restore-pane"]'))) {
-    button.onclick = () => { pressed.push(button.closest("main")!.getAttribute("data-testid")!); };
-  }
-  revealMaximizedAgent(workspace("owner"), "front");
-  revealMaximizedAgent(workspace("background"), "child");
-  revealMaximizedAgent(workspace("missing"), "child");
-  assert.deepEqual(pressed, []);
-  revealMaximizedAgent(workspace("owner"), "child");
-  assert.deepEqual(pressed, ["workspace-deck-entry-owner:same-id"]);
-});
-
-test("a Flow project's repository tabs only add a stylesheet scoped to its workspace deck", t => {
-  const document = hostDocument(t, "");
-  const ws = workspace("css"), h = hostLayout(ws, true);
-  const stop = installRepositoryExplorer(ws, true, h.layout);
-  const rules = document.head.querySelector("style")!.textContent!;
-  assert.match(rules, /workspace-deck-entry-css:same-id/);
-  assert.match(rules, /workspace-tab-files/);
-  assert.match(rules, /workspace-tab-changes_tree/);
-  stop();
-  assert.equal(document.head.querySelector("style"), null);
-  assert.equal(h.listeners.size, 0);
-  installRepositoryExplorer(ws, false, h.layout)();
-  assert.equal(document.head.querySelector("style"), null);
-});
-
-test("hosts without :has() keep Paseo's own Explorer tabs", t => {
-  const document = hostDocument(t, "", false);
-  const h = hostLayout(workspace("plain-css"), true);
-  installRepositoryExplorer(workspace("plain-css"), true, h.layout)();
-  assert.equal(document.head.querySelector("style"), null);
-});

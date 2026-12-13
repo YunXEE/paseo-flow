@@ -8,8 +8,9 @@ import { statusPalette } from "./status-colors";
 import { ProjectTile, projectTileSize, workspaceTreeAxis } from "./sidebar-project-tile";
 import { WorkspaceMenu, type WorkspaceActions } from "./sidebar-menu";
 import { WorkspaceMetaLine, type WorkspaceMetadata } from "./sidebar-metadata";
-import { compactCount, type DiffCounts } from "./pill-model";
+import { compactCount, lfsViolet, type DiffCounts } from "./pill-model";
 import { DisplayMenu, type DisplayControl } from "./sidebar-display-menu";
+import { showsFocusRing, sidebarPressStyle, watchMedia } from "./web";
 import { formatRowTime, type SidebarDisplay } from "./sidebar-display";
 import { RunProgressBar, type ProgressCounts } from "./run-progress";
 import { visibleGroupRows, type RunGroup, type RunGroupRow } from "./sidebar-runs";
@@ -23,9 +24,6 @@ const appearance = createContext<{
 export function useSidebarLook() { return useContext(appearance)!; }
 
 const headerButtonStyle = { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 6 } as const;
-const sidebarWebStyles = `
-  [data-testid="coco-sidebar-frame"] :is([role="button"],button):active { opacity: .65 !important; }
-`;
 
 export function SidebarFrame({ colors, style, Icon, onSettings, children, compact = false, ...control }: DisplayControl & {
   colors: Colors; style: SidebarStyle; compact?: boolean; Icon: SidebarIcon; onSettings: () => void; children: ReactNode;
@@ -35,19 +33,12 @@ export function SidebarFrame({ colors, style, Icon, onSettings, children, compac
   const trigger = useRef<View>(null);
   const close = useCallback(() => { setMenu(false); trigger.current?.focus(); }, []);
   const [touch, setTouch] = useState(Platform.OS !== "web");
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const media = globalThis.matchMedia?.("(hover: none) and (pointer: coarse)");
-    if (!media) return;
-    const sync = () => setTouch(media.matches);
-    sync(); media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
+  useEffect(() => watchMedia(Platform.OS, "(hover: none) and (pointer: coarse)", setTouch), []);
   const look = useMemo(() => ({ c, style, Icon, touch, compact, statusColors: statusPalette(colors), display: control.display }),
     [c, style, Icon, touch, compact, colors, control.display]);
   return <appearance.Provider value={look}>
     <View testID="coco-sidebar-frame" style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: c.surface0 }}>
-      {Platform.OS === "web" && <style>{sidebarWebStyles}</style>}
+      {sidebarPressStyle(Platform.OS)}
       {/* Sized like Paseo's own "Workspaces" section label: small, muted, normal weight. */}
       <View style={{ paddingLeft: 15, paddingRight: 8 }}>
         <View style={{ minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -121,21 +112,14 @@ export function SidebarShowMore({ open, onPress }: { open: boolean; onPress: () 
   </Pressable>;
 }
 
-function DiffLabel({ counts, conversation = false }: { counts: DiffCounts; conversation?: boolean }) {
-  const { c } = useSidebarLook();
-  const { added, deleted, binary, commits, fileChanges } = counts;
-  const files = conversation && fileChanges && (fileChanges.added || fileChanges.deleted || fileChanges.edited) ? fileChanges : null;
-  if (conversation && !added && !deleted && !files && !binary) return null;
-  const label = [tr("代码 +{added} −{deleted}",{added,deleted}), files ? tr("文件新增 {added}，删除 {deleted}，编辑 {edited}",{added:files.added,deleted:files.deleted,edited:files.edited}) : binary != null && tr("二进制 {binary}",{binary}),
-    !conversation && commits != null && tr("未推送 {commits} 个提交",{commits})].filter(Boolean).join("，");
-  return <Text numberOfLines={1} accessibilityLabel={label} style={{ flexShrink: 1, maxWidth: conversation ? "55%" : undefined, fontSize: 11, lineHeight: 14, color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>
+// Paseo's line counts, then 「B: N」 for the LFS files, in the size of the row's second line.
+function DiffLabel({ counts }: { counts: DiffCounts }) {
+  const { c, style: s, statusColors } = useSidebarLook();
+  const { added, deleted, lfs } = counts, fontDelta = s.fontSize - 14;
+  const label = [tr("代码 +{added} −{deleted}",{added,deleted}), !!lfs && tr("LFS 文件 {lfs} 个",{lfs})].filter(Boolean).join(tr("，"));
+  return <Text numberOfLines={1} accessibilityLabel={label} style={{ flexShrink: 1, fontSize: 11 + fontDelta, lineHeight: 14 + fontDelta, color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>
     {added || deleted ? <><Text style={{ color: c.statusSuccess }}>+{compactCount(added)}</Text>  <Text style={{ color: c.statusDanger }}>−{compactCount(deleted)}</Text></> : ""}
-    {files ? <>
-      {!!files.added && <Text style={{ color: c.statusSuccess }}> A {compactCount(files.added)}</Text>}
-      {!!files.deleted && <Text style={{ color: c.statusDanger }}> D {compactCount(files.deleted)}</Text>}
-      {!!files.edited && <Text style={{ color: c.statusWarning }}> E {compactCount(files.edited)}</Text>}
-    </> : !!binary && <Text style={{ color: c.accent }}> B: {compactCount(binary)}</Text>}
-    {!conversation && !!commits && <Text> · {compactCount(commits)} Commit</Text>}
+    {!!lfs && <Text style={{ color: lfsViolet(statusColors.dim), fontWeight: "700" }}>{added || deleted ? " " : ""}B: {compactCount(lfs)}</Text>}
   </Text>;
 }
 
@@ -176,7 +160,7 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
   const tileTop = s.padding - 4 + (selected ? 21.33 : managed ? 21.67 : 20) - projectTileSize / 2;
   const showMenu = !!actions && (hover || keyboard || menu || touch);
   const rowEnd = managed ? 23.33 : 9.67;
-  const showCounts = display.trailing === "diff" && counts && (!tree || counts.commits == null);
+  const showCounts = display.trailing === "diff" && !!counts;
   const title = display.title === "branch" && metadata.branch ? metadata.branch : name;
   const fontDelta = s.fontSize - 14;
   const meta = { color: c.foregroundMuted, fontSize: 11 + fontDelta, lineHeight: 14 + fontDelta } as const;
@@ -184,7 +168,7 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
     fontWeight: "500", lineHeight: 20 + fontDelta } as const;
   const pointerButton = { width: 18, height: 18, alignItems: "center", justifyContent: "center" } as const;
   function focus(e: FocusEvent) {
-    setKeyboard(Platform.OS !== "web" || !!(e.currentTarget as unknown as HTMLElement).matches?.(":focus-visible"));
+    setKeyboard(showsFocusRing(Platform.OS, e.currentTarget));
   }
   async function archive() {
     if (!actions || archiving.current) return;
@@ -202,7 +186,7 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
         display.trailing === "timestamp" && timestamp && <RowTime value={timestamp} color={meta.color} fontSize={meta.fontSize}/>}
     </View>
     <View style={{ ...line, gap: 4, justifyContent: managed && !tree ? "space-between" : "flex-start" }}>
-      <WorkspaceMetaLine data={metadata} display={display} inProject={inProject} colors={c} dark={statusColors.dim} size={12 + fontDelta} Icon={Icon}/>
+      <WorkspaceMetaLine data={metadata} display={display} inProject={inProject} colors={c} size={12 + fontDelta} Icon={Icon}/>
       {opening ? <Text accessibilityLiveRegion="polite" numberOfLines={1} style={meta}>{tr("正在打开…")}</Text> :
         flowState ? <Text testID="coco-flow-state" numberOfLines={1} style={{ ...meta, marginLeft: "auto", flexShrink: 0, color: statusColors[flowState.status] }}>{flowState.state}</Text> :
         managed && !tree && <Text numberOfLines={1} style={meta}>{tr("任务：{taskCount}",{taskCount})}</Text>}

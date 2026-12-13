@@ -12,7 +12,7 @@
     }
   },
   "requirements": {
-    "paseo": ">=0.21.0 <0.22.0"
+    "paseo": ">=0.21.0"
   },
-  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund"]]
+  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"]]
 }

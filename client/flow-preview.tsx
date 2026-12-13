@@ -1,4 +1,4 @@
-import { createElement, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Image, Platform, Text, View } from "react-native";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HtmlFrame, Markdown } from "@getpaseo/plugin/client/ui";
@@ -10,6 +10,7 @@ import { useHostRpc } from "./owner-rpc";
 import { decodeArtifactText, emptyText, nextText, type TextCursor } from "./flow-artifact-text";
 import { Button, Label, type Colors } from "./flow-ui";
 import { tr, trText } from "./i18n";
+import { webVideo } from "./web";
 
 type Remote = { hostId: string; workerRun: string };
 type Read = (offset: number) => Promise<{ chunk: string; next: number }>;
@@ -63,7 +64,7 @@ function TextPreview({a,c,read,queryKey}:PartProps) {
 
 function FilePreview({a,c,read,queryKey}:PartProps) {
   const cache=useQueryClient();
-  const viewable=a.mime.startsWith("image/")||(a.mime==="text/html"&&(typeof HtmlFrame!=="undefined"||Platform.OS==="web"))||
+  const viewable=a.mime.startsWith("image/")||a.mime==="text/html"||
     (a.mime.startsWith("video/")&&Platform.OS==="web");
   const [requested,request]=useState(()=>a.bytes<=autoPreviewBytes||cache.getQueryData(queryKey)!==undefined);
   const [loaded,setLoaded]=useState(0);
@@ -77,11 +78,6 @@ function FilePreview({a,c,read,queryKey}:PartProps) {
     return chunks.join("");
   }});
   const decoded=useMemo(()=>q.data&&a.mime==="text/html"?decodeArtifactText(q.data):"",[q.data,a.mime]);
-  const html=useMemo(()=>{
-    if(typeof HtmlFrame!=="undefined"||!decoded||Platform.OS!=="web")return "";
-    const policy="default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'";
-    return '<!doctype html><meta http-equiv="Content-Security-Policy" content="'+policy+'">'+decoded;
-  },[decoded]);
   if(!viewable)return <Label c={c} muted>{tr("此格式可在桌面或网页版预览。")}</Label>;
   if(!requested)return <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6}}>
       <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{tr("文件较大（{v}），完整预览需要先读取整个文件。",{v:formatBytes(a.bytes)})}</Text>
@@ -90,8 +86,7 @@ function FilePreview({a,c,read,queryKey}:PartProps) {
     {q.isLoading&&<Label c={c} muted>{a.bytes>autoPreviewBytes?tr("正在读取预览… {v} / {v2}",{v:formatBytes(loaded),v2:formatBytes(a.bytes)}):tr("正在读取预览…")}</Label>}
     {q.error&&<Text style={{color:c.statusDanger}}>{trText(q.error.message)}</Text>}
     {q.data?(a.mime.startsWith("image/")?<Image accessibilityLabel={a.name} resizeMode="contain" source={{uri:"data:"+a.mime+";base64,"+q.data}} style={{width:"100%",height:320}}/>:
-      a.mime==="text/html"?(typeof HtmlFrame!=="undefined"?<HtmlFrame key={a.sha} html={decoded} height={430} scrollEnabled testID="flow-html-preview"/>:
-        html?createElement("iframe",{title:a.name,sandbox:"allow-scripts",referrerPolicy:"no-referrer",srcDoc:html,style:{border:0,width:"100%",height:430,backgroundColor:"white"}}):null):
-      createElement("video",{controls:true,preload:"metadata",src:"data:"+a.mime+";base64,"+q.data,style:{width:"100%",maxHeight:430}})):null}
+      a.mime==="text/html"?<HtmlFrame key={a.sha} html={decoded} height={430} scrollEnabled testID="flow-html-preview"/>:
+      webVideo(Platform.OS,"data:"+a.mime+";base64,"+q.data,430)):null}
   </>;
 }

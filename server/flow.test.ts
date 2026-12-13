@@ -4,7 +4,7 @@ import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promi
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
-import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "@getpaseo/client";
+import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
 import { addOutputTarget, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, enter, finish, flowIndex, makeRun, runAttention, runRound } from "./flow-engine";
 import { FlowStore } from "./flow-store";
@@ -15,27 +15,38 @@ import { flowChatPage } from "./flow-plugin";
 import { RemoteFlowWorker } from "./flow-remote-worker";
 import { remoteWorkerRpc } from "../shared/flow-remote";
 import { git, inGitWorkTree } from "./git";
-import { snapshot } from "./changes";
-import { requestSchema } from "../shared/changes";
+import { commitFiles } from "./changes";
 import { captureArtifact, readArtifact } from "./flow-artifacts";
 import { launchConfig, profileChoices, snapshotProfiles } from "./flow-profiles";
 import { collectDeliveries } from "./flow-deliveries";
-import { listComposerSkills, workspaceSkills } from "./flow-skills";
+import { workspaceSkills } from "./flow-skills";
 import { skillsFromCommands } from "../shared/flow-skills";
 import { flowVersion } from "../shared/flow-replica";
-test("workspace Skill suggestions use the native draft request and keep only provider skills", async () => {
-  const config = {provider:"codex", cwd:"/repo/worktree", model:"fixture/model", providerOptions:{localSkills:true}};
-  const result = await listComposerSkills({
-    async listCommands(input) {
-      assert.deepEqual(input, {agentId:"", draftConfig:config});
-      return {agentId:"", requestId:"read", error:null, commands:[
-        {name:"review", kind:"command", description:"Review command", argumentHint:""},
-        {name:"repo:animation", kind:"skill", description:"Animation from this worktree", argumentHint:""},
-        {name:"other", description:"Untagged provider command", argumentHint:""},
-      ]};
+test("workspace Skill suggestions ask a conversation of the chosen provider and keep only its skills", async () => {
+  const seen: string[] = [];
+  const api = {
+    workspaces:{ref:() => ({refresh:async () => ({workspaceDirectory:"/repo/worktree"})})},
+    config:{get:async () => ({config:{agentProfiles:[{id:"codex-profile", name:"Codex", provider:"codex"}]}})},
+    agents:{
+      list:async () => ({entries:[
+        {agent:{id:"claude-chat", workspaceId:"ws", provider:"claude"}},
+        {agent:{id:"codex-chat", workspaceId:"ws", provider:"codex"}},
+      ], pageInfo:{hasMore:false}}),
+      ref:(id:string) => ({commands:async () => {
+        seen.push(id);
+        return {error:null, commands:[
+          {name:"review", kind:"command", description:"Review command", argumentHint:""},
+          {name:"repo:animation", kind:"skill", description:"Animation from this worktree", argumentHint:""},
+          {name:"other", description:"Untagged provider command", argumentHint:""},
+        ]};
+      }}),
     },
-  }, config);
-  assert.deepEqual(result, [{name:"repo:animation", description:"Animation from this worktree"}]);
+  } as unknown as PaseoApi;
+  assert.deepEqual(await workspaceSkills(api,{workspaceId:"ws", profileId:"codex-profile"}), [{name:"repo:animation", description:"Animation from this worktree"}]);
+  // Paseo doesn't list a draft agent's skills to plugins, so without a conversation of that provider there are none.
+  assert.equal(await workspaceSkills(api,{workspaceId:"ws", provider:"opencode/some-model"}), null);
+  await assert.rejects(workspaceSkills(api,{workspaceId:"ws", profileId:"removed"}), /已移除/);
+  assert.deepEqual(seen, ["codex-chat"]);
   assert.deepEqual(skillsFromCommands({commands:[], error:null}), []);
   assert.throws(() => skillsFromCommands({commands:[], error:"Provider offline"}), /Provider offline/);
 });
@@ -391,7 +402,7 @@ function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"
     agents:{ref:agentRef,list:async()=>({entries:[...members.values()].map(agent=>({agent})),pageInfo:{hasMore:false}})},
     workspaces:{ref:(id:string)=>{
       const workspace=workspaces.get(id);
-      return {...workspace,refresh:async()=>workspace??null,agents:{create:async(o:{agentId:string;labels:Record<string,string>;config:PaseoAgentConfig})=>{
+      return {...workspace,refresh:async()=>workspace?{...workspace,...(archivedWorkspaces.includes(id)&&{archivingAt:"now"})}:null,agents:{create:async(o:{agentId:string;labels:Record<string,string>;config:PaseoAgentConfig})=>{
         member(o.agentId,o.labels);created.push(o.agentId);createdIn.push(parents.get(id)??id);configs.push(o.config);return agentRef(o.agentId);
       }},archive:async()=>{archivedWorkspaces.push(id);return {error:null,archivedAt:"now"};}};
     },create:async({source,idempotencyKey}:{source:{kind:string;path:string;projectId?:string};idempotencyKey:string})=>{
@@ -606,7 +617,6 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.deepEqual(createdWorkspaces,[]);
   assert(target.sent.some(message=>message.text.includes("用户指定在原工作区检查") && message.text.includes("create")));
   assert(target.sent.every(message=>!message.text.includes("开工前请对齐范围")));
-  assert.equal(worker.flow.ownsWorkspace("remote-existing"),false);
   assert.equal(await origin.receiveRemoteResult(first,"wrong-host",parallel[0]),false);
   assert.equal(await origin.receiveRemoteResult(first,"mac",parallel[0]),true);
   const waitRun=parallel[0].binding?.workerRun;
@@ -693,7 +703,6 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.equal((await worker.execute(second,remoteApi)).phase,"running");
   assert(target.sent.filter(message=>message.id===second.agent).every(message=>!message.text.includes("只通知已开工的节点")));
   assert.deepEqual(createdWorkspaces,["remote-new"]);
-  assert.equal(worker.flow.ownsWorkspace("remote-new"),true);
   assert(new FlowStore(workerFile).current.runs.some(run=>run.remoteSource?.createdWorkspace==="remote-new"));
   assert.deepEqual(worker.flow.badges().map(badge=>[badge.workspace,badge.originHost,badge.run]), [
     ["remote-existing","windows",id], ["remote-new","windows",id],
@@ -1384,8 +1393,8 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   runtime.onTurn(a,"turn1",true);runtime.onTurn(a,"turn1",true);assert.equal(runtime.badges().find(x=>x.agent===a)?.round,1);
   await runtime.report(b,1,"B 完成",false,[],[],receipt);
   await runtime.report(a,1,"A 第一版",false,[hash],[],receipt);assert.equal(state().A.commits.length,1);assert.equal(state().A.commits[0].hash,hash);assert.equal(state().user.phase,"blocked");
-  const reviewed=await snapshot(requestSchema.parse({cwd:repo,scope:"repository",mode:"commit",commit:hash,pinned:true}));
-  assert.equal(reviewed.selectedCommit?.hash,hash);assert.equal(reviewed.files[0].path,"demo.cs");
+  const reviewed=await commitFiles(repo,hash);
+  assert.equal(reviewed.files[0].path,"demo.cs");
   assert.equal(mock.archived.length,0);
   runtime.dispose();runtime=new FlowRuntime(new FlowStore(file));runtime.attach(mock.api);
   await runtime.action(id,"user",1,"no","把第一版的提交补充完整");assert.equal(state().A.agentId,a);assert.equal(state().A.visit,2);
@@ -1408,25 +1417,30 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   await runtime.report(a,3,"A 完成",false,[],[],receipt);await runtime.action(id,"user",2,"yes");
   assert.equal(state().review.phase,"blocked");
   await runtime.action(id,"review",1,"yes");assert.equal(runtime.store.run(id).status,"ready");
-  mock.member("child",{"paseo.parent-agent-id":a});mock.member("grandchild",{"paseo.parent-agent-id":"child"});mock.member("unrelated");
-  await runtime.close(id);await runtime.close(id);
-  assert.equal(runtime.store.run(id).status,"closed");assert.deepEqual(mock.archived,[]);
+  // Nothing can send work back: every delivered task waits to be archived, and no session is archived yet.
   assert.equal(state().A.review?.archive,"manual");
   assert.equal(state().B.review?.archive,"manual");
   assert(runtime.badges().some(row=>row.agent===a&&row.pendingArchive));
-  assert.throws(()=>runtime.required("unrelated"));await assert.rejects(runtime.chat(id,"你","user","already closed",null));
+  assert.deepEqual(mock.archived,[]);
   // Each node worked in its own workspace in the checkout of "ws", and that workspace leaves with the node's session.
   const own=state().A.workspaceId!;
   assert.equal(state().A.ownWorkspace,true);
   assert.equal(mock.parents.get(own),"ws");
   assert.notEqual(state().B.workspaceId,own);
-  assert.equal(runtime.ownsWorkspace(own),true);
-  assert.equal(runtime.ownsWorkspace("ws"),false);
   await runtime.markViewed(id,"A",state().A.review!.visit);
   (await mock.api.agents.ref(a).refresh())!.agent.status="idle";
   await runtime.archiveNode(id,"A",state().A.review!.visit);
   assert.deepEqual(mock.archived,[a]);
   assert.deepEqual(mock.archivedWorkspaces,[own]);
+  mock.member("unrelated");
+  await runtime.close(id);await runtime.close(id);
+  assert.equal(runtime.store.run(id).status,"closed");
+  // 结束运行 archives the other sessions, running or not, and the workspaces Flow made for them. The chosen one stays.
+  assert.deepEqual([...mock.archived].sort(),[a,b,main].sort());
+  assert.deepEqual([...mock.archivedWorkspaces].sort(),[own,state().B.workspaceId!,state().split.workspaceId!].sort());
+  assert(!mock.archivedWorkspaces.includes("ws"));
+  assert(!runtime.badges().some(row=>row.run===id));
+  assert.throws(()=>runtime.required("unrelated"));await assert.rejects(runtime.chat(id,"你","user","already closed",null));
 });
 test("逐项核对文档、视频、Commit，缺项和错类不会推进；交付记录随运行保留",async t=>{
   const cwd=await mkdtemp(join(tmpdir(),"flow-handoff-"));t.after(()=>rm(cwd,{recursive:true,force:true}));

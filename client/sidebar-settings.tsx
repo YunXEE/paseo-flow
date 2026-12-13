@@ -8,6 +8,7 @@ import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleControls, sidebar
 import { SidebarStyleEdits } from "./sidebar-style-edits";
 import { defaultDisplay, displaySchema, type SidebarDisplay } from "./sidebar-display";
 import { tr, useLocale } from "./i18n";
+import { webColorInput, webRange } from "./web";
 
 export const displaySettings = defineSettings({ id: "sidebar-display", scope: "device", version: 1, schema: displaySchema });
 
@@ -89,14 +90,12 @@ export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {
         <Text style={{ minWidth: 44, textAlign: "center", color: c.foregroundMuted }}>{style[key]} px</Text>
         {layout.platform !== "web" && <Button c={c} size="sm" tone="ghost" iconOnly icon="Plus" title={tr("增大{name}",{name})} disabled={style[key] >= max} onPress={() => change({ [key]: style[key] + 1 })}/>}
       </View>
-      {layout.platform === "web" && <input type="range" aria-label={name} value={style[key]} min={min} max={max} step={1}
-        style={{ width: "100%", margin: 0, accentColor: accent }} onChange={event => change({ [key]: event.currentTarget.valueAsNumber })}/>}
+      {webRange(layout.platform, { label: name, value: style[key], min, max, accent, onChange: value => change({ [key]: value }) })}
     </View>;})}
     {layout.platform === "web" ? <View style={{ gap: 6 }}>
       <Text style={{ color: c.foreground }}>{tr("强调色")}</Text>
       <Row>
-        <input type="color" aria-label={tr("强调色")} value={accent} onChange={event => change({ accent: event.currentTarget.value })}
-          style={{ cursor: "pointer", width: 48, height: 32, border: 0, backgroundColor: "transparent" }}/>
+        {webColorInput(layout.platform, { label: tr("强调色"), value: accent, onChange: value => change({ accent: value }) })}
         <Button c={c} size="sm" tone="outline" title={tr("跟随主题")} active={style.accent === null} onPress={() => change({ accent: null })}/>
       </Row>
     </View> : <View style={{ gap: 8 }}>

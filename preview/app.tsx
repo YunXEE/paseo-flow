@@ -1,4 +1,3 @@
-/// <reference lib="dom" />
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Archive, Captions, Check, ChevronDown, ChevronRight, ChevronLeft, CircleAlert, CircleCheck, CircleDashed, CircleDot,

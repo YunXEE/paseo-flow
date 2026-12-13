@@ -6,7 +6,7 @@ import { chatAuthorColors, formatChatTime, nodeHistory } from "./flow-history";
 import { ChatScrollPosition, findChatReference } from "./flow-chat-scroll";
 import { prepareChatMessage, recipientLabel } from "./flow-chat-target";
 import { currentTaskRequest, openLibraryEntry, openSidebarConversation, openSidebarWorkspace, requestsCurrentVisit, sidebarAgent, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
-import { deliveryIsVisible, observeRunVisibility } from "./flow-delivery-visibility";
+import { deliveryIsVisible, observeRunVisibility } from "./web";
 import { hostRpcSources } from "./host-rpc";
 import { parseHTML } from "linkedom";
 import { decodeArtifactText, emptyText, nextText } from "./flow-artifact-text";
@@ -244,19 +244,19 @@ test("实际交付摘要必须在前台可见区内，上方遮挡、后台页�
   let hit:HTMLElement=text,focused=true;
   Object.assign(doc,{visibilityState:"visible",hasFocus:()=>focused,elementFromPoint:()=>hit});
   Object.assign(marker,{getBoundingClientRect:()=>rect});
-  assert.equal(deliveryIsVisible(marker,{left:20,top:70,right:300,bottom:120}),true);
-  assert.equal(deliveryIsVisible(marker,{left:20,top:-150,right:300,bottom:0}),false);
-  hit=overlay;assert.equal(deliveryIsVisible(marker,rect),false);
-  hit=text;focused=false;assert.equal(deliveryIsVisible(marker,rect),false);
-  focused=true;Object.assign(doc,{visibilityState:"hidden"});assert.equal(deliveryIsVisible(marker,rect),false);
+  assert.equal(deliveryIsVisible("web",marker,{left:20,top:70,right:300,bottom:120}),true);
+  assert.equal(deliveryIsVisible("web",marker,{left:20,top:-150,right:300,bottom:0}),false);
+  hit=overlay;assert.equal(deliveryIsVisible("web",marker,rect),false);
+  hit=text;focused=false;assert.equal(deliveryIsVisible("web",marker,rect),false);
+  focused=true;Object.assign(doc,{visibilityState:"hidden"});assert.equal(deliveryIsVisible("web",marker,rect),false);
   Object.assign(doc,{visibilityState:"visible"});marker.parentElement!.setAttribute("aria-hidden","true");
-  assert.equal(deliveryIsVisible(marker,rect),false);
+  assert.equal(deliveryIsVisible("web",marker,rect),false);
   marker.parentElement!.removeAttribute("aria-hidden");marker.remove();
-  assert.equal(deliveryIsVisible(marker,rect),false);
+  assert.equal(deliveryIsVisible("web",marker,rect),false);
 });
 
 test("已挂载 Flow 只在面板有面积且窗口可见时恢复轮询",()=>{
-  type Intersection = Pick<IntersectionObserverEntry,"isIntersecting"> & {intersectionRect:{width:number;height:number}};
+  type Intersection = {isIntersecting:boolean;intersectionRect:{width:number;height:number}};
   let intersect!:(entries:Intersection[])=>void,disconnected=false;
   const doc=Object.assign(new EventTarget(),{hidden:false,defaultView:{IntersectionObserver:class {
     constructor(callback:typeof intersect){intersect=callback;}
@@ -265,7 +265,7 @@ test("已挂载 Flow 只在面板有面积且窗口可见时恢复轮询",()=>{
   }}});
   const room={ownerDocument:doc} as unknown as HTMLElement;
   const visibility:boolean[]=[];
-  const stop=observeRunVisibility(room,visible=>visibility.push(visible));
+  const stop=observeRunVisibility("web",room,visible=>visibility.push(visible));
   const viewport=(height:number)=>intersect([{isIntersecting:true,intersectionRect:{width:320,height}}]);
   viewport(0);
   viewport(200);

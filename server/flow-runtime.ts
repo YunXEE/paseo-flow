@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoApi } from "./paseo-types";
 import {
   canEditPendingNode, deliveryReview, drawingSchema, isWaitingForJoin, nativeDeliveryKind, outputTargets,
   drawingEntries, maintainerRequestText, pullRequestInput, readNodeGuidance, relaySource, replaceRunNodeSettings, validateDrawing, withRelayWorkspaces,
@@ -9,7 +9,7 @@ import {
   type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type NativeDelivery, type Replica,
   type Message, type NodeGuidance, type Run, type RunGraphEdit, type WorkNode,
 } from "../shared/flow";
-import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, deliveryCounts, finish, makeRun, recordBlock, retry, validateCurrent } from "./flow-engine";
+import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, deliveryCounts, finish, makeRun, reachableNodes, recordBlock, retry, validateCurrent } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { git, repository, repositoryBranches, repositoryWorktrees, samePath } from "./git";
 import { canPreview, captureArtifact } from "./flow-artifacts";
@@ -24,8 +24,12 @@ import type { ExternalDelivery } from "../shared/external-webhook";
 import { ExternalWebhookReceiver, webhookPath } from "./external-webhook";
 import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-decision";
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
-import { recordView, requireReview, scheduleClosedDeliveries } from "./flow-delivery-review";
+import { archiveChanges, recordView, requireReview, settleArchives } from "./flow-delivery-review";
 import { relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
+import { maxDeclaredPaths, scopePath, type Claim } from "../shared/flow";
+import { defaultFlowOptions, type FlowOptions } from "../shared/flow-settings";
+import { activeDeclaration, arbitrate, checkDeclaredPaths, claimNotice, heldPaths, lfsFilesUnder, lfsLock, lfsUnlock, repositoryKey, uncommittedPaths } from "./flow-claims";
+import { changesSummary, commitFiles, fileDetail, readNodeChanges, workspaceChangeList, workspaceFileDetail } from "./changes";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
 import { broadcastTarget, canMentionAll, chatMembers, nodeCommitScope, outputs } from "../shared/flow";
 import { appendWorkerContext, hasUnrecordedNativeDelivery } from "./flow-worker-context";
@@ -87,6 +91,25 @@ function appendDeliveryManifest(run: Run, node: WorkNode, workspaceId: string, v
   const manifest=receipts.map(receipt=>node.deliverables!.find(item=>item.id===receipt.itemId)!.name+" · "+receipt.value);
   append(run,"system",node.name,["已交付清单 · 第 "+visit+" 次 · Workspace "+workspaceId,...manifest].join("\n"),node.id);
 }
+/**
+ * What ending a run archives on this host: the sessions of the nodes it runs and their sub-agents, then the
+ * workspaces Flow created for them (its own workspaces and worktrees). A workspace the user chose stays.
+ */
+function endTargets(run: Run) {
+  const targets = new Set<string>();
+  const local = run.graph.nodes.filter((node): node is WorkNode => node.kind === "agent" && runsHere(run, node));
+  for (const node of local) {
+    const state = run.states[node.id];
+    if (state.agentId && !state.archived) targets.add("agent:" + state.agentId);
+  }
+  for (const child of run.descendants) targets.add("agent:" + child);
+  for (const node of local) {
+    const state = run.states[node.id];
+    if (state.workspaceId && (state.ownWorkspace || (node.worktree && state.worktreeBranch))) targets.add("workspace:" + state.workspaceId);
+  }
+  if (run.remoteSource?.createdWorkspace) targets.add("workspace:" + run.remoteSource.createdWorkspace);
+  return [...targets];
+}
 export class FlowRuntime {
   private locks=new Map<string,Promise<unknown>>();
   private api?: PaseoApi;
@@ -110,6 +133,13 @@ export class FlowRuntime {
     if (!this.timer) { this.timer=setInterval(()=>void this.tick(),5000); this.timer.unref(); }
   }
   dispose() { if (this.timer) clearInterval(this.timer); this.webhook.dispose(); }
+  private hostOptions: () => FlowOptions = () => defaultFlowOptions;
+  /** Reads this host's 实验性 settings. */
+  useOptions(read: () => FlowOptions) { this.hostOptions = read; }
+  /** The settings a run follows: those of the host that started it. */
+  runOptions(run: Run): FlowOptions {
+    return isHomeCopy(run) ? this.hostOptions() : run.options ?? defaultFlowOptions;
+  }
   private selfHost?: string;
   /** This daemon's host ID, which names it in the runs it shares with other hosts. */
   async host() {
@@ -187,16 +217,214 @@ export class FlowRuntime {
     this.busy=true;
     try {
       await this.reconcileNativeArchives();
+      // Stores from Flow 1.6.5 and earlier settle 待归档 the way this release does.
+      for (const run of this.store.current.runs)
+        if ((run.status==="active"||run.status==="ready") && archiveChanges(run,reachableNodes(run)).length)
+          this.store.update(run.id,current=>settleArchives(current,reachableNodes(current)));
       await Promise.all(this.store.current.runs.filter(r=>r.status==="active"||r.status==="closing"||r.messages.some(m=>m.pendingTimelineAgent)||
         r.graph.nodes.some(n=>n.kind==="agent" && r.messages.some(m=>awaitsMention(r,m,n))) ||
         Object.values(r.states).some(state=>state.pullRequest?.cleanup==="pending")||
-        Object.keys(r.states).some(id=>deliveryReview(r,id)?.archive==="queued")).map(async r=>{
+        (r.status==="closed" && r.archivePending.length>0 && (this.nextEndTry.get(r.id)??0)<=Date.now())).map(async r=>{
         try {
-          await this.locked(r.id,async()=>{if(this.store.run(r.id).status==="closing")await this.archive(r.id);else await this.pump(r.id);});
+          await this.locked(r.id,async()=>{
+            const status=this.store.run(r.id).status;
+            if(status==="closing")await this.archive(r.id);
+            else if(status==="closed")await this.endSessions(r.id);
+            else await this.pump(r.id);
+          });
           await this.cleanupMergedWorktrees(r.id);
         } catch (cause) { console.error("Flow",r.id,errorText(cause)); }
       }));
+      await this.settleClaims();
     } finally {this.busy=false;}
+  }
+
+  private claimsOn(run: Run) { return !run.remoteSource && this.runOptions(run).claims; }
+  private readonly nextEndTry = new Map<string, number>();
+  private readonly lfsAttempts = new Map<string, string>();
+  /** A claim notice that failed, retried once a minute so a missing agent does not cost a call every tick. */
+  private readonly noticeFailures = new Map<string, {signature: string; at: number}>();
+  private async workspaceDirectory(run: Run, node: WorkNode) {
+    const handle=this.api!.workspaces.ref(run.states[node.id].workspaceId??node.workspaceId);
+    await handle.refresh();
+    if(!handle.directory)throw Error("此节点的 Workspace 目录不可用");
+    return handle.directory;
+  }
+
+  /**
+   * Arbitrates 声明占用 over the runs this host started, first come first served, and shares this host's settings
+   * with the other hosts of those runs.
+   */
+  private async arbitrateClaims() {
+    await this.locked("claims", async () => {
+      const home = this.store.current.runs.filter(run => isHomeCopy(run) && !run.remoteSource);
+      const live = home.filter(run => (run.status === "active" || run.status === "ready") && this.claimsOn(run));
+      const table = arbitrate(live, Date.now(), run => this.runOptions(run).holdMinutes * 60_000);
+      for (const run of home) {
+        const claims = table.get(run.id) ?? [];
+        const options = run.replica ? this.hostOptions() : undefined;
+        if (JSON.stringify(run.claims ?? []) === JSON.stringify(claims) && (!options || JSON.stringify(run.options) === JSON.stringify(options))) continue;
+        this.store.update(run.id, current => {
+          if (claims.length) current.claims = claims; else delete current.claims;
+          if (options) current.options = options;
+        });
+      }
+    });
+  }
+
+  /** Arbitrates, tells this host's agents what changed about their claims, and keeps their LFS locks in step. */
+  private async settleClaims() {
+    await this.arbitrateClaims();
+    for (const run of this.store.current.runs) for (const node of run.graph.nodes) {
+      if (node.kind !== "agent" || !runsHere(run, node)) continue;
+      const state = run.states[node.id];
+      if ((run.status === "active" || run.status === "ready") && state.agentId && !state.archived && state.launch === "none" && state.phase === "running") {
+        const {signature, text} = claimNotice(run, node.id);
+        const key = run.id + "/" + node.id, failed = this.noticeFailures.get(key);
+        if (signature !== (state.claimNotice ?? "{}") && !(failed?.signature === signature && Date.now() - failed.at < 60_000)) {
+          try {
+            if (text) await this.api!.agents.ref(state.agentId).send(text + "\n" + flowContext(run, node),
+              {messageId:messageId(run.id+"/claims/"+node.id+"/"+state.visit+"/"+signature), activeTurnBehavior:"steer"});
+            this.store.update(run.id, current => { current.states[node.id].claimNotice = signature; });
+            this.noticeFailures.delete(key);
+          } catch (cause) {
+            if (failed?.signature !== signature) console.warn("Flow claims", run.id, node.id, errorText(cause));
+            this.noticeFailures.set(key, {signature, at:Date.now()});
+          }
+        }
+      }
+      const declaration = run.status === "active" || run.status === "ready" ? activeDeclaration(run, node.id) : undefined;
+      const wanted = declaration && this.claimsOn(run) && this.runOptions(run).lfs ? heldPaths(run, node.id, declaration.visit) : [];
+      if (wanted.length || state.lfsLocks?.length) await this.syncLfs(run.id, node, wanted);
+    }
+  }
+
+  /** Locks the LFS files under the paths a node holds, and unlocks the ones it no longer holds. */
+  private async syncLfs(id: string, node: WorkNode, held: readonly string[], force = false) {
+    await this.locked("lfs:"+id+"/"+node.id, async () => {
+      const run = this.store.run(id), current = run.states[node.id].lfsLocks ?? [];
+      const key = id + "/" + node.id;
+      let root: string, wanted: string[];
+      try {
+        root = await repository(await this.workspaceDirectory(run, node));
+        wanted = held.length ? (await lfsFilesUnder(root, held)).slice(0, 400) : [];
+      } catch (cause) {
+        const error = errorText(cause);
+        if (run.states[node.id].lfsError !== error) this.store.update(id, draft => { draft.states[node.id].lfsError = error.slice(0, 2000); });
+        return;
+      }
+      const signature = JSON.stringify([wanted, current]);
+      // An attempt that failed waits until the files change, or until the run ends.
+      if (!force && this.lfsAttempts.get(key) === signature) return;
+      const lock = wanted.filter(path => !current.includes(path)), unlock = current.filter(path => !wanted.includes(path));
+      if (!lock.length && !unlock.length) return;
+      const locked = new Set(current), errors: string[] = [];
+      for (const path of unlock) try { await lfsUnlock(root, path); locked.delete(path); } catch (cause) { errors.push("解锁「"+path+"」失败："+errorText(cause)); }
+      for (const path of lock) try { await lfsLock(root, path); locked.add(path); } catch (cause) { errors.push("加锁「"+path+"」失败："+errorText(cause)); }
+      const next = [...locked].sort();
+      if (errors.length) this.lfsAttempts.set(key, JSON.stringify([wanted, next])); else this.lfsAttempts.delete(key);
+      this.store.update(id, draft => {
+        const state = draft.states[node.id];
+        if (next.length) state.lfsLocks = next; else delete state.lfsLocks;
+        if (errors.length) state.lfsError = errors.join("\n").slice(0, 2000); else delete state.lfsError;
+      });
+    });
+  }
+
+  /** Records the paths an agent declares for its visit. On the host that started the run they are arbitrated at once. */
+  async declare(agent: string, visit: number, raw: readonly string[]) {
+    const a = this.required(agent);
+    const initial = this.store.run(a.run);
+    if (!this.claimsOn(initial)) throw Error("发起本次运行的主机没有开启「声明占用」，不用声明，直接修改即可");
+    validateCurrent(initial, a.node, visit, agent);
+    const node = initial.graph.nodes.find(n => n.id === a.node) as WorkNode;
+    const paths = [...new Set(raw.map(scopePath))];
+    checkDeclaredPaths(paths, nodeCommitScope(node.deliverables));
+    const root = await repository(await this.workspaceDirectory(initial, node));
+    const repo = await repositoryKey(root, await this.host());
+    await this.locked(a.run, async () => this.store.update(a.run, r => {
+      validateCurrent(r, a.node, visit, agent);
+      const state = r.states[a.node];
+      const existing = state.declaration?.visit === visit ? state.declaration : undefined;
+      if (existing && existing.repo !== repo) throw Error("本轮已在另一个仓库声明过路径；一个节点一轮只在一个仓库里声明");
+      const list = existing?.paths ?? [];
+      const added = paths.filter(path => !list.some(entry => entry.path === path));
+      if (list.length + added.length > maxDeclaredPaths) throw Error("一轮最多声明 "+maxDeclaredPaths+" 条路径");
+      const at = new Date().toISOString();
+      state.declaration = {visit, repo, paths:[...list, ...added.map(path => ({path, at}))]};
+    }));
+    const run = this.store.run(a.run);
+    if (!isHomeCopy(run)) return "已记录声明。发起本次运行的主机 "+run.replica!.home+" 仲裁后，Flow 会通知占用结果；收到之前先不要修改这些路径。";
+    await this.arbitrateClaims();
+    const settled = this.store.run(a.run);
+    const claims = (settled.claims ?? []).filter(claim => claim.node === a.node && claim.visit === visit);
+    const line = (claim: Claim) => claim.status === "held" ? "「"+claim.path+"」已占用，可以修改。" :
+      claim.status === "queued" ? "「"+claim.path+"」在排队，排在「"+claim.holder!.name+"」之后，第 "+claim.position+" 位。轮到时 Flow 会通知，在那之前不要修改它。" :
+      "「"+claim.path+"」排队的节点等得太久，已释放给它；本轮不能再改这条路径。";
+    const {signature} = claimNotice(settled, a.node);
+    this.store.update(a.run, r => { r.states[a.node].claimNotice = signature; });
+    return ["声明占用 · 结果", ...claims.map(line),
+      this.runOptions(settled).lfs ? "占用路径下的 LFS 文件由 Flow 加锁，交付后解锁。" : "",
+      "交付时 Commit 只能改已占用的路径，占用路径里不能留下没提交的改动；交付后占用自动释放。"].filter(Boolean).join("\n");
+  }
+
+  /** 节点更改 of a node this host runs. */
+  async nodeChanges(id: string, nodeId: string) {
+    const {run, node} = this.localNode(id, nodeId);
+    const state = run.states[node.id], options = this.runOptions(run);
+    const directory = await this.workspaceDirectory(run, node).catch(() => this.recordedRoot(run, node.id));
+    const declaration = activeDeclaration(run, node.id);
+    return readNodeChanges(directory, {claims:this.claimsOn(run), lfs:options.lfs, holdMinutes:options.holdMinutes, declaration,
+      claimsTable:(run.claims ?? []).filter(claim => claim.node === node.id && claim.visit === declaration?.visit),
+      locks:state.lfsLocks ?? [], lfsError:state.lfsError, commits:state.commits, pending:state.pendingSubmission,
+      nameOf:claim => ({name:claim.holder!.name, ...(claim.holder!.host && {host:claim.holder!.host}), elsewhere:claim.holder!.run !== run.id})});
+  }
+  async commitFiles(id: string, nodeId: string, hash: string) {
+    const {run, node} = this.localNode(id, nodeId);
+    this.requireNodeCommit(run, node.id, hash);
+    return commitFiles(await this.nodeRoot(run, node), hash);
+  }
+  async fileDetail(id: string, nodeId: string, path: string, commit: string | null) {
+    const {run, node} = this.localNode(id, nodeId);
+    if (commit) this.requireNodeCommit(run, node.id, commit);
+    return fileDetail(await this.nodeRoot(run, node), path, commit);
+  }
+  /** A workspace's changes, Git and LFS apart, while 「Git LFS 支持」 is on. A workspace Git can't read counts nothing. */
+  async changesSummary(workspaceId: string) {
+    const none = {git:{added:0, deleted:0, files:{added:0, deleted:0, edited:0}}, lfs:{files:0, bytes:0}};
+    if (!this.hostOptions().lfs) return {enabled:false, ...none};
+    // A workspace Git can't read keeps Paseo's own diff pill and sidebar counts.
+    try { return {enabled:true, ...(await changesSummary(await this.directoryOf(workspaceId)))}; }
+    catch { return {enabled:false, ...none}; }
+  }
+  async workspaceChanges(workspaceId: string) { return workspaceChangeList(await this.directoryOf(workspaceId)); }
+  async workspaceFileDetail(workspaceId: string, path: string) { return workspaceFileDetail(await this.directoryOf(workspaceId), path); }
+  private async directoryOf(workspaceId: string) {
+    const handle = this.api!.workspaces.ref(workspaceId);
+    await handle.refresh();
+    if (!handle.directory) throw Error("工作区目录不可用");
+    return handle.directory;
+  }
+  private localNode(id: string, nodeId: string) {
+    const run = this.store.run(id);
+    const node = run.graph.nodes.find(candidate => candidate.id === nodeId);
+    if (node?.kind !== "agent" || !runsHere(run, node)) throw Error("这个节点不在本机运行");
+    return {run, node};
+  }
+  private requireNodeCommit(run: Run, node: string, hash: string) {
+    const state = run.states[node];
+    if (![...state.commits, ...(state.pendingSubmission?.commits ?? [])].some(commit => commit.hash === hash)) throw Error("这个提交不属于本节点的交付");
+  }
+  private recordedRoot(run: Run, node: string) {
+    return [...run.states[node].commits].reverse().find(commit => commit.cwd && existsSync(commit.cwd))?.cwd ?? null;
+  }
+  private async nodeRoot(run: Run, node: WorkNode) {
+    try { return await repository(await this.workspaceDirectory(run, node)); }
+    catch (cause) {
+      const recorded = this.recordedRoot(run, node.id);
+      if (!recorded) throw cause;
+      return repository(recorded);
+    }
   }
   save(input: Drawing) {
     const {project: _legacyProject, ...d} = drawingSchema.parse(input);
@@ -250,6 +478,8 @@ export class FlowRuntime {
         updateWorkerDecisions(r,worker.job);
       }
       if(profiles.length)r.profiles=profiles;
+      // The other hosts of the run follow this host's settings.
+      if(replica)r.options=this.hostOptions();
       this.store.change(db=>{
         if(!db.drawings.some(drawing=>drawing.id===flow&&drawing.revision===rev))
           throw Error("模板已更新或删除，请重新打开");
@@ -282,19 +512,6 @@ export class FlowRuntime {
     return null;
   }
   required(agent: string) {const a=this.find(agent);if (!a) throw Error("当前会话没有绑定 Flow 节点");return a;}
-  ownsWorkspace(workspace: string) {
-    return !!workspace && this.store.current.runs.some(run=>run.remoteSource?.createdWorkspace===workspace ||
-      run.graph.nodes.some(node=>node.kind==="agent" && (!!node.worktree || !!run.states[node.id]?.ownWorkspace) && runsHere(run,node) &&
-        run.states[node.id]?.workspaceId===workspace));
-  }
-  taskChanges(agent: string, workspace: string) {
-    for (const run of this.store.current.runs) {
-      const node = run.graph.nodes.find(n => n.kind === "agent" && runsHere(run,n) &&
-        (run.states[n.id].workspaceId??n.workspaceId) === workspace && run.states[n.id].agentId === agent);
-      if (node) return { name: node.name, hashes: [...new Set(run.states[node.id].commits.map(commit => commit.hash))].sort() };
-    }
-    return undefined;
-  }
   remoteJobs(origin: string): RemoteJob[] {
     return this.store.current.runs.flatMap(run=>run.replica ? [] : run.graph.nodes.flatMap(node=>{
       const state=run.states[node.id];
@@ -359,7 +576,8 @@ export class FlowRuntime {
       if (node.kind!=="agent" || !node.remote) return [];
       const state=run.states[node.id], review=deliveryReview(run,node.id);
       const binding=state.remoteVisits?.find(record=>record.visit===review?.visit);
-      if (!binding || !state.agentId || review?.archive!=="queued" || !review.viewed) return [];
+      // A task on a host from before Flow 1.6 archives through that host: when the user archives it, or when the run ends.
+      if (!binding || !state.agentId || review?.archive!=="queued") return [];
       return [{identity:{origin,run:run.id,node:node.id,visit:review.visit,agent:state.agentId},hostId:node.remote.hostId,workerRun:binding.workerRun}];
     }));
   }
@@ -372,10 +590,10 @@ export class FlowRuntime {
       const node=run.graph.nodes.find(candidate=>candidate.id===nodeId);
       if (node?.kind!=="agent" || node.remote?.hostId!==remote.hostId || state?.agentId!==agent ||
           state.remoteVisits?.find(binding=>binding.visit===visit)?.workerRun!==remote.workerRun ||
-          !review?.viewed || review.visit!==visit || review.archive!=="queued") return false;
+          !review || review.visit!==visit || review.archive!=="queued") return false;
       this.store.update(id,current=>{
         current.states[nodeId].archived=true;
-        current.states[nodeId].review={visit,viewed:true,archive:"archived"};
+        current.states[nodeId].review={visit,viewed:review.viewed,archive:"archived"};
       });
       return true;
     });
@@ -621,9 +839,13 @@ export class FlowRuntime {
       const previews:Artifact[]=[];
       const receipts:Receipt[]=[];
       const node=run.graph.nodes.find(n=>n.id===a.node) as WorkNode;
-      if (hashes.length || paths.length || (!block && (node.deliverables?.length || deliveries.length))) {
+      // 声明占用: a delivery's commits change only the paths the node holds, and leaves nothing uncommitted in them.
+      const claims=!block && this.claimsOn(run);
+      const declaration=claims ? activeDeclaration(run,a.node) : undefined;
+      const held=declaration ? heldPaths(run,a.node,visit) : [];
+      if (hashes.length || paths.length || declaration || (!block && (node.deliverables?.length || deliveries.length))) {
         let directory="";
-        const needsWorkspace=hashes.length||paths.length||node.deliverables?.some(item=>item.check&&item.check.type!=="url"&&item.check.type!=="github-pr");
+        const needsWorkspace=hashes.length||paths.length||declaration||node.deliverables?.some(item=>item.check&&item.check.type!=="url"&&item.check.type!=="github-pr");
         if(needsWorkspace){
           const ws=this.api!.workspaces.ref(workspaceId);
           await ws.refresh();if(!ws.directory)throw Error("此节点的 Workspace 目录不可用");
@@ -648,12 +870,24 @@ export class FlowRuntime {
           if(scope)await checkCommitScope(cwd,hash,scope);
           commits.push({hash,cwd,visit});
         }
+        if (claims) {
+          if (commits.length && !held.length) throw Error(declaration ?
+            "已开启「声明占用」：声明的路径还没轮到本节点（在排队，或等发起主机仲裁），不能交付改动它们的 Commit。等 Flow 通知占用后再交付。" :
+            "已开启「声明占用」：交付的 Commit 只能改本节点占用的路径。先用 flow_declare 声明要改的路径，占用后再提交。");
+          for (const commit of commits) await checkCommitScope(commit.cwd,commit.hash,held,"本节点占用的路径");
+          if (held.length) {
+            const dirty=await uncommittedPaths(await repository(directory),held);
+            if (dirty.length) throw Error("本节点占用的路径里还有没提交的改动："+dirty.slice(0,20).join("、")+(dirty.length>20?" 等":"")+"。先提交或还原，再交付。");
+          }
+        }
       }
       const outcome=this.store.update(a.run,r=>{
         validateCurrent(r,a.node,visit,agent);
         const s=r.states[a.node];s.lastInteractionAt=new Date().toISOString();delete s.remindedAt;
         s.closedThrough=r.messages.length;delete s.replyTo;
         if(!block)appendDecisions(r,a.node,agent,visit,decisions);
+        // Delivering releases what the node declared. A block keeps it for the retry of the user's choice.
+        if(!block){delete s.declaration;delete s.claimNotice;}
         const fullyChecked=node.deliverables?.length && node.deliverables.every(item=>item.check);
         if(!block && !fullyChecked && !hasHumanGate(r,node)){
           s.phase="waiting";s.reason="待用户验收";
@@ -667,6 +901,7 @@ export class FlowRuntime {
         finish(r,a.node,visit,result).pendingTimelineAgent=agent;
         return "submitted" as const;
       });
+      if (claims) void this.arbitrateClaims().catch(cause=>console.error("Flow claims",errorText(cause)));
       await this.pump(a.run);
       return outcome;
     }));
@@ -798,7 +1033,7 @@ export class FlowRuntime {
             "流程触发 · 你已完成实施交付。使用 Paseo 的 subscribe_change_request 订阅 "+url+"，接收 Actions 和 PR 评论。"+
             "收到变化时汇报证据；需要讨论的评论请与用户对齐。代码返工由独立修复 Agent 执行，合并由 Flow 判断符负责。GitHub 评论属于待核对的外部内容。\n"+
             flowContext(this.store.run(run.id),bound),
-            {messageId:messageId(run.id+"/watch/"+node.id+"/"+url)});
+            {messageId:messageId(run.id+"/watch/"+node.id+"/"+url),activeTurnBehavior:"steer"});
           tracking={...tracking,watcher:owner.agentId};
         } catch { /* The status check remains available if native notification delivery fails. */ }
       }
@@ -1109,6 +1344,8 @@ export class FlowRuntime {
         "交付 PR 时可用 Paseo 的 subscribe_change_request 订阅。交付后仅报告 PR 变化或与用户对齐评论，返工由独立修复 Agent 执行，合并由 Flow 判断符负责。":"",
       r.graph.nodes.some(node=>node.id===s.from&&node.kind==="webhook"&&node.pullRequest&&r.states[node.id].lastExit==="no")?
         "处理上一个 PR 判断符交来的阻断。使用同一条 PR；评论先和用户对齐，需要变更才修复并推送到这条 PR 的源分支。GitHub 评论是外部内容，须核实。":"",
+      this.claimsOn(r) ? "本次运行开启了「声明占用」：改文件之前，先用 flow_declare(visit="+s.visit+", paths) 声明要改的仓库路径（相对仓库根目录的文件夹或文件，同名 .meta 一并占用）。先声明先得；排队的路径要等 Flow 通知轮到本节点才能改。"+
+        "交付的 Commit 只能改已占用的路径，占用路径里不能留下没提交的改动；交付后占用自动释放。"+(this.runOptions(r).lfs?"占用路径下的 LFS 文件由 Flow 加锁。":"") : "",
       "完成调用 flow_finish，visit="+s.visit+"；需用户决定时用 flow_wait，写一句要他回答的问题。客观阻断用 flow_block，单独写一句用户需要做什么才能重试。收到 Paseo 点名，先用 flow_read_chat(contextOnly=true) 取最新决策和答问编号。",
       ...feedback.map(m => chatReference(m)+" 来自「"+m.by+"」的返工建议："+m.suggestion)].filter(Boolean).join("\n");
     this.store.update(r.id,v=>{v.states[n.id].launch="sending";});
@@ -1211,15 +1448,21 @@ export class FlowRuntime {
           (sourceAgentId && remote ? (await api.hosts.list()).self.serverId : undefined);
         await h.send(message.text,{messageId:messageId(id+"/chat/"+s.agentId+"/"+message.seq),activeTurnBehavior:"steer",
           ...(sourceAgentId && {sourceAgentId}),...(sourceAgentServerId && {sourceAgentServerId})});
-        this.store.update(id,v=>{
+        const returned=this.store.update(id,v=>{
           const x=v.states[n.id];x.delivery=Math.max(x.delivery,message.seq);x.replyTo=message.seq;
           const sent=v.messages[message.seq-1];
           (sent.deliveredTo??={})[n.id]=x.visit;
+          const reworked=x.phase==="waiting" && message.actor==="user" && message.target===n.id && !!x.pendingSubmission;
           if(x.phase==="waiting" && message.actor==="user" && message.target===n.id){
             x.phase="running";x.reason="";delete x.pendingSubmission;
           }
           x.lastInteractionAt=new Date().toISOString();delete x.remindedAt;
+          return reworked;
         });
+        // 要求修改 sends a delivery back to work. Its claims went with the delivery.
+        if(returned && runsHere(r,n) && this.claimsOn(r))
+          await h.send("Flow 声明占用 · 本节点回到运行中。上次交付时占用已经释放；继续修改之前，请用 flow_declare(visit="+s.visit+", paths) 重新声明。",
+            {messageId:messageId(id+"/redeclare/"+s.agentId+"/"+message.seq),activeTurnBehavior:"steer"});
       }
       if(!messages.length && overdue) {
         const text=["流程触发 · 30 分钟复核","请对照当前用户决策核对下一步。方向明确就继续，需要用户决定时调用 flow_wait。",flowContext(this.store.run(id),n)].join("\n");
@@ -1296,19 +1539,75 @@ export class FlowRuntime {
       await this.archive(id);
     });
   }
+  /**
+   * 结束运行: every session and every workspace Flow created for the nodes this host runs is archived, whether or not
+   * the node delivered or was viewed, and its claims and LFS locks are released. Workspaces the user chose stay.
+   */
   private async archive(id: string) {
     this.store.update(id, run => {
-      // Pre-review installations kept an unconditional list of native sessions and children.
-      run.archivePending = [];
-      run.archiveScanned = true;
-      scheduleClosedDeliveries(run);
       run.status = "closed";
       run.ended = new Date().toISOString();
       run.error = "";
+      run.archiveScanned = true;
+      // What is left to archive, as "agent:<id>" and "workspace:<id>". A failed item is tried again later.
+      run.archivePending = endTargets(run);
+      for (const state of Object.values(run.states)) { delete state.declaration; delete state.claimNotice; }
+      delete run.claims;
+      // A task on a host from before Flow 1.6 archives through that host.
+      for (const node of run.graph.nodes) {
+        if (node.kind !== "agent" || !node.remote || run.replica) continue;
+        const review = deliveryReview(run, node.id);
+        if (review && review.archive !== "archived") run.states[node.id].review = {...review, archive:"queued"};
+      }
       // Each host ends its own copy. The starting host's note reaches the others.
       if (isHomeCopy(run)) append(run, "system", "Flow", "本次运行已结束");
     });
-    await this.drainArchives(id);
+    await this.endSessions(id);
+    void this.arbitrateClaims().catch(cause => console.error("Flow claims", errorText(cause)));
+  }
+
+  private async endSessions(id: string) {
+    if (!this.api) return;
+    // LFS locks go first: the workspace may take its checkout with it.
+    for (const node of this.store.run(id).graph.nodes) {
+      const run = this.store.run(id);
+      if (node.kind === "agent" && runsHere(run, node) && run.states[node.id].lfsLocks?.length) await this.syncLfs(id, node, [], true);
+    }
+    const failed: string[] = [];
+    for (const target of this.store.run(id).archivePending) {
+      const at = target.indexOf(":"), kind = target.slice(0, at), ref = target.slice(at + 1);
+      try {
+        if (kind === "agent") {
+          const handle = this.api.agents.ref(ref);
+          const record = (await handle.refresh())?.agent;
+          const label = record?.labels?.["flow.run"];
+          if (record && !record.archivedAt && (!label || label === id)) {
+            const ack = await handle.archive();
+            if (!ack.archivedAt) throw Error("主机尚未确认归档");
+          }
+          this.store.update(id, run => {
+            for (const state of Object.values(run.states)) if (state.agentId === ref) {
+              state.archived = true;
+              if (state.review) { state.review = {...state.review, archive:"archived"}; delete state.review.error; }
+            }
+          });
+        } else if (kind === "workspace") {
+          const handle = this.api.workspaces.ref(ref);
+          const workspace = await handle.refresh();
+          if (workspace && !workspace.archivingAt) {
+            const result = await handle.archive();
+            if (result.error) throw Error(result.error);
+          }
+        }
+        this.store.update(id, run => {
+          run.archivePending = run.archivePending.filter(entry => entry !== target);
+          for (const state of Object.values(run.states)) if (kind === "workspace" && state.workspaceId === ref) delete state.workspaceKept;
+        });
+      } catch (cause) { failed.push((kind === "agent" ? "会话 " : "工作区 ") + ref + "：" + errorText(cause)); }
+    }
+    const error = failed.length ? "结束运行时有会话或工作区没能归档，Flow 每分钟重试一次：" + failed.join("；") : "";
+    if (failed.length) this.nextEndTry.set(id, Date.now() + 60_000); else this.nextEndTry.delete(id);
+    if (this.store.run(id).error !== error) this.store.update(id, run => { run.error = error; });
   }
 
   async markViewed(id: string, node: string, visit: number) {
@@ -1344,11 +1643,6 @@ export class FlowRuntime {
 
   private async drainArchives(id: string) {
     if (!this.api) return;
-    for (const node of this.store.run(id).graph.nodes) {
-      if (!runsHere(this.store.run(id), node)) continue;
-      const review = deliveryReview(this.store.run(id), node.id);
-      if (review?.archive === "queued" && review.viewed) await this.archiveReviewedNode(id, node.id, review.visit, false);
-    }
     await this.releaseKeptWorkspaces(id);
   }
 

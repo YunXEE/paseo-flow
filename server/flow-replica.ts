@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { isHomeCopy, outputs, ownsNode, type Execution, type FlowDecision, type Handoff, type Message, type Replica, type Run } from "../shared/flow";
+import { isHomeCopy, ownsNode, type Execution, type FlowDecision, type Handoff, type Message, type Replica, type Run } from "../shared/flow";
 import { flowVersion, replicaProtocol, type ReplicaPayload, type ReplicaUpdate, type WireDecision, type WireMessage, type WireState } from "../shared/flow-replica";
-import { applyCrossing, crossingsInFlight, fresh, localSeq, messageRef, releaseJoin, settleRun } from "./flow-engine";
+import { applyCrossing, fresh, localSeq, messageRef, reachableNodes, releaseJoin, settleRun } from "./flow-engine";
 
 const journalBatch = 100;
 
@@ -105,6 +105,7 @@ export function replicaUpdate(run: Run, peer: string): ReplicaUpdate | undefined
       .map(node => [node.id, exportState(run, run.states[node.id])])),
     crossings:replica.crossings.filter(crossing => crossing.by === replica.self), applied:replica.applied,
     decisions:(run.decisions ?? []).map(decision => exportDecision(run, decision)), deletedDecisions:replica.deletedDecisions ?? [],
+    ...(isHomeCopy(run) && {...(run.options && {options:run.options}), claims:run.claims ?? []}),
   };
   const hash = createHash("sha256").update(JSON.stringify(body)).digest("hex");
   // The states may cite messages of a later batch. Send them again with the last batch.
@@ -188,6 +189,14 @@ export function receiveReplica(run: Run, payload: ReplicaPayload): boolean {
     changed = true;
   }
   changed = mergeDecisions(run, payload.decisions, payload.deletedDecisions) || changed;
+  if (from === replica.home) {
+    if (payload.options && JSON.stringify(payload.options) !== JSON.stringify(run.options)) { run.options = payload.options; changed = true; }
+    const claims = payload.claims ?? [];
+    if (JSON.stringify(claims) !== JSON.stringify(run.claims ?? [])) {
+      if (claims.length) run.claims = claims; else delete run.claims;
+      changed = true;
+    }
+  }
   if ((payload.status === "closing" || payload.status === "closed") && (run.status === "active" || run.status === "ready")) {
     run.status = "closing";
     changed = true;
@@ -212,16 +221,7 @@ export function requiredHosts(run: Run): string[] {
   const replica = run.replica;
   if (!replica || run.status === "closed") return [];
   if (run.status === "closing") return replica.hosts;
-  const nodes = new Map(run.graph.nodes.map(node => [node.id, node]));
-  const live = new Set(run.graph.nodes.filter(node => {
-    const state = run.states[node.id];
-    return state.phase === "running" || state.phase === "waiting" || state.phase === "blocked" || Object.values(state.arrivals).some(Boolean);
-  }).map(node => node.id));
-  if (crossingsInFlight(run)) for (const crossing of replica.crossings) for (const target of crossing.targets) live.add(target);
-  for (const work = [...live]; work.length;) {
-    const node = nodes.get(work.pop()!);
-    for (const target of node ? outputs(node) : []) if (!live.has(target)) { live.add(target); work.push(target); }
-  }
+  const live = reachableNodes(run);
   return [...new Set([replica.home, ...[...live].map(id => replica.owners[id])])].filter(host => replica.hosts.includes(host));
 }
 

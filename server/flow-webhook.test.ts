@@ -4,15 +4,13 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoApi } from "./paseo-types";
 import { type Drawing, type FlowNode, type LocalWebhookEvent } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { evaluateWebhook } from "./flow-webhook";
 import type { ReadCheck } from "./flow-external-decision";
 import { selectMergeMethod, type PullRequestSnapshot } from "./flow-pr";
-import { readLegacyProjectMode } from "./project-mode";
-import { projectModeFromPreference } from "../shared/project-mode";
 import { git } from "./git";
 
 const human = (id:string):FlowNode => ({id,name:id,kind:"human",yes:null,no:null,x:300,y:0});
@@ -130,14 +128,10 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   assert.equal(state().second.worktreeBranch,secondBranch);
   assert.equal((await git(worktrees.get(state().first.workspaceId!)!,["branch","--show-current"])).trim(),firstBranch);
   assert.equal((await git(worktrees.get(state().second.workspaceId!)!,["branch","--show-current"])).trim(),secondBranch);
-  assert.equal(runtime.ownsWorkspace("work"),false);
   const restored=new FlowRuntime(new FlowStore(file));
   t.after(()=>restored.dispose());
   for (const id of ["first","second"]) {
     const workspaceId=state()[id].workspaceId!;
-    const directory=worktrees.get(workspaceId)!;
-    assert.equal((await readLegacyProjectMode(directory)).workspaceEnabled,false);
-    assert.equal(projectModeFromPreference("native", restored.ownsWorkspace(workspaceId)).workspaceEnabled,true);
     assert(restored.badges().some(badge=>badge.workspace===workspaceId&&badge.run===run&&badge.agent===state()[id].agentId));
   }
   assert.match(await git(root,["ls-remote","--heads","origin","refs/heads/dev/1"]),/refs\/heads\/dev\/1/);

@@ -1,5 +1,4 @@
 import { defineRpc } from "@getpaseo/plugin";
-import type { PaseoAgentCommandsResult } from "@getpaseo/client";
 import { z } from "zod";
 
 export const workspaceSkillsRpc = defineRpc({
@@ -8,7 +7,9 @@ export const workspaceSkillsRpc = defineRpc({
   output: z.array(z.object({ name: z.string(), description: z.string() })).nullable(),
 });
 
-export function skillsFromCommands(result: Pick<PaseoAgentCommandsResult, "commands" | "error">) {
+/** The part of an agent's command list Flow reads: its skills, or the error its provider reported instead. */
+type CommandList = { commands: readonly { kind?: string; name: string; description: string }[]; error?: string | null };
+export function skillsFromCommands(result: CommandList) {
   if (result.error) throw Error(result.error);
   return result.commands.filter(command => command.kind === "skill").map(({ name, description }) => ({ name, description }));
 }

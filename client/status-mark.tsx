@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { statusPalette } from "./status-colors";
+import { spinView } from "./web";
 
 type Colors = PluginTheme["colors"];
 /** Paseo's status marks: a turning ring while work runs, an alert when it waits on you, and plain dots for the rest. */
@@ -41,21 +42,7 @@ function acquireNativeClock() {
 export function RunningMark({ children, size }: { children: ReactNode; size: number }) {
   const ref = useRef<View>(null);
   useEffect(() => {
-    if (Platform.OS !== "web") return acquireNativeClock();
-    const element = ref.current as unknown as HTMLElement | null;
-    if (!element?.animate) return;
-    const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
-    let animation: Animation | undefined;
-    function sync() {
-      animation?.cancel();
-      if (reduced?.matches) return;
-      animation = element!.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
-        { duration: period, easing: "linear", iterations: Infinity });
-      animation.startTime = 0;
-    }
-    sync();
-    reduced?.addEventListener("change", sync);
-    return () => { reduced?.removeEventListener("change", sync); animation?.cancel(); };
+    return Platform.OS === "web" ? spinView(Platform.OS, ref.current, period) : acquireNativeClock();
   }, []);
   const style = { width: size, height: size, ...center };
   return Platform.OS === "web" ? <View ref={ref} style={style}>{children}</View> :

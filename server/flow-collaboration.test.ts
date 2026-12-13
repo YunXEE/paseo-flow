@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import type { PaseoAgentSendOptions, PaseoApi } from "@getpaseo/client";
+import type { PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
 import type { Drawing, FlowNode, WorkNode } from "../shared/flow";
 import { append, enter, makeRun } from "./flow-engine";
 import { flowChatPage } from "./flow-plugin";

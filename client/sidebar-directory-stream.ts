@@ -1,7 +1,7 @@
 import type {
-  OwnedSubscription, PaseoApi, PaseoProject, PaseoProjectUpdate, PaseoWorkspace,
-  PaseoWorkspaceListResult, PaseoWorkspaceUpdate,
-} from "@getpaseo/client";
+  PaseoApi, PaseoProject, PaseoProjectUpdate, PaseoWorkspace,
+  PaseoWorkspaceListResult, PaseoWorkspaceSubscription, PaseoWorkspaceUpdate,
+} from "./paseo-types";
 
 export interface HostDirectory {
   rows: Record<string, PaseoWorkspace>;
@@ -75,7 +75,7 @@ export function watchSidebarDirectory(getApi: () => PaseoApi, publish: Publish):
   async function connect() {
     const attempt = ++revision;
     const current = () => attempt === revision;
-    let workspace: OwnedSubscription<PaseoWorkspaceListResult> | undefined;
+    let workspace: PaseoWorkspaceSubscription | undefined;
     let events: ReturnType<PaseoApi["observeEvents"]> | undefined;
     let stopWorkspaceListener: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;

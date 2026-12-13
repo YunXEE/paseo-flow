@@ -6,8 +6,7 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { applyRunGraph,badgesRpc,catalogRpc,flowChanged,getRun,humanAction,listFlows,mergeFlowPullRequest,profilesRpc,setBroadcastPermission,updateDecision } from "../shared/flow";
-import { changesRpc,gitAvailableRpc,historyRpc,sidebarRpc } from "../shared/changes";
-import { projectModeRpc } from "../shared/project-mode";
+import { nodeChangesRpc } from "../shared/changes";
 
 const client=new DaemonClient({url:process.env.PASEO_URL||"ws://127.0.0.1:6767/ws",clientId:"flow-smoke",clientType:"cli",
   localCredential:async()=>(await readFile(join(process.env.PASEO_HOME||join(homedir(),".paseo"),"local-credential"),"utf8")).trim(),reconnect:{enabled:false},connectTimeoutMs:10000});
@@ -80,29 +79,13 @@ try{
   const run=task?getRun.output.parse(await rpc(getRun.name,{run:task.run})):null;
   const state=run&&Object.values(run.states).find(s=>s.agentId===task!.agent);
   if(task)assert(state);
-  const cwd=process.env.CHANGES_REPO||process.cwd();
-  assert.equal(await rpc(gitAvailableRpc.name,{cwd}),true);
-  if(process.env.FLOW_NON_GIT)assert.equal(await rpc(gitAvailableRpc.name,{cwd:process.env.FLOW_NON_GIT}),false);
-  const workspaceId=process.env.CHANGES_WORKSPACE??"";
-  const mode=projectModeRpc.output.parse(await rpc(projectModeRpc.name,{cwd,workspaceId}));
-  let gitHead: string|null=null,commitFiles=0;
-  const request={cwd,workspaceId,scope:"repository",mode:"working"};
-  if(mode.aggregateCommits){
-    const changes=changesRpc.output.parse(await rpc(changesRpc.name,request));
-    assert.deepEqual(changes.summaries.map(v=>v.category),["code","binary"]);
-    const commit=changesRpc.output.parse(await rpc(changesRpc.name,{...request,mode:"commit",commit:changes.head,pinned:true,limit:1}));
-    assert.equal(commit.selectedCommit?.hash,changes.head);
-    if(commit.files.length){const h=historyRpc.output.parse(await rpc(historyRpc.name,{cwd,workspaceId,path:commit.files[0].historyPath,ref:changes.head}));assert(h.total>=1);}
-    gitHead=changes.head;commitFiles=commit.totalFiles;
-  }else{
-    await assert.rejects(()=>rpc(changesRpc.name,request),/原生 diff|COCO\.json/);
-    const sidebar=sidebarRpc.output.parse(await rpc(sidebarRpc.name,{items:[{id:workspaceId,name:"",cwd}]}));
-    assert.equal(sidebar.items.length,0);
-  }
+  // 节点更改 of the node the badge names, read on this host.
+  const changes=task&&run?nodeChangesRpc.output.parse(await rpc(nodeChangesRpc.name,{run:task.run,node:task.nodeId})):null;
+  if(changes)assert(changes.rounds.every(round=>round.commits.every(commit=>/^[0-9a-f]{40,64}$/.test(commit.hash))));
   const absent=await client.fetchAgent(randomUUID()).catch((e:Error)=>String(e.message));
   console.log(JSON.stringify({plugin:"running",daemonVersion,flowSubscription,clientBytes:bundle.length,workspaceCount:ws.filter(w=>w.project===project).length,workspaces:ws.filter(w=>w.project===project).map(w=>w.name),
     nativeProfiles:profiles.length,savedFlows:index.drawings.length,runs:index.runs.length,agentBadges:badges.length,
     libraryFlows:library.drawings.length,activeRuns:liveRuns.length,liveRuns,
     task:state&&{name:task!.node,visit:state.visit,receipts:state.receipts.length,snapshots:state.artifacts.length,commits:state.commits.map(v=>[v.visit,v.hash.slice(0,10)])},
-    diffMode:mode.aggregateCommits?"aggregate":"native",gitHead,commitFiles,absentAgentResponse:absent===null?"null":typeof absent==="string"?absent:"record"},null,2));
+    nodeChanges:changes&&{claims:changes.claims,lfs:changes.lfs,declared:changes.declared.length,uncommitted:changes.uncommitted.length,rounds:changes.rounds.length},absentAgentResponse:absent===null?"null":typeof absent==="string"?absent:"record"},null,2));
 }finally{await client.close();}

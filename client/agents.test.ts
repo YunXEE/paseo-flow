@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PaseoAgentListResult } from "@getpaseo/client";
+import type { PaseoAgentListResult } from "./paseo-types";
 import { listWorkspaceAgents, showAgentInSidebar, sidebarFlowState } from "./agents";
 
 test("the sidebar shows top-level conversations and Flow tasks while hiding subagents and background helpers", () => {
@@ -30,7 +30,8 @@ test("Flow labels retain their delivery phase and review state", () => {
   assert.deepEqual(sidebarFlowState({ phase: "done", waitingFor: "decision", unviewed: true }), { status: "needs_input", state: "等你决定" });
   assert.deepEqual(sidebarFlowState(delivered), { status: "done", state: "已完成" });
   assert.deepEqual(sidebarFlowState(unread), { status: "attention", state: "待查看" });
-  assert.deepEqual(sidebarFlowState(pendingArchive), { status: "done", state: "待归档" });
+  assert.deepEqual(sidebarFlowState(pendingArchive), { status: "attention", state: "待查看" });
+  assert.deepEqual(sidebarFlowState({ ...pendingArchive, unviewed: false }), { status: "done", state: "待归档" });
 });
 
 function page(agents: Array<{ id: string; workspaceId: string; title: string; status?: string; archivedAt?: string }>, hasMore = false, nextCursor?: string) {

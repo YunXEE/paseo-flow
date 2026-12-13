@@ -1,16 +1,16 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PluginWorkspaceSnapshot, WorkspaceIndicator } from "@getpaseo/plugin";
 import { Icon, ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { getPaseoClient, useAgents, useHosts, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
-import type { PaseoWorkspace } from "@getpaseo/client";
-import { sidebarRpc } from "../shared/changes";
+import type { PaseoWorkspace } from "./paseo-types";
+import { changesSummaryRpc } from "../shared/changes";
 import { archiveFlowWorkspace, badgesRpc, getRun, listFlows, type Badge, type RunSummary } from "../shared/flow";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
-import { useProjectMode } from "./project-mode";
-import { installRepositoryExplorer } from "./flow-task-layout";
+import { watchNativeExplorer } from "./flow-native-layout";
+import { rememberedKeys } from "./web";
 import { hasPendingSidebarTarget, openSidebarConversation, openSidebarWorkspace, pendingSidebarTarget, subscribeTaskSelection } from "./flow-task-navigation";
 import { SidebarFrame, SidebarRunSection, SidebarWorkspace } from "./sidebar-rows";
 import type { DiffCounts } from "./pill-model";
@@ -18,9 +18,10 @@ import { useDisplayPreferences, useSidebarStyle } from "./sidebar-settings";
 import type { RowState, SidebarIcon } from "./sidebar-status";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { useWorkspaceGitRefresh } from "./git-refresh";
+import { changesSummaryKey } from "./lfs-pill";
 import { selectRunningService, useSidebarDirectory } from "./sidebar-services";
 import { forgeMetadata } from "./sidebar-metadata";
-import { detectedHostKind, useHostAppearances, type HostBadge } from "./host-appearance";
+import type { HostBadge } from "./host-appearance";
 import { projectCatalog, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 import { projectTileSize } from "./sidebar-project-tile";
 import { hostRpcSources } from "./host-rpc";
@@ -65,21 +66,22 @@ export function FlowSidebar({active, ...props}: Props) {
   return <WorkspaceDirectory {...props} active={selection}/>;
 }
 
-function ActiveRepositoryExplorer({active,host,client}: {active:ActiveSelection; host:string | null; client:PluginClientContext}) {
+// Each workspace's Explorer starts with only Flow 任务, once on this client.
+const tidiedExplorers = rememberedKeys(Platform.OS, "paseo-flow:explorer-tidied");
+function ActiveExplorer({active,host,client}: {active:ActiveSelection; host:string | null; client:PluginClientContext}) {
   const workspace = useSyncExternalStore(active.subscribe, () => active.current.workspace);
-  return workspace ? <RepositoryExplorer workspace={workspace} host={host} client={client}/> : null;
+  return workspace ? <WorkspaceExplorer workspace={workspace} host={host} client={client}/> : null;
 }
 
-function RepositoryExplorer({workspace,host,client}: {workspace:WorkspaceRef; host:string | null; client:PluginClientContext}) {
-  const cwd = useWorkspace(workspace, w => w.directory) ?? "";
+function WorkspaceExplorer({workspace,host,client}: {workspace:WorkspaceRef; host:string | null; client:PluginClientContext}) {
   const installed = useSyncExternalStore(subscribeHosts, () => hostRpcSources.getCommands(workspace.hostId));
   const owner = installed ?? (workspace.hostId === host ? client : null);
-  const mode = useProjectMode(workspace.hostId, cwd, workspace.id, !!owner, owner).data;
   useEffect(() => {
-    const layout = owner?.workspaceLayout?.(workspace.id);
-    if (!layout || !mode || (!mode.repositoryEnabled && mode.preference !== "native")) return;
-    return installRepositoryExplorer(workspace, !!mode.repositoryEnabled, layout);
-  }, [workspace,owner,mode?.repositoryEnabled,mode?.preference]);
+    let layout;
+    try { layout = owner?.workspaceLayout?.(workspace.id); } catch { return; }
+    if (!layout) return;
+    return watchNativeExplorer(layout, { pending: () => !tidiedExplorers.has(workspace.key), done: () => tidiedExplorers.add(workspace.key) });
+  }, [workspace,owner]);
   return null;
 }
 
@@ -116,10 +118,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     return { key: ref.key, hostId: ref.hostId, identity: record?.projectKey, name: g.title || record?.projectDisplayName || ref.id, customName: record?.projectCustomName };
   }))), [projectGroups, directories]);
   const byPlacement = useMemo(() => new Map(projects.flatMap(project => project.placements.map(p => [p.key, project] as const))), [projects]);
-  const appearances = useHostAppearances();
-  const hostInfo = useMemo(() => new Map(hosts.map(host => [host.serverId, {
-    label: host.label, appearance: appearances.get(host.serverId), machineKind: detectedHostKind(host.serverId),
-  }])), [hosts, appearances]);
+  const hostInfo = useMemo(() => new Map<string, HostBadge>(hosts.map(host => [host.serverId, { label: host.label }])), [hosts]);
   const onlineKey = JSON.stringify(hosts.filter(h => h.status === "online").map(h => h.serverId).sort());
   const onlineIds = useMemo(() => JSON.parse(onlineKey) as string[], [onlineKey]);
   const online = useMemo(() => new Set(onlineIds), [onlineIds]);
@@ -161,7 +160,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
   const groups = useMemo(() => sidebarRunGroups(entries,
     owners.map((o, i) => ({ host: o.id, badges: badges[i]?.data ?? emptyBadges })),
     owners.map((o, i) => ({ host: o.id, runs: indexes[i]?.data?.runs ?? emptyRuns })),
-    { titleOnly: !projectFilter.length }), [entries, owners, badges, indexes, projectFilter.length]);
+    { titleOnly: !projectFilter.length, background: display.background }), [entries, owners, badges, indexes, projectFilter.length, display.background]);
   const unavailable = owners.filter((_, i) => badges[i]?.error).map(o => hostInfo.get(o.id)?.label || o.id);
 
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => foldsByClient.get(p.client) ?? new Map());
@@ -199,8 +198,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     {...preferences}
     projects={projects} hosts={hosts.map(h => ({ key: h.serverId, name: h.label, online: h.status === "online" }))} renderProjectIcon={renderIcon}
     onSettings={() => { p.client.openSettings("sidebar-style"); p.dismiss(); }}>
-    {p.layout.platform === "web" && !p.layout.compact && typeof document !== "undefined" &&
-      <ActiveRepositoryExplorer active={active} host={host} client={p.client}/>}
+    {!p.layout.compact && <ActiveExplorer active={active} host={host} client={p.client}/>}
     {(preferences.busy && !preferences.error) || styleSettings.status === "loading" ? <Text style={{ padding: 12, color: c.foregroundMuted }}>{tr("正在读取侧栏偏好…")}</Text> : <>
       {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 11, color: c.statusWarning }}>{tr("Flow 状态暂不可用：{v}",{v:unavailable.join("、")})}</Text>}
       {groups.map(group => <RunGroupSection key={group.key} group={group} active={active}
@@ -266,20 +264,20 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
         if (hint) toast.show(hint, { variant: "info" });
       }, fail);
   }, [b, p.agent, p.navigation, p.w, p.compact, p.active, owner, cache, failed, toast]);
-  const mode = useProjectMode(p.w.hostId, cwd, p.w.id, !!owner && (ws.projectKind === "git" || !!b), owner ?? null);
-  const enhanced = p.online && mode.data?.workspaceEnabled === true;
-  const aggregate = !!owner && enhanced && mode.data?.aggregateCommits === true;
-  const showStats = visible && aggregate && p.trailing === "diff";
-  const gitInterval = useWorkspaceGitRefresh(p.w.hostId, p.w, showStats, 15000);
-  const stats = useQuery({
-    queryKey: ["coco-sidebar-diff", p.w.hostId, p.w.id, cwd, ws.name],
-    enabled: showStats,
-    queryFn: owner ? async () => (await owner.rpc(sidebarRpc, { items: [{ id: p.w.id, name: ws.name, cwd }] })).items[0] ?? null : skipToken,
-    refetchInterval: showStats ? gitInterval : false, staleTime: 10000, retry: false,
+  // Paseo's own line counts; with 「Git LFS 支持」 on that host, the lines outside LFS and 「B: N」 for the LFS files instead.
+  const showLfs = visible && !!owner && p.online && ws.projectKind === "git" && p.trailing === "diff";
+  const gitInterval = useWorkspaceGitRefresh(p.w.hostId, p.w, showLfs, 15000);
+  const changes = useQuery({
+    queryKey: changesSummaryKey(p.w.hostId, p.w.id),
+    enabled: showLfs,
+    queryFn: owner ? () => owner.rpc(changesSummaryRpc, { workspaceId: p.w.id }) : skipToken,
+    refetchInterval: showLfs ? gitInterval : false, staleTime: 10000, retry: false,
   });
-  let counts: DiffCounts | null = ws.projectKind === "git" && ws.added != null ? { added: ws.added, deleted: ws.deleted ?? 0 } : null;
-  const diff = stats.data;
-  if (aggregate) counts = diff && !diff.error ? { added: diff.codeAdded, deleted: diff.codeDeleted, binary: diff.binaryFiles, commits: diff.unpushed } : null;
+  const split = changes.data?.enabled ? changes.data : undefined;
+  const counts: DiffCounts | null = ws.projectKind !== "git" ? null : split ?
+    (split.git.added || split.git.deleted || split.lfs.files ? { added: split.git.added, deleted: split.git.deleted,
+      ...(split.lfs.files ? { lfs: split.lfs.files } : {}) } : null) :
+    ws.added != null ? { added: ws.added, deleted: ws.deleted ?? 0 } : null;
   const handle = () => p.client.paseo.workspaces.ref(p.w);
   return <SidebarWorkspace visibilityRef={ref} name={ws.title || ws.name}
     metadata={{ project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null,
@@ -290,7 +288,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
     status={ws.indicator} statusLabel={ws.indicatorLabel} flowState={p.flowState}
     expanded={false} expandable={false}
     selected={p.selected} opening={p.opening} onFailure={failed}
-    counts={counts} diffError={aggregate && !!(stats.error || diff?.error)}
+    counts={counts}
     onToggle={open} onOpen={open} actions={{
       pinned: !!ws.pinnedAt, pin: async () => { await handle().setPinned(!ws.pinnedAt); },
       copy: () => copyText(cwd), rename: async title => { await handle().setTitle(title || null); },

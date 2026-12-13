@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { skipToken, useQueries, useQueryClient } from "@tanstack/react-query";
 import { getPaseoClient, type PluginHostSummary } from "@getpaseo/plugin/client";
-import type { PaseoWorkspace } from "@getpaseo/client";
+import type { PaseoWorkspace } from "./paseo-types";
 import { watchSidebarDirectory, type HostDirectory } from "./sidebar-directory-stream";
 import type { ServiceSummary } from "./sidebar-metadata";
 

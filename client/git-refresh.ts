@@ -8,12 +8,11 @@ function gitSignature(w:PluginWorkspaceSnapshot) {
   if (w.projectKind!=="git" || (!w.branch && !w.diffStat)) return null;
   return JSON.stringify([w.branch,w.diffStat?.additions,w.diffStat?.deletions]);
 }
+// A delivered commit never changes, so only what reads the working tree goes stale.
 function belongsToWorkspace(key:QueryKey,host:string,workspace:string) {
-  if (key[1]!==host) return false;
-  if (key[0]==="categorized-changes") return (key[2] as {workspaceId?:string}|undefined)?.workspaceId===workspace;
-  if (key[2]!==workspace) return false;
-  if (key[0]==="change-diff") return (key[3] as {commit?:string|null}|undefined)?.commit===null;
-  return key[0]==="coco-sidebar-diff";
+  if (key[1]!==host || key[2]!==workspace) return false;
+  if (key[0]==="flow-file-detail") return (key[3] as {commit?:string|null}|undefined)?.commit===null;
+  return key[0]==="flow-node-changes" || key[0]==="flow-changes-summary" || key[0]==="flow-workspace-changes";
 }
 
 type Observation = {users:number;signature?:string;timer?:ReturnType<typeof setTimeout>};

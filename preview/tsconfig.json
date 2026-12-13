@@ -1,0 +1,15 @@
+{
+  "//": "The browser preview is a page of its own, so only it sees the DOM library. Plugin code keeps browser APIs in client/web.ts.",
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2023",
+      "DOM"
+    ]
+  },
+  "include": [
+    "./**/*.tsx",
+    "./**/*.ts",
+    "../client/assets/**/*.d.ts"
+  ]
+}

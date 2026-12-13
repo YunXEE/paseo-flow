@@ -3,7 +3,7 @@ import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
-import { getRun, humanAction, deliveryReview, isWaitingForJoin, profilesRpc, runsHere, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
+import { getRun, humanAction, deliveryReview, isWaitingForJoin, profilesRpc, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
 import { RunCrop } from "./flow-run-crop";
 import { RunOverview, runAttention, type Waiting } from "./flow-run-overview";
 import { NodeInspector } from "./flow-node-inspector";
@@ -218,17 +218,17 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
         onReadVisit={visit=>read(visit?{node:n.id,visit}:null)}/>
     </View>
   </>:<Label c={c} muted>{pending?tr("这个节点应用到本次运行后才有记录。"):tr("此运行没有节点记录。")}</Label>;
-  // The node's own changes come from its agent's workspace on this host.
-  const changesSource=n?.kind==="agent"&&s?.agentId&&runsHere(r,n)?{workspaceId:s.workspaceId??n.workspaceId,agentId:s.agentId}:undefined;
-  const changesNote=pending?tr("这个节点应用到本次运行并启动后，这里显示它的 Agent 更改。"):!n?"":n.kind!=="agent"?tr("人工判断和 Webhook 节点没有自己的更改。"):
-    !runsHere(r,n)?tr("这个节点在另一台主机上运行，请在那台主机上查看它的更改。"):tr("节点启动后，这里显示它的 Agent 更改。");
+  // A node's changes are read on the host that runs it.
+  const showChanges=n?.kind==="agent"&&!!s&&(s.visit>0||!!s.agentId);
+  const changesNote=pending?tr("这个节点应用到本次运行并启动后，这里显示它的更改。"):!n?"":n.kind!=="agent"?tr("人工判断和 Webhook 节点没有自己的更改。"):
+    tr("节点启动后，这里显示它的更改。");
   const content=attachment&&n&&!closed?<ScrollView key={attachment.source+":"+attachment.port} style={{flex:1,minHeight:0}}
       keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,gap:12}}>
       <RunAppendForm c={c} host={host} run={r} source={n} port={attachment.port} busy={busy}
         cancel={()=>setAttachment(null)} submit={fn=>void command(fn,selectNode)}/>
     </ScrollView>:
     view==="inspector"?nodeId?<NodeInspector key={nodeId} c={c} host={host} run={r} nodeId={nodeId} select={selectNode} refresh={refresh}/>:records:
-    view==="changes"?changesSource?<NodeChanges key={changesSource.workspaceId+":"+changesSource.agentId} c={c} host={host} compact={compact} {...changesSource}/>:
+    view==="changes"?showChanges&&n?<NodeChanges key={host+":"+r.id+":"+n.id} c={c} host={host} run={r} node={n} visible={visible}/>:
       <View style={{padding:16}}><Label c={c} muted>{changesNote}</Label></View>:
     view==="chat"?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} profiles={chatProfiles} nodes={r.graph.nodes} all={all} showAll={showAll}
       finding={finding} header={<>

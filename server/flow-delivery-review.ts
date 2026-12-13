@@ -39,26 +39,31 @@ export function queueHandoff(queue: (Handoff | null)[], outstanding: number, rec
   queue.push(receipt);
 }
 
-function scheduleArchive(run: Run, id: string, review: DeliveryReview) {
-  if (review.archive !== "none") return;
-  run.states[id].review = {...review, archive:review.viewed ? "queued" : "manual"};
-}
-
-export function recordCompletion(run: Run, node: FlowNode, choice?: boolean) {
+export function recordCompletion(run: Run, node: FlowNode) {
   const state = run.states[node.id];
-  if (node.kind === "agent") {
-    // A previously unseen session held for manual archive stays manual across later visits.
-    state.review = {visit:state.visit, viewed:false, archive:state.review?.archive === "manual" ? "manual" : "none"};
-  } else if (choice) approveUpstream(run, node, state.handoff?.agents ?? {});
+  if (node.kind === "agent") state.review = {visit:state.visit, viewed:false, archive:"none"};
 }
 
-/** A passed gate schedules the archive of the sessions it approved. Each host archives the sessions it runs. */
-export function approveUpstream(run: Run, gate: FlowNode, agents: Readonly<Record<string, number>>) {
-  const upstream = ancestors(forwardPredecessors(run), gate.id);
-  for (const [id, visit] of Object.entries(agents)) {
-    const review = deliveryReview(run, id);
-    if (upstream.has(id) && ownsNode(run, id) && review?.visit === visit) scheduleArchive(run, id, review);
+/**
+ * How the delivered tasks this host runs should read: 待归档 (`manual`) once no unfinished node can send work back to
+ * them, otherwise not. Sessions stay open until the run ends; the user may archive a 待归档 session earlier.
+ */
+export function archiveChanges(run: Run, reachable: ReadonlySet<string>) {
+  const changes: [string, DeliveryReview][] = [];
+  for (const node of run.graph.nodes) {
+    if (node.kind !== "agent" || !ownsNode(run, node.id)) continue;
+    const review = deliveryReview(run, node.id);
+    if (!review || review.archive === "archived") continue;
+    const archive = reachable.has(node.id) ? "none" : "manual";
+    const stored = run.states[node.id].review;
+    if (stored?.visit === review.visit && stored.archive === archive) continue;
+    changes.push([node.id, {...review, archive}]);
   }
+  return changes;
+}
+
+export function settleArchives(run: Run, reachable: ReadonlySet<string>) {
+  for (const [id, review] of archiveChanges(run, reachable)) run.states[id].review = review;
 }
 
 type HistoricalLink = RunGraphEdit["links"][number];
@@ -210,16 +215,6 @@ export function restoreDeliveryReviews(run: Run) {
     if (oldArchiveCompleted) state.archived = true;
     state.review = {visit, viewed:false,
       archive:state.archived ? "archived" : passed || run.status === "closed" || visit !== state.visit ? "manual" : "none"};
-  }
-}
-
-export function scheduleClosedDeliveries(run: Run) {
-  for (const node of run.graph.nodes) {
-    if (!ownsNode(run, node.id)) continue;
-    const review = deliveryReview(run, node.id);
-    if (!review) continue;
-    if (review.visit !== run.states[node.id].visit) run.states[node.id].review = review;
-    else scheduleArchive(run, node.id, review);
   }
 }
 

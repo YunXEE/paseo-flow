@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { displaySchema, defaultDisplay, formatRowTime, projectCatalog } from "./sidebar-display";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { hostRpcSources } from "./host-rpc";
-import { hostForeground } from "./host-appearance";
 
 const placements = [
   { key: "win/u", hostId: "win", name: "Orbit", identity: "remote:u" },
@@ -12,14 +11,6 @@ const placements = [
 ];
 const projects = projectCatalog(placements);
 const day = (n: number) => new Date(2026, 10, n).toISOString();
-test("host badges follow the configured identity in each theme and use muted text for unset or unknown colors", () => {
-  assert.equal(hostForeground({color:"pink"}, true, "muted"), "#d87da3");
-  assert.equal(hostForeground({color:"pink"}, false, "muted"), "#974168");
-  assert.equal(hostForeground({color:"blue"}, true, "muted"), "#7ba1d5");
-  for (const color of [undefined, "none", "future-color", "constructor"]) {
-    assert.equal(hostForeground({color}, true, "muted"), "muted");
-  }
-});
 test("real project placements merge across hosts, keep empty projects, and disambiguate two checkouts on one host", () => {
   assert.deepEqual(projects.map(p => [p.name, p.placements.length]), [["Empty", 1], ["Orbit", 2]]);
   const sameName = projectCatalog([...placements, { ...placements[0], key: "win/u2" }]);

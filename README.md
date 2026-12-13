@@ -1,221 +1,54 @@
 # Flow
 
-在 Paseo 的「设置 → 侧边栏 → 侧栏视图」选择 **Flow**。点侧栏顶部的 **Flow**，可以一起看到各台已连接主机上正在运行的 Flow、等你结束的运行和 Flow 库。连接多台主机时，每条记录都标明主机名，右上角选哪台主机都显示相同的内容。「正在运行」右侧的「活跃主机」写着 Flow 可用的主机数，点开可以看到是哪几台。点运行查看它在所属主机上的图和记录，点模板进入所属主机的编辑器。点「新建 Flow」直接打开空白画布，保存到右上角选中的主机。命令中心的「打开 Flow」也会进入这个首页。
+English | [简体中文](README.zh-CN.md)
 
-在「Flow 库」点「删除模板」并确认，可以移除这一份模板。已有运行图、群聊和交付记录保存在运行所属主机，继续从工作台或「查看运行历史」打开。
+## Introduction
 
-在「设置 → 插件 → Flow → Flow 数据」点「清除缓存」，可以永久清除设置页标明的主机上的全部 Flow 模板和运行历史，包含群聊、交付记录和预览。请先结束该主机上尚未结束的 Flow。
+Flow is a Paseo plugin for drawing agent workflows on a canvas and running them across your Paseo hosts. Each task node is done by one agent in its own workspace. Decision nodes wait for your choice or for a webhook, such as a GitHub pull request or check. While a run is going, you follow it on the graph, talk to the nodes in the group chat, review each round of deliverables and answer the questions agents leave for you.
 
-在画布顶部修改 Flow 名称。从形状栏拖一个 Agent 或判断符到网格上，也可以先点形状再点放置位置。拖住整个节点移动。从节点右侧圆点拉到目标即可接线，判断节点的右侧为「是」、下方为「否」。触屏也可以依次点出口和目标。
+### Install
 
-Agent 节点各自选择执行工作区，同一张 Flow 可以跨项目派发任务。可以先保存草图，启动时会检查各节点的配置。读取旧存档或导入旧图时，量化判断会转为人工判断，保留原有连线和已记录的结果。尚待判断的分支由用户选择是或否。
+Flow needs Paseo 0.21.0 or later, with plugins enabled on the host. For cross-host runs, every participating host needs the same Flow version.
 
-节点的「执行工作区」分为「新建工作区」和「沿用工作区」，默认新建。
-
-- 「新建工作区 › 选择工作树」：先选执行主机上的项目，再选它的一个工作树。列表来自 `git worktree list`，包括项目根目录和用 Git 建的工作树，可以搜索。Flow 到达节点时在这个工作树里为节点新建工作区。不在 Git 里的项目只有项目目录一项。
-- 「新建工作区 › 新建工作树」：从来源分支新建工作树，见下文「并行任务和 GitHub PR」。先选执行主机上的项目，不是 Git 管理的项目不可选，主机上没有 Git 项目时这一项不可选。项目不需要事先有工作区。
-- 「沿用工作区」：节点直接在所选的已有工作区中运行，Flow 不会归档这个工作区。
-- 「沿用工作区 › 接力模式」：选本图中排在这个节点之前、在同一台主机上执行的一个任务节点，本节点在那个节点的工作区里继续执行。那个节点还没有工作区时，本节点会阻断，等它开始运行后重试即可。
-
-Flow 新建的工作区由最后一个使用它的节点归档时关闭。结束运行时，尚未启动的接力节点不再占用工作区。
-
-在 Agent 节点的「执行主机」选择另一台已连接的 Paseo 主机，再配置「执行工作区」和 Agent Profile。选「沿用工作区」时指定已有工作区。选「新建工作区 › 选择工作树」时选目标主机上的项目和工作树，Flow 到达该节点后在这个工作树里新建 Paseo 工作区。
-
-图中有节点在其他主机上执行时，点「运行此 Flow」会先打开「选择参与主机」。本机和图中用到的主机必选，其他已连接的主机可以勾选，留给运行中追加的节点。参与主机须运行同一版本的 Flow 插件，版本不同时不能开始，也不会同步。开始后参与主机固定，每台都保存这次运行的完整副本。节点由执行它的主机推进和记录，其余主机同步它的状态、群聊和决策。一台主机可以一直推进，直到下一个节点在另一台主机上，再交给那台主机继续。人工判断、Webhook 和汇合也各归一台主机：前驱都在同一台主机上时归那台主机，否则归发起主机。在其他主机上做的选择会送到所属主机处理。
-
-保持一个 Paseo 客户端同时连接各台参与主机，副本才会同步。断线期间各主机继续推进自己能推进的部分，重连后补齐。运行图只能在发起主机上修改，新节点只能放在本次运行的主机上。任一参与主机都可以结束运行，结束会同步到所有主机。剩余路径不再用到的主机会退出这次运行，之后可以在那台主机上清除缓存。
-
-Paseo 0.18 支持给 Agent Profile 设置系统提示词。Flow 在执行主机上记录本次启动采用的 Profile 配置，新建节点会话时应用其中的提示词。已有会话返工时沿用原会话。
-
-文件、Git 提交与命令校验在执行主机运行，交付记录同步到所有参与主机，预览从执行主机读取。工作区选择和交付校验均可在没有 `COCO.json` 的项目中使用。
-
-点「框选」后从空白处拖出选框，桌面也可按住 Shift 拖动空白处。拖动选中组内任一节点可整体移动。点「复制」「粘贴」，或聚焦画布后按 Ctrl/Cmd+C 和 Ctrl/Cmd+V，可复制单个或多个节点。粘贴会保留组内连线，复制的工作树节点需要填写各自的新分支名。
-
-在「选择」模式拖动空白处可平移，滚轮或双指缩放，「适合画面」可找回全图。选中节点或连线即可编辑属性。桌面上可左右拖动分隔条，键盘聚焦分隔条后可用左右方向键调整宽度。窄屏从「属性」打开面板。画布聚焦时支持 Delete、Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做、F 适合画面。在同一个输入框连续输入时，撤销会一次退回整段输入；停顿约一秒、连续输入超过五秒或换到别的字段后另起一步。右下角「保存」保存草图，点「运行此 Flow」开始派发。
-
-未保存的修改会随时作为草稿留在这台设备上，只有点「保存」才写入 Flow 库。点「返回工作台」时，可以继续编辑、保留草稿并返回，或放弃修改并返回。从侧栏离开、切换主机、刷新页面或重启应用也会保留草稿。再次打开模板会自动恢复草稿，点「放弃未保存的修改」可回到库中的版本。Flow 库在有草稿的模板旁注明「这台设备上有未保存的修改」，从未保存过的新 Flow 列在「未保存的草稿」下。草稿创建后如果模板在别处更新过，打开时可以选「打开草稿」，保存后用草稿替换库中的新版本；也可以丢弃草稿，打开新版本。每台主机在这台设备上最多保留最近 12 份草稿。
-
-## Webhook 判断
-
-画布和运行图的空出口都可以添加「Webhook」。节点属性支持「GitHub PR」「GitHub 事件」和「自定义」。分支结果写入节点记录，同一签名投递重复送达只接力一次。
-
-### 并行任务和 GitHub PR
-
-在画布将各实施 Agent 设为起点，运行 Flow 会启动所有起点。在 Agent 属性选「新建工作区 › 新建工作树」和项目，从下拉菜单选择「来源分支 A」，菜单列出项目仓库的本地分支和远端分支，远端分支以上次 fetch 的结果为准。再填写「新分支 B」（例如 `fix/input-conflict`）。到达节点时先 fetch 指定的远端来源，再从 A 创建 B 和工作树。找不到 A、B 已占用或建树失败时，错误写入该节点记录。旧模板中分支名留空的节点需要填写 B。
-
-开启「PR 合并后清理本地工作树」后，工作台会在该工作区空闲且干净、当前提交与已合并的 PR 一致时清理本地工作树和任务分支。
-
-在每个实施 Agent 添加一个「GitHub PR 链接」校验的交付项，再把它连到「GitHub PR」判断符。只有一个候选时自动绑定，有多个候选时在判断符选择具体交付项。判断符读取 Agent 实际交付的 PR，并可让 Paseo 的 Agent 订阅原生 PR 通知。Flow 主机需要已登录的 GitHub CLI。
-
-GitHub 报告合并受阻时走「否」，可连到独立修复 Agent，再接回原判断符。启用「自动合并」后，判断符在 GitHub 允许时发起普通合并。关闭时可在节点记录中点「合并 PR」。确认 GitHub 已合并才走「是」。下一个 Agent 可设为等所有前驱，通过两条「是」线汇合。
-
-### GitHub 检查和评论
-
-- **指定一次 Actions 运行。** 粘贴形如 `https://github.com/owner/repo/actions/runs/123` 的链接，节点会等待整次运行的结果。这也适用于直接推送到分支触发的 CI。
-- **跟随一个 PR。** 粘贴 PR 链接，选「测试结果」并填 GitHub Checks 中的完整检查名称。接到完成事件时，工作台会核对 PR 当前提交和对应的检查。选「评论」时，指定的 GitHub 用户在该 PR 的对话中单独发一条 `/flow yes` 或 `/flow no` 即可选择分支。该账号须为仓库所有者、组织成员或协作者。个人仓库默认使用所有者账号，组织仓库请填写具体登录名。
-- **读取已有结果。** 当节点开始等待，在「节点记录」点「核对当前检查」。工作台使用运行主机的 GitHub CLI 读取现状，已经完成的检查也能交接。请在这台主机使用运行 Paseo 的账号登录 `gh`。
-
-自己临时试收推送，可以在节点记录复制接收地址和签名密钥，在 **Flow 所属主机** 使用 GitHub 官方 CLI 转发。以 PowerShell 为例，先把复制的地址和密钥分别放入当前终端的环境变量 `COCO_WEBHOOK_URL` 和 `COCO_WEBHOOK_SECRET`，然后运行以下命令。将 `OWNER/REPO` 换成实际仓库，保持终端运行，结束时按 Ctrl+C 并在仓库的 Webhooks 设置核对临时订阅已移除。[GitHub CLI 转发说明](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing)
-
-```powershell
-gh extension install cli/gh-webhook
-gh webhook forward --repo OWNER/REPO --events check_run,workflow_run,issue_comment --url "$env:COCO_WEBHOOK_URL" --secret "$env:COCO_WEBHOOK_SECRET"
-```
-
-长期接收推送时，在 GitHub 仓库的 Webhooks 中填写自己的 HTTPS 入口、`application/json` 和节点提供的密钥，按需订阅 Check runs、Workflow runs 或 Issue comments。代理仅转发对应的 `/hooks/github/owner/repo` 路径，保留原始请求体和签名头，将上游 Host 设为节点所示的 `127.0.0.1:端口`。同一主机上的同一仓库共用该入口，每台主机各用自己的地址与密钥。[GitHub 签名验证说明](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
-
-### 自定义来源
-
-填写一个来源名，例如 `build-results`。发送方以 `application/json` 向节点记录里的地址 POST，正文包含事件发生时刻 `at`（带时区的 ISO 8601 时间）及事件，例如 `{"type":"check","result":"success","at":"2026-11-20T09:15:00Z"}`。每次实际投递使用事件自己的时间。也支持 `failure`、`pending` 或评论 `{"type":"comment","body":"/flow no","at":"…"}`。用来源密钥对原始正文字节计算 HMAC-SHA256，将 `sha256=<十六进制摘要>` 放入 `X-CoCo-Signature-256`，在 `X-CoCo-Delivery` 中放入本次投递的 UUID。重发同一事件沿用原 UUID。
-
-## 项目设置
-
-插件的「项目设置」在 Paseo 的 Settings → Plugins 中。同一主机上同一个 Paseo Project 的工作区和 worktree 共用设置。连接多台主机时，按插件设置页标明的主机分别保存。
-
-| 模式 | 行为 |
-| --- | --- |
-| Paseo 原生 | 使用 Paseo 的原生工作区和 diff。 |
-| Flow + 原生 diff | 启用精简 Explorer，侧栏改动数使用 Paseo 原生 diff。 |
-| Flow + 分类更改 | 启用精简 Explorer，侧栏改动数和「节点更改」按工作区聚合代码、二进制资产和未推送提交。 |
-
-- 跨主机执行时，每台参与主机都有同一份群聊。
-- 旧项目首次保存前沿用按 Project 根目录解析的 `COCO.json` 设置。点「导入旧设置」可一次性保存这些模式，也可逐项选择。保存后该项目由插件设置接管。仓库里的 `workspaces` 标签可继续用于团队协作约定。
-- 分类更改需要 Git Project。跨项目打开更改时，使用目标 Git Project 自己的设置。
-- 侧栏的工作区行和「显示 › 项目」筛选使用 Paseo 原生的项目图标，和原生侧栏、项目设置里的图标一致。
-
-## 侧栏样式
-
-在工作台侧栏右上角点「显示偏好 → 侧栏样式」。拖动字号、行内留白、会话缩进和圆角滑块，或选择强调色，左侧工作区会立即更新。样式自动保存在当前设备。点「恢复默认样式」可还原。
-
-运行 `npm run preview:build` 可生成离线[示例网页](.artifacts/sidebar-preview.html)。用 Paseo 的 HTML 查看器打开，可以对照不同宽度、主题和仓库配置。网页导出的 JSON 可在「侧栏样式 → 导入样式 JSON」中使用。
-
-本地开发也可以运行 `npm run preview`，或从本项目 Workspace 的 Scripts 启动 `sidebar-preview`。服务使用 Paseo 分配的端口，独立启动时默认监听本机 4173。
-
-## 工作机制
-
-- 每个 Agent 节点填写节点名、任务说明和逐项命名的交付清单，选择 Workspace 和当前主机的 Paseo Agent Profile。可在 Paseo 的 Agent Profiles 设置里创建配置，再回到节点点「刷新」。每次启动 Flow 固定本轮使用的模型、模式、思考设置和选项，退回同一节点时继续原会话。旧草图可继续编辑并补选 Profile。
-- 「交付内容」下先点「添加约束」或「添加鼓励」，再填写该项。编辑实时写入草稿，点画布的「保存」一并保存。输入 `/` 可以从节点所属 Workspace 的原生 Skill 清单中选择。约束写入每轮任务的必做要求，鼓励写入建议。旧节点的 Skill 会显示在「约束」里。
-- 在「交付内容」逐项填写名称和说明，也可以从 JSON 加入一个对象或数组。工作台分配稳定的 ID。Agent 收到每项的原文，使用 flow_finish 的 deliveries 按 itemId、value 上报。每项默认只要求给出实际交付值。少交任何一项，节点会提示具体项目并等待补交。
-- 普通后继自动启动。多条普通后继并行。在节点的「多个前驱到达时」选择「等待汇合」或「分别启动」，新节点默认等待汇合。节点记录未开始、运行中、阻断和已完成。
-- 在「Flow 任务」里点运行图右上角的全图按钮，选一种节点，再点画布空白处就能单独放置。把几个前驱的出口拖到同一个新节点，在「多个前驱到达时」选择「等待汇合」（新节点的默认值），首次启动会等各路前驱交付。如果判断只退回其中一路，重做完成后会沿用其余分支已交付的结果。
-- 点「应用到本次运行」才会派发。没有前驱的新节点会立即开始，已完成节点会沿上次实际走过的出口向新接入且尚未执行的节点交付。原有节点、连线和交付记录保留，Flow 库中的模板继续使用原来的版本。「运行中」和「待你结束」的运行都能编辑，归档后可以全图回看。
-- 在运行图全图选中未启动的节点，可以修改任务说明、交付项、约束、鼓励、Workspace 和 Agent Profile，也可编辑尚未开始的判断条件。点「应用到本次运行」后生效。若节点在编辑期间已经启动，面板会提示合并最新运行图。
-- 点空出口的「＋」可以快速追加一个后继。运行图的 v 是启动时的模板版本，+N 是本次运行追加的节点数。
-- 运行图按状态给节点着色，状态标记与 Paseo 侧栏一致：转圈的蓝点表示运行中，琥珀色感叹号表示等你回复、验收或判断，红点表示 Agent 阻断，绿点表示已完成，淡灰点表示等待汇合，虚线框表示尚未开始。已交付的出口、该出口的每条连线和中点箭头一起变绿。判断节点用绿色标出实际走过的最近一次分支。图缩小到看不清节点名时，选中或悬停的节点会显示名称。
-- 在宽窗口中，运行页左侧显示运行图，右侧显示节点记录、节点对话、Flow 群聊和用户决策。在窄窗口中，运行图默认收起，点页首的「运行图」可展开或收起，本次使用期间会记住这个选择。页首第二行显示运行状态、按状态着色的进度条，以及待验收、待回复、阻断和待判断的节点。点击节点即可跳转。点节点名称旁的箭头，可以在全部节点中切换。很窄的面板上，页签只显示两个字的简称。
-- 「我判断」把是／否交给用户。选择保存后界面立即显示结果，后继 Agent 在后台依次启动。派发失败时可在对应节点查看原因。
-- 在运行页打开「用户决策」可新增、修改或删除单条决策。Agent 只能在 `flow_finish` 引用群里的用户消息、逐条追加理解。工作台记录声明节点及轮次。流程派发与复核提醒附当前全量决策，节点启动时另给出相邻节点、任务说明和交付要求。收到原生点名时，Agent 可用 `flow_read_chat(contextOnly=true)` 单独读取最新决策和答问编号。
-- 普通群聊供成员主动查阅。流程记录默认折叠，点开可看全文。`@节点名` 将原文送入对应的 Paseo 会话。`@全员` 向当时已有会话且未归档的其他节点逐个发送，包括已交付、等待和阻断的节点。用户和 Agent 默认都能群发，用户也可为单个节点关闭群发。群聊只记一条，行内显示 Paseo 已接收的会话数。跨主机直发使用 Paseo 主机连接，断线后只补送给原收件会话。已交付节点答问时保留原有交付与后继进度。点群聊页签栏右侧的搜索按钮，输入 `#123` 可定位原话。再点一次搜索按钮会收起输入框，并回到最新消息。
-- Agent 需要你决定时，用 `flow_wait` 写一句具体问题。在节点的「需要你回答」下点「回复并继续」即可定向答复。遇到客观阻断时，Agent 用 `flow_block` 记录原因，并单独写明你需要做什么。节点在「需要你处理」下显示这句话。处理后点「重试本节点」，附上给下一轮的说明。工作中的节点与工作台连续 30 分钟没有互动时，会收到一次标为「流程触发」的复核提醒。
-- `flow_finish` 收齐配置的交付项后执行相应校验。未配置可独立核验的交付，或仍有未配置校验的交付项时，用户可检查候选成果，选择「确认交付」或回复修改意见。已有直接人工判断环节时，沿原图交给该环节。
-- 节点交付可附 commits 和 artifacts。提交按工作目录解析为完整 Git 哈希。PNG、GIF、JPEG、WebP 或自包含 HTML 以交付时的内容保存，可以对照多轮候选并在群聊给出反馈。桌面、网页和手机 App 都能在隔离预览区操作 HTML。
-- Agent 交付后会立即驱动后继，侧栏显示「待查看」。打开该轮交付记录后显示「已完成」。人工或 Webhook 判断通过时，可自动归档本次通向判断节点且已经看过的上游交付。尚未看的显示「待归档」。看过该轮交付后，点归档按钮即可。人工判断点「是」直接通过，点「否」时填写的修改建议会送到返工节点。
-- 执行路径走完时，Flow 库「正在运行」的这一行显示「路径已走完，等你结束」。点这一行的「⋯」选「结束运行」，确认后运行移入「运行历史」。手动结束也会保留未看的交付会话。运行图、群聊和交付物均可在「运行历史」只读回看。
-- 在 Paseo 侧栏视图中选择 **Flow** 后，工作区按 Flow 运行分组，一组是一次运行。同一个 Flow 同时运行两次时，后一组的组名加「#2」。组标题下方是与运行页相同的分段进度条，后面写已完成节点数/节点总数，例如「2/8」，折叠箭头在组标题右侧。组之间按最急的状态排序，全部结束的运行沉底并默认折叠。不属于运行的工作区放在最后的「其他工作区」。
-- 一行是一个工作区。每个节点默认有自己的工作区，建在项目根目录，共用同一个工作树。沿用或接力同一个工作区的节点共用一行，显示其中最急的状态。组内按需要输入、失败、运行中、已完成排序，同状态按进入状态的时间倒序。每组最多显示 7 行，没结束的行始终显示，超出的已完成行收进「显示更多」。点组标题可以折叠，折叠后组内的行全部收起，当前打开的工作区也不例外。行的右侧写 Flow 状态：待确认交付、等你决定、待回复、阻断、运行中或已完成。节点进入「待归档」后不再显示在侧栏，可在运行图中找到。没结束的运行暂时没有可显示的节点工作区时（刚启动、停在人工判断或 Webhook 节点、节点全部待归档），侧栏仍显示它的组标题和进度条。
-- **Flow** 侧栏右上角的「显示偏好」管理标题、行内信息、主机与项目筛选及后台工作区，修改记在本设备。分组固定按 Flow 运行。
-- 点节点的行会打开它的工作区，切到该节点的 Agent，并在右侧「Flow 任务」显示这个节点。点其他工作区的行进入 Paseo 原生视图，并恢复先前的主标签和右栏状态。如果期间手动切换了右栏页签，会保留手动选择。在手机上点节点的行，进入会话后右栏浮层显示「Flow 任务」。
-- 右侧任务页签会显示选中节点的名称。在运行图中选中已建立会话的 Agent，点「节点对话」即可查看工具调用和直接追问。在「节点对话」里切换节点时，如果新节点也有会话，会停留在对话页签。点「节点记录」回看交付，点「Flow 群聊」向群成员发言。
-- 运行页、库和侧栏徽标跟随主机的状态变更刷新。订阅断开时自动切换定时刷新，重连后恢复订阅。跨主机任务在执行期间持续对账，空闲时等待变更通知。
-- 「节点更改」页签隐藏后暂停 Git 查询。可见面板和侧栏共用工作区的分支与改动统计通知。推送及二进制修改可能保留相同的行数，工作台每分钟也会核对一次。点击面板的「刷新」可立即核对。
-- 「打开 Flow 库」可在 Paseo 的 Settings → Shortcuts 重新绑定，默认为 Ctrl+Alt+Shift+F，macOS 用 Cmd 和 Option 替代 Ctrl 和 Alt。
-- 在 Flow 侧栏下，接入的 Project 在桌面 Explorer 隐藏内置「文件」，保留 Paseo 原生「更改」和「Flow 任务」。
-- 「显示」可以选择分支、项目、主机、拉取请求、检查和服务。行末可显示差异统计或最近活动。开启提交聚合后，差异统计会显示对应工作区或节点的提交。桌面悬停可直接归档或打开更多操作菜单，触屏可从菜单归档。
-- 节点的任务说明和每项交付说明会随文字、换行及属性栏宽度自动调整高度。
-
-## 工作台入口
-
-| 入口 | 使用方式 |
-|---|---|
-| 节点更改 | 在 Flow 任务的「节点更改」查看本节点的代码、二进制资产、LFS、未推送提交与文件历史。从节点打开交付的哈希能查看确切版本。 |
-| 图定义 JSON | 从画布复制定义到项目仓库，或将已有定义读入当前画布。项目规范和节点 Skill 可继续跟随代码库。 |
-
-插件运行 ID 沿用 `paseo-flow`。Flow 运行与草图保存在相应主机 Paseo home 的 `flow-workbench` 目录。本项目独立安装开发依赖、构建和维护。
-
-## 安装到其他主机
-
-当前版本支持 Paseo 0.21.x，兼容范围见 `paseo-plugin.json` 的 `requirements`。跨主机协作时，在发起主机和执行主机安装同一版本。从 Git 安装需要仓库读取权限和 npm。将 `<ref>` 换成已发布的 Git 标签，例如版本号前加 `v`。
-
-首次安装时，在目标主机的终端执行以下命令。Paseo 会从 GitHub 拉取源码，按照锁文件安装运行依赖并加载插件。
+From npm:
 
 ```sh
-paseo plugin install git:YunXEE/paseo-flow --ref <ref>
-paseo plugin ls paseo-flow --json
+paseo plugin install npm:paseo-flow
 ```
 
-看到 `"status": "running"` 后，在 Paseo 的侧栏视图中选择「Flow」。每台通过 Git 安装的主机分别执行下面的命令更新。同一客户端连接多台主机时，侧栏会使用其中一台提供的界面代码，保持版本一致可让它读取各台主机的工作区配置。
+Or from GitHub at a release tag:
 
 ```sh
-paseo plugin update paseo-flow --ref <ref>
+paseo plugin install git:YunXEE/paseo-flow --ref v1.7.0
 ```
 
-同一版本发布到 npm 后，也可以直接安装 npm 包。将 `<version>` 换成对应标签去掉 `v` 后的版本号。在一台主机上选择一种来源即可，两种来源都使用插件 ID `paseo-flow`。
+Once `paseo plugin ls paseo-flow` shows `running`, choose **Flow** under Settings → Sidebar → Sidebar view in Paseo. To update, run `paseo plugin update paseo-flow`. Add `--ref <tag>` for a GitHub install or `--version <version>` for an npm install.
 
-```sh
-paseo plugin install npm:flow-workbench@<version>
-paseo plugin ls paseo-flow --json
-```
+## Features
 
-各台主机分别保存模板、运行记录和项目设置。在同一个工作台首页选择要打开的模板或运行。详情页的「返回工作台」回到这个首页。
+- **Canvas editor**: drag agent nodes and decision nodes onto the grid and connect them. Each agent node has a task description, a list of named deliverables, constraints, suggestions, an Agent Profile, an execution host and an execution workspace. Select areas, copy and paste, and undo and redo. Unsaved changes stay on the device as a draft.
+- **Workspaces and worktrees**: a node can create a workspace in a chosen worktree, create a Git worktree from a source branch, reuse an existing workspace, or relay the workspace of an earlier node. One graph can hand out tasks across projects.
+- **Cross-host runs**: a node can run on another connected Paseo host. Each participating host keeps a full copy of the run, advances its own nodes and hands off to the next host.
+- **Deliverable checks and review**: Flow checks each deliverable as a file, a Git commit, a command or a pull request link. When a delivery can't be checked automatically, you confirm it or request changes. Images, HTML, documents and videos keep a preview as delivered, so you can compare candidates across rounds.
+- **Group chat and decisions**: nodes talk in the Flow chat, and `@node name` or `@Everyone` sends a message into the matching sessions. The decisions you record go to every node with each brief and review reminder.
+- **Human and webhook decisions**: a decision node waits for your Yes or No, or for a GitHub pull request, an Actions check, a PR comment or a signed delivery from a custom source. Pull requests can auto-merge when GitHub allows it.
+- **Edit a running graph**: add nodes or change nodes that haven't started on the run graph, then press Apply to this run. Existing records are kept.
+- **Sidebar view**: with the Flow sidebar selected, workspaces are grouped by run. Each group shows a segmented progress bar and each node's status: Delivery to confirm, Your decision, Awaiting reply, Blocked, Running or Done.
+- **Flow library**: running flows, templates, drafts and run history from every connected host in one place.
+- **English and Chinese**: the interface follows the Paseo app language, in English or Simplified Chinese. The briefs and reminders Flow sends to agents are in Chinese for now.
 
-### 用 Git 更新开发目录
+## Experimental
 
-要检出源码，在平时放仓库的目录执行 `gh repo clone YunXEE/paseo-flow`。要在这个检出目录开发，首次进入仓库后执行 `npm ci --legacy-peer-deps`，再用 `paseo plugin install .` 登记本地目录。
+These settings are in the Experimental section of Settings → Plugins → Flow → Project settings in Paseo. They are saved per host and their switches start off. Their behavior may change.
 
-已经用本地检出目录安装的主机，在仓库里执行以下命令即可拉取并热重载。如果这次拉取更新了 `package-lock.json`，在热重载前再执行一次 `npm ci --legacy-peer-deps`。
+- **Path claims**: once a node starts, its agent declares the folders or files it will change with `flow_declare`. The first node to declare holds them and releases them on delivery. When a path is held, the node queues, and Flow notifies its agent when its turn comes. With path claims on, delivered commits may only change the paths the node holds.
+- **Longest hold while others queue**: 1 hour by default. Once a node is queuing, the holder keeps its claim at most this long. If it hasn't delivered by then, the claim passes to the queued node.
+- **Git LFS support**: counts changes separately by whether Git LFS manages the file. An LFS pill appears above the composer; press it to open Flow changes, with separate Git and LFS pages. With path claims also on, Flow locks the LFS files under claimed paths with `git lfs lock` and unlocks them on release.
 
-```sh
-git pull --ff-only
-paseo plugin reload paseo-flow
-```
+## Roadmap
 
-### 发布安装包与离线安装
+- **Autopilot**: an agent approves deliveries and human decisions on your behalf. It decides by confidence and the final goal, and maintains a long-running workflow.
 
-在与 Git 标签对应的检出目录安装开发依赖，执行 `npm run pack:release`。产物位于 `.artifacts/release/flow-workbench-<version>.tgz`，包含插件和锁定的运行依赖，可用于离线安装。Git 源保留依赖准备命令，npm 包和离线包使用随包提供的依赖。
+## License
 
-双端发布时，将同一个 `.tgz` 附到对应标签的 GitHub Release，并对这个文件执行 `npm publish <安装包路径>`。公开 npm 包的内容对所有人可见。npm 发布账号需要拥有该包的发布权限。
-
-以 macOS 为例，把安装包放入「下载」目录，在终端执行以下命令。
-
-```sh
-plugin_dir="$HOME/paseo-plugins/paseo-flow"
-mkdir -p "$plugin_dir"
-tar -xzf "$HOME/Downloads/flow-workbench-<version>.tgz" -C "$plugin_dir" --strip-components=1
-paseo plugin install "$plugin_dir"
-paseo plugin ls paseo-flow --json
-```
-
-目录安装的更新方式是把新版解压到同一目录，再运行 `paseo plugin reload paseo-flow`。
-
-## 自定义交付项
-
-下面两项都可直接粘贴到节点的「从 JSON 添加」。第一项由人看设计，第二项在 Agent 交付时检查文件。
-
-~~~json
-[
-  {"name":"盔甲侵蚀的候选画面","des":"给我两种覆盖方向的对比预览链接"},
-  {"name":"文档","des":"给我一份 Markdown 文档链接","check":{"type":"file","extensions":[".md"],"text":true}}
-]
-~~~
-
-文件校验接受 Workspace 相对路径或 Markdown 文件链接，检查实际文件及可选后缀，记录路径、大小与 SHA-256。打开「要求文本内容」时还会流式核对文本编码和二进制控制字符。32 MiB 以内的受支持文件会随本次交付留存预览，可在运行记录中打开当时的文档、图片或视频。文本和 Markdown 先显示开头约 192 KiB，点「继续显示」逐段读取。超过 4 MiB 的图片、HTML 和视频点「读取完整预览」后才读取，读取时显示进度。网页链接校验处理 HTTP(S) 地址格式及可选后缀。Git Commit 校验解析当前节点仓库中的真实提交并接入分类更改，一项可填多个哈希。为它填写允许路径（仓库相对的文件夹或文件，每行一个）后，交付的提交只能改动这些路径，同名 `.meta` 自动允许；越界的提交、合并提交和不在当前分支上的提交会被拒收。节点所有 Git Commit 交付项都设了允许路径时，`flow_finish` 另报的提交按它们的并集校验。
-
-对于项目自己的判断，可以填写命令和分开的参数。例如，下面的检查在节点 Workspace 运行。脚本从标准输入读取一行含 itemId、name、des、value、visit 的 JSON，退出码 0 放行，其他退出码保留节点并显示输出。每次重新交付都会重新校验，单次执行限时 30 秒。
-
-~~~json
-{"name":"回归结果","des":"提交能通过项目校验的报告链接","check":{"type":"command","program":"node","args":["tools/check-report.mjs"]}}
-~~~
-
-## 界面语言
-
-界面跟随 Paseo 应用语言：中文环境显示简体中文，其他语言显示英文。代码里的中文文案就是键，用 `tr()` 包裹，英文写在 `client/i18n-en.ts`。守护进程发来的提示按同一份字典的模板翻译；Agent 和用户写的内容、发给 Agent 的说明保持原文。新增文案时补上英文，`npm test` 会检查遗漏。
-
-## 本地验证
-
-安装开发依赖后运行 `npm run typecheck` 和 `npm test`。在目标 Paseo 版本上安装或热重载插件后，运行 `npm run smoke`，可核对工作台、在途运行和 Git 文件历史。测试中的会话与人工判断使用隔离夹具。
-
-每次确认过的改动都在推送前增加补丁版本，例如 `1.5.1 → 1.5.2`。随 Paseo 更新调整 `paseo-plugin.json` 的宿主兼容范围时也只增加补丁版本，次版本和主版本由维护者决定。兼容上限使用下一个 Paseo 次版本的排他边界，例如适配 `0.20.x` 时写 `>=0.20.0 <0.21.0`，让同一系列的补丁版本自动落在范围内。同步更新 `package.json` 和 `package-lock.json`，验证后为版本提交打对应的 `v<版本>` 标签。
-
-## 许可证
-
-本项目以 [MIT 许可证](LICENSE) 发布。
+This project is released under the [MIT License](LICENSE).

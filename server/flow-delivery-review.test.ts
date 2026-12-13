@@ -3,9 +3,9 @@ import test, {type TestContext} from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoApi } from "./paseo-types";
 import { deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
-import { append, applyRunIncrement, finish, makeRun } from "./flow-engine";
+import { append, applyRunIncrement, finish, makeRun, reachableNodes } from "./flow-engine";
 import { restoreDeliveryReviews } from "./flow-delivery-review";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
@@ -37,7 +37,7 @@ async function fixtures(t: TestContext, run: Run) {
       return {seq:1,epoch:"native"};
     }},
     send:async(text:string)=>{sent.push(text);},
-  })},workspaces:{ref:(id:string)=>({archive:async()=>{workspaces.push(id);return {error:null};}})}} as unknown as PaseoApi;
+  })},workspaces:{ref:(id:string)=>({refresh:async()=>workspaces.includes(id)?null:{id},archive:async()=>{workspaces.push(id);return {error:null};}})}} as unknown as PaseoApi;
   let runtime = new FlowRuntime(store, 0);
   runtime.attach(api);
   t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
@@ -79,7 +79,9 @@ test("原生对话展示真实交付，重连复用同一行，旧轮和其他�
   assert.equal(nativeDeliveryReview(host.read(),agent,second)?.visit,2);
   await host.runtime.markViewed(run.id,"task",second.visit);
   await host.runtime.action(run.id,"gate",2,"yes");
-  assert.deepEqual(host.archives,[agent]);
+  // Nothing can send work back to the task: it waits to be archived, and its session stays open until the run ends.
+  assert.equal(deliveryReview(host.read(),"task")?.archive,"manual");
+  assert.deepEqual(host.archives,[]);
 });
 
 test("主机已归档的会话从待归档列表移除并保留未读事实", async t => {
@@ -93,41 +95,45 @@ test("主机已归档的会话从待归档列表移除并保留未读事实", as
   assert(!host.runtime.badges().some(row=>row.agent===agent));
 });
 
-test("判断只归档经当前实际分支交接且已查看的上游，并锁住通过时未查看的会话", () => {
-  const gates:FlowNode[] = [
-    human("gate"),
-    {...human("gate"),kind:"webhook",event:"check"}, {...human("gate"),kind:"webhook",event:"check",source:{kind:"custom",topic:"local"}},
-    {...human("gate"),kind:"webhook",event:"check",source:{kind:"github",repo:"org/repo",pr:1,check:"CI",actor:""}},
-  ];
-  for (const gate of gates) {
-    const run=start(work("start","choice","independent"),human("choice","accepted","unused"),work("accepted","gate"),work("unused","gate"),work("independent"),gate);
-    finish(run,"start",1,"split");
-    finish(run,"independent",1,"other");
-    finish(run,"choice",1,"accept",true);
-    finish(run,"accepted",1,"first delivery");
-    run.states.accepted.review!.viewed=true;
-    finish(run,"gate",1,"approved",true);
-    assert.equal(deliveryReview(run,"start")?.archive,"manual");
-    assert.equal(deliveryReview(run,"accepted")?.archive,"queued");
-    assert.equal(deliveryReview(run,"independent")?.archive,"none");
-    assert.equal(deliveryReview(run,"unused"),undefined);
-  }
+test("待归档是不可达：没有未完成节点能把工作送回的已交付任务才待归档，新连线回来就复活", () => {
+  const run=start(work("plan","review"),human("review","build","plan"),work("build"));
+  finish(run,"plan",1,"方案");
+  // The review can still send the plan back.
+  assert.equal(deliveryReview(run,"plan")?.archive,"none");
+  assert.deepEqual([...reachableNodes(run)].sort(),["build","plan","review"]);
+  finish(run,"review",1,"通过",true);
+  assert.equal(deliveryReview(run,"plan")?.archive,"manual");
+  // A new link from the working build back to the plan makes the plan reachable again.
+  applyRunIncrement(run,{request:"back",nodes:[],links:[{source:"build",port:"next",target:"plan"}],moves:[]});
+  assert.equal(deliveryReview(run,"plan")?.archive,"none");
+  finish(run,"build",1,"构建");
+  assert.equal(run.states.plan.phase,"running");
+  assert.equal(deliveryReview(run,"build")?.archive,"none");
+  // The plan works again and can lead back to the build.
+  finish(run,"plan",2,"第二版");
+  assert.equal(deliveryReview(run,"plan")?.archive,"none");
+
+  const line=start(work("a","b"),work("b"));
+  finish(line,"a",1,"上游");
+  assert.equal(deliveryReview(line,"a")?.archive,"manual");
+  finish(line,"b",1,"下游");
+  // The run is quiet: every delivered task waits to be archived.
+  assert.equal(line.status,"ready");
+  assert.deepEqual(["a","b"].map(id=>deliveryReview(line,id)?.archive),["manual","manual"]);
 });
 
-test("通过时未看的会话在查看、后续判断、重启、手动关闭后仍只允许显式归档", async t => {
+test("待归档的会话可以先看后手动归档，失败可重试；结束运行不重复归档", async t => {
   const run=start(work("task","review"),human("review","second"),human("second"));
   finish(run,"task",1,"delivery");
   const host=await fixtures(t,run), agent=run.states.task.agentId!;
   await assert.rejects(host.runtime.archiveNode(run.id,"task",1),/请先查看/);
   await host.runtime.action(run.id,"review",1,"yes");
-  await host.runtime.markViewed(run.id,"task",1);
-  host.reopen();
-  await host.runtime.action(run.id,"second",1,"yes");
-  await host.runtime.close(run.id);
-  await host.runtime.tick();
-  assert.deepEqual(host.archives,[]);
   assert.equal(deliveryReview(host.read(),"task")?.archive,"manual");
-  assert(host.runtime.badges().some(row=>row.agent===agent&&row.pendingArchive));
+  assert(host.runtime.badges().some(row=>row.agent===agent&&row.pendingArchive&&row.unviewed));
+  await host.runtime.markViewed(run.id,"task",1);
+  host.reopen();await host.runtime.tick();
+  assert.deepEqual(host.archives,[]);
+  assert(host.runtime.badges().some(row=>row.agent===agent&&row.pendingArchive&&!row.unviewed));
   host.fail.add(agent);
   await assert.rejects(host.runtime.archiveNode(run.id,"task",1),/native archive failed/);
   assert.match(deliveryReview(host.read(),"task")!.error!,/native archive failed/);
@@ -137,27 +143,31 @@ test("通过时未看的会话在查看、后续判断、重启、手动关闭�
   assert.deepEqual(host.archives,[agent]);
   assert.equal(host.read().states.task.result,"delivery");
   assert.equal(deliveryReview(host.read(),"task")?.archive,"archived");
-});
-
-test("通过后等待原生会话空闲，失败可重启重试，其他会话与原生子孙各自受保护", async t => {
-  const run=start(work("task","approve"),human("approve"));
-  finish(run,"task",1,"delivery");
-  const host=await fixtures(t,run), agent=run.states.task.agentId!;
-  host.runtime.noteChild("unread-child",agent);
-  host.runtime.noteChild("unread-grandchild","unread-child");
-  host.active.add(agent);
-  await host.runtime.markViewed(run.id,"task",1);
-  await host.runtime.action(run.id,"approve",1,"yes");
-  assert.equal(deliveryReview(host.read(),"task")?.archive,"queued");
-  assert.deepEqual(host.archives,[]);
-  host.active.clear();host.fail.add(agent);
-  await host.runtime.tick();
-  assert.match(deliveryReview(host.read(),"task")!.error!,/native archive failed/);
-  host.reopen();host.fail.clear();
-  await host.runtime.tick();
-  assert.equal(deliveryReview(host.read(),"task")?.archive,"archived");
   await host.runtime.close(run.id);
   assert.deepEqual(host.archives,[agent]);
+});
+
+test("结束运行直接归档全部会话和子孙会话，运行中、未查看都不拦；失败的留到下次重试", async t => {
+  const run=start(work("task","approve"),human("approve"),work("other"));
+  finish(run,"task",1,"delivery");
+  const host=await fixtures(t,run), agent=run.states.task.agentId!, other=run.states.other.agentId ?? "";
+  host.runtime.store.update(run.id,r=>{r.states.other.agentId="other-session";r.states.other.ownWorkspace=true;r.states.other.workspaceId="flow-made";});
+  host.runtime.noteChild("unread-child",agent);
+  host.runtime.noteChild("unread-grandchild","unread-child");
+  host.active.add(agent);host.fail.add("other-session");
+  await host.runtime.close(run.id);
+  assert.equal(other,"");
+  assert.deepEqual(host.archives.sort(),[agent,"unread-child","unread-grandchild"].sort());
+  assert.deepEqual(host.workspaces,["flow-made"]);
+  assert.deepEqual(host.read().archivePending,["agent:other-session"]);
+  assert.match(host.read().error,/没能归档/);
+  assert.equal(host.read().states.task.archived,true);
+  host.reopen();host.fail.clear();
+  await host.runtime.tick();
+  assert(host.archives.includes("other-session"));
+  assert.deepEqual(host.read().archivePending,[]);
+  assert.equal(host.read().error,"");
+  assert(!host.runtime.badges().length);
 });
 
 test("否必填建议，经过中间判断和较长群聊也会准确送达下一次返工；查看凭据不得跨轮", async t => {
@@ -223,7 +233,8 @@ test("旧版汇合返工丢掉的上游按历史恢复为手动归档，晚读�
   assert.equal(partial.states.gate.handoff?.agents.plan,1);
   assert.equal(partial.states.verify.handoff?.agents.plan,1);
   assert.deepEqual(partial.states.plan.review,{visit:1,viewed:true,archive:"manual"});
-  assert.equal(partial.states.unrelated.review?.archive,"none");
+  // Nothing is left to work: the unrelated delivery is unreachable too.
+  assert.equal(partial.states.unrelated.review?.archive,"manual");
   const once=structuredClone(partial);restoreDeliveryReviews(partial);assert.deepEqual(partial,once);
 });
 
@@ -240,7 +251,8 @@ test("旧存档中排队的判断按轮次取交付，事后新增的边不能�
   assert.equal(deliveryReview(saved,"task")?.archive,"none");
   assert.equal(saved.states.approve.handoff?.agents.task,2);
   finish(saved,"approve",2,"second",true);
-  assert.equal(deliveryReview(saved,"task")?.archive,"queued");
+  // The rework gate still waits and can send the task back.
+  assert.equal(deliveryReview(saved,"task")?.archive,"none");
 
   const edited = start(work("first","other","expected"),work("other"),work("expected","gate"),human("gate"));
   finish(edited,"first",1,"fan out");
@@ -260,6 +272,8 @@ test("已经归档的节点返工时使用新会话，保留先前的交付历�
   const host=await fixtures(t,run), first=run.states.task.agentId!;
   await host.runtime.markViewed(run.id,"task",1);
   await host.runtime.action(run.id,"approve",1,"yes");
+  assert.deepEqual(host.archives,[]);
+  await host.runtime.archiveNode(run.id,"task",1);
   assert.deepEqual(host.archives,[first]);
   await host.runtime.action(run.id,"follow",1,"no","核对第二批结果");
   const second=host.read().states.task;
@@ -274,7 +288,7 @@ test("已经归档的节点返工时使用新会话，保留先前的交付历�
   assert.deepEqual(host.archives,[first]);
 });
 
-test("半途结束后只可查看当前会话最后一次真实交付，正在工作的原生会话仍受保护", async t => {
+test("半途结束时正在返工的会话也归档；用户选的工作区留着，旧存档按交付恢复", async t => {
   const run=start(work("task","gate"),human("gate",null,"task"));
   finish(run,"task",1,"one");finish(run,"gate",1,"redo",false);
   finish(run,"task",2,"two");finish(run,"gate",2,"redo again",false);
@@ -283,18 +297,10 @@ test("半途结束后只可查看当前会话最后一次真实交付，正在�
   await assert.rejects(host.runtime.markViewed(run.id,"task",2),/当前已完成/);
   await host.runtime.close(run.id);host.reopen();
   assert.equal(host.read().states.task.visit,3);
-  assert.deepEqual(deliveryReview(host.read(),"task"),{visit:2,viewed:false,archive:"manual"});
-  assert(host.runtime.badges().some(row=>row.agent===agent&&row.visit===2&&row.pendingArchive&&row.unviewed));
-  await assert.rejects(host.runtime.markViewed(run.id,"task",1),/当前已完成/);
-  await assert.rejects(host.runtime.markViewed(run.id,"task",3),/当前已完成/);
-  await assert.rejects(host.runtime.archiveWorkspace("agents-ws"),/未查看/);
-  await host.runtime.markViewed(run.id,"task",2);
-  await host.runtime.tick();assert.deepEqual(host.archives,[]);
-  await assert.rejects(host.runtime.archiveWorkspace("agents-ws"),/仍在运行/);
-  await assert.rejects(host.runtime.archiveNode(run.id,"task",2),/仍在运行/);
-  host.active.clear();await host.runtime.tick();assert.deepEqual(host.archives,[]);
-  await host.runtime.archiveNode(run.id,"task",2);
   assert.deepEqual(host.archives,[agent]);
+  assert.equal(host.read().states.task.archived,true);
+  assert.deepEqual(host.workspaces,[]);
+  assert(!host.runtime.badges().some(row=>row.agent===agent));
   await host.runtime.archiveWorkspace("agents-ws");
   assert.deepEqual(host.workspaces,["agents-ws"]);
 

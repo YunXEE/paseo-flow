@@ -1,6 +1,7 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { validateWebhookSource, webhookSourceSchema } from "./external-webhook";
+import { flowOptionsSchema } from "./flow-settings";
 
 const id = z.string().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/);
 export const flowChanged = defineSubscription({
@@ -229,6 +230,26 @@ const deliveryReviewSchema = z.object({
   visit:z.number().int().positive(), viewed:z.boolean(), archive:z.enum(["none","manual","queued","archived"]), error:z.string().optional(),
 });
 export type DeliveryReview = z.infer<typeof deliveryReviewSchema>;
+export const maxDeclaredPaths = 64;
+const declarationSchema = z.object({ visit:z.number().int().positive(), repo:z.string().min(1).max(600),
+  paths:z.array(z.object({path:z.string().min(1).max(512), at:z.string()}).strict()).max(maxDeclaredPaths) }).strict();
+export type Declaration = z.infer<typeof declarationSchema>;
+/**
+ * One declared path as the host that started the run arbitrates it. `held` paths are the node's to change; a `queued`
+ * path waits for `holder`; a `revoked` path was held too long while another node waited, and went to that node.
+ * `since` is when the node got the path, or when it started waiting.
+ */
+export const claimSchema = z.object({
+  node:id, visit:z.number().int().positive(), path:z.string(), repo:z.string(), status:z.enum(["held","queued","revoked"]),
+  at:z.string(), since:z.string(),
+  holder:z.object({run:id, node:id, name:z.string(), host:z.string().optional()}).strict().optional(),
+  position:z.number().int().positive().optional(),
+}).strict();
+export type Claim = z.infer<typeof claimSchema>;
+/** Two declared paths overlap when one is the other, holds the other, or is the other's Unity .meta. */
+export function pathsOverlap(a: string, b: string) {
+  return a === b || a.startsWith(b + "/") || b.startsWith(a + "/") || a === b + ".meta" || b === a + ".meta";
+}
 const handoffSchema = z.object({agents:z.record(z.string(),z.number().int().positive()), suggestions:z.array(z.number().int().positive())});
 export type Handoff = z.infer<typeof handoffSchema>;
 const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "waiting", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
@@ -252,6 +273,13 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   remoteVisits:z.array(z.object({ visit:z.number().int().positive(), workerRun:id, workspaceId:z.string().min(1),
     chatSeq:z.number().int().nonnegative().optional(), contextSeq:z.number().int().nonnegative().optional(),
     resultSeq:z.number().int().nonnegative().optional(), decisionIds:z.array(id).optional(), approveSubmission:id.optional() })).optional(),
+  // 声明占用: the repository paths this node's agent declared for its visit, each with when it declared it. `repo` names
+  // the repository on every host. Delivering the visit clears it.
+  declaration:declarationSchema.optional(),
+  // The LFS files Flow locked for this node, and why the last lock or unlock failed.
+  lfsLocks:z.array(z.string()).max(400).optional(), lfsError:z.string().max(2000).optional(),
+  // The claim states Flow last told this node's agent.
+  claimNotice:z.string().max(20000).optional(),
   archived: z.boolean(), commits: z.array(recordedCommitSchema).default([]) });
 export type Execution = z.infer<typeof executionSchema>;
 export { executionSchema };
@@ -359,7 +387,9 @@ export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(l
     pendingDecisionIds:z.array(id).optional(), decisionRevision:z.number().int().nonnegative().optional(), confirmedSubmission:id.optional() }).optional(),
   status: z.enum(["active", "ready", "closing", "closed"]), ended: z.string().nullable(), states: z.record(z.string(), executionSchema),
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
-  error: z.string(), launchKey: z.string(), replica:replicaSchema.optional() });
+  error: z.string(), launchKey: z.string(), replica:replicaSchema.optional(),
+  // The settings of the host that started the run, and its 声明占用 as that host arbitrates it.
+  options:flowOptionsSchema.optional(), claims:z.array(claimSchema).max(maxFlowNodes * maxDeclaredPaths).optional() });
 export type Run = z.infer<typeof runSchema>;
 /** A remote session exists once its execution host has acknowledged its binding. */
 export function chatMembers(run:Run) {

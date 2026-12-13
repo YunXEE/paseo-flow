@@ -96,13 +96,13 @@ export function trText(text: string | null | undefined): string {
 
 const labels = typeof defineTranslations === "function" ? defineTranslations({ resources: {
   en: { library: "Flow library", sidebarStyle: "Sidebar style", projectSettings: "Project settings", flowData: "Flow data",
-    task: "Flow task", runGraph: "Run graph", openLibrary: "Open Flow library" },
+    task: "Flow task", runGraph: "Run graph", openLibrary: "Open Flow library", changes: "Flow changes" },
   "zh-CN": { library: "Flow 库", sidebarStyle: "侧栏样式", projectSettings: "项目设置", flowData: "Flow 数据",
-    task: "Flow 任务", runGraph: "运行图", openLibrary: "打开 Flow 库" },
+    task: "Flow 任务", runGraph: "运行图", openLibrary: "打开 Flow 库", changes: "Flow 更改" },
 } }) : undefined;
-type Label = "library" | "sidebarStyle" | "projectSettings" | "flowData" | "task" | "runGraph" | "openLibrary";
+type Label = "library" | "sidebarStyle" | "projectSettings" | "flowData" | "task" | "runGraph" | "openLibrary" | "changes";
 const chineseLabels: Record<Label, string> = { library: "Flow 库", sidebarStyle: "侧栏样式", projectSettings: "项目设置", flowData: "Flow 数据",
-  task: "Flow 任务", runGraph: "运行图", openLibrary: "打开 Flow 库" };
+  task: "Flow 任务", runGraph: "运行图", openLibrary: "打开 Flow 库", changes: "Flow 更改" };
 /** A label Paseo shows, such as a screen title, resolved by Paseo in the app language. */
 export function label(name: Label): PluginText {
   return labels && state.i18n ? labels.message(name) : chineseLabels[name];

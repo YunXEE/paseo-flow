@@ -1,12 +1,13 @@
 import { z } from "zod";
 import type { AgentRef, PluginClientContext, PluginSidebarViewProps, WorkspaceRef } from "@getpaseo/plugin/client";
-import { taskPanelId, revealMaximizedAgent, type WorkspaceBookmark } from "./flow-task-layout";
 import { hostRpcSources } from "./host-rpc";
-import { captureNativeWorkspace, openExplorerPanel, openNativeTask, restoreNativeWorkspace, revealExplorer, whenNativeLayoutReady, type LayoutClient } from "./flow-native-layout";
+import { captureNativeWorkspace, openExplorerPanel, openNativeTask, restoreNativeWorkspace, revealExplorer, taskPanelId, whenNativeLayoutReady,
+  type LayoutClient, type WorkspaceBookmark } from "./flow-native-layout";
 import { tr } from "./i18n";
+import { afterNextPaint, readTabValue, writeTabValue } from "./web";
 
 export const taskTargetSchema = z.object({
-  run: z.string().min(1), agent: z.string().min(1), view: z.enum(["records", "chat"]),
+  run: z.string().min(1), agent: z.string().min(1), view: z.enum(["records", "chat", "changes"]),
   node: z.string().min(1).optional(), visit:z.number().int().nonnegative().optional(),
 });
 export type TaskTarget = z.infer<typeof taskTargetSchema>;
@@ -59,18 +60,9 @@ function finishOpening(signal: AbortSignal) {
   state.opening = undefined;
   notify();
 }
-// Yield a paint before another pane mounts. The fallback also covers a newly hidden window.
-function afterNextPaint() {
-  if (typeof document === "undefined" || typeof window === "undefined" || !window.requestAnimationFrame || document.hidden) return;
-  return new Promise<void>(resolve => {
-    const frame = window.requestAnimationFrame(() => {
-      window.clearTimeout(deadline);
-      window.setTimeout(resolve, 0);
-    });
-    // A window can be hidden after requesting a frame.
-    const deadline = window.setTimeout(() => { window.cancelAnimationFrame(frame); resolve(); }, 50);
-  });
-}
+// The entry passes React Native's Platform.OS, which this module cannot import and still run under the tests.
+let platform = "native";
+export function setNavigationPlatform(os: string) { platform = os; }
 export function taskSelection(host: string, workspace: string) {
   return targets.get(workspaceKey(host, workspace));
 }
@@ -106,22 +98,20 @@ export function openLibraryEntry(selectedHost: string, client: Pick<PluginClient
 
 function savedBookmark(key: string) {
   if (bookmarks.has(key)) return bookmarks.get(key)!;
-  try { return bookmarkSchema.safeParse(JSON.parse(sessionStorage.getItem("coco:parent:" + key) ?? "null")).data ?? null; }
+  try { return bookmarkSchema.safeParse(JSON.parse(readTabValue(platform, "coco:parent:" + key) ?? "null")).data ?? null; }
   catch { return null; }
 }
 function remember(key: string, bookmark: WorkspaceBookmark | null) {
   if (bookmark) bookmarks.set(key, bookmark); else bookmarks.delete(key);
-  try {
-    if (bookmark) sessionStorage.setItem("coco:parent:" + key, JSON.stringify(bookmark));
-    else sessionStorage.removeItem("coco:parent:" + key);
-  } catch { /* The in-memory bookmark also works without web storage. */ }
+  // The in-memory bookmark also works without web storage.
+  writeTabValue(platform, "coco:parent:" + key, bookmark ? JSON.stringify(bookmark) : null);
 }
 
 export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWorkspace">, workspace: WorkspaceRef, compact = false, client?: LayoutClient) {
   const key = workspaceKey(workspace.hostId, workspace.id);
   const signal = begin({ workspace: key, agent: null });
   try {
-    const paint = afterNextPaint();
+    const paint = afterNextPaint(platform);
     if (paint) await paint;
     if (signal.aborted) return;
     navigation.openWorkspace(workspace);
@@ -146,7 +136,7 @@ export async function openSidebarConversation(navigation: Navigation,
   const key = workspaceKey(workspace.hostId, workspace.id);
   const signal = begin({ workspace: key, agent: agent.id });
   try {
-    const paint = afterNextPaint();
+    const paint = afterNextPaint(platform);
     if (paint) await paint;
     if (signal.aborted) return;
     const request: TaskTarget | undefined = run ? {run,agent:agent.id,view,...delivery} : undefined;
@@ -164,12 +154,6 @@ export async function openSidebarConversation(navigation: Navigation,
         remember(key, bookmark);
       }
       layout.open({ panelId:"paseo/agent", params:{agentId:agent.id} });
-      if (before.panes.filter(p => p.kind === "main").length > 1) {
-        const paint=afterNextPaint();
-        if (paint) await paint;
-        if (!signal.aborted) revealMaximizedAgent(workspace,agent.id);
-      }
-      if (signal.aborted) return;
       sidebar.set(key, agent.id);
       if (request) {
         const previousTab = openNativeTask(layout,request);

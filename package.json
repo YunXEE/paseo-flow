@@ -1,11 +1,14 @@
 {
-  "name": "flow-workbench",
-  "version": "1.6.5",
+  "name": "paseo-flow",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
   "description": "A cross-host Paseo workbench for agent workflows, delivery reviews and Git changes",
   "license": "MIT",
-  "repository": {"type":"git","url":"git+https://github.com/YunXEE/paseo-flow.git"},
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YunXEE/paseo-flow.git"
+  },
   "files": [
     "paseo-plugin.json",
     "assets/",
@@ -20,27 +23,27 @@
     "!server/plugin-smoke.ts"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test server/flow.test.ts server/flow-collaboration.test.ts server/flow-increment.test.ts server/flow-delivery-review.test.ts server/flow-deliveries.test.ts server/flow-webhook.test.ts server/external-webhook.test.ts server/changes.test.ts server/project-mode.test.ts server/cache.test.ts server/ownership.test.ts client/agents.test.ts client/sidebar-runs.test.ts client/view-state.test.ts client/flow-geometry.test.ts client/flow-undo.test.ts client/flow-drafts.test.ts client/flow-task.test.ts client/flow-native-layout.test.ts client/host-rpc.test.ts client/live-refresh.test.ts client/sidebar-style.test.ts client/sidebar-display.test.ts preview/sidebar-badges.test.mjs client/sidebar-directory-stream.test.ts client/i18n.test.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p preview",
+    "test": "node --import tsx --test server/flow.test.ts server/flow-collaboration.test.ts server/flow-increment.test.ts server/flow-delivery-review.test.ts server/flow-deliveries.test.ts server/flow-webhook.test.ts server/external-webhook.test.ts server/changes.test.ts server/flow-claims.test.ts server/cache.test.ts client/agents.test.ts client/sidebar-runs.test.ts client/flow-geometry.test.ts client/flow-undo.test.ts client/flow-drafts.test.ts client/flow-task.test.ts client/flow-native-layout.test.ts client/host-rpc.test.ts client/live-refresh.test.ts client/sidebar-style.test.ts client/sidebar-display.test.ts preview/sidebar-badges.test.mjs client/sidebar-directory-stream.test.ts client/i18n.test.ts",
     "pack:release": "node scripts/pack-release.mjs",
     "preview": "node preview/build.mjs --serve",
     "preview:build": "node preview/build.mjs",
     "smoke": "node --import tsx server/plugin-smoke.ts"
   },
   "bundleDependencies": [
-    "@getpaseo/client",
     "js-base64"
   ],
   "dependencies": {
-    "@getpaseo/client": "0.16.1",
     "js-base64": "3.7.8"
   },
   "devDependencies": {
+    "@getpaseo/client": "0.21.1",
     "@getpaseo/plugin": "0.21.1",
+    "@getpaseo/protocol": "0.21.1",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^26.6.6",
     "@types/react": "~19.2.0",
-    "@types/react-dom": "19.3.0",
+    "@types/react-dom": "~19.2.0",
     "esbuild": "0.28.2",
     "linkedom": "0.16.11",
     "lucide-react": "1.50.0",
@@ -50,6 +53,6 @@
     "react-native-web": "0.21.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "zod": "^4.4.3"
+    "zod": "4.4.3"
   }
 }

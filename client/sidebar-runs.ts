@@ -29,13 +29,14 @@ const urgency = (group: RunGroup) => group.rows.length ? Math.min(...group.rows.
 const latest = (group: RunGroup) => Math.min(Infinity, ...group.rows.map(r => r.order));
 
 /**
- * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node. Nodes that wait to be
- * archived leave the sidebar, and so do the workspaces they own; a run left with no rows keeps only its title.
+ * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node. A node waiting to be
+ * archived whose delivery was viewed is a background workspace: it leaves the sidebar, with the workspace it owns, unless
+ * 「显示后台工作区」 is on. A run left with no rows keeps only its title.
  */
 export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   badges: readonly { host: string; badges: readonly Badge[] }[],
   indexes: readonly { host: string; runs: readonly RunSummary[] }[],
-  options: { titleOnly?: boolean } = {}): RunGroup[] {
+  options: { titleOnly?: boolean; background?: boolean } = {}): RunGroup[] {
   // A run shared by several hosts is one group under the host that started it, opened from that host's copy when it's here.
   const summaries = new Map<string, { host: string; run: RunSummary }>();
   const shared = new Map<string, string>();
@@ -51,7 +52,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     const workspace = place(host, badge.workspace), run = place(badge.originHost ?? home ?? host, badge.run);
     const origin = home ? summaries.get(run)?.host ?? host : badge.originHost ?? host;
     const state = sidebarFlowState(badge);
-    if (badge.pendingArchive || summaries.get(run)?.run.status === "closed") {
+    if (badge.pendingArchive && !badge.unviewed && !options.background || summaries.get(run)?.run.status === "closed") {
       if (badge.ownWorkspace) hidden.add(workspace);
       continue;
     }

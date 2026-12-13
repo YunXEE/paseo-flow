@@ -1,4 +1,4 @@
-import type { PaseoAgentListOptions, PaseoAgentListResult } from "@getpaseo/client";
+import type { PaseoAgentListOptions, PaseoAgentListResult } from "./paseo-types";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import type { Badge } from "../shared/flow";
 import { workspaceConversations } from "../shared/workspace-agents";
@@ -27,7 +27,8 @@ const waitingStates = {
 const localized = (row: RowState): RowState => ({ ...row, state: tr(row.state) });
 /** A node's Flow state as its sidebar row names it. A node waiting to be archived is done. */
 export function sidebarFlowState(badge: DeliveryState): RowState {
-  if (badge.pendingArchive) return { status: "done", state: tr("待归档") };
+  // A node no path reaches again waits to be archived; until its delivery is viewed it still asks for a look.
+  if (badge.pendingArchive) return badge.unviewed ? { status: "attention", state: tr("待查看") } : { status: "done", state: tr("待归档") };
   if (badge.waitingFor) return localized(waitingStates[badge.waitingFor]);
   if (badge.phase === "blocked") return localized(flowRowStates.blocked);
   if (badge.unviewed) return { status: "attention", state: tr("待查看") };

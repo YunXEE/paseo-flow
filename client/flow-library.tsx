@@ -6,8 +6,6 @@ import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/cl
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { closeRun, deleteFlow, type Drawing, type listFlows, type RunSummary } from "../shared/flow";
 import { useFlowLibraryHosts } from "./flow-library-hosts";
-import { detectedHostKind, hostForeground, hostGlyph, useHostAppearances, type HostAppearance } from "./host-appearance";
-import { statusPalette } from "./status-colors";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { openLibraryEntry } from "./flow-task-navigation";
 import { Button, Confirm, Disclosure, DropdownTrigger, Label, ListCard, ListRow, MenuItem, SectionHeader, runStatus, runStatusLabel, shortTime, useFailure, type Colors } from "./flow-ui";
@@ -47,7 +45,7 @@ function sharedOnce(entries: Entry[]): Entry[] {
 function RunMenuItems({ c, touch, onOpen, onEnd }: { c: Colors; touch: boolean; onOpen: () => void; onEnd: () => void }) {
   return <>
     <MenuItem c={c} leading="Route" title={tr("打开运行图")} touch={touch} onPress={onOpen}/>
-    <MenuItem c={c} leading="Square" title={tr("结束运行")} detail={tr("先确认；已查看的交付会话会归档")} touch={touch} onPress={onEnd}/>
+    <MenuItem c={c} leading="Square" title={tr("结束运行")} detail={tr("先确认；所有会话和工作区会一起归档")} touch={touch} onPress={onEnd}/>
   </>;
 }
 
@@ -55,20 +53,15 @@ function RunMenuItems({ c, touch, onOpen, onEnd }: { c: Colors; touch: boolean; 
  * The connected hosts whose Flow answers. Paseo's header keeps its host picker, but the library reads every host and
  * shows the same rows whichever one is picked.
  */
-function ActiveHosts({ c, compact, dark, hosts, appearances }: { c: Colors; compact: boolean; dark: boolean;
-  hosts: readonly LibraryHost[]; appearances: ReadonlyMap<string, HostAppearance | undefined> }) {
+function ActiveHosts({ c, compact, hosts }: { c: Colors; compact: boolean; hosts: readonly LibraryHost[] }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<View>(null);
   return <>
     <DropdownTrigger c={c} anchor={anchor} title={tr("活跃主机：{v}",{v:hosts.length})} open={open} onPress={() => setOpen(!open)} testID="flow-active-hosts"/>
     <Popover c={c} open={open} onClose={() => setOpen(false)} anchor={anchor} align="end" width={240} sheet={compact} dim={compact}
       label={tr("活跃主机")} testID="flow-active-hosts-menu">
-      {hosts.map(host => {
-        const appearance = appearances.get(host.id);
-        return <MenuItem key={host.id} c={c} touch={compact} title={host.label} onPress={() => setOpen(false)}
-          leading={<Icon name={hostGlyph({ label: host.label, appearance, machineKind: detectedHostKind(host.id) })} size={14}
-            color={hostForeground(appearance, dark, c.foregroundMuted)}/>}/>;
-      })}
+      {hosts.map(host => <MenuItem key={host.id} c={c} touch={compact} title={host.label} onPress={() => setOpen(false)}
+        leading={<Icon name="Server" size={14} color={c.foregroundMuted}/>}/>)}
     </Popover>
   </>;
 }
@@ -78,8 +71,6 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
   const compact = layout.compact;
   const { ref, visible } = useFlowVisibility<ScrollView>();
   const sources = useFlowLibraryHosts(host, client, visible);
-  const appearances = useHostAppearances();
-  const dark = statusPalette(c).dim;
   const selected = sources.find(s => s.id === host.id)!;
   const cache = useQueryClient();
   const [history, expandHistory] = useState(false);
@@ -94,7 +85,6 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
   const [closing, setClosing] = useState(false), [closeError, setCloseError] = useState("");
   // The open row's ⋯, which its menu hangs from on a wide screen.
   const menuAnchor = useRef<View>(null);
-  const multiple = sources.length > 1;
   const runs = sharedOnce(sources.flatMap(source => (source.index?.runs ?? []).map(run => ({ source, run }))))
     .sort((a, b) => b.run.started.localeCompare(a.run.started));
   const live = runs.filter(({ run }) => run.status !== "closed");
@@ -111,11 +101,10 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
   function open(source: LibraryHost, parameters: Record<string, string>) {
     openLibraryEntry(host.id, client, source.id, parameters);
   }
-  // Every row names its host. Several hosts tell theirs apart by color.
+  // Every row names its host.
   function detail(source: LibraryHost, parts: (string | false | undefined)[]) {
-    const color = multiple ? hostForeground(appearances.get(source.id), dark, c.foregroundMuted) : c.foregroundMuted;
     const text = parts.filter(Boolean).join(" · ");
-    return <><Text style={{ color }}>{source.label}</Text>{text && " · " + text}</>;
+    return <><Text style={{ color: c.foregroundMuted }}>{source.label}</Text>{text && " · " + text}</>;
   }
   async function remove(source: LibraryHost, template: TemplateTarget) {
     if (deleting || !source.owner || source.id !== template.hostId) return;
@@ -181,7 +170,7 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
     contentContainerStyle={{ paddingTop: compact ? 12 : 16, paddingHorizontal: 16, paddingBottom: 16, gap: 24, width: "100%", maxWidth: 720, alignSelf: "center" }}>
     <View style={{ gap: 8 }}>
       <SectionHeader c={c} title={tr("正在运行")} detail={complete || live.length ? String(live.length) : undefined}
-        trailing={<ActiveHosts c={c} compact={compact} dark={dark} hosts={sources.filter(s => s.owner)} appearances={appearances}/>}/>
+        trailing={<ActiveHosts c={c} compact={compact} hosts={sources.filter(s => s.owner)}/>}/>
       {sources.map(s => {
         if (s.error) return <View key={s.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text selectable style={{ flex: 1, minWidth: 0, color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{s.label} · {trText(s.error.message)}</Text>
@@ -224,8 +213,8 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
       <Disclosure c={c} title={tr("运行历史")} detail={String(previous.length)} open={history} onToggle={() => expandHistory(!history)}/>
       {history && previous.map(historyRow)}
     </ListCard>}
-    {ending && <Confirm c={c} title={tr("结束运行「{name}」？",{name:ending.run.name})} action={closing ? tr("正在结束…") : tr("结束运行")} danger={false} busy={closing}
-      error={closeError} message={tr("结束后，已查看的交付会话会归档；没看过的先留着，等你手动归档。运行图、群聊和交付物都能在 Flow 库「运行历史」里回看。")}
+    {ending && <Confirm c={c} title={tr("结束运行「{name}」？",{name:ending.run.name})} action={closing ? tr("正在结束…") : tr("结束运行")} busy={closing}
+      error={closeError} message={tr("结束后，这次运行所有节点的会话和工作区会一起归档，不管有没有交付、看没看过，也不再检查没提交的改动。运行图、群聊和交付物都能在 Flow 库「运行历史」里回看。")}
       onConfirm={() => void end(ending)} onCancel={() => setEnding(null)}/>}
     {target && <Confirm c={c} title={tr("删除模板")} action={deleting ? tr("正在删除…") : tr("删除模板")} busy={deleting}
       message={tr("删除 {v} 上的模板「{name}」？运行历史和群聊会保留{v2}。",{v:(removing?.label ?? ""),name:target.name,v2:(target.draft ? tr("，这台设备上未保存的修改会一起丢弃") : "")})}

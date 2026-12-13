@@ -1,10 +1,10 @@
 import { Fragment } from "react";
 import { Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { PaseoWorkspace } from "@getpaseo/client";
+import type { PaseoWorkspace } from "./paseo-types";
 import type { SidebarDisplay } from "./sidebar-display";
 import type { SidebarIcon, SidebarIconName } from "./sidebar-status";
-import { hostForeground, hostGlyph, type HostBadge } from "./host-appearance";
+import type { HostBadge } from "./host-appearance";
 import { tr } from "./i18n";
 
 export type ServiceSummary = { name: string; health: "healthy" | "unhealthy" | null };
@@ -27,17 +27,14 @@ export function forgeMetadata(runtime: PaseoWorkspace["githubRuntime"]): Pick<Wo
     { state: "running", label: checks.length ? completed + "/" + checks.length : tr("检查中") } : { state: "passed", label: tr("检查通过") } };
 }
 
-export function WorkspaceMetaLine({ data, display, inProject, colors, dark, size, Icon }: {
-  data: WorkspaceMetadata; display: SidebarDisplay; inProject: boolean; colors: PluginTheme["colors"]; dark: boolean; size: number; Icon: SidebarIcon;
+export function WorkspaceMetaLine({ data, display, inProject, colors, size, Icon }: {
+  data: WorkspaceMetadata; display: SidebarDisplay; inProject: boolean; colors: PluginTheme["colors"]; size: number; Icon: SidebarIcon;
 }) {
   const muted = colors.foregroundMuted;
   const items: { key: string; icon: SidebarIconName; text?: string; color: string; iconOnly?: boolean }[] = [];
   if (display.branch && display.title !== "branch" && data.branch) items.push({ key: "GitBranch", icon: "GitBranch", text: data.branch, color: muted });
   if (display.project && !inProject) items.push({ key: "Folder", icon: "Folder", text: data.project, color: muted });
-  if (display.host && data.host && data.host.appearance?.badgeDisplay !== "hidden") {
-    items.push({ key: "Server", icon: hostGlyph(data.host), text: data.host.label, iconOnly: data.host.appearance?.badgeDisplay === "icon",
-      color: hostForeground(data.host.appearance, dark, muted) });
-  }
+  if (display.host && data.host) items.push({ key: "Server", icon: "Server", text: data.host.label, color: muted });
   if (display.changeRequest && data.request) items.push({ key: "request", icon: data.request.merged ? "GitMerge" : "GitPullRequest",
     text: "#" + data.request.number, color: data.request.closed ? muted : colors.accent });
   if (display.checks !== "none" && data.ci) items.push({ key: "checks", icon: data.ci.state === "passed" ? "CircleCheck" : data.ci.state === "failed" ? "CircleX" : "CircleDot",

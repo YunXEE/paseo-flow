@@ -1,5 +1,5 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
-import type { PaseoApi } from "@getpaseo/client";
+import type { PaseoApi } from "./paseo-types";
 import { z } from "zod";
 import { archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, maintainerRequestText, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
@@ -14,6 +14,9 @@ import { dirname, join } from "node:path";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remoteArtifactRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 import { RemoteFlowWorker } from "./flow-remote-worker";
 import { peerInfoRpc, replicaAckRpc, replicaPullRpc, replicaPushRpc } from "../shared/flow-replica";
+import { changesSummaryRpc, commitFilesRpc, fileDetailRpc, nodeChangesRpc, workspaceChangesRpc, workspaceFileDetailRpc } from "../shared/changes";
+import { defaultFlowOptions, experimentalSettings, type FlowOptions } from "../shared/flow-settings";
+import { maxDeclaredPaths } from "../shared/flow";
 
 export function flowChatPage(run: Run, nodeId: string, after: number, contextOnly=false) {
   const node = run.graph.nodes.find(node => node.id === nodeId);
@@ -32,6 +35,14 @@ export function contributeFlow(server: PluginServerContext) {
   const flow=new FlowRuntime(new FlowStore());
   const attach=(api:PaseoApi)=>{flow.attach(api);return flow;};
   const worker=new RemoteFlowWorker(join(dirname(flow.store.evidenceDirectory),"remote","state.json"));
+  // 实验性 settings of this host. Until the first read they are the defaults: everything off.
+  const settings=server.registerSettings(experimentalSettings);
+  let options:FlowOptions=defaultFlowOptions;
+  const adopt=(state:Awaited<ReturnType<typeof settings.read>>)=>{ options=state.status==="ready" ? state.values : defaultFlowOptions; };
+  void settings.read().then(adopt).catch(()=>{});
+  const stopSettings=settings.subscribe(adopt);
+  flow.useOptions(()=>options);
+  worker.flow.useOptions(()=>options);
   server.handle(flowChanged,(_,{push,signal})=>new Promise<void>((resolve,reject)=>{
     if (signal.aborted) { resolve(); return; }
     let closed=false;
@@ -120,6 +131,12 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(sendChat,async({run,text,target},{paseo})=>{await attach(paseo).chat(run,"用户","user",text,null,target);return true;});
   server.handle(closeRun,async({run},{paseo})=>{await attach(paseo).close(run);return true;});
   server.handle(badgesRpc,(_,{paseo})=>[...attach(paseo).badges(),...worker.flow.badges().filter(badge=>badge.originHost)]);
+  server.handle(nodeChangesRpc,({run,node},{paseo})=>attach(paseo).nodeChanges(run,node));
+  server.handle(commitFilesRpc,({run,node,hash},{paseo})=>attach(paseo).commitFiles(run,node,hash));
+  server.handle(fileDetailRpc,({run,node,path,commit},{paseo})=>attach(paseo).fileDetail(run,node,path,commit));
+  server.handle(changesSummaryRpc,({workspaceId},{paseo})=>attach(paseo).changesSummary(workspaceId));
+  server.handle(workspaceChangesRpc,({workspaceId},{paseo})=>attach(paseo).workspaceChanges(workspaceId));
+  server.handle(workspaceFileDetailRpc,({workspaceId,path},{paseo})=>attach(paseo).workspaceFileDetail(workspaceId,path));
   const messages=defineAgentTool({name:"flow_read_chat",title:"读取 Flow 群聊",description:"On a native Paseo mention, use contextOnly=true for current maintainer decisions, visit, deliverables and replyTo without chat history. To read the shared journal, use after=0 or a previous sequence. Cite user messages by sequence.",
     input:z.object({after:z.number().int().nonnegative().default(0),contextOnly:z.boolean().default(false)}),async execute({after,contextOnly},{agent,paseo}){
       const owner=withAgent(agent.id,paseo),a=owner.required(agent.id);
@@ -148,7 +165,11 @@ export function contributeFlow(server: PluginServerContext) {
       const status=await withAgent(agent.id,paseo).report(agent.id,visit,summary,false,commits,artifacts,deliveries,decisions,replyTo);
       return {text:({submitted:"交付已记录",pending:"交付待用户确认",answered:"答问已结束",blocked:"阻断已记录"})[status]};
     }});
-  const tools=[messages,chat,finish,block,wait];
+  const declare=defineAgentTool({name:"flow_declare",title:"声明占用路径",
+    description:"When the run turns on 声明占用, declare the repository paths (folders or files relative to the repository root) this visit will change, before changing them. The earliest declaration of a path holds it; later ones queue and are told when their turn comes. Delivered commits may change held paths only, and delivery releases them. Call again to add paths.",
+    input:z.object({visit:z.number().int().positive(),paths:z.array(z.string().trim().min(1).max(512)).min(1).max(maxDeclaredPaths)}),
+    async execute({visit,paths},{agent,paseo}){return {text:await withAgent(agent.id,paseo).declare(agent.id,visit,paths)};}});
+  const tools=[messages,chat,finish,block,wait,declare];
   server.addHook("agent.open.before",async ({request},{paseo})=>{
     if(request.purpose==="history"||!withAgent(request.agentId,paseo).find(request.agentId))return;
     const instructions="收到 Flow 点名时，先用 flow_read_chat(contextOnly=true) 读取当前用户决策和 replyTo。已交付节点只答问时，用该 replyTo 调用 flow_finish。";
@@ -161,8 +182,6 @@ export function contributeFlow(server: PluginServerContext) {
   server.addHook("agent.create.after",async ({agent},{paseo})=>withAgent(agent.parentAgentId??agent.id,paseo).noteChild(agent.id,agent.parentAgentId));
   server.addHook("agent.archive.after",async ({agent},{paseo})=>withAgent(agent.id,paseo).noteNativeArchive(agent.id));
   return {
-    ownsWorkspace: (workspace: string) => flow.ownsWorkspace(workspace) || worker.flow.ownsWorkspace(workspace),
-    taskChanges: (agent: string, workspace: string) => flow.taskChanges(agent, workspace) ?? worker.flow.taskChanges(agent, workspace),
-    dispose: () => { flow.dispose(); worker.flow.dispose(); },
+    dispose: () => { stopSettings(); flow.dispose(); worker.flow.dispose(); },
   };
 }

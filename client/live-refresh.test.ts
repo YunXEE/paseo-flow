@@ -40,9 +40,9 @@ test("a Flow edit during the first fetch triggers one follow-up read of the edit
 test("shared native Git changes coalesce and invalidate only the workspace's mutable datasets",t=>{
   t.mock.timers.enable({apis:["setTimeout"]});
   const cache=new QueryClient(),keys=[
-    ["categorized-changes","win",{workspaceId:"ws"}],["coco-sidebar-diff","win","ws","cwd","name"],
-    ["change-diff","win","ws",{path:"file",commit:null}],["change-diff","win","ws",{path:"file",commit:"hash"}],
-    ["categorized-changes","mac",{workspaceId:"ws"}],["categorized-changes","win",{workspaceId:"another"}],
+    ["flow-node-changes","win","ws","run","node"],["flow-changes-summary","win","ws"],["flow-workspace-changes","win","ws"],
+    ["flow-file-detail","win","ws",{path:"file",commit:null}],["flow-file-detail","win","ws",{path:"file",commit:"hash"}],
+    ["flow-node-changes","mac","ws","run","node"],["flow-node-changes","win","another","run","node"],
   ];
   const seed=()=>keys.forEach(key=>cache.setQueryData(key,1));
   const stale=()=>keys.map(key=>cache.getQueryState(key)?.isInvalidated);
@@ -51,8 +51,8 @@ test("shared native Git changes coalesce and invalidate only the workspace's mut
   seed();pane.sample("main:0");sidebar.sample("main:0");pane.sample("main:1");sidebar.sample("main:2");
   t.mock.timers.tick(gitSnapshotCacheMs);assert.equal(invalidate.mock.callCount(),0);
   pane.dispose();t.mock.timers.tick(100);
-  assert.equal(invalidate.mock.callCount(),1);assert.deepEqual(stale(),[true,true,true,false,false,false]);
+  assert.equal(invalidate.mock.callCount(),1);assert.deepEqual(stale(),[true,true,true,true,false,false,false]);
   seed();sidebar.sample("main:3");sidebar.dispose();t.mock.timers.tick(60000);
-  assert.deepEqual(stale(),[false,false,false,false,false,false]);
+  assert.deepEqual(stale(),[false,false,false,false,false,false,false]);
   cache.clear();
 });
