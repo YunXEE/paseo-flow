@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { displaySchema, defaultDisplay, formatRowTime, projectCatalog } from "./sidebar-display";
+import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, type Placement } from "./sidebar-display";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { hostRpcSources } from "./host-rpc";
 
@@ -15,6 +15,18 @@ test("real project placements merge across hosts, keep empty projects, and disam
   assert.deepEqual(projects.map(p => [p.name, p.placements.length]), [["Empty", 1], ["Orbit", 2]]);
   const sameName = projectCatalog([...placements, { ...placements[0], key: "win/u2" }]);
   assert.equal(new Set(sameName.map(p => p.key)).size, 4);
+});
+
+test("项目图标 · 只有项目键相同且在各自主机唯一的检出能归到一起", () => {
+  const east = { key: "east/a", hostId: "east", name: "Orbit", identity: "remote:orbit" };
+  const west = { key: "west/b", hostId: "west", name: "Orbit", identity: "remote:orbit" };
+  const members = (items: Placement[]) =>
+    projectCatalog(items).map(group => group.placements.map(p => p.key).sort()).sort();
+
+  assert.deepEqual(members([east, { ...west, name: "Alias" }]), [["east/a", "west/b"]]);
+  assert.deepEqual(members([east, { ...west, identity: "remote:fork" }]), [["east/a"], ["west/b"]]);
+  assert.deepEqual(members([{ ...east, identity: undefined }, { ...west, identity: undefined }]), [["east/a"], ["west/b"]]);
+  assert.deepEqual(members([east, west, { ...east, key: "east/clone" }]), [["east/a"], ["east/clone"], ["west/b"]]);
 });
 
 test("independent client installations keep their own route per host; reloads replace only their own route", async () => {

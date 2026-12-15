@@ -1,0 +1,260 @@
+# CI for paseo-flow.
+#
+# Required status checks for main. Use these exact names in branch protection or a ruleset:
+#   test (windows)
+#   test (macos)
+#   package
+# Each one must be "success". A skipped, cancelled or neutral check has not passed. A pull request
+# whose merge state is UNSTABLE (some check failing) has not passed either.
+#
+# Commits:
+#   push           github.sha is the pushed commit. It is tested, packed and recorded as source.commit.
+#   pull_request   github.sha is GitHub's merge preview of the PR head into main (refs/pull/N/merge),
+#                  not the PR head. The manifest records it as source.commit and keeps the PR head
+#                  and base SHAs beside it. Merging pushes to main, and CI tests that main commit again.
+#
+# Package channels:
+#   push to main     release-source. The only package publish.yml accepts.
+#   push to dev/**   acceptance-candidate. For review only, never published.
+#   pull_request     pull-request. Built from the merge preview, never published.
+#
+# The workflow runs with a read-only token, gets no secrets and cannot publish.
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "dev/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# A pull request keeps only its newest run. Every push gets a group of its own, because a pending run
+# in a shared group is replaced by the next one, which would leave a main commit without an artifact.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: test (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows
+            os: windows-latest
+            # npm lifecycle scripts on Windows run through cmd from Git Bash.
+            npm: cmd //c npm.cmd
+          - label: macos
+            os: macos-latest
+            npm: npm
+    defaults:
+      run:
+        shell: bash
+    env:
+      NPM: ${{ matrix.npm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Versions
+        run: |
+          node --version
+          $NPM --version
+      - name: npm ci
+        run: $NPM ci
+      - name: typecheck
+        run: $NPM run typecheck
+      - name: test
+        run: $NPM test
+
+  package:
+    name: package
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: npm ci
+        # Packing needs only the bundled runtime dependency, so no install scripts run here.
+        run: npm ci --ignore-scripts
+      - name: pack:release
+        run: |
+          set -euo pipefail
+          npm run --silent pack:release | tee "$RUNNER_TEMP/pack.out"
+      - name: Check the package and write the manifest
+        id: manifest
+        env:
+          PACK_OUT: ${{ runner.temp }}/pack.out
+          OUT_DIR: ${{ runner.temp }}/release
+          REPOSITORY: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import { createHash } from "node:crypto";
+          import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+          import { tmpdir } from "node:os";
+          import { basename, join } from "node:path";
+          import { isDeepStrictEqual } from "node:util";
+
+          const env = process.env;
+          const problems = [];
+          const check = (ok, message) => { if (!ok) problems.push(message); };
+          const json = file => JSON.parse(readFileSync(file, "utf8"));
+          const text = file => readFileSync(file, "utf8");
+
+          // Source versions must agree before the package is examined.
+          const source = json("package.json");
+          const lock = json("package-lock.json");
+          const plugin = json("paseo-plugin.json");
+          const version = source.version;
+          if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw Error(`package.json version ${version} is not x.y.z`);
+          check(source.private === true, "package.json must stay private in the source tree");
+          check(lock.version === version, `package-lock.json version is ${lock.version}`);
+          check(lock.packages?.[""]?.version === version, `package-lock.json packages[""].version is ${lock.packages?.[""]?.version}`);
+          const flowVersion = `export const flowVersion = "${version}";`;
+          check(text("shared/flow-replica.ts").includes(flowVersion), "shared/flow-replica.ts flowVersion differs from package.json");
+          for (const readme of ["README.md", "README.zh-CN.md"])
+            check(text(readme).includes(`--ref v${version}`), `${readme} does not install v${version}`);
+          const branch = env.EVENT === "pull_request" ? env.HEAD_REF : env.REF.replace(/^refs\/heads\//, "");
+          const branchVersion = /^dev\/(\d+\.\d+\.\d+)$/.exec(branch)?.[1];
+          check(!branchVersion || branchVersion === version, `branch ${branch} expects version ${branchVersion}, package.json has ${version}`);
+          const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+          check(head === env.SHA, `checked out ${head}, expected ${env.SHA}`);
+
+          // The file pack:release printed, and the integrity npm reported for it.
+          const [file, printedIntegrity] = text(env.PACK_OUT).trim().split(/\r?\n/).slice(-2);
+          const name = `${source.name}-${version}.tgz`;
+          if (basename(file) !== name) throw Error(`pack:release produced ${basename(file)}, expected ${name}`);
+          const bytes = readFileSync(file);
+          const sha256 = createHash("sha256").update(bytes).digest("hex");
+          const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
+          check(integrity === printedIntegrity, `npm pack reported ${printedIntegrity}, the file hashes to ${integrity}`);
+
+          // Contents.
+          const entries = execFileSync("tar", ["-tzf", file], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
+          const has = path => entries.includes(`package/${path}`);
+          check(entries.every(entry => entry.startsWith("package/")), "every entry must sit under package/");
+          const forbidden = [
+            /\.test\.[cm]?[jt]sx?$/, /^package\/server\/plugin-smoke\.ts$/, /^package\/(preview|scripts|\.github|\.artifacts|\.git)\//,
+            /^package\/package-lock\.json$/, /^package\/\.env/,
+          ];
+          for (const entry of entries.filter(entry => !entry.startsWith("package/node_modules/")))
+            for (const pattern of forbidden) check(!pattern.test(entry), `unexpected file ${entry}`);
+          const media = [plugin.icon, ...(plugin.media ?? []), ...Object.values(plugin.translations ?? {}).flatMap(t => t.media ?? [])];
+          const required = [
+            "package.json", "npm-shrinkwrap.json", "paseo-plugin.json", "index.client.tsx", "index.server.ts",
+            "README.md", "LICENSE", "OVERVIEW.md", "OVERVIEW.zh-CN.md", "shared/flow-replica.ts",
+            ...(source.bundleDependencies ?? []).map(dep => `node_modules/${dep}/package.json`), ...media,
+          ];
+          for (const path of required) check(has(path), `missing ${path}`);
+
+          const stage = mkdtempSync(join(tmpdir(), "package-"));
+          execFileSync("tar", ["-xzf", file, "-C", stage]);
+          const packed = path => join(stage, "package", path);
+          const pkg = json(packed("package.json"));
+          check(pkg.name === source.name && pkg.version === version, `package.json in the tarball is ${pkg.name}@${pkg.version}`);
+          for (const key of ["private", "scripts", "devDependencies"]) check(!(key in pkg), `package.json in the tarball still has ${key}`);
+          check(isDeepStrictEqual(pkg.dependencies, source.dependencies), "dependencies differ from the source");
+          check(isDeepStrictEqual(pkg.bundleDependencies, source.bundleDependencies), "bundleDependencies differ from the source");
+          const packedPlugin = json(packed("paseo-plugin.json"));
+          check(!("build" in packedPlugin), "paseo-plugin.json in the tarball still has build");
+          const { build, ...pluginRest } = plugin;
+          check(isDeepStrictEqual(packedPlugin, pluginRest), "paseo-plugin.json differs from the source apart from build");
+          const shrinkwrap = json(packed("npm-shrinkwrap.json"));
+          check(shrinkwrap.version === version && shrinkwrap.packages?.[""]?.version === version, "npm-shrinkwrap.json version differs");
+          check(Object.values(shrinkwrap.packages ?? {}).every(dep => !dep.dev), "npm-shrinkwrap.json lists dev dependencies");
+          // Only the bundled runtime dependencies recorded in the shrinkwrap may ship under node_modules.
+          const bundledDirs = Object.keys(shrinkwrap.packages ?? {}).filter(Boolean).map(path => `package/${path}/`);
+          for (const entry of entries.filter(entry => entry.startsWith("package/node_modules/")))
+            check(bundledDirs.some(dir => entry.startsWith(dir)), `unexpected file ${entry}`);
+          check(text(packed("shared/flow-replica.ts")).includes(flowVersion), "flowVersion in the tarball differs");
+          check(text(packed("README.md")).includes(`--ref v${version}`), "README.md in the tarball does not install this version");
+
+          if (problems.length) {
+            for (const problem of problems) console.log(`::error::${problem}`);
+            process.exit(1);
+          }
+
+          // Manifest. source.commit is what CI checked out, tested and packed.
+          const pr = env.EVENT === "pull_request";
+          const channel = pr ? "pull-request" : env.REF === "refs/heads/main" ? "release-source" : "acceptance-candidate";
+          const manifest = {
+            schema: 1,
+            package: source.name,
+            version,
+            file: name,
+            size: bytes.length,
+            sha256,
+            integrity,
+            channel,
+            source: {
+              repository: env.REPOSITORY,
+              event: env.EVENT,
+              ref: env.REF,
+              commit: env.SHA,
+              ...(pr ? { pullRequest: { number: Number(env.PR_NUMBER), head: env.PR_HEAD_SHA, base: env.PR_BASE_SHA, commitIs: "merge-preview" } } : {}),
+            },
+            run: {
+              id: Number(env.RUN_ID),
+              attempt: Number(env.RUN_ATTEMPT),
+              workflow: env.WORKFLOW_REF,
+              url: `${env.SERVER_URL}/${env.REPOSITORY}/actions/runs/${env.RUN_ID}`,
+            },
+          };
+          const manifestName = `${source.name}-${version}.manifest.json`;
+          mkdirSync(env.OUT_DIR, { recursive: true });
+          copyFileSync(file, join(env.OUT_DIR, name));
+          writeFileSync(join(env.OUT_DIR, manifestName), JSON.stringify(manifest, null, 2) + "\n");
+          appendFileSync(env.GITHUB_OUTPUT, `artifact=${source.name}-${version}\n`);
+          appendFileSync(env.GITHUB_STEP_SUMMARY, [
+            `### ${name}`, "",
+            "| | |", "| --- | --- |",
+            `| channel | ${channel} |`,
+            `| source commit | \`${env.SHA}\` |`,
+            ...(pr ? [`| PR head | \`${env.PR_HEAD_SHA}\` (source commit is the merge preview) |`] : []),
+            `| run | ${env.RUN_ID} attempt ${env.RUN_ATTEMPT} |`,
+            `| SHA-256 | \`${sha256}\` |`,
+            `| integrity | \`${integrity}\` |`,
+            "",
+          ].join("\n"));
+          console.log(JSON.stringify(manifest, null, 2));
+          EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.manifest.outputs.artifact }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          compression-level: 0

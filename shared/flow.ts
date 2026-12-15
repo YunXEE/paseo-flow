@@ -501,6 +501,8 @@ export const setBroadcastPermission = defineRpc({name:"flow.set-broadcast-permis
 export const closeRun = defineRpc({ name:"flow.close", input:z.object({ run:id }), output:z.boolean() });
 export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), output:z.array(z.object({ agent:z.string(), node:z.string(),
   nodeId:id.optional(), visit:z.number().int().nonnegative().optional(), tag:z.string(), run:z.string(), originHost:id.optional(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string(), ownWorkspace:z.boolean().optional(), pendingArchive:z.boolean().optional(), unviewed:z.boolean().optional(),
+  // The full name of the node this run created the workspace for, which the workspace's title came from.
+  createdFor:z.string().optional(),
   // What a waiting node waits for: the user's choice at the gate after it, its delivery's acceptance, or a reply.
   waitingFor:z.enum(["decision","delivery","reply"]).optional() })) });
 export type Badge = z.infer<typeof badgesRpc.output>[number];

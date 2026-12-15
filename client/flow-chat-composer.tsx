@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ScrollView, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from "react-native";
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { broadcastTarget } from "../shared/flow";
-import { recipientLabel } from "./flow-chat-target";
+import { mentionText, recipientLabel } from "./flow-chat-target";
 import { Button, Label, Menu, MenuItem, ProfileAvatar, type Colors } from "./flow-ui";
 import { tr } from "./i18n";
 
@@ -32,7 +32,7 @@ export function ChatComposer({c,draft,write,target,select,recipients,avatar,clos
     else if(row.y+row.height>view.top+view.height)list.current?.scrollTo({y:row.y+row.height-view.height,animated:false});
   },[active]);
   // A node named on two lines is mentioned on one; the remembered target still routes it.
-  const mention=(id:string)=>"@"+(id===broadcastTarget?tr("全员"):(recipients.find(n=>n.id===id)?.name??id).replace(/\s+/g," "));
+  const mention=(id:string)=>mentionText(id,recipients);
   const blocked=busy||!draft.trim()||(closed&&!target&&!/^\s*[@＠]/u.test(draft));
   function choose(id:string) {
     select(id);

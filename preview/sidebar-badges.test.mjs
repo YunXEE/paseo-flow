@@ -2,15 +2,21 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { createElement as h } from "react";
+import { createContext, createElement as h, useContext } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createEntityRefs, PluginClientStateProvider } from "@getpaseo/plugin/client/host";
+import { changesSummaryRpc } from "../shared/changes.ts";
+import { badgesRpc, listFlows } from "../shared/flow.ts";
 import { sidebarFlowState } from "../client/agents.ts";
+import { hostRpcSources } from "../client/host-rpc.ts";
 import { defaultDisplay } from "../client/sidebar-display.ts";
 import { defaultSidebarStyle } from "../client/sidebar-style.ts";
 
 // Render the same components and SVG imports as the browser preview in the Node test runner.
-const previewImports = registerHooks({
+const previewLoader = {
   resolve(specifier, context, next) {
     return next(specifier === "react-native" ? "react-native-web" : specifier, context);
   },
@@ -19,11 +25,211 @@ const previewImports = registerHooks({
     return { format: "module", shortCircuit: true,
       source: "export default " + JSON.stringify(readFileSync(new URL(url), "utf8")) };
   },
-});
+};
+const previewImports = registerHooks(previewLoader);
 const { SidebarFrame, SidebarRunSection, SidebarWorkspace } = await import("../client/sidebar-rows.tsx");
 previewImports.deregister();
 
 const groupIcons = { attention: "CircleCheck", running: "CircleDot", needs_input: "CircleAlert", done: "CircleCheck", failed: "CircleX" };
+
+// The app supplies these SDK bindings at load time. Keep the SDK's real workspace selectors.
+export { useAgents, useProject, useProjects, useRpc, useWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
+export const Icon = () => null, Modal = Icon, TextInput = Icon, SettingsCard = Icon,
+  SettingsInput = Icon, ComposerPill = Icon, copyText = async () => {}, useToast = () => ({});
+// Expose only the ProjectRef passed to Paseo. The stand-in never picks a source or loads artwork.
+export function ProjectIcon({ project }) {
+  return h("span", { "data-project": project.hostId + "/" + project.id });
+}
+const host = { serverId: "preview", label: "Preview", status: "online" };
+const Hosts = createContext([host]);
+const directories = new Map();
+export const useHosts = () => useContext(Hosts);
+export const useSettings = ({ schema }) => ({ status: "ready", values: schema.parse({}) });
+export function getPaseoClient(hostId) {
+  const { projects = [], entries = [] } = directories.get(hostId) ?? {};
+  const subscription = { ready: Promise.resolve(), subscribe() {}, async release() {} };
+  return { observeEvents: () => subscription, projects: { list: async () => ({ projects }) },
+    workspaces: { subscribe: () => () => {}, list: async () => ({ entries, pageInfo: {}, subscription }) } };
+}
+
+async function mountSidebar(t, { client, navigation, workspaces, projects = [] }) {
+  const imports = registerHooks({ ...previewLoader, resolve(specifier, context, next) {
+    if (specifier === "@getpaseo/plugin/client" || specifier === "@getpaseo/plugin/client/ui")
+      return { url: import.meta.url, shortCircuit: true };
+    return previewLoader.resolve(specifier, context, next);
+  } });
+  const { FlowSidebar } = await import("../client/flow-sidebar.tsx").finally(() => imports.deregister());
+  const snapshot = { workspaces, projects, agents: [], terminals: [] };
+  const source = { subscribe: () => () => {}, getSnapshot: () => snapshot,
+    getWorkspace: key => workspaces.find(w => w.ref === key) ?? null,
+    getProject: key => projects.find(p => p.ref === key) ?? null };
+  const { window } = parseHTML("<html><body><main></main></body></html>");
+  const previous = globalThis.window;
+  globalThis.window = window;
+  const cache = new QueryClient(), root = createRoot(window.document.querySelector("main"));
+  t.after(() => {
+    root.unmount();
+    cache.clear();
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  function render(hosts = [host]) {
+    root.render(h(QueryClientProvider, { client: cache }, h(PluginClientStateProvider, { source },
+      h(Hosts.Provider, { value: hosts }, h(FlowSidebar, { client, navigation,
+        active: { workspace: null, agent: null }, layout: { compact: true },
+        theme: { colors: { surface0: "#181b1a", surface2: "#888888", foregroundMuted: "#999999" } } })))));
+  }
+  return { document: window.document, render, cache };
+}
+
+// FlowSidebar joins the workspace title and the badge before it renders SidebarWorkspace.
+async function sidebarTitle(t, title, badge) {
+  const refs = createEntityRefs(), ref = refs.workspace(host.serverId, "w"), project = refs.project(host.serverId, "p");
+  const workspace = { ref, id: ref.id, hostId: ref.hostId, project, projectId: project.id, projectKind: "non_git",
+    projectDisplayName: "Preview", indicator: "running", name: "workspace", title };
+  const badges = badgesRpc.output.parse(badge ? [{ ...badge, workspace: ref.id, agent: "a", run: "r",
+    round: 1, phase: "running", action: "" }] : []);
+  const client = { paseo: { hosts: { list: async () => ({ self: host }) } }, rpc: async method => {
+    if (method === badgesRpc) return badges;
+    assert.equal(method, listFlows);
+    return { drawings: [], runs: [] };
+  } };
+  const { document, render } = await mountSidebar(t, { client, workspaces: [workspace] });
+  render();
+  const rowTitle = () => document.querySelector('[data-testid="coco-workspace-title"]');
+  await t.waitFor(() => {
+    assert.ok(rowTitle());
+    assert.equal(document.querySelectorAll('[data-testid="coco-flow-state"]').length, badges.length);
+  });
+  return rowTitle().textContent;
+}
+
+const local = { tag: "示例", node: "07 坐火交互\n核对进入与中断", ownWorkspace: true };
+const remote = { tag: "示例", node: "远端核对\r\n检查报告", originHost: "origin" };
+const legacyTitle = "示例 · 07 坐火交互\n核对进入与中断";
+for (const [label, badge, title, expected] of [
+  ["旧本地自动标题只显示节点首行", local, legacyTitle, "07 坐火交互"],
+  ["旧远端自动标题只显示节点首行", remote, remote.node, "远端核对"],
+  ["同前缀的手动名称保持原样", local, "示例 · 07 坐火交互（复核）", "示例 · 07 坐火交互（复核）"],
+  ["普通手动名称保持原样", local, "手动名称", "手动名称"],
+  ["没有 Flow 徽标时不按旧格式截断", undefined, legacyTitle, legacyTitle],
+]) {
+  test("工作区标题 · " + label, async t => {
+    assert.equal(await sidebarTitle(t, title, badge), expected);
+  });
+}
+
+const east = { hostId: "east", projectId: "a", projectKey: "remote:orbit" };
+const west = { hostId: "west", projectId: "b", projectKey: "remote:orbit" };
+const illustrated = { ...west, projectIconRevision: "auto-b" };
+
+async function iconSidebar(t, placements) {
+  const refs = createEntityRefs(), projects = [], workspaces = [];
+  const hosts = ["east", "west"].map(serverId => ({ serverId, label: serverId, status: "online" }));
+  for (const { serverId } of hosts) directories.set(serverId, { projects: [], entries: [] });
+  t.after(() => directories.clear());
+  for (const { hostId, ...record } of placements) {
+    const project = refs.project(hostId, record.projectId), ref = refs.workspace(hostId, "w-" + project.id);
+    const directory = directories.get(hostId);
+    const descriptor = { projectId: project.id, projectKind: "git", projectDisplayName: "Orbit", projectRootPath: "/" + project.id,
+      projectCustomIconRevision: record.projectCustomIconRevision };
+    directory.projects.push({ ...descriptor, ...record });
+    directory.entries.push({ ...descriptor, id: ref.id, name: ref.id,
+      scripts: [{ type: "service", lifecycle: "running", scriptName: "build", health: "healthy" }] });
+    projects.push({ ref: project, hostId, displayName: descriptor.projectDisplayName, kind: "git",
+      rootPath: descriptor.projectRootPath, iconRevision: record.projectCustomIconRevision ?? record.projectIconRevision ?? null });
+    workspaces.push({ ref, hostId, id: ref.id, project, projectId: project.id, projectKind: "git", indicator: "running",
+      projectDisplayName: descriptor.projectDisplayName, name: ref.id, title: hostId + "/" + project.id });
+  }
+
+  const opened = [], summaries = [];
+  const navigation = { openWorkspace: ref => opened.push(ref.hostId + "/" + ref.id) };
+  const rpc = owner => async (method, input) => {
+    if (method === badgesRpc) return [];
+    if (method === listFlows) return { drawings: [], runs: [] };
+    assert.equal(method, changesSummaryRpc);
+    summaries.push(owner + "/" + input.workspaceId);
+    return changesSummaryRpc.output.parse({ enabled: true,
+      git: { added: owner === "east" ? 11 : 22, deleted: 0, files: { added: 0, deleted: 0, edited: 1 } },
+      lfs: { files: 0, bytes: null } });
+  };
+  const client = { paseo: { hosts: { list: async () => ({ self: hosts[0] }) } }, rpc: rpc("east") };
+  const { document, render, cache } = await mountSidebar(t, { client, navigation, workspaces, projects });
+  t.after(hostRpcSources.register("west", { rpc: rpc("west"), openScreen() {} }));
+  render(hosts);
+  const row = title => [...document.querySelectorAll('[data-testid="coco-workspace-row"]')]
+    .find(el => el.querySelector('[data-testid="coco-workspace-title"]').textContent === title);
+  // Service labels arrive with the same per-host directory snapshots as the project keys and revisions.
+  await t.waitFor(() => {
+    for (const { title } of workspaces) assert.equal(row(title)?.querySelector('[data-testid="coco-meta-Globe"]')?.textContent, "build");
+  });
+  const icon = title => row(title).querySelector('[data-testid="coco-project-tile"] [data-project]').getAttribute("data-project");
+  async function routes() {
+    summaries.length = 0;
+    await cache.refetchQueries({ type: "active" }, { throwOnError: true });
+    return summaries.slice().sort();
+  }
+  return { row, icon, opened, routes, render, hosts };
+}
+
+for (const [label, placements, expected] of [
+  ["同名不同来源不借图", [east, { ...illustrated, projectKey: "remote:fork" }], ["east/a", "west/b"]],
+  ["没有项目键时不按名称借图", [{ ...east, projectKey: undefined }, { ...illustrated, projectKey: undefined }], ["east/a", "west/b"]],
+  ["各自手设的图标保留在原行", [{ ...east, projectCustomIconRevision: "upload-a" },
+    { ...west, projectCustomIconRevision: "upload-b" }], ["east/a", "west/b"]],
+]) {
+  test("项目图标 · " + label, async t => {
+    const { icon } = await iconSidebar(t, placements);
+    assert.deepEqual([icon("east/a"), icon("west/b")], expected);
+  });
+}
+
+test("项目图标 · 手设图标不被另一台的自动图标替换", async t => {
+  const { icon } = await iconSidebar(t, [{ ...east, projectCustomIconRevision: "upload-a" }, illustrated]);
+  assert.equal(icon("east/a"), "east/a");
+});
+
+for (const [label, placements] of [
+  ["重复检出的两份都不借另一台的图", [east, { ...east, projectId: "clone" }, illustrated]],
+  ["另一台不从重复检出中挑选图源", [east, { ...east, projectId: "clone", projectIconRevision: "auto-clone" }, west]],
+]) {
+  test("项目图标 · " + label, async t => {
+    const { icon } = await iconSidebar(t, placements);
+    assert.deepEqual([icon("east/a"), icon("east/clone"), icon("west/b")], ["east/a", "east/clone", "west/b"]);
+  });
+}
+
+test("项目图标 · 只有远端有图时点击图标和行、读取差异仍指向各自工作区", async t => {
+  const { row, opened, routes } = await iconSidebar(t, [east, illustrated]);
+  assert.deepEqual(await routes(), ["east/w-a", "west/w-b"]);
+  await t.waitFor(() => {
+    assert.match(row("east/a").textContent, /\+11\b/);
+    assert.match(row("west/b").textContent, /\+22\b/);
+  });
+  for (const title of ["east/a", "west/b"]) {
+    assert.equal(row(title).querySelector('[data-testid="coco-meta-Server"]').textContent, title.split("/")[0]);
+    for (const id of ["coco-project-tile", "coco-workspace-title"]) {
+      const button = row(title).querySelector('[data-testid="' + id + '"]').closest('[role="button"]');
+      button.dispatchEvent(Object.assign(new window.Event("click", { bubbles: true }), { altKey: false }));
+    }
+  }
+  assert.deepEqual(opened, ["east/w-a", "east/w-a", "west/w-b", "west/w-b"]);
+});
+
+test("项目图标 · 远端离线时保留本机图源，重连收到新目录后恢复两台主机的差异 RPC", async t => {
+  const { row, icon, routes, render, hosts } = await iconSidebar(t, [east, illustrated]);
+  const [localHost, peer] = hosts;
+  render([localHost, { ...peer, label: "west offline", status: "offline" }]);
+  await t.waitFor(() => assert.equal(row("west/b").querySelector('[data-testid="coco-meta-Server"]').textContent, "west offline"));
+  assert.equal(icon("east/a"), "east/a");
+  assert.deepEqual(await routes(), ["east/w-a"]);
+
+  const directory = directories.get("west");
+  directory.entries = directory.entries.map(w => ({ ...w, scripts: [{ ...w.scripts[0], scriptName: "reconnected" }] }));
+  render(hosts);
+  await t.waitFor(() => assert.equal(row("west/b").querySelector('[data-testid="coco-meta-Globe"]').textContent, "reconnected"));
+  assert.deepEqual(await routes(), ["east/w-a", "west/w-b"]);
+});
 
 test("a workspace host badge names the host beside the Server icon", () => {
   const html = renderToStaticMarkup(h(SidebarFrame, {

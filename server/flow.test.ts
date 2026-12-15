@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, normalize } from "node:path";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
 import { addOutputTarget, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, enter, finish, flowIndex, makeRun, runAttention, runRound } from "./flow-engine";
@@ -416,6 +417,12 @@ function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"
   return {api,member,created,createdIn,archived,sent,attempts,configs,profiles,ownWorkspaces,archivedWorkspaces,parents};
 }
 
+// Observe the existing workspace mock, including calls made by a remote worker.
+function recordWorkspaceTitles(t:TestContext,api:PaseoApi) {
+  const create=t.mock.method(api.workspaces,"create");
+  return ()=>create.mock.calls.map(call=>call.arguments[0].title);
+}
+
 // A run started before runs of several hosts existed. Its tasks on other hosts still go through the remote worker.
 async function startLegacy(runtime:FlowRuntime, api:PaseoApi, saved:Drawing, key:string) {
   const {project:_project,...drawing}=saved;
@@ -589,6 +596,7 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
       return {...targetApi.workspaces.ref("remote-new"),id:"remote-new"};
     }},
   } as unknown as PaseoApi;
+  const titles=recordWorkspaceTitles(t,remoteApi);
   origin.attach(withPeer(root.api,"windows",remoteApi,"mac"));
   const items:WorkNode["deliverables"]=[
     {id:"document",name:"文档",des:"在执行机提交文档",check:{type:"file",text:true}},
@@ -596,7 +604,8 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   ];
   const reuse:WorkNode={...work("reuse","create"),remote:{hostId:"mac",mode:"existing"},workspaceId:"remote-existing",deliverables:items,
     constraints:[{kind:"text",value:"在所选工作区验证"}],encouragements:[{kind:"skill",value:"/review"}]};
-  const create:WorkNode={...work("create","review"),remote:{hostId:"mac",mode:"new",projectId:"remote-project"},workspaceId:"",deliverables:[]};
+  const create:WorkNode={...work("create","review"),name:"create 发布记录  \r\n核对远端结果",
+    remote:{hostId:"mac",mode:"new",projectId:"remote-project"},workspaceId:"",deliverables:[]};
   const saved=origin.save(graph(reuse,create,human("review",null,null)));
   const id=await startLegacy(origin,root.api,saved,"start");
   origin.editDecision(id,"add",undefined,"用户指定在原工作区检查");
@@ -674,7 +683,7 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.equal(delivery.phase,"done");
   if(delivery.phase!=="done")throw Error("Expected delivery");
   assert.equal(delivery.commits[0].hash,hash);
-  assert.equal(normalize(delivery.commits[0].cwd),normalize(remoteDir));
+  assert.equal(realpathSync.native(delivery.commits[0].cwd),realpathSync.native(remoteDir));
   assert.equal(Buffer.from((await worker.artifact(delivery.binding.workerRun,delivery.artifacts[0].sha,0)).chunk,"base64").toString(),"verified on the remote checkout");
   assert.equal(await origin.receiveRemoteResult(first,"mac",delivery),true);
   assert.equal(await origin.receiveRemoteResult(first,"mac",delivery),false);
@@ -723,6 +732,7 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.equal(await origin.receiveRemoteArchive(archive),true);
   assert.deepEqual(target.archived,[first.agent]);
   assert.deepEqual(root.archived,[]);
+  assert.deepEqual(titles(),["create 发布记录"]);
 });
 
 test("远端节点默认可以广播，运行中关闭广播后仍可定向点名",async t=>{
@@ -1243,6 +1253,7 @@ test("接力节点在前一节点的工作区继续，沿用节点在所选工�
   const runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);
   t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
   const mock=native(dir);
+  const titles=recordWorkspaceTitles(t,mock.api);
   runtime.attach(mock.api);
   const task=(id:string,...next:string[]):WorkNode=>({...work(id,...next),deliverables:[]});
   const saved=runtime.save(graph(task("A","B","C"),{...task("B"),workspaceId:"",relay:"A"},{...task("C"),reuse:true}));
@@ -1290,6 +1301,7 @@ test("接力节点在前一节点的工作区继续，沿用节点在所选工�
   (await mock.api.agents.ref(c).refresh())!.agent.status="idle";
   await runtime.archiveNode(id,"C",1);
   assert.deepEqual(mock.archivedWorkspaces,[own]);
+  assert.deepEqual(titles(),["A"]);
 });
 test("接力节点未启动就结束运行时，为它保留的工作区随运行结束关闭",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-relay-close-"));
@@ -1697,18 +1709,21 @@ test("选择工作树的节点在所选项目的工作树里新建工作区；�
   t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
   // Paseo knows the linked worktree's directory; the mock only creates workspaces in known directories.
   const mock=native(root,new Map([["ws",{directory:root,projectId:"project"}],["wt",{directory:linked,projectId:"project"}]]));
+  const titles=recordWorkspaceTitles(t,mock.api);
   const api={...mock.api,projects:{list:async()=>({projects:[{projectId:"project",projectRootPath:root,projectKind:"git",projectDisplayName:"Repo"}]})}} as unknown as PaseoApi;
   runtime.attach(api);
   const picked=(path:string):WorkNode=>({...work("A"),workspaceId:"",deliverables:[],checkout:{projectId:"project",path}});
   assert.throws(()=>validateDrawing(graph({...picked(linked),workspaceId:"ws"}),true),/多种执行工作区/);
   const missing=runtime.save(graph(picked(join(dir,"gone"))));
   await assert.rejects(runtime.start(missing.id,missing.revision,"gone"),/选择的工作树已不存在/);
-  const saved=runtime.save({...graph(picked(linked)),revision:missing.revision});
+  const saved=runtime.save({...graph({...picked(linked),name:" \t\r\n  07 坐火交互 \t\r\n核对进入与中断"}),revision:missing.revision});
   const id=await runtime.start(saved.id,saved.revision,"checkout");
   const state=runtime.store.run(id).states.A;
   assert.equal(state.ownWorkspace,true);
   assert.equal(mock.parents.get(state.workspaceId!),"wt");
   assert.equal(state.phase,"running");
+  assert.equal(runtime.badges()[0].node,"07 坐火交互 \t\r\n核对进入与中断");
+  assert.deepEqual(titles(),["07 坐火交互"]);
 });
 
 test("新建工作树从所选项目的仓库分出，来源分支按项目读取，非 Git 项目没有分支",async t=>{
@@ -1731,6 +1746,7 @@ test("新建工作树从所选项目的仓库分出，来源分支按项目读�
     workspaces.set(id,{directory,projectId:"project"});
     return {id,directory};
   }) as typeof mock.api.workspaces.create;
+  const titles=recordWorkspaceTitles(t,mock.api);
   const api={...mock.api,projects:{list:async()=>({projects:[
     {projectId:"project",projectRootPath:root,projectKind:"git",projectDisplayName:"Repo"},
     {projectId:"notes",projectRootPath:dir,projectKind:"non_git",projectDisplayName:"Notes"},
@@ -1741,11 +1757,12 @@ test("新建工作树从所选项目的仓库分出，来源分支按项目读�
   const node:WorkNode={...work("A"),workspaceId:"",deliverables:[],worktree:{base:"refs/heads/dev",branchName:"fix/a",projectId:"project"}};
   assert.throws(()=>validateDrawing(graph({...node,workspaceId:"ws"}),true),/多种执行工作区/);
   assert.throws(()=>validateDrawing(graph({...node,worktree:{base:"main",branchName:"fix/a"}}),true),/选择新建工作树的项目$/);
-  const saved=runtime.save(graph(node));
+  const saved=runtime.save(graph({...node,name:"06 轻击与重击\n核对蓄力与接招"}));
   const state=runtime.store.run(await runtime.start(saved.id,saved.revision,"project-worktree")).states.A;
   assert.equal(sources.length,1);
   assert.equal(state.workspaceId,"worktree");
   assert.equal(state.worktreeBranch,"fix/a");
   assert.equal((await git(join(dir,"worktree"),["branch","--show-current"])).trim(),"fix/a");
   assert.equal(await git(join(dir,"worktree"),["rev-parse","HEAD"]),await git(root,["rev-parse","dev"]));
+  assert.deepEqual(titles(),["06 轻击与重击"]);
 });

@@ -73,6 +73,71 @@ test("同名 Agent 需按节点 ID 点名",()=>{
   assert.deepEqual(prepareChatMessage("@审查 核实","right",nodes),{target:"right",text:"核实"});
 });
 
+const chatNodes = [
+  {id:"attack", name:"06 轻击与重击\n核对蓄力与接招"},
+  {id:"bonfire", name:"07 坐火交互\n核对进入与中断"},
+];
+
+test("名单点名 attack：单行点名后保留正文内部的空格、制表符、换行和 @", () => {
+  const draft = "@06 轻击与重击 核对蓄力与接招 请  核对\t蓄力\r\n  再问 @bonfire  ";
+  assert.deepEqual(prepareChatMessage(draft, "attack", chatNodes), {
+    target:"attack", text:"请  核对\t蓄力\r\n  再问 @bonfire",
+  });
+});
+
+test("名单点名 bonfire：保留选中的 ID，去掉完整的单行点名", () => {
+  assert.deepEqual(prepareChatMessage("@07 坐火交互 核对进入与中断 说中文", "bonfire", chatNodes),
+    {target:"bonfire", text:"说中文"});
+});
+
+for (const [kind, name] of [["CRLF", "核对\r\n中断"], ["连续空白", "核对  \t  中断"]]) {
+  test("名单点名：名称中的" + kind + "折叠为一个空格", () => {
+    assert.deepEqual(prepareChatMessage("@核对 中断 继续", "review", [{id:"review", name}]),
+      {target:"review", text:"继续"});
+  });
+}
+
+const sameMention = [{id:"one", name:"核对 中断"}, {id:"two", name:"核对\n中断"}];
+
+test("名单点名：折叠后与单行原名碰撞，未选择时不能静默投给单行节点", () => {
+  assert.throws(() => prepareChatMessage("@核对 中断 继续", undefined, sameMention), /同名/);
+});
+
+test("名单点名：折叠后同名，选中任一 ID 都能消歧", () => {
+  for (const target of ["one", "two"]) {
+    assert.deepEqual(prepareChatMessage("@核对 中断 继续", target, sameMention), {target, text:"继续"});
+  }
+});
+
+test("名单点名：改选其他收件人后，旧点名与新选择冲突", () => {
+  assert.throws(() => prepareChatMessage("@07 坐火交互 核对进入与中断 说中文", "attack", chatNodes), /不同/);
+});
+
+test("名单点名：手输 ID 和含换行的原名都能单独定位收件人", () => {
+  for (const {id, name} of chatNodes) {
+    for (const alias of [id, name]) {
+      assert.deepEqual(prepareChatMessage("@" + alias + " 说中文", undefined, chatNodes), {target:id, text:"说中文"});
+    }
+  }
+});
+
+test("名单点名：全角 ＠ 后的单行名称按最长匹配，短名不能截走正文", () => {
+  const nodes = [{id:"short", name:"07 坐火交互"}, ...chatNodes];
+  assert.deepEqual(prepareChatMessage("＠07 坐火交互 核对进入与中断：说中文", undefined, nodes),
+    {target:"bonfire", text:"说中文"});
+});
+
+test("名单点名：全员沿用广播目标，撤销点名后正文中的 @ 保持原样", () => {
+  assert.deepEqual(prepareChatMessage("@全员 说中文", "@all", chatNodes), {target:"@all", text:"说中文"});
+  assert.deepEqual(prepareChatMessage("请  @attack\n  核对", undefined, chatNodes), {text:"请  @attack\n  核对"});
+});
+
+test("名单点名：空消息、纯空白和只有点名的消息都提示填写正文", () => {
+  assert.throws(() => prepareChatMessage("", undefined, chatNodes), /填写/);
+  assert.throws(() => prepareChatMessage(" \t\r\n", undefined, chatNodes), /填写/);
+  assert.throws(() => prepareChatMessage("@07 坐火交互 核对进入与中断 ", "bonfire", chatNodes), /填写/);
+});
+
 test("群聊初次打开和重新进入时，内容与视口无论谁先完成布局都能定位最后一条", () => {
   const chat = new ChatScrollPosition();
   assert.equal(chat.contentChanged(1200), false);
