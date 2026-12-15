@@ -3,14 +3,18 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { createElement as h } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createEntityRefs, PluginClientStateProvider } from "@getpaseo/plugin/client/host";
+import { badgesRpc, listFlows } from "../shared/flow.ts";
 import { sidebarFlowState } from "../client/agents.ts";
 import { defaultDisplay } from "../client/sidebar-display.ts";
 import { defaultSidebarStyle } from "../client/sidebar-style.ts";
 
 // Render the same components and SVG imports as the browser preview in the Node test runner.
-const previewImports = registerHooks({
+const previewLoader = {
   resolve(specifier, context, next) {
     return next(specifier === "react-native" ? "react-native-web" : specifier, context);
   },
@@ -19,11 +23,81 @@ const previewImports = registerHooks({
     return { format: "module", shortCircuit: true,
       source: "export default " + JSON.stringify(readFileSync(new URL(url), "utf8")) };
   },
-});
+};
+const previewImports = registerHooks(previewLoader);
 const { SidebarFrame, SidebarRunSection, SidebarWorkspace } = await import("../client/sidebar-rows.tsx");
 previewImports.deregister();
 
 const groupIcons = { attention: "CircleCheck", running: "CircleDot", needs_input: "CircleAlert", done: "CircleCheck", failed: "CircleX" };
+
+// The app supplies these SDK bindings at load time. Keep the SDK's real workspace selectors.
+export { useAgents, useProjects, useRpc, useWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
+export const Icon = () => null, ProjectIcon = Icon, Modal = Icon, TextInput = Icon, SettingsCard = Icon,
+  SettingsInput = Icon, ComposerPill = Icon, copyText = async () => {}, useToast = () => ({});
+const host = { serverId: "preview", label: "Preview", status: "online" };
+export const useHosts = () => [host];
+export const useSettings = ({ schema }) => ({ status: "ready", values: schema.parse({}) });
+export function getPaseoClient() {
+  const subscription = { ready: Promise.resolve(), subscribe() {}, async release() {} };
+  return { observeEvents: () => subscription, projects: { list: async () => ({ projects: [] }) },
+    workspaces: { subscribe: () => () => {}, list: async () => ({ entries: [], pageInfo: {}, subscription }) } };
+}
+
+// FlowSidebar joins the workspace title and the badge before it renders SidebarWorkspace.
+async function sidebarTitle(t, title, badge) {
+  const imports = registerHooks({ ...previewLoader, resolve(specifier, context, next) {
+    if (specifier === "@getpaseo/plugin/client" || specifier === "@getpaseo/plugin/client/ui")
+      return { url: import.meta.url, shortCircuit: true };
+    return previewLoader.resolve(specifier, context, next);
+  } });
+  const { FlowSidebar } = await import("../client/flow-sidebar.tsx").finally(() => imports.deregister());
+  const refs = createEntityRefs(), ref = refs.workspace(host.serverId, "w"), project = refs.project(host.serverId, "p");
+  const workspace = { ref, id: ref.id, hostId: ref.hostId, project, projectId: project.id, projectKind: "non_git",
+    projectDisplayName: "Preview", indicator: "running", name: "workspace", title };
+  const source = { subscribe: () => () => {}, getWorkspace: key => key === ref ? workspace : null,
+    getSnapshot: () => ({ workspaces: [workspace], agents: [], projects: [], terminals: [] }) };
+  const badges = badgesRpc.output.parse(badge ? [{ ...badge, workspace: ref.id, agent: "a", run: "r",
+    round: 1, phase: "running", action: "" }] : []);
+  const client = { paseo: { hosts: { list: async () => ({ self: host }) } }, rpc: async method => {
+    if (method === badgesRpc) return badges;
+    assert.equal(method, listFlows);
+    return { drawings: [], runs: [] };
+  } };
+  const { window } = parseHTML("<html><body><main></main></body></html>");
+  const previous = globalThis.window;
+  globalThis.window = window;
+  const cache = new QueryClient(), root = createRoot(window.document.querySelector("main"));
+  t.after(() => {
+    root.unmount();
+    cache.clear();
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  root.render(h(QueryClientProvider, { client: cache }, h(PluginClientStateProvider, { source },
+    h(FlowSidebar, { client, active: { workspace: null, agent: null }, layout: { compact: true },
+      theme: { colors: { surface0: "#181b1a", surface2: "#888888", foregroundMuted: "#999999" } } }))));
+  const rowTitle = () => window.document.querySelector('[data-testid="coco-workspace-title"]');
+  await t.waitFor(() => {
+    assert.ok(rowTitle());
+    assert.equal(window.document.querySelectorAll('[data-testid="coco-flow-state"]').length, badges.length);
+  });
+  return rowTitle().textContent;
+}
+
+const local = { tag: "示例", node: "07 坐火交互\n核对进入与中断", ownWorkspace: true };
+const remote = { tag: "示例", node: "远端核对\r\n检查报告", originHost: "origin" };
+const legacyTitle = "示例 · 07 坐火交互\n核对进入与中断";
+for (const [label, badge, title, expected] of [
+  ["旧本地自动标题只显示节点首行", local, legacyTitle, "07 坐火交互"],
+  ["旧远端自动标题只显示节点首行", remote, remote.node, "远端核对"],
+  ["同前缀的手动名称保持原样", local, "示例 · 07 坐火交互（复核）", "示例 · 07 坐火交互（复核）"],
+  ["普通手动名称保持原样", local, "手动名称", "手动名称"],
+  ["没有 Flow 徽标时不按旧格式截断", undefined, legacyTitle, legacyTitle],
+]) {
+  test("工作区标题 · " + label, async t => {
+    assert.equal(await sidebarTitle(t, title, badge), expected);
+  });
+}
 
 test("a workspace host badge names the host beside the Server icon", () => {
   const html = renderToStaticMarkup(h(SidebarFrame, {
