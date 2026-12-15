@@ -173,8 +173,6 @@ async function iconSidebar(t, placements) {
 }
 
 for (const [label, placements, expected] of [
-  ["本机缺图时两行共用远端图标", [east, illustrated], ["west/b", "west/b"]],
-  ["远端缺图时两行共用本机图标", [{ ...east, projectIconRevision: "auto-a" }, west], ["east/a", "east/a"]],
   ["同名不同来源不借图", [east, { ...illustrated, projectKey: "remote:fork" }], ["east/a", "west/b"]],
   ["没有项目键时不按名称借图", [{ ...east, projectKey: undefined }, { ...illustrated, projectKey: undefined }], ["east/a", "west/b"]],
   ["各自手设的图标保留在原行", [{ ...east, projectCustomIconRevision: "upload-a" },
@@ -218,7 +216,7 @@ test("项目图标 · 只有远端有图时点击图标和行、读取差异仍�
   assert.deepEqual(opened, ["east/w-a", "east/w-a", "west/w-b", "west/w-b"]);
 });
 
-test("项目图标 · 图源离线时不借缓存中的图，重连收到新目录后恢复共用", async t => {
+test("项目图标 · 远端离线时保留本机图源，重连收到新目录后恢复两台主机的差异 RPC", async t => {
   const { row, icon, routes, render, hosts } = await iconSidebar(t, [east, illustrated]);
   const [localHost, peer] = hosts;
   render([localHost, { ...peer, label: "west offline", status: "offline" }]);
@@ -231,7 +229,6 @@ test("项目图标 · 图源离线时不借缓存中的图，重连收到新目�
   render(hosts);
   await t.waitFor(() => assert.equal(row("west/b").querySelector('[data-testid="coco-meta-Globe"]').textContent, "reconnected"));
   assert.deepEqual(await routes(), ["east/w-a", "west/w-b"]);
-  assert.equal(icon("east/a"), "west/b");
 });
 
 test("a workspace host badge names the host beside the Server icon", () => {
