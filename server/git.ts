@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, realpathSync } from "node:fs";
 import { lstat, open, realpath, readFile } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -62,10 +62,17 @@ export async function repositoryBranches(directory: string) {
     remote: lines(tracking).filter(name => !name.endsWith("/HEAD") && names.some(remote => name.startsWith(remote + "/"))).map(name => ({ name, ref: name })),
   };
 }
-/** Paths are compared as the host's file system does: without regard to case on Windows. */
+/**
+ * Paths are compared as the host's file system does: without regard to case on Windows. Two existing paths spelled
+ * differently, such as a symbolic link and its target or a Windows short name and its long name, are compared by their
+ * real paths. A path that is missing or can't be resolved matches only its own spelling.
+ */
 export function samePath(a: string, b: string) {
+  const same = (x: string, y: string) => x === y || (process.platform === "win32" && x.toLowerCase() === y.toLowerCase());
   const left = resolve(a), right = resolve(b);
-  return left === right || (process.platform === "win32" && left.toLowerCase() === right.toLowerCase());
+  if (same(left, right)) return true;
+  try { return same(realpathSync.native(left), realpathSync.native(right)); }
+  catch { return false; }
 }
 /**
  * The checkouts of a repository from `git worktree list`: the main one first, then linked worktrees, most recently
