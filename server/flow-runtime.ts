@@ -28,6 +28,7 @@ import { archiveChanges, recordView, requireReview, settleArchives } from "./flo
 import { relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
 import { maxDeclaredPaths, scopePath, type Claim } from "../shared/flow";
 import { defaultFlowOptions, type FlowOptions } from "../shared/flow-settings";
+import { workspaceTitle } from "../shared/flow-title";
 import { activeDeclaration, arbitrate, checkDeclaredPaths, claimNotice, heldPaths, lfsFilesUnder, lfsLock, lfsUnlock, repositoryKey, uncommittedPaths } from "./flow-claims";
 import { changesSummary, commitFiles, fileDetail, readNodeChanges, workspaceChangeList, workspaceFileDetail } from "./changes";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
@@ -104,11 +105,28 @@ function endTargets(run: Run) {
   }
   for (const child of run.descendants) targets.add("agent:" + child);
   for (const node of local) {
-    const state = run.states[node.id];
-    if (state.workspaceId && (state.ownWorkspace || (node.worktree && state.worktreeBranch))) targets.add("workspace:" + state.workspaceId);
+    const workspace = createdWorkspace(run, node);
+    if (workspace) targets.add("workspace:" + workspace);
   }
   if (run.remoteSource?.createdWorkspace) targets.add("workspace:" + run.remoteSource.createdWorkspace);
   return [...targets];
+}
+/** The workspace Flow created for a node, its own workspace or its worktree. A workspace the user chose isn't one. */
+function createdWorkspace(run: Run, node: WorkNode) {
+  const state = run.states[node.id];
+  return state.workspaceId && (state.ownWorkspace || (node.worktree && state.worktreeBranch)) ? state.workspaceId : undefined;
+}
+/** Each workspace this run created on this host, with the full name of the node it was created for. */
+function workspaceCreators(run: Run) {
+  const creators = new Map<string, string>();
+  for (const node of run.graph.nodes) {
+    if (node.kind !== "agent" || !runsHere(run, node)) continue;
+    // A host running a task for another host created the workspace it was given.
+    const workspace = createdWorkspace(run, node) ??
+      (node.workspaceId && node.workspaceId === run.remoteSource?.createdWorkspace ? node.workspaceId : undefined);
+    if (workspace && !creators.has(workspace)) creators.set(workspace, node.name);
+  }
+  return creators;
 }
 export class FlowRuntime {
   private locks=new Map<string,Promise<unknown>>();
@@ -1121,7 +1139,7 @@ export class FlowRuntime {
   private async createNodeWorkspace(r: Run, n: WorkNode) {
     const {handle,directory}=await this.nodeWorkspace(n);
     const projectId=handle.projectId ?? undefined;
-    const created=await this.api!.workspaces.create({title:r.graph.name+" · "+n.name,
+    const created=await this.api!.workspaces.create({title:workspaceTitle(n.name),
       source:{kind:"directory",path:directory,...(projectId&&{projectId})},idempotencyKey:messageId(r.id+"/"+n.id+"/workspace")});
     this.store.update(r.id,run=>{
       const state=run.states[n.id];
@@ -1135,7 +1153,7 @@ export class FlowRuntime {
     const {projects}=await this.api!.projects.list();
     const project=projects.find(project=>project.projectId===projectId);
     if (!project?.projectRootPath) throw Error("「"+n.name+"」所在主机找不到选择的项目");
-    const created=await this.api!.workspaces.create({title:r.graph.name+" · "+n.name,
+    const created=await this.api!.workspaces.create({title:workspaceTitle(n.name),
       source:{kind:"directory",path:path ?? project.projectRootPath,projectId},idempotencyKey:messageId(r.id+"/"+n.id+"/workspace")});
     this.store.update(r.id,run=>{
       const state=run.states[n.id];
@@ -1375,7 +1393,7 @@ export class FlowRuntime {
       }
       const created=await this.api!.workspaces.create({
         source:{kind:"worktree",cwd:root,action:"branch-off",refName,branchName},
-        title:r.graph.name+" · "+n.name,idempotencyKey:messageId(r.id+"/"+n.id+"/workspace"),
+        title:workspaceTitle(n.name),idempotencyKey:messageId(r.id+"/"+n.id+"/workspace"),
       });
       if (!created.directory) throw Error("Paseo 未返回新工作树目录");
       const actual=(await git(created.directory,["branch","--show-current"])).trim();
@@ -1516,15 +1534,16 @@ export class FlowRuntime {
   }
   badges(): Badge[] {
     const rows: Badge[]=[];
-    for(const r of this.store.current.runs){const rounds=deliveryCounts(r);for(const n of r.graph.nodes) {
+    for(const r of this.store.current.runs){const rounds=deliveryCounts(r),creators=workspaceCreators(r);for(const n of r.graph.nodes) {
       const s=r.states[n.id];
       if(n.kind!=="agent"||!runsHere(r,n)||!s.agentId||s.archived)continue;
+      const workspace=s.workspaceId??n.workspaceId,createdFor=creators.get(workspace);
       const review=r.remoteSource ? undefined : deliveryReview(r,n.id);
       const pending=review?.archive==="manual";
       if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
       const gate=r.graph.nodes.find(g=>g.kind==="human" && r.states[g.id].phase==="blocked" && !isWaitingForJoin(r.states[g.id]) && r.states[g.id].from===n.id);
       rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
-        ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:Math.max(1,rounds.get(n.id)??0),phase:s.phase,workspace:s.workspaceId??n.workspaceId,...(s.ownWorkspace&&{ownWorkspace:true}),
+        ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:Math.max(1,rounds.get(n.id)??0),phase:s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(createdFor!==undefined&&{createdFor}),
         ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
         action:gate?gate.name:s.phase==="waiting"?(s.pendingSubmission?"待验收":"等你答复"):s.phase==="blocked"?"查看阻断":"",
         ...(gate?{waitingFor:"decision" as const}:s.phase==="waiting"&&{waitingFor:s.pendingSubmission?"delivery" as const:"reply" as const})});

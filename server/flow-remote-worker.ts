@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PaseoApi } from "./paseo-types";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
 import type { Run } from "../shared/flow";
+import { workspaceTitle } from "../shared/flow-title";
 import { readArtifact } from "./flow-artifacts";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
@@ -60,7 +61,7 @@ export class RemoteFlowWorker {
       const project=projects.find(project=>project.projectId===projectId);
       if (!project?.projectRootPath) throw Error("执行主机找不到选择的项目");
       const workspace=await api.workspaces.create({
-        title:job.task.name,
+        title:workspaceTitle(job.task.name),
         source:{kind:"directory",path:project.projectRootPath,projectId},
         idempotencyKey:stableKey(job.origin,job.run,job.node,"workspace"),
       });

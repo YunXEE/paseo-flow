@@ -8,6 +8,7 @@ import { getPaseoClient, useAgents, useHosts, useProjects, useWorkspace, useWork
 import type { PaseoWorkspace } from "./paseo-types";
 import { changesSummaryRpc } from "../shared/changes";
 import { archiveFlowWorkspace, badgesRpc, getRun, listFlows, type Badge, type RunSummary } from "../shared/flow";
+import { shownWorkspaceTitle } from "../shared/flow-title";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
 import { watchNativeExplorer } from "./flow-native-layout";
 import { rememberedKeys } from "./web";
@@ -279,7 +280,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
       ...(split.lfs.files ? { lfs: split.lfs.files } : {}) } : null) :
     ws.added != null ? { added: ws.added, deleted: ws.deleted ?? 0 } : null;
   const handle = () => p.client.paseo.workspaces.ref(p.w);
-  return <SidebarWorkspace visibilityRef={ref} name={ws.title || ws.name}
+  return <SidebarWorkspace visibilityRef={ref} name={ws.title ? shownWorkspaceTitle(ws.title, b) : ws.name}
     metadata={{ project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null,
       host: p.hostBadge,
       service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}
