@@ -25,7 +25,11 @@ try {
   const pkg = await read(join(stage, "package.json"));
   const manifest = await read(join(stage, "paseo-plugin.json"));
   const lock = await read(join(root, "package-lock.json"));
-  if (pkg.name !== lock.name || pkg.version !== lock.version) throw Error("package-lock.json is out of sync");
+  const lockRoot = lock.packages[""] ?? {};
+  if (pkg.name !== lock.name || pkg.version !== lock.version || pkg.name !== lockRoot.name || pkg.version !== lockRoot.version)
+    throw Error("package-lock.json is out of sync");
+  const replica = await readFile(join(stage, "shared", "flow-replica.ts"), "utf8");
+  if (!replica.includes(`export const flowVersion = "${pkg.version}";`)) throw Error("flowVersion in shared/flow-replica.ts differs from package.json");
   delete pkg.private;
   delete pkg.devDependencies;
   delete pkg.scripts;
