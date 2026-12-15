@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { PaseoApi, PaseoWorkspace, PaseoWorkspaceUpdate } from "./paseo-types";
+import type { PaseoApi, PaseoProject, PaseoWorkspace, PaseoWorkspaceUpdate } from "./paseo-types";
 import { watchSidebarDirectory, type HostDirectory } from "./sidebar-directory-stream";
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -22,14 +22,14 @@ function subscription(id: string) {
     reconnected() { observer?.snapshot({ subscriptionId: id + "-reconnected" }); },
   };
 }
-function host() {
+function host(project: Partial<PaseoProject> = { projectId: "project" }) {
   const events = subscription("events"), workspaces = subscription("directory");
   const first = deferred<ReturnType<typeof page>>(), next = deferred<ReturnType<typeof page>>();
   let listener: ((update: PaseoWorkspaceUpdate) => void) | undefined;
   const reads: string[] = [];
   const api = {
     observeEvents: () => events,
-    projects: { list: async () => { reads.push("projects"); return { projects: [{ projectId: "project" }] }; } },
+    projects: { list: async () => { reads.push("projects"); return { projects: [project] }; } },
     workspaces: {
       subscribe(fn: typeof listener) { listener = fn; return () => { listener = undefined; }; },
       async list(options: { subscribe?: object; page: { cursor?: string } }) {
@@ -105,4 +105,37 @@ test("分页中断线重连时，旧连接返回的分页不会覆盖新快照",
     assert.equal(h.events.released, 1);
     assert.equal(h.workspaces.released, 1);
   }
+});
+
+test("项目图标 · 目录保留手设图标更新直到重连快照替换，忽略旧连接的迟到事件", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const project: PaseoProject = { projectId: "project", projectKey: "remote:orbit", projectDisplayName: "Orbit",
+    projectRootPath: "/orbit", projectKind: "git" };
+  const automatic = { ...project, projectIconRevision: "auto-1" };
+  const manual = { ...project, projectCustomIconRevision: "upload-1" };
+  const old = host(automatic), fresh = host(project);
+  let api = old.api, directory: HostDirectory | undefined;
+  t.after(watchSidebarDirectory(() => api, update => { directory = update(directory); }));
+  await tick();
+  old.first.resolve(page([row("w")]));
+  await tick();
+  assert.deepEqual(directory?.projects.project, automatic);
+
+  old.events.update("project.update", { kind: "upsert", project: manual });
+  t.mock.timers.tick(120);
+  assert.deepEqual(directory?.projects.project, manual);
+  assert.deepEqual(old.reads, ["first", "projects"]);
+
+  api = fresh.api;
+  old.events.reconnected();
+  t.mock.timers.tick(1);
+  await tick();
+  assert.deepEqual(directory?.projects.project, manual);
+  fresh.first.resolve(page([row("w")]));
+  await tick();
+  assert.deepEqual(directory?.projects.project, project);
+  old.events.update("project.update", { kind: "upsert", project: automatic });
+  t.mock.timers.tick(120);
+  assert.deepEqual(directory?.projects.project, project);
+  assert.deepEqual(fresh.reads, ["first", "projects"]);
 });
