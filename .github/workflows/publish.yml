@@ -1,0 +1,354 @@
+# Publish paseo-flow to npm from a published GitHub Release.
+#
+# The maintainer creates and publishes the Release with their own account. A Release created with
+# a workflow's GITHUB_TOKEN does not start this workflow, and nothing here creates one.
+#
+# Before anything reaches npm, the verify job checks:
+#   - the Release is published, not a draft or prerelease, and its tag looks like v1.2.3
+#   - the tag points at the commit this event names, and main contains that commit
+#   - a CI run for a push to main on that same commit succeeded, with test (windows),
+#     test (macos) and package all "success"
+#   - the package artifact of that run is a release-source build of the tagged version, and its
+#     hashes match its manifest
+#   - the Release assets are exactly the files of that artifact, byte for byte
+# The publish job then publishes that tarball as it is, without a checkout or repacking.
+#
+# npm trusted publishing (OIDC) authenticates the publish. No npm token is used or stored.
+# The trusted publisher on npmjs.com names this file, publish.yml, and the npm-production environment.
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+concurrency:
+  group: publish-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+env:
+  PACKAGE: paseo-flow
+  CI_WORKFLOW: ci.yml
+
+jobs:
+  verify:
+    name: verify release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      run_id: ${{ steps.ci.outputs.run_id }}
+      file: ${{ steps.check.outputs.file }}
+      sha256: ${{ steps.check.outputs.sha256 }}
+      integrity: ${{ steps.check.outputs.integrity }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RELEASE_ID: ${{ github.event.release.id }}
+      TAG: ${{ github.event.release.tag_name }}
+      EVENT_SHA: ${{ github.sha }}
+    steps:
+      - name: Require a GitHub-hosted runner
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          if [ "$RUNNER_KIND" != "github-hosted" ]; then
+            echo "::error::Publishing runs only on GitHub-hosted runners, this one is $RUNNER_KIND"
+            exit 1
+          fi
+
+      - name: Check the release and its tag
+        id: release
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "Release tag '$TAG' is not of the form v1.2.3"
+          version="${TAG#v}"
+          release="$(gh api "repos/$REPO/releases/$RELEASE_ID")"
+          [ "$(jq -r .draft <<<"$release")" = false ] || fail "Release $TAG is a draft"
+          [ "$(jq -r .prerelease <<<"$release")" = false ] || fail "Release $TAG is a prerelease"
+          [ "$(jq -r .tag_name <<<"$release")" = "$TAG" ] || fail "Release $RELEASE_ID no longer uses tag $TAG"
+          ref="$(gh api "repos/$REPO/git/ref/tags/$TAG")"
+          type="$(jq -r .object.type <<<"$ref")"; sha="$(jq -r .object.sha <<<"$ref")"
+          for _ in 1 2 3 4 5; do
+            [ "$type" = tag ] || break
+            tag="$(gh api "repos/$REPO/git/tags/$sha")"
+            type="$(jq -r .object.type <<<"$tag")"; sha="$(jq -r .object.sha <<<"$tag")"
+          done
+          [ "$type" = commit ] || fail "Tag $TAG does not point at a commit"
+          [ "$sha" = "$EVENT_SHA" ] || fail "Tag $TAG points at $sha, the release event names $EVENT_SHA"
+          status="$(gh api "repos/$REPO/compare/$sha...main" --jq .status)"
+          case "$status" in
+            identical|ahead) ;;
+            *) fail "main does not contain $sha (compare status: $status)" ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+          echo "Release $TAG, version $version, commit $sha"
+
+      - name: Find the main CI run for this commit
+        id: ci
+        env:
+          COMMIT: ${{ steps.release.outputs.commit }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          runs="$(gh api "repos/$REPO/actions/workflows/$CI_WORKFLOW/runs?branch=main&event=push&head_sha=$COMMIT&status=success&per_page=100")"
+          run="$(jq -c --arg sha "$COMMIT" --arg repo "$REPO" --arg path ".github/workflows/$CI_WORKFLOW" '
+            [.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push"
+              and .status == "completed" and .conclusion == "success" and .path == $path
+              and .repository.full_name == $repo and .head_repository.full_name == $repo)]
+            | sort_by(.id) | last // empty' <<<"$runs")"
+          [ -n "$run" ] || fail "No successful CI run for a push to main on $COMMIT"
+          run_id="$(jq -r .id <<<"$run")"
+          jobs="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?filter=latest&per_page=100")"
+          for name in "test (windows)" "test (macos)" "package"; do
+            conclusion="$(jq -r --arg name "$name" '[.jobs[] | select(.name == $name)] | if length == 1 then .[0].conclusion else "missing or repeated" end' <<<"$jobs")"
+            [ "$conclusion" = success ] || fail "CI run $run_id: job '$name' is $conclusion"
+          done
+          artifacts="$(gh api "repos/$REPO/actions/runs/$run_id/artifacts?name=$PACKAGE-$VERSION&per_page=100")"
+          [ "$(jq '[.artifacts[] | select(.expired == false)] | length' <<<"$artifacts")" = 1 ] \
+            || fail "CI run $run_id has no single unexpired artifact named $PACKAGE-$VERSION"
+          artifact_id="$(jq -r '.artifacts[] | select(.expired == false) | .id' <<<"$artifacts")"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "artifact_id=$artifact_id" >> "$GITHUB_OUTPUT"
+          echo "CI run $run_id, artifact $artifact_id"
+
+      - name: Download the CI artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.ci.outputs.artifact_id }}
+          run-id: ${{ steps.ci.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ci
+
+      - name: Download the release assets
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          assets="$(gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100")"
+          [ "$(jq 'length' <<<"$assets")" != 0 ] || fail "Release $TAG has no assets; attach the files of the main CI artifact"
+          [ "$(jq '[.[] | select(.state != "uploaded")] | length' <<<"$assets")" = 0 ] || fail "Some release assets are not fully uploaded"
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "$TAG" --repo "$REPO" --dir "$RUNNER_TEMP/release"
+
+      - name: Compare the artifact, its manifest and the release assets
+        id: check
+        env:
+          CI_DIR: ${{ runner.temp }}/ci
+          RELEASE_DIR: ${{ runner.temp }}/release
+          VERIFIED_DIR: ${{ runner.temp }}/verified
+          VERSION: ${{ steps.release.outputs.version }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+          RUN_ID: ${{ steps.ci.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import { createHash } from "node:crypto";
+          import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+          import { tmpdir } from "node:os";
+          import { join } from "node:path";
+
+          const env = process.env;
+          const problems = [];
+          const check = (ok, message) => { if (!ok) problems.push(message); };
+          const stop = () => {
+            if (!problems.length) return;
+            for (const problem of problems) console.log(`::error::${problem}`);
+            process.exit(1);
+          };
+          const file = `${env.PACKAGE}-${env.VERSION}.tgz`;
+          const manifestName = `${env.PACKAGE}-${env.VERSION}.manifest.json`;
+          const ciFiles = readdirSync(env.CI_DIR).sort();
+          const releaseFiles = readdirSync(env.RELEASE_DIR).sort();
+          check(JSON.stringify(ciFiles) === JSON.stringify([file, manifestName].sort()), `CI artifact holds ${ciFiles.join(", ")}`);
+          check(JSON.stringify(releaseFiles) === JSON.stringify(ciFiles), `Release assets are ${releaseFiles.join(", ") || "none"}, the CI artifact holds ${ciFiles.join(", ")}`);
+          stop();
+          for (const name of ciFiles)
+            check(readFileSync(join(env.CI_DIR, name)).equals(readFileSync(join(env.RELEASE_DIR, name))), `Release asset ${name} differs from the CI artifact`);
+
+          const bytes = readFileSync(join(env.CI_DIR, file));
+          const sha256 = createHash("sha256").update(bytes).digest("hex");
+          const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
+          const manifest = JSON.parse(readFileSync(join(env.CI_DIR, manifestName), "utf8"));
+          check(manifest.package === env.PACKAGE && manifest.version === env.VERSION && manifest.file === file, `manifest describes ${manifest.package}@${manifest.version} in ${manifest.file}`);
+          check(manifest.channel === "release-source", `manifest channel is ${manifest.channel}`);
+          check(manifest.source?.repository === env.REPO, `manifest repository is ${manifest.source?.repository}`);
+          check(manifest.source?.event === "push" && manifest.source?.ref === "refs/heads/main", `manifest source is ${manifest.source?.event} ${manifest.source?.ref}`);
+          check(manifest.source?.commit === env.COMMIT, `manifest commit is ${manifest.source?.commit}, the tag points at ${env.COMMIT}`);
+          check(manifest.run?.id === Number(env.RUN_ID), `manifest run is ${manifest.run?.id}, CI run is ${env.RUN_ID}`);
+          check(manifest.size === bytes.length && manifest.sha256 === sha256 && manifest.integrity === integrity, "manifest hashes differ from the tarball");
+
+          const stage = mkdtempSync(join(tmpdir(), "package-"));
+          execFileSync("tar", ["-xzf", join(env.CI_DIR, file), "-C", stage, "package/package.json"]);
+          const pkg = JSON.parse(readFileSync(join(stage, "package", "package.json"), "utf8"));
+          check(pkg.name === env.PACKAGE && pkg.version === env.VERSION, `tarball holds ${pkg.name}@${pkg.version}`);
+          check(!("private" in pkg), "tarball package.json is private");
+          stop();
+
+          mkdirSync(env.VERIFIED_DIR, { recursive: true });
+          copyFileSync(join(env.CI_DIR, file), join(env.VERIFIED_DIR, file));
+          appendFileSync(env.GITHUB_OUTPUT, `file=${file}\nsha256=${sha256}\nintegrity=${integrity}\n`);
+          appendFileSync(env.GITHUB_STEP_SUMMARY, [
+            `### ${file} verified`, "",
+            "| | |", "| --- | --- |",
+            `| tag | ${env.TAG} |`,
+            `| commit | \`${env.COMMIT}\` |`,
+            `| CI run | ${env.RUN_ID} |`,
+            `| SHA-256 | \`${sha256}\` |`,
+            `| integrity | \`${integrity}\` |`,
+            "",
+          ].join("\n"));
+          console.log(`${file} ${sha256} ${integrity}`);
+          EOF
+
+      - name: Hand the verified tarball to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-package
+          path: ${{ runner.temp }}/verified/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  publish:
+    name: publish to npm
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: npm-production
+      url: https://www.npmjs.com/package/paseo-flow/v/${{ needs.verify.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RELEASE_ID: ${{ github.event.release.id }}
+      TAG: ${{ github.event.release.tag_name }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      COMMIT: ${{ needs.verify.outputs.commit }}
+      FILE: ${{ needs.verify.outputs.file }}
+      SHA256: ${{ needs.verify.outputs.sha256 }}
+      INTEGRITY: ${{ needs.verify.outputs.integrity }}
+    steps:
+      - name: Require a GitHub-hosted runner
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          if [ "$RUNNER_KIND" != "github-hosted" ]; then
+            echo "::error::Publishing runs only on GitHub-hosted runners, this one is $RUNNER_KIND"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Check that npm supports trusted publishing
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          # npm trusted publishing needs npm CLI 11.5.1 or later and Node 22.14.0 or later.
+          at_least() { node -e 'const [a, b] = process.argv.slice(1).map(v => v.replace(/^v/, "").split(".").map(n => parseInt(n, 10))); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) process.exit(a[i] > b[i] ? 0 : 1);' "$1" "$2"; }
+          node_version="$(node --version)"; npm_version="$(npm --version)"
+          echo "node $node_version, npm $npm_version"
+          at_least "$node_version" 22.14.0 || fail "Node $node_version is older than 22.14.0"
+          at_least "$npm_version" 11.5.1 || fail "npm $npm_version is older than 11.5.1"
+          [ "$(npm config get registry)" = "https://registry.npmjs.org/" ] || fail "npm registry is $(npm config get registry)"
+          [ -z "${NODE_AUTH_TOKEN:-}" ] && [ -z "${NPM_TOKEN:-}" ] || fail "An npm token is set; this workflow publishes through OIDC only"
+          [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || fail "No OIDC token is available; the job needs id-token: write"
+
+      - name: Check the release again
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          release="$(gh api "repos/$REPO/releases/$RELEASE_ID")"
+          [ "$(jq -r .draft <<<"$release")" = false ] && [ "$(jq -r .prerelease <<<"$release")" = false ] \
+            && [ "$(jq -r .tag_name <<<"$release")" = "$TAG" ] || fail "Release $TAG changed after verification"
+          ref="$(gh api "repos/$REPO/git/ref/tags/$TAG")"
+          type="$(jq -r .object.type <<<"$ref")"; sha="$(jq -r .object.sha <<<"$ref")"
+          for _ in 1 2 3 4 5; do
+            [ "$type" = tag ] || break
+            tag="$(gh api "repos/$REPO/git/tags/$sha")"
+            type="$(jq -r .object.type <<<"$tag")"; sha="$(jq -r .object.sha <<<"$tag")"
+          done
+          [ "$type" = commit ] && [ "$sha" = "$COMMIT" ] || fail "Tag $TAG moved after verification"
+
+      - name: Download the verified tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-package
+          path: ${{ runner.temp }}/publish
+
+      - name: Check the tarball
+        working-directory: ${{ runner.temp }}/publish
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$(ls -A)" = "$FILE" ] || fail "Expected only $FILE, found: $(ls -A)"
+          [ "$(sha256sum "$FILE" | cut -d' ' -f1)" = "$SHA256" ] || fail "SHA-256 of $FILE changed"
+          [ "sha512-$(openssl dgst -sha512 -binary "$FILE" | base64 -w0)" = "$INTEGRITY" ] || fail "Integrity of $FILE changed"
+
+      - name: Publish to npm
+        working-directory: ${{ runner.temp }}/publish
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          # Prints the integrity of $PACKAGE@$VERSION on npm, or nothing when that version does not exist.
+          published() {
+            local out
+            if out="$(npm view "$PACKAGE@$VERSION" dist.integrity --json 2>/dev/null)"; then
+              jq -er 'strings' <<<"$out"
+            else
+              [ "$(jq -r '.error.code? // empty' <<<"$out" 2>/dev/null)" = E404 ]
+            fi
+          }
+          newer() { node -e 'const [a, b] = process.argv.slice(1).map(v => v.split(/[.+-]/).slice(0, 3).map(n => parseInt(n, 10))); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) process.exit(a[i] > b[i] ? 0 : 1); process.exit(1);' "$1" "$2"; }
+
+          current="$(published)" || fail "Could not read $PACKAGE@$VERSION from npm"
+          if [ -n "$current" ]; then
+            # A retry. npm never overwrites a version; the same bytes count as done, anything else fails.
+            [ "$current" = "$INTEGRITY" ] || fail "$PACKAGE@$VERSION is already on npm with integrity $current, not $INTEGRITY"
+            echo "$PACKAGE@$VERSION is already on npm with the same integrity"
+          else
+            latest="$(npm view "$PACKAGE" dist-tags.latest 2>/dev/null || true)"
+            if [ -n "$latest" ] && newer "$latest" "$VERSION"; then
+              fail "latest on npm is $latest, newer than $VERSION"
+            fi
+            npm publish "./$FILE" --tag latest --access public || echo "::warning::npm publish failed; checking the registry"
+          fi
+
+          for delay in 0 5 10 20 40 60 90; do
+            sleep "$delay"
+            current="$(published || true)"
+            latest="$(npm view "$PACKAGE" dist-tags.latest 2>/dev/null || true)"
+            [ "$current" = "$INTEGRITY" ] && [ "$latest" = "$VERSION" ] && break
+          done
+          [ "$current" = "$INTEGRITY" ] || fail "npm has ${current:-no} integrity for $PACKAGE@$VERSION, expected $INTEGRITY"
+          [ "$latest" = "$VERSION" ] || fail "$PACKAGE@$VERSION is on npm with the right integrity, but latest is $latest"
+          {
+            echo "### $PACKAGE@$VERSION on npm"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| tag | $TAG |"
+            echo "| commit | \`$COMMIT\` |"
+            echo "| integrity | \`$INTEGRITY\` |"
+            echo "| dist-tag latest | $latest |"
+          } >> "$GITHUB_STEP_SUMMARY"
