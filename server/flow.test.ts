@@ -3,7 +3,8 @@ import test, { type TestContext } from "node:test";
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, normalize } from "node:path";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
 import { addOutputTarget, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, enter, finish, flowIndex, makeRun, runAttention, runRound } from "./flow-engine";
@@ -682,7 +683,7 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.equal(delivery.phase,"done");
   if(delivery.phase!=="done")throw Error("Expected delivery");
   assert.equal(delivery.commits[0].hash,hash);
-  assert.equal(normalize(delivery.commits[0].cwd),normalize(remoteDir));
+  assert.equal(realpathSync.native(delivery.commits[0].cwd),realpathSync.native(remoteDir));
   assert.equal(Buffer.from((await worker.artifact(delivery.binding.workerRun,delivery.artifacts[0].sha,0)).chunk,"base64").toString(),"verified on the remote checkout");
   assert.equal(await origin.receiveRemoteResult(first,"mac",delivery),true);
   assert.equal(await origin.receiveRemoteResult(first,"mac",delivery),false);
