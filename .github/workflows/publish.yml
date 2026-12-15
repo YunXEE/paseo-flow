@@ -322,26 +322,38 @@ jobs:
           newer() { node -e 'const [a, b] = process.argv.slice(1).map(v => v.split(/[.+-]/).slice(0, 3).map(n => parseInt(n, 10))); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) process.exit(a[i] > b[i] ? 0 : 1); process.exit(1);' "$1" "$2"; }
 
           current="$(published)" || fail "Could not read $PACKAGE@$VERSION from npm"
+          fresh=false
+          delays="0 5 10 20 40 60 90"
           if [ -n "$current" ]; then
             # A retry. npm never overwrites a version; the same bytes count as done, anything else fails.
             [ "$current" = "$INTEGRITY" ] || fail "$PACKAGE@$VERSION is already on npm with integrity $current, not $INTEGRITY"
             echo "$PACKAGE@$VERSION is already on npm with the same integrity"
+            delays="0"
           else
             latest="$(npm view "$PACKAGE" dist-tags.latest 2>/dev/null || true)"
             if [ -n "$latest" ] && newer "$latest" "$VERSION"; then
               fail "latest on npm is $latest, newer than $VERSION"
             fi
-            npm publish "./$FILE" --tag latest --access public || echo "::warning::npm publish failed; checking the registry"
+            fresh=true
+            if ! npm publish "./$FILE" --tag latest --access public; then
+              # The publish may still have landed, for example after a timeout. Look a few times, briefly.
+              echo "::warning::npm publish failed; checking the registry"
+              delays="0 10 30"
+            fi
           fi
 
-          for delay in 0 5 10 20 40 60 90; do
+          for delay in $delays; do
             sleep "$delay"
             current="$(published || true)"
             latest="$(npm view "$PACKAGE" dist-tags.latest 2>/dev/null || true)"
-            [ "$current" = "$INTEGRITY" ] && [ "$latest" = "$VERSION" ] && break
+            [ "$current" = "$INTEGRITY" ] && { [ "$fresh" = false ] || [ "$latest" = "$VERSION" ]; } && break
           done
           [ "$current" = "$INTEGRITY" ] || fail "npm has ${current:-no} integrity for $PACKAGE@$VERSION, expected $INTEGRITY"
-          [ "$latest" = "$VERSION" ] || fail "$PACKAGE@$VERSION is on npm with the right integrity, but latest is $latest"
+          if [ "$latest" != "$VERSION" ]; then
+            # Only a fresh publish must move latest. A retry of an older release leaves latest alone.
+            [ "$fresh" = false ] || fail "$PACKAGE@$VERSION is on npm with the right integrity, but latest is $latest"
+            echo "::warning::latest on npm is $latest, not $VERSION"
+          fi
           {
             echo "### $PACKAGE@$VERSION on npm"
             echo

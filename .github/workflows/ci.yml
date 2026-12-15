@@ -11,7 +11,7 @@
 #   push           github.sha is the pushed commit. It is tested, packed and recorded as source.commit.
 #   pull_request   github.sha is GitHub's merge preview of the PR head into main (refs/pull/N/merge),
 #                  not the PR head. The manifest records it as source.commit and keeps the PR head
-#                  and base SHAs beside it. A merge to main creates another commit, which CI tests again.
+#                  and base SHAs beside it. Merging pushes to main, and CI tests that main commit again.
 #
 # Package channels:
 #   push to main     release-source. The only package publish.yml accepts.
@@ -33,8 +33,10 @@ on:
 permissions:
   contents: read
 
+# A pull request keeps only its newest run. Every push gets a group of its own, because a pending run
+# in a shared group is replaced by the next one, which would leave a main commit without an artifact.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
