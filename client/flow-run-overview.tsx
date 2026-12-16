@@ -69,7 +69,7 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
     {items>0&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{tr("已交付 {done}/{total} 项 · 待验收 {pending} 项",{done:delivered,total:items,pending:reviews})}</Text>}
     {attention.blocked.length + attention.waiting.length > 0 && <View style={{flexDirection:"row", gap:6}}>
       {attention.blocked.length > 0 && <DropdownTrigger c={c} anchor={blocked} title={tr("阻断") + " · " + attention.blocked.length}
-        center open={open === "blocked"} onPress={() => toggle("blocked")} style={{flex:1, minWidth:0}}/>}
+        leading={<StatusMark c={c} tone="failed"/>} center open={open === "blocked"} onPress={() => toggle("blocked")} style={{flex:1, minWidth:0}}/>}
       {attention.waiting.length > 0 && <DropdownTrigger c={c} anchor={waiting} title={tr("待处理") + " · " + attention.waiting.length}
         leading={<StatusMark c={c} tone="needs_input"/>} center open={open === "waiting"} onPress={() => toggle("waiting")} style={{flex:1, minWidth:0}}/>}
     </View>}
