@@ -19,7 +19,7 @@ import { canPreview, captureArtifact, previewMetadata, readArtifact, readGitPrev
 import type { Artifact, DecisionClaim, Receipt, SubmittedItem } from "../shared/flow";
 import { findLaunchProfile, launchConfig, snapshotProfiles } from "./flow-profiles";
 import { acknowledge, createReplica, receiveReplica, replicaUpdate, requiredHosts } from "./flow-replica";
-import { flowVersion, replicaProtocol, type ReplicaPayload, type ReplicaUpdate } from "../shared/flow-replica";
+import { canSync, flowVersion, replicaProtocol, type ReplicaPayload, type ReplicaUpdate } from "../shared/flow-replica";
 import { checkCommitScope, collectDeliveries, resolveCommit } from "./flow-deliveries";
 import { ExternalWebhookServer, WebhookError } from "./flow-webhook";
 import type { WebhookIntegrationReply } from "../shared/flow";
@@ -167,8 +167,10 @@ export class FlowRuntime {
     this.selfHost ??= (await this.api!.hosts.list()).self.serverId;
     return this.selfHost;
   }
+  private development=async()=>false;
+  useDevelopment(check:()=>Promise<boolean>){this.development=check;}
   async peerInfo() {
-    return {host:await this.host(), version:flowVersion, protocol:replicaProtocol};
+    return {host:await this.host(), version:flowVersion, protocol:replicaProtocol,development:await this.development()};
   }
   /** Updates for connected peers, at most 16 at a time. A caller takes them until none are left. */
   replicaPull(peers: readonly string[]): ReplicaUpdate[] {
@@ -196,7 +198,7 @@ export class FlowRuntime {
   }
   /** Merges a peer's copy. Returns false while this host can't take it yet, so the relay offers it again. */
   async receiveReplica(input: ReplicaPayload) {
-    if (input.protocol !== replicaProtocol || input.version !== flowVersion)
+    if (!canSync(input) && !canSync(input,await this.development()))
       throw Error("主机「"+input.from+"」的 Flow 版本是 "+input.version+"，本机是 "+flowVersion+"。请把参与主机升级到同一版本");
     const self = await this.host();
     if (input.from === self) throw Error("同步来源与本机相同");
@@ -968,7 +970,7 @@ export class FlowRuntime {
     return this.locked("workspace:"+workspaceId, () => this.locked(a.run,async()=>{
       const run=this.store.run(a.run);
       if(replyTo!==undefined){
-        if(block || hashes.length || paths.length || deliveries.length)throw Error("点名答问不接受节点交付物或阻断");
+        if(block || hashes.length || paths.length || deliveries.length)throw Error("点名答问不接受节点交付物或阻断。请用 flow_read_chat 查看 canSubmit，允许提交时去掉 replyTo 再交付。");
         return this.store.update(a.run,r=>{
           const state=r.states[a.node];
           const mention=r.messages.find(m=>m.seq===replyTo);

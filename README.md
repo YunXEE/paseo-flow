@@ -8,7 +8,7 @@ Flow is a Paseo plugin for drawing agent workflows on a canvas and running them 
 
 ### Install
 
-Flow needs Paseo 0.21.0 or later, with plugins enabled on the host. For cross-host runs, every participating host needs the same Flow version.
+Flow needs Paseo 0.21.0 or later, with plugins enabled on the host. For cross-host runs on stable builds, use the same Flow version on each host.
 
 From npm:
 
@@ -23,6 +23,14 @@ paseo plugin install git:YunXEE/paseo-flow --ref v1.7.2
 ```
 
 Once `paseo plugin ls paseo-flow` shows `running`, choose **Flow** under Settings → Sidebar → Sidebar view in Paseo. To update, run `paseo plugin update paseo-flow`. Add `--ref <tag>` for a GitHub install or `--version <version>` for an npm install.
+
+### Sync development builds
+
+On a test host without Flow, run `paseo plugin install git:YunXEE/paseo-flow --ref dev/1.7.2`. Each host needs Git, npm and the Paseo CLI. Back up run data and plugin settings before switching from npm. Never run two copies of Flow against the same data directory.
+
+Open Settings → Plugins → Flow → Developer. Select connected Git installations and choose **Update selected**. Flow picks the highest versioned `dev/X.Y.Z` branch in the upstream repository and reloads each selected installation at the same commit. This can briefly interrupt active runs. Compare the displayed revisions and retry hosts that were offline or failed. For CLI updates, specify `--ref` each time or Paseo will check the default branch.
+
+Installations from this Git URL can exchange runs across versions using the same protocol. Update older hosts before assigning them new delivery requirements they cannot enforce.
 
 ## Features
 

@@ -1,5 +1,17 @@
 // English for Flow's interface. Each key is the Chinese text in the code; see client/i18n.ts.
 export const en: Readonly<Record<string, string>> = {
+  "开发者": "Developer",
+  "开发版本": "Development build",
+  "参与主机": "Participating hosts",
+  "同步开发版": "Sync development builds",
+  "正在检查…": "Checking…",
+  "正在更新…": "Updating…",
+  "更新所选主机 · {n}": "Update selected · {n}",
+  "从 GitHub 获取版本号最高的 dev 分支，将所选主机更新到同一提交。插件会重载，运行中的任务可能短暂中断。": "Update selected hosts to one commit from the highest versioned dev branch on GitHub. Reloading the plugin may briefly interrupt active tasks.",
+  "未连接": "Disconnected",
+  "请先在这台主机上安装支持同步的 Flow Git 版": "Install a Git build of Flow with update support on this host first",
+  "已对齐": "Up to date",
+  "更新失败，请检查主机连接和 Git 来源后重试": "Update failed. Check the host connection and Git source, then retry.",
   "GitHub 仓库": "GitHub repository",
   "工作流文件路径": "Workflow file path",
   "必需任务名称（每行一个）": "Required job names (one per line)",

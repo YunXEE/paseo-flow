@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import { useHosts } from "@getpaseo/plugin/client";
-import { flowVersion, peerInfoRpc, replicaProtocol } from "../shared/flow-replica";
+import { canSync, flowVersion, peerInfoRpc } from "../shared/flow-replica";
 import { hostRpcSources } from "./host-rpc";
 import { Dialog, ToggleRow, type Colors } from "./flow-ui";
 import { tr, trText } from "./i18n";
@@ -15,14 +15,15 @@ export function useFlowPeers(self: string): string[] {
   return list ? list.split("\n").filter(id => id !== self) : [];
 }
 
-/** Each chosen host must run this same Flow release before the run starts on all of them. */
-async function checkPeers(peers: readonly string[], label: (id: string) => string) {
+/** Git hosts can run a newer version while the other machine is catching up. */
+async function checkPeers(self:string,peers: readonly string[], label: (id: string) => string) {
   for (const id of peers) {
     const rpc = hostRpcSources.get(id);
     if (!rpc) throw Error(tr("主机 {v} 未连接或没有运行 Flow",{v:label(id)}));
     const info = await rpc(peerInfoRpc, {});
     if (info.host !== id) throw Error(tr("主机 {v} 报告的身份与连接不符",{v:label(id)}));
-    if (info.version !== flowVersion || info.protocol !== replicaProtocol)
+    const local=canSync(info)?undefined:await hostRpcSources.get(self)?.(peerInfoRpc,{});
+    if (!canSync(info,local?.host===self && local.development===true))
       throw Error(tr("主机 {v} 的 Flow 版本是 {version}，本机是 {flowVersion}。请把参与主机升级到同一版本",{v:label(id),version:info.version,flowVersion}));
   }
 }
@@ -45,7 +46,7 @@ export function StartHostsDialog({c, self, needed, onStart, onClose}: {
   async function start() {
     setBusy(true); setError("");
     try {
-      await checkPeers(chosen, label);
+      await checkPeers(self, chosen, label);
       onStart([self, ...chosen]);
     } catch (cause) {
       setError(trText(cause instanceof Error ? cause.message : String(cause)));

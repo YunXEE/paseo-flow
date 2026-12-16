@@ -2,7 +2,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { crossingSchema, decisionSchema, drawingSchema, executionSchema, messageRefSchema, messageSchema, runSchema } from "./flow";
 
-/** Copies of a run sync only between installations that speak the same protocol and run the same Flow release. */
+/** Protocol compatibility is mandatory even when the Git installation permits different releases. */
 export const replicaProtocol = 1;
 export const flowVersion = "1.7.2";
 
@@ -46,10 +46,35 @@ const update = z.object({run, peer:host, payload:replicaPayloadSchema, hash:z.st
 export type ReplicaUpdate = z.infer<typeof update>;
 
 export const peerInfoRpc = defineRpc({ name:"flow.peer-info", input:z.object({}).strict(),
-  output:z.object({host, version:z.string(), protocol:z.number().int()}) });
+  output:z.object({host, version:z.string(), protocol:z.number().int(), development:z.boolean().optional()}) });
 /** What this host has for each connected peer. Empty when every peer already has the latest copy. */
 export const replicaPullRpc = defineRpc({ name:"flow.replica-pull", input:z.object({peers:z.array(host).max(16)}).strict(),
   output:z.array(update) });
 export const replicaPushRpc = defineRpc({ name:"flow.replica-push", input:replicaPayloadSchema, output:z.boolean() });
 export const replicaAckRpc = defineRpc({ name:"flow.replica-ack",
   input:z.object({run, peer:host, hash:z.string(), journal:z.number().int().nonnegative()}).strict(), output:z.boolean() });
+
+// The peer still validates its own schema. Never drop delivery criteria or manual approvals.
+export type PeerInfo={host:string;version:string;protocol:number;development?:boolean};
+export function canSync(peer:Pick<PeerInfo,"version"|"protocol">,development=false){
+  return peer.protocol===replicaProtocol && (peer.version===flowVersion ||
+    (development && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(peer.version)));
+}
+
+export function payloadForPeer(payload:ReplicaPayload,peer:PeerInfo,development:boolean):ReplicaPayload {
+  if(!canSync(peer,development))throw Error("Incompatible Flow version or protocol");
+  if(peer.version===flowVersion || peer.development)return payload;
+  // 1.7.1 strictly parses both of these records and predates direct input references.
+  // Keep the original payload, hash and local handoff intact for newer peers.
+  const wire={...payload,version:peer.version};
+  if(peer.version!=="1.7.1")return wire;
+  const legacy=(h:NonNullable<WireState["handoff"]>)=>({agents:h.agents,suggestions:h.suggestions});
+  const queue=(items:(WireState["handoff"]|null)[])=>items.map(h=>h?legacy(h):null);
+  wire.states=Object.fromEntries(Object.entries(payload.states).map(([id,s])=>[id,{
+    ...s,handoff:s.handoff && legacy(s.handoff),
+    arriving:s.arriving && Object.fromEntries(Object.entries(s.arriving).map(([key,items])=>[key,queue(items)])),
+    queuedHandoffs:s.queuedHandoffs && queue(s.queuedHandoffs)
+  }]));
+  wire.crossings=payload.crossings.map(({direct,...rest})=>rest);
+  return wire;
+}

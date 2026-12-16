@@ -6,6 +6,8 @@ import { profileChoices } from "./flow-profiles";
 import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, gitBranchesRpc, projectWorktreesRpc, clearFlowCache, closeRun, deleteFlow, flowChanged, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
+import { DevUpdates } from "./flow-developer";
+import { devLatestRpc, devStatusRpc, devUpdateRpc } from "../shared/flow-developer";
 import { provisionReviewKey, requireOwnerKey } from "./flow-contract";
 import { flowIndex } from "./flow-engine";
 import { workspaceSkillsRpc } from "../shared/flow-skills";
@@ -23,6 +25,7 @@ export function flowChatPage(run: Run, nodeId: string, after: number, contextOnl
   const task = node?.kind === "agent" ? node : undefined;
   const messages = contextOnly ? [] : run.messages.filter(message => message.seq > after).slice(0, 100);
   return {
+    phase:run.states[nodeId].phase,canSubmit:run.status==="active" && run.states[nodeId].phase==="running",
     run: run.id, node: nodeId, requirementsVersion:run.states[nodeId].requirementsVersion??1, visit: run.states[nodeId].visit, deliverables: task?.deliverables ?? [],
     decisions: run.decisions ?? [], decisionRevision: run.decisionRevision ?? 0, replyTo:run.states[nodeId].replyTo,
     members:run.remoteSource?.members?.filter(m=>!run.remoteSource?.memberSessionsKnown || m.agent) ?? chatMembers(run),
@@ -76,6 +79,11 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(remoteArtifactRpc,({run,sha,offset})=>worker.artifact(run,sha,offset));
   server.handle(remoteArchiveRpc,(remote,{paseo})=>worker.archive(remote,paseo));
   server.handle(remoteArchiveResultRpc,(remote,{paseo})=>attach(paseo).receiveRemoteArchive(remote));
+  const dev=new DevUpdates();
+  flow.useDevelopment(async()=>!!(await dev.revision().catch(()=>undefined)));
+  server.handle(devStatusRpc,async(_,{paseo})=>({...await attach(paseo).peerInfo(),...await dev.status()}));
+  server.handle(devLatestRpc,()=>dev.latest());
+  server.handle(devUpdateRpc,input=>dev.queue(input));
   server.handle(peerInfoRpc,(_,{paseo})=>attach(paseo).peerInfo());
   server.handle(replicaPullRpc,({peers},{paseo})=>attach(paseo).replicaPull(peers));
   server.handle(replicaPushRpc,(payload,{paseo})=>attach(paseo).receiveReplica(payload));
@@ -167,7 +175,13 @@ export function contributeFlow(server: PluginServerContext) {
     description:"End this exchange. First read upstream deliveries with flow_read_inputs. Submit each required item and one evidence string per criterion in order. Include requirementsVersion from flow_read_chat. For a completed node answering a mention, pass replyTo from flow_read_chat. Optionally append decisions made by the maintainer in this exchange, one sentence per entry citing the user message sourceSeq.",
     input:report.extend({requirementsVersion:z.number().int().positive().optional(),decisions:z.array(decisionClaimSchema).max(64).default([]),replyTo:z.number().int().positive().optional()}),
     async execute({visit,summary,deliveries,commits,artifacts,decisions,replyTo,requirementsVersion},{agent,paseo}){
-      const status=await withAgent(agent.id,paseo).report(agent.id,visit,summary,false,commits,artifacts,deliveries,decisions,replyTo,requirementsVersion);
+      const runtime=withAgent(agent.id,paseo);
+      const status=await runtime.report(agent.id,visit,summary,false,commits,artifacts,deliveries,decisions,replyTo,requirementsVersion);
+      if(status==="answered"){
+        const current=runtime.find(agent.id);
+        if(current && runtime.store.run(current.run).states[current.node].phase==="running")
+          return {text:"点名已答复，本节点仍在运行，交付尚未完成。请继续任务，交付时用 flow_finish 提交交付物，不传 replyTo。"};
+      }
       return {text:({submitted:"交付已记录",pending:"交付待用户确认",answered:"答问已结束",blocked:"阻断已记录"})[status]};
     }});
   const declare=defineAgentTool({name:"flow_declare",title:"声明占用路径",

@@ -1073,6 +1073,8 @@ test("群聊翻页时返回本节点作者的约束、鼓励和交付项，群�
     assert.equal(page.run,run.id);
     assert.equal(page.node,"build");
     assert.equal(page.visit,run.states.build.visit);
+    assert.equal(page.phase,run.states.build.phase);
+    assert.equal(page.canSubmit,run.states.build.phase==="running");
     assert.deepEqual(page.deliverables,task.deliverables);
     assert.deepEqual(page.constraints,[{kind:"skill",value:"/legacy"},{kind:"text",value:"保留输入"}]);
     assert.deepEqual(page.encouragements,[{kind:"text",value:"附示例"}]);
@@ -1708,6 +1710,21 @@ test("多主机运行：运行图只在发起主机修改，新节点只能放�
   assert.deepEqual(atB().states.N.handoff?.agents,{X:1});
   assert(b.mock.created.includes(atB().states.N.agentId!));
   assert.equal(onA().states.N.phase,"running");
+});
+
+test("Git 主机接收旧版副本仍验证协议、主机和交付权",async t=>{
+  const [a,b]=await twoHosts(t,"mixed");
+  const graphA=a.runtime.save(graph(task("P","Q"),onB(task("Q"))));
+  const id=await a.runtime.start(graphA.id,graphA.revision,"mixed",undefined,["A","B"]);
+  const [{payload}]=a.runtime.replicaPull(["B"]);
+  const legacy={...payload,version:"1.7.1"};
+  await assert.rejects(b.runtime.receiveReplica(legacy),/Flow 版本/);
+  b.runtime.useDevelopment(async()=>true);
+  await assert.rejects(b.runtime.receiveReplica({...legacy,protocol:99}),/Flow 版本/);
+  assert.equal(await b.runtime.receiveReplica(legacy),true);
+  await settled(b.runtime,id);
+  await assert.rejects(b.runtime.receiveReplica({...legacy,from:"unrelated"}),/不属于来源主机/);
+  assert.equal(b.runtime.store.run(id).states.Q.phase,"pending");
 });
 
 test("副本同步使用的 Flow 版本号与插件版本一致",async()=>{

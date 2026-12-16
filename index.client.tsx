@@ -7,6 +7,7 @@ import { setNavigationPlatform, taskTargetSchema, type TaskTarget } from "./clie
 import { taskPanelId } from "./client/flow-native-layout";
 import { FlowSidebar } from "./client/flow-sidebar";
 import { SidebarSettings } from "./client/sidebar-settings";
+import { DeveloperSettings } from "./client/flow-developer";
 import { ProjectSettings } from "./client/project-settings";
 import { FlowDataSettings } from "./client/flow-data-settings";
 import { contributeHostRpc } from "./client/host-rpc";
@@ -32,6 +33,7 @@ export default function contribute(client: PluginClientContext) {
   client.addSidebarView({id:"flow-workspace-status",title:name,Component:p=><FlowSidebar {...p} client={client}/>});
   client.addSettingsScreen({id:"sidebar-style",title:label("sidebarStyle"),icon:"SlidersHorizontal",Component:SidebarSettings});
   client.addSettingsScreen({id:"project-settings",title:label("projectSettings"),icon:"FolderCog",Component:ProjectSettings});
+  client.addSettingsScreen({id:"developer",title:label("developer"),icon:"Code",Component:p=><DeveloperSettings key={p.host.id} {...p} client={client}/>});
   client.addSettingsScreen({id:"flow-data",title:label("flowData"),icon:"Database",Component:p=><FlowDataSettings key={p.host.id} {...p}/>});
   // The Explorer keeps only the Flow task, beside the node's conversation. It opens at least 640 wide; Paseo narrows it
   // in small windows so the conversation keeps 360.

@@ -2,7 +2,7 @@ import type { PluginClientContext, PluginPanelLocation } from "@getpaseo/plugin/
 import { showExplorerPanel, type LayoutClient } from "./flow-native-layout";
 import { connectFlowChanges, type FlowChangeFeed } from "./flow-change-feed";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
-import { replicaAckRpc, replicaPullRpc, replicaPushRpc } from "../shared/flow-replica";
+import { payloadForPeer, peerInfoRpc, replicaAckRpc, replicaPullRpc, replicaPushRpc } from "../shared/flow-replica";
 import { tr } from "./i18n";
 
 type HostRpc = PluginClientContext["rpc"];
@@ -146,7 +146,15 @@ export function relayReplicas(host: string, rpc: HostRpc, feed?:FlowChangeFeed, 
           const target=sources.get(update.peer);
           if (!target || disposed) continue;
           try {
-            if (!await target(replicaPushRpc,update.payload)) continue;
+            let payload=update.payload;
+            const peer=await target(peerInfoRpc,{});
+            if(peer.host!==update.peer)throw Error("Flow peer identity mismatch");
+            if(peer.version!==payload.version || peer.protocol!==payload.protocol){
+              const local=await rpc(peerInfoRpc,{});
+              if(local.host!==host)throw Error("Flow source identity mismatch");
+              payload=payloadForPeer(payload,peer,local.development===true);
+            }
+            if (!await target(replicaPushRpc,payload)) continue;
             await rpc(replicaAckRpc,{run:update.run,peer:update.peer,hash:update.hash,journal:update.journal});
             failed.delete("push:"+update.peer);
             moved=true;
