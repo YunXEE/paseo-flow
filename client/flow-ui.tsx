@@ -326,10 +326,10 @@ export const Input=forwardRef<TextInput,Omit<TextInputProps,"style"|"placeholder
   </View>;
 });
 /** A labelled Paseo text field. `heading` labels it like a section, and `bare` leaves the label out where a tab or header above already names it. */
-export function Field({c,title,value,onChange,multi=false,autoGrow=false,hint,heading=false,bare=false,maxLength,minHeight,trailing}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;autoGrow?:boolean;hint?:string;heading?:boolean;bare?:boolean;maxLength?:number;minHeight?:number;trailing?:ReactNode}) {
+export function Field({c,title,value,onChange,multi=false,autoGrow=false,secure=false,hint,heading=false,bare=false,maxLength,minHeight,trailing}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;autoGrow?:boolean;secure?:boolean;hint?:string;heading?:boolean;bare?:boolean;maxLength?:number;minHeight?:number;trailing?:ReactNode}) {
   const multiline=multi||autoGrow;
   const state=useFieldState();
-  const props:TextInputProps={accessibilityLabel:title,value,onChangeText:onChange,multiline,maxLength,placeholder:hint,placeholderTextColor:c.foregroundMuted,
+  const props:TextInputProps={accessibilityLabel:title,value,onChangeText:onChange,multiline,secureTextEntry:secure,maxLength,placeholder:hint,placeholderTextColor:c.foregroundMuted,
     ...state.input,style:[fieldStyle(c,{multiline,focused:state.focused,hovered:state.hovered}),minHeight!==undefined&&{minHeight}]};
   const label=heading?<Text accessibilityRole="header" style={{color:c.foreground,fontSize:16,lineHeight:21,fontWeight:"500"}}>{title}</Text>:
     <Text style={{color:c.foregroundMuted,fontSize:14,lineHeight:20}}>{title}</Text>;

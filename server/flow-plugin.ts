@@ -1,12 +1,12 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "./paseo-types";
 import { z } from "zod";
-import { archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, maintainerRequestText, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
+import { changesDeliverables, reviseDelivery, archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, maintainerRequestText, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, readNodeGuidance, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
-import { readArtifact } from "./flow-artifacts";
 import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, gitBranchesRpc, projectWorktreesRpc, clearFlowCache, closeRun, deleteFlow, flowChanged, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
+import { provisionReviewKey, requireOwnerKey } from "./flow-contract";
 import { flowIndex } from "./flow-engine";
 import { workspaceSkillsRpc } from "../shared/flow-skills";
 import { workspaceSkills } from "./flow-skills";
@@ -23,7 +23,7 @@ export function flowChatPage(run: Run, nodeId: string, after: number, contextOnl
   const task = node?.kind === "agent" ? node : undefined;
   const messages = contextOnly ? [] : run.messages.filter(message => message.seq > after).slice(0, 100);
   return {
-    run: run.id, node: nodeId, visit: run.states[nodeId].visit, deliverables: task?.deliverables ?? [],
+    run: run.id, node: nodeId, requirementsVersion:run.states[nodeId].requirementsVersion??1, visit: run.states[nodeId].visit, deliverables: task?.deliverables ?? [],
     decisions: run.decisions ?? [], decisionRevision: run.decisionRevision ?? 0, replyTo:run.states[nodeId].replyTo,
     members:run.remoteSource?.members?.filter(m=>!run.remoteSource?.memberSessionsKnown || m.agent) ?? chatMembers(run),
     canMentionAll: canMentionAll(task),
@@ -33,6 +33,8 @@ export function flowChatPage(run: Run, nodeId: string, after: number, contextOnl
 
 export function contributeFlow(server: PluginServerContext) {
   const flow=new FlowRuntime(new FlowStore());
+  try{provisionReviewKey(flow.store.evidenceDirectory);}
+  catch{console.warn("Flow review.key unavailable. Protected operations remain locked.");}
   const attach=(api:PaseoApi)=>{flow.attach(api);return flow;};
   const worker=new RemoteFlowWorker(join(dirname(flow.store.evidenceDirectory),"remote","state.json"));
   // 实验性 settings of this host. Until the first read they are the defaults: everything off.
@@ -102,16 +104,19 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(startFlow,async({flow:id,revision,request,hosts},{paseo})=>({id:await attach(paseo).start(id,revision,request,undefined,hosts)}));
   server.handle(getRun,({run},{paseo})=>publicRun(attach(paseo).store.run(run)));
   server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
-  server.handle(applyRunGraph,async({run,...edit},{paseo})=>({run:await attach(paseo).applyGraph(run,edit)}));
-  server.handle(artifactRpc,({run,sha,offset},{paseo})=>{
-    const store=attach(paseo).store;
-    const artifact=Object.values(store.run(run).states).flatMap(state=>state.artifacts.concat(state.pendingSubmission?.artifacts??[])).find(a=>a.sha===sha);
-    if(!artifact)throw Error("预览不属于本次运行");
-    return readArtifact(store.evidenceDirectory,artifact,offset);
+  server.handle(applyRunGraph,async({run,ownerKey,...edit},{paseo})=>{
+    if(changesDeliverables(edit))await requireOwnerKey(flow.store.evidenceDirectory,ownerKey);
+    return {run:await attach(paseo).applyGraph(run,edit)};
+  });
+  server.handle(artifactRpc,({run,sha,offset},{paseo})=>attach(paseo).artifact(run,sha,offset));
+  server.handle(reviseDelivery,async(i,{paseo})=>{
+    await attach(paseo).revise(i.run,i.node,i.visit,i.version,i.items,i.reason,i.ownerKey,i.candidate);
+    return true;
   });
   server.handle(humanAction,async(i,{paseo})=>{
     const runtime=attach(paseo);
-    if(i.action==="accept") await runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId);
+    if(i.action==="accept") await runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId,i.reviewed,i.ownerKey);
+    else if(i.action==="answer"||i.action==="return")await runtime.respond(i.run,i.node,i.visit,i.action,i.submissionId,i.suggestion);
     else await runtime.action(i.run,i.node,i.visit,i.action,i.suggestion,i.waitForDispatch);
     return true;
   });
@@ -149,7 +154,7 @@ export function contributeFlow(server: PluginServerContext) {
     }});
   const report=z.object({visit:z.number().int().positive(),summary:z.string().trim().min(1).max(8000),deliveries:z.array(submittedItemSchema).max(64).default([]),commits:z.array(z.string().regex(/^[0-9a-f]{7,64}$/i)).max(32).default([]),artifacts:z.array(z.string().min(1).max(512)).max(8).default([])});
   const wait=defineAgentTool({name:"flow_wait",title:"等待用户答复",
-    description:"Pause for a maintainer decision. Write one direct question the maintainer can answer, then end the turn.",
+    description:"Prefer native questions while independent tasks can continue. If native questions are unavailable, pause for a maintainer decision. Write one direct question the maintainer can answer, then end the turn.",
     input:z.object({visit:z.number().int().positive(),question:maintainerRequestText.describe("The one-line question displayed to the maintainer.")}),
     async execute({visit,question},{agent,paseo}){await withAgent(agent.id,paseo).wait(agent.id,visit,question);return {text:"等待用户答复，请结束本轮。"};}});
   const block=defineAgentTool({name:"flow_block",title:"报告节点阻断",description:"Report an objective blocker. Explain the cause in summary and tell the maintainer what to do before retrying in requiredAction.",
@@ -159,17 +164,28 @@ export function contributeFlow(server: PluginServerContext) {
       return {text:"阻断已记录"};
     }});
   const finish=defineAgentTool({name:"flow_finish",title:"提交节点交付或答复",
-    description:"End this exchange. Submit each required item and evidence for task delivery. For a completed node answering a mention, pass replyTo from flow_read_chat. Optionally append decisions made by the maintainer in this exchange, one sentence per entry citing the user message sourceSeq.",
-    input:report.extend({decisions:z.array(decisionClaimSchema).max(64).default([]),replyTo:z.number().int().positive().optional()}),
-    async execute({visit,summary,deliveries,commits,artifacts,decisions,replyTo},{agent,paseo}){
-      const status=await withAgent(agent.id,paseo).report(agent.id,visit,summary,false,commits,artifacts,deliveries,decisions,replyTo);
+    description:"End this exchange. First read upstream deliveries with flow_read_inputs. Submit each required item and one evidence string per criterion in order. Include requirementsVersion from flow_read_chat. For a completed node answering a mention, pass replyTo from flow_read_chat. Optionally append decisions made by the maintainer in this exchange, one sentence per entry citing the user message sourceSeq.",
+    input:report.extend({requirementsVersion:z.number().int().positive().optional(),decisions:z.array(decisionClaimSchema).max(64).default([]),replyTo:z.number().int().positive().optional()}),
+    async execute({visit,summary,deliveries,commits,artifacts,decisions,replyTo,requirementsVersion},{agent,paseo}){
+      const status=await withAgent(agent.id,paseo).report(agent.id,visit,summary,false,commits,artifacts,deliveries,decisions,replyTo,requirementsVersion);
       return {text:({submitted:"交付已记录",pending:"交付待用户确认",answered:"答问已结束",blocked:"阻断已记录"})[status]};
     }});
   const declare=defineAgentTool({name:"flow_declare",title:"声明占用路径",
     description:"When the run turns on 声明占用, declare the repository paths (folders or files relative to the repository root) this visit will change, before changing them. The earliest declaration of a path holds it; later ones queue and are told when their turn comes. Delivered commits may change held paths only, and delivery releases them. Call again to add paths.",
     input:z.object({visit:z.number().int().positive(),paths:z.array(z.string().trim().min(1).max(512)).min(1).max(maxDeclaredPaths)}),
     async execute({visit,paths},{agent,paseo}){return {text:await withAgent(agent.id,paseo).declare(agent.id,visit,paths)};}});
-  const tools=[messages,chat,finish,block,wait,declare];
+  const readInputs=defineAgentTool({name:"flow_read_inputs",title:"取阅直接上游交付",description:"Read the next page of required predecessor deliveries. Repeat until more=false. Set restart=true only to reread from the beginning.",
+    input:z.object({visit:z.number().int().positive(),restart:z.boolean().optional()}),
+    async execute({visit,restart},{agent,paseo}){
+      return {text:JSON.stringify(await withAgent(agent.id,paseo).readInputs(agent.id,visit,restart))};
+    }});
+  const tools=[messages,chat,finish,block,wait,declare,readInputs];
+  server.addHook("agent.permission.before",async ({agent,request},{paseo})=>{
+    if(request.kind==="question")withAgent(agent.id,paseo).nativeQuestion(agent.id,request.id,request.title||request.description||request.name);
+  });
+  server.addHook("agent.permission.after",async ({agent,requestId,resolution},{paseo})=>{
+    withAgent(agent.id,paseo).nativeQuestion(agent.id,requestId,undefined,resolution.behavior==="deny");
+  });
   server.addHook("agent.open.before",async ({request},{paseo})=>{
     if(request.purpose==="history"||!withAgent(request.agentId,paseo).find(request.agentId))return;
     const instructions="收到 Flow 点名时，先用 flow_read_chat(contextOnly=true) 读取当前用户决策和 replyTo。已交付节点只答问时，用该 replyTo 调用 flow_finish。";

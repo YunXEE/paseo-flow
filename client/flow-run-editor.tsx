@@ -1,16 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
 import { homeHost } from "./owner-rpc";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  applyRunGraph, canEditPendingNode, deliveryReview, getRun, nodeSchema, profilesRpc, validateNodeSettings, type Drawing, type Run,
+  applyRunGraph, changesDeliverables, canEditPendingNode, deliveryReview, getRun, nodeSchema, profilesRpc, validateNodeSettings, type Drawing, type Run,
 } from "../shared/flow";
 import { FlowEditor } from "./flow-editor";
 import { selectRunNode, useRunSelection } from "./flow-run-selection";
 import { links } from "./flow-geometry";
 import { hasRunGraphChanges, rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
-import { Button, key, runStatusLabel, useFailure, type Colors } from "./flow-ui";
+import { Button, Field, key, runStatusLabel, useFailure, type Colors } from "./flow-ui";
 import type { ProfileList } from "./flow-node-form";
 import { useFlowWorkspaces } from "./flow-workspaces";
 import { tr, trText } from "./i18n";
@@ -57,6 +57,9 @@ export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promis
   const base = draft?.base ?? run.graph, graph = draft?.graph ?? run.graph;
   const changes = useMemo(() => runGraphChanges(base, graph), [base, graph]);
   const dirty = hasRunGraphChanges(changes);
+  const protectedEdit=changesDeliverables(changes);
+  const [ownerKey,setOwnerKey]=useState("");
+  useEffect(()=>{if(!protectedEdit)setOwnerKey("");},[protectedEdit]);
   const hasStartedEdits = !!changes.updates?.some(update => !canEditPendingNode(run.states[update.node]));
   const needsProfiles = !readOnly && (changes.nodes.some(node => node.kind === "agent") ||
     run.graph.nodes.some(node => node.kind === "agent" && canEditPendingNode(run.states[node.id])));
@@ -107,7 +110,7 @@ export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promis
         if (!node?.name.trim()) throw Error(tr("请填写节点名"));
         validateNodeSettings(nodeSchema.parse(node), true, update.before);
       }
-      await apply({run:run.id, request:draft.request, ...changes, nodes});
+      await apply({run:run.id, request:draft.request, ...changes, nodes,...(protectedEdit&&{ownerKey:ownerKey.trim()})});
       committed = true;
       await onApplied();
       const queryKey = ["flow-room", host, run.id];
@@ -137,7 +140,7 @@ export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promis
   const profiles: ProfileList = {
     choices:profileQuery.data ?? [], loading:profileQuery.isFetching, error:trText(profileQuery.error?.message), refresh:() => void profileQuery.refetch(),
   };
-  return {base, graph, version, draft, dirty, saving, error:trText(workspaces.error?.message) || "", notice, epoch, readOnly, summary,
+  return {base, graph, version, draft, dirty, saving, protectedEdit,ownerKey,setOwnerKey, error:trText(workspaces.error?.message) || "", notice, epoch, readOnly, summary,
     stale:!!draft && (draft.version !== version || hasStartedEdits) && !acknowledged && !readOnly,
     profiles, workspaces:workspaces.data ?? [], update, mergeLatest, save};
 }
@@ -171,6 +174,7 @@ export function RunGraphEditor({c, host, run, onApplied}: Props) {
       dirty={dirty} saving={saving} onSave={() => void edit.save()}
       runEdit={{base:edit.base, run, initialNode:selected, readOnly:edit.readOnly, summary:edit.summary, historyVersion:(edit.draft?.version ?? edit.version)+"-"+edit.epoch,
         graphOnly:true, selectedNode:selected, onSelectNode:id => selectRunNode(host, run.id, id)}}>
+      {edit.protectedEdit&&<Field c={c} secure title={tr("维护者密钥")} value={edit.ownerKey} onChange={edit.setOwnerKey} maxLength={128}/>}
       {edit.stale && <DraftConflict c={c} edit={edit}/>}
       {!!edit.error && <Text selectable style={{color:c.statusDanger}}>{edit.error}</Text>}
     </FlowEditor>

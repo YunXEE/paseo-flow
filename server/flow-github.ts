@@ -58,3 +58,31 @@ export async function readGitHubCheck(source: GitHubSource, read: Read = readFro
   return { result, id: record.id, sha: record.sha, at: record.at ?? undefined, url,
     detail: record.name + " · " + (record.conclusion ?? record.status) + " · " + record.sha.slice(0, 8) };
 }
+/** A run URL identifies one run. Its status and every required job come from GitHub. */
+export async function verifyActions(value:string,rule:{repo:string;workflow:string;jobs:string[]},sha:string,read:Read=readFromGitHub) {
+  const match=/^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/([1-9]\d*)\/?$/i.exec(value);
+  if(!match || !repoPattern.test(rule.repo) || match[1].toLowerCase()!==rule.repo.toLowerCase() ||
+    !Number.isSafeInteger(Number(match[2])) || !rule.jobs.length)throw Error("请提供指定仓库的 GitHub Actions 运行链接和必需任务");
+  const id=Number(match[2]),endpoint="repos/"+rule.repo+"/actions/runs/"+id;
+  const inspect=async()=>{
+    const run=z.object({id:z.literal(id),repo:z.string(),path:z.literal(rule.workflow),head_sha:z.literal(sha),
+      run_attempt:z.number().int().positive(),status:z.string(),conclusion:z.string().nullable()})
+      .parse(await read(endpoint,"{id,repo:.repository.full_name,path,head_sha,run_attempt,status,conclusion} | @json"));
+    if(run.repo.toLowerCase()!==rule.repo.toLowerCase() || run.status!=="completed" || run.conclusion!=="success")
+      throw Error("本次 CI 尚未成功 · "+(run.conclusion??run.status));
+    return run.run_attempt;
+  };
+  const attempt=await inspect();
+  const result=z.object({total_count:z.number(),jobs:z.array(z.object({name:z.string(),run_id:z.literal(id),
+    head_sha:z.literal(sha),run_attempt:z.literal(attempt),status:z.string(),conclusion:z.string().nullable()}))})
+    .parse(await read(endpoint+"/attempts/"+attempt+"/jobs?per_page=100",
+      "{total_count,jobs:[.jobs[]|{name,run_id,head_sha,run_attempt,status,conclusion}]} | @json"));
+  if(result.total_count!==result.jobs.length)throw Error("CI 返回的任务不完整");
+  for(const name of rule.jobs){
+    const matches=result.jobs.filter(job=>job.name===name);
+    if(matches.length!==1 || matches[0].status!=="completed" || matches[0].conclusion!=="success")
+      throw Error("CI 任务缺失、重复或未通过 · "+name);
+  }
+  if(attempt!==await inspect())throw Error("CI 已重新执行，请核对最新运行");
+  return {sha,attempt,jobs:rule.jobs};
+}

@@ -230,6 +230,7 @@ test("追加与交付串行，重试和重开只派发一次，另一客户端�
   assert.deepEqual(reopened.store.run(id),restored);
   await reopened.appendNode(id,{source:"follow",port:"next"},human("audit",null,null));
   assert.equal(reopened.store.run(id).states.audit.phase,"pending");
+  await reopened.readInputs(restored.states.follow.agentId!,1);
   await reopened.report(restored.states.follow.agentId!,1,"完成",false);
   assert.equal(reopened.store.run(id).states.audit.phase,"blocked");
 });
@@ -1403,6 +1404,7 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   assert.equal(flowChatPage(runtime.store.run(id),"B",0).replyTo,question.seq);
   assert(!mock.sent.some(m=>m.id===main&&m.text.includes("请核对参数")));
   runtime.onTurn(a,"turn1",true);runtime.onTurn(a,"turn1",true);assert.equal(runtime.badges().find(x=>x.agent===a)?.round,1);
+  await runtime.readInputs(a,1);await runtime.readInputs(b,1);
   await runtime.report(b,1,"B 完成",false,[],[],receipt);
   await runtime.report(a,1,"A 第一版",false,[hash],[],receipt);assert.equal(state().A.commits.length,1);assert.equal(state().A.commits[0].hash,hash);assert.equal(state().user.phase,"blocked");
   const reviewed=await commitFiles(repo,hash);
@@ -1426,6 +1428,7 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   const retryRecords=new FlowStore(file).run(id).messages.filter(m=>m.node==="A"&&m.visit===3&&m.text.includes(retryNote));
   assert.equal(retryRecords.length,1);assert.equal(retryRecords[0].by,"用户");
   assert.deepEqual(mock.sent.slice(sendsBefore).filter(m=>m.text.includes(retryNote)).map(m=>m.id),[a]);
+  await runtime.readInputs(a,3);
   await runtime.report(a,3,"A 完成",false,[],[],receipt);await runtime.action(id,"user",2,"yes");
   assert.equal(state().review.phase,"blocked");
   await runtime.action(id,"review",1,"yes");assert.equal(runtime.store.run(id).status,"ready");
@@ -1484,7 +1487,9 @@ test("逐项核对文档、视频、Commit，缺项和错类不会推进；交�
   assert.equal(reopened.states.art.receipts[2].value,hash);assert.match(reopened.states.art.receipts[1].sha256!,/^[0-9a-f]{64}$/);
   const preview=reopened.states.art.artifacts.find(a=>a.path==="design.md")!;
   await writeFile(join(cwd,"design.md"),"下一轮修改");
-  const oldText=await readArtifact(runtime.store.evidenceDirectory,preview,0);
+  assert.equal(reopened.states.art.receipts[0].source?.kind,"git");
+  assert.equal(reopened.states.art.receipts[1].source?.kind,"snapshot");
+  const oldText=await runtime.artifact(id,preview.sha,0);
   assert.equal(Buffer.from(oldText.chunk,"base64").toString(),"视觉要求");
 });
 test("自定义 name/des JSON 无须写 ID 或校验器，原样传递说明，值和 ID 均能回读",async()=>{

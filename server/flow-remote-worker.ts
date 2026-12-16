@@ -3,7 +3,6 @@ import type { PaseoApi } from "./paseo-types";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
 import type { Run } from "../shared/flow";
 import { workspaceTitle } from "../shared/flow-title";
-import { readArtifact } from "./flow-artifacts";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 
@@ -106,9 +105,7 @@ export class RemoteFlowWorker {
   }
 
   artifact(run: string, sha: string, offset: number) {
-    const artifact=Object.values(this.flow.store.run(run).states).flatMap(state=>[...state.artifacts,...(state.pendingSubmission?.artifacts??[])]).find(value=>value.sha===sha);
-    if (!artifact) throw Error("预览不属于远端节点");
-    return readArtifact(this.flow.store.evidenceDirectory,artifact,offset);
+    return this.flow.artifact(run,sha,offset);
   }
 
   async archive(remote: RemoteArchive, api: PaseoApi) {

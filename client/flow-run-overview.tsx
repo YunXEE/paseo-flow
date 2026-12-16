@@ -17,7 +17,7 @@ export function runAttention(run: Run): Record<Waiting, FlowNode[]> {
     const state = run.states[node.id];
     const stopped = state.phase === "blocked" && state.visit > 0 && !isWaitingForJoin(state);
     if (node.kind === "agent" && stopped) found.blocked.push(node);
-    else if (node.kind === "agent" && state.phase === "waiting" || node.kind === "human" && stopped) found.waiting.push(node);
+    else if (node.kind === "agent" && (state.phase === "waiting"||!!state.questions?.length) || node.kind === "human" && stopped) found.waiting.push(node);
   }
   return found;
 }
@@ -43,6 +43,14 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
   const counts: Record<PhaseKey, number> = {pending:0, running:0, waiting:0, joining:0, blocked:0, done:0};
   for (const node of run.graph.nodes) counts[phaseKey(run.states[node.id], node.kind)]++;
   const total = run.graph.nodes.length;
+  let items=0,delivered=0,reviews=0;
+  for(const node of run.graph.nodes){
+    if(node.kind!=="agent")continue;
+    const state=run.states[node.id],list=node.deliverables??[];
+    items+=list.length;
+    if(state.phase==="done")delivered+=state.receipts.filter(r=>r.visit===state.visit).length;
+    if(state.pendingSubmission)reviews+=list.filter(i=>i.manualReview).length||list.length;
+  }
 
   return <View style={{paddingHorizontal:16, paddingVertical:10, gap:8}}>
     <Text accessibilityRole="header" numberOfLines={2} style={{color:c.foreground, fontSize:16, lineHeight:21, fontWeight:"500"}}>{run.graph.name}</Text>
@@ -50,6 +58,7 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
       <RunProgressBar c={c} counts={counts} total={total}/>
       <Text style={{color:c.foregroundMuted, fontSize:12, lineHeight:17}}>{counts.done}/{total}</Text>
     </View>
+    {items>0&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{tr("已交付 {done}/{total} 项 · 待本人验收 {pending} 项",{done:delivered,total:items,pending:reviews})}</Text>}
     {attention.blocked.length + attention.waiting.length > 0 && <View style={{flexDirection:"row", gap:6}}>
       {attention.blocked.length > 0 && <CountButton c={c} anchor={blocked} tone="failed" title={tr("阻断")} count={attention.blocked.length} open={open === "blocked"} onPress={() => toggle("blocked")}/>}
       {attention.waiting.length > 0 && <CountButton c={c} anchor={waiting} tone="needs_input" title={tr("待回复")} count={attention.waiting.length} open={open === "waiting"} onPress={() => toggle("waiting")}/>}
@@ -78,7 +87,7 @@ function JumpItems({c, run, nodes, select}: {c: Colors; run: Run; nodes: FlowNod
     const state = run.states[node.id];
     // The same words as the node's card in its records, then what the card says.
     const [title, text] = node.kind === "human" ? [tr("人工判断"), trText(state.reason)] : state.pendingSubmission ? [tr("交付待确认"), state.pendingSubmission.summary] :
-      state.phase === "waiting" ? [tr("需要你回答"), trText(state.reason)] : state.requiredAction ? [tr("需要你处理"), state.requiredAction] : [tr("阻断原因"), trText(state.reason)];
+      state.questions?.length?[tr("请在 Paseo 原会话回答"),state.questions[0].text]:state.phase === "waiting" ? [tr("需要你回答"), trText(state.reason)] : state.requiredAction ? [tr("需要你处理"), state.requiredAction] : [tr("阻断原因"), trText(state.reason)];
     const detail = firstLine(text) ? title + "：" + firstLine(text) : nodeStatusLabel(state, node.kind);
     // A node with no message of its own counts from the last message before it started.
     const since = elapsed(run.messages.findLast(message => message.node === node.id)?.at ?? state.lastInteractionAt

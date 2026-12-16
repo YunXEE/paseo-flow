@@ -67,7 +67,7 @@ export function runAttention(r: Run) {
     if (!s) continue;
     const stopped = s.phase === "blocked" && s.visit > 0 && !isWaitingForJoin(s);
     if (n.kind === "agent" && stopped) { blocked++; label = "阻断"; }
-    else if (n.kind === "agent" && s.phase === "waiting") { waiting++; label = s.pendingSubmission ? "待确认交付" : "待回复"; }
+    else if (n.kind === "agent" && (s.phase === "waiting"||s.questions?.length)) { waiting++; label = s.pendingSubmission ? "待确认交付" : "待回复"; }
     else if (n.kind === "human" && stopped) { waiting++; label = "等你决定"; }
   }
   return {waiting, blocked, ...(waiting + blocked === 1 && {urgent:label})};
@@ -104,7 +104,7 @@ function dispatch(run: Run, source: string | null, port: OutputPort | undefined,
   const elsewhere = targets.filter(target => !ownsNode(run, target));
   if (!run.replica || !elsewhere.length) return;
   run.replica.crossings.push({id:randomUUID(), source, ...(port && {port}), visit, targets:elsewhere,
-    ...(handoff && {agents:handoff.agents, suggestions:handoff.suggestions.map(seq => messageRef(run, seq))}),
+    ...(handoff && {agents:handoff.agents,direct:handoff.direct, suggestions:handoff.suggestions.map(seq => messageRef(run, seq))}),
     ...(choice !== undefined && {choice}), by:run.replica.self});
 }
 
@@ -120,7 +120,7 @@ export function applyCrossing(run: Run, crossing: Crossing): boolean {
     if (crossing.targets.some(target => !replica.owners[target] || !run.states[target])) return false;
     const suggestions = (crossing.suggestions ?? []).map(ref => localSeq(run, ref));
     if (suggestions.some(seq => seq === undefined)) return false;
-    const handoff = crossing.source ? {agents:crossing.agents ?? {}, suggestions:suggestions as number[]} : undefined;
+    const handoff = crossing.source ? {agents:crossing.agents ?? {},direct:crossing.direct, suggestions:suggestions as number[]} : undefined;
     const mine = crossing.targets.filter(target => replica.owners[target] === replica.self);
     if (mine.length) run.status = "active";
     for (const target of mine) enter(run, target, crossing.source, handoff);
@@ -249,6 +249,7 @@ export function recoverJoinWaits(run: Run) {
   }
 }
 function activate(s: Execution, n: FlowNode, from: string | null, delivery:number, handoff?: Handoff) {
+  delete s.inputReads;delete s.questionId;delete s.questions;delete s.resolvedQuestions;
   delete s.lastExit;
   delete s.retryNote;
   delete s.requiredAction;
@@ -512,6 +513,7 @@ export function retry(r: Run, n: FlowNode, visit: number, note?: string) {
   if (r.status!=="active" || s.visit!==visit || s.phase!=="blocked" || n.kind!=="agent" || s.visit===0 || isWaitingForJoin(s)) throw Error("当前节点没有可重试的工作");
   const retryNote=note?.trim();
   if (!retryNote || retryNote.length>4000) throw Error("请填写 1 至 4000 字的重试说明");
+  delete s.inputReads;delete s.questionId;delete s.questions;
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";
   delete s.requiredAction;delete s.declaration;delete s.claimNotice;
   s.delivery=r.messages.length;delete s.replyTo;delete s.remindedAt;delete s.lastInteractionAt;

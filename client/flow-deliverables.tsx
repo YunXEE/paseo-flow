@@ -24,9 +24,13 @@ function ScopePaths({c,value,change}:{c:Colors;value:string[];change:(v:string[]
   return <Field c={c} title={tr("允许改动的路径（可选，每行一个）")} multi hint={tr("例如 Assets/Arts/Foo\nDCC/Foo")} value={draft}
     onChange={text=>{setDraft(text);const paths=parsePaths(text);change(paths.length?paths:undefined);}}/>;
 }
+function JobNames({c,value,change}:{c:Colors;value:string[];change:(lines:string[])=>void}){
+  const [draft,setDraft]=useState(value.join("\n"));
+  return <Field c={c} title={tr("必需任务名称（每行一个）")} multi value={draft} onChange={v=>{setDraft(v);change(parsePaths(v));}}/>;
+}
 function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rule?:DeliveryCheck)=>void}){
   function choose(type:DeliveryCheck["type"]|undefined){
-    if(type!==check?.type)change(type==="command"?{type,program:"",args:[]}:type?{type}:undefined);
+    if(type!==check?.type)change(type==="github-actions"?{type,repo:"",workflow:".github/workflows/ci.yml",jobs:[]}:type==="command"?{type,program:"",args:[]}:type?{type}:undefined);
   }
   return <View style={{gap:7}}>
     <Label c={c} muted>{tr("校验方式")}</Label>
@@ -36,6 +40,12 @@ function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rul
       <Extensions c={c} value={check.extensions??[]} change={extensions=>change({...check,extensions})}/>
       {check.type==="file"&&<ToggleRow c={c} title={tr("要求文本内容")} value={!!check.text} onChange={text=>change({...check,text})}/>}
       <Label c={c} muted>{check.type==="file"?tr("检查 Workspace 内的实际文件。可提交相对路径或 Markdown 文件链接。"):tr("检查 HTTP(S) 地址格式和后缀。需要核对网页内容时可选命令行。")}</Label>
+    </>}
+    {check?.type==="github-actions"&&<>
+      <Field c={c} title={tr("GitHub 仓库")} hint="owner/repo" value={check.repo} onChange={repo=>change({...check,repo})}/>
+      <Field c={c} title={tr("工作流文件路径")} value={check.workflow} onChange={workflow=>change({...check,workflow})}/>
+      <JobNames c={c} value={check.jobs} change={jobs=>change({...check,jobs})}/>
+      <Label c={c} muted>{tr("提交 Actions 运行链接。核对当前 HEAD 和同一次运行中每个必需任务的结果。")}</Label>
     </>}
     {check?.type==="command"&&<>
       <Field c={c} title={tr("可执行程序")} value={check.program} hint={tr("例如 node")} onChange={program=>change({...check,program})}/>
@@ -47,6 +57,18 @@ function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rul
       <Label c={c} muted>{tr("在节点的 Git 仓库中核实提交哈希，可填多个。填写允许路径后，提交只能改动这些仓库相对路径内的文件，同名 .meta 自动允许；越界的提交、合并提交和不在当前分支上的提交会被拒收。")}</Label>
     </>}
   </View>;
+}
+
+function Criteria({item,c,update}:{item:DeliveryItem;c:Colors;update:(patch:Partial<DeliveryItem>)=>void}){
+  const [draft,setDraft]=useState(item.criteria?.join("\n")??"");
+  return <>
+    <Field c={c} title={tr("验收标准（每行一条）")} hint={tr("例如，列出四节标题和各节字数")} multi value={draft}
+      onChange={text=>{setDraft(text);const lines=parsePaths(text);update({criteria:lines.length?lines:undefined});}}/>
+    <Label c={c} muted>{tr("Agent 必须逐条举证，最多 16 条，每条 1000 字。")}</Label>
+    <ToggleRow c={c} title={tr("需要人工验收")} value={item.manualReview??!item.check} onChange={manualReview=>update({manualReview})}/>
+    <Label c={c} muted>{item.manualReview===undefined?tr("沿用旧规则，未校验的交付由人工或后续判断节点确认。"):
+      item.manualReview?tr("程序检查通过后，仍需本人勾选这一项。"):tr("提交满足标准且通过已配置的检查后自动流转。")}</Label>
+  </>;
 }
 
 export function Deliverables({c,items,change}:{c:Colors;items:DeliveryItem[];change:(v:DeliveryItem[])=>void}){
@@ -80,6 +102,7 @@ export function Deliverables({c,items,change}:{c:Colors;items:DeliveryItem[];cha
               <Text style={{color:c.foreground,fontWeight:"500",fontSize:13}}>{item.name||tr("未命名交付项")}</Text>
               {!active&&!!item.des&&<Text numberOfLines={2} style={{color:c.foregroundMuted,fontSize:12}}>{item.des}</Text>}
             </View>
+            {!active&&item.manualReview&&<Label c={c} muted>{tr("人工验收")}</Label>}
             {!active&&item.check&&<View style={{paddingHorizontal:8,borderRadius:999,borderWidth:1,borderColor:c.border}}>
               <Text numberOfLines={1} style={{color:c.foregroundMuted,fontSize:11,lineHeight:18}}>{tr(checkLabels[item.check.type])}</Text></View>}
           </Pressable>
@@ -91,12 +114,13 @@ export function Deliverables({c,items,change}:{c:Colors;items:DeliveryItem[];cha
         {active&&<View style={{gap:8,paddingHorizontal:12,paddingBottom:12}}>
           <Field c={c} title={tr("交付项名称")} maxLength={160} value={item.name} hint={tr("例如：文档、演示录像或设计稿链接")} onChange={name=>update(item.id,{name})}/>
           <Field c={c} title={tr("交付说明")} maxLength={4000} value={item.des} autoGrow hint={tr("告诉 Agent 应该交什么、以什么形式提交")} onChange={des=>update(item.id,{des})}/>
+          <Criteria c={c} item={item} update={patch=>update(item.id,patch)}/>
           <CheckFields c={c} check={item.check} change={check=>update(item.id,{check})}/>
         </View>}
       </View>;
     })}
     <AddRow c={c} title={tr("添加交付项")} disabled={items.length>=64} onPress={()=>{
-      const item={id:newItemId(),name:"",des:""};change([...items,item]);edit(item.id);setJson(null);setError("");
+      const item={id:newItemId(),name:"",des:"",manualReview:false};change([...items,item]);edit(item.id);setJson(null);setError("");
     }}/>
   </View>;
 }

@@ -9,10 +9,10 @@ function mapValues<T, U>(record: Record<string, T>, fn: (value: T) => U): Record
   return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, fn(value)]));
 }
 function wireHandoff(run: Run, handoff: Handoff) {
-  return {agents:handoff.agents, suggestions:handoff.suggestions.map(seq => messageRef(run, seq))};
+  return {agents:handoff.agents,...(handoff.direct&&{direct:handoff.direct}), suggestions:handoff.suggestions.map(seq => messageRef(run, seq))};
 }
 function localHandoff(run: Run, handoff: NonNullable<WireState["handoff"]>): Handoff {
-  return {agents:handoff.agents, suggestions:handoff.suggestions.flatMap(ref => localSeq(run, ref) ?? [])};
+  return {agents:handoff.agents,...(handoff.direct&&{direct:handoff.direct}), suggestions:handoff.suggestions.flatMap(ref => localSeq(run, ref) ?? [])};
 }
 
 /** A node's state as its host sends it. Message numbers become references, and this copy's cursors stay here. */

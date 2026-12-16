@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { getRun, humanAction, deliveryReview, isWaitingForJoin, profilesRpc, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
+import { Review, DeliveryDetails } from "./flow-review";
 import { RunCrop } from "./flow-run-crop";
 import { RunOverview, runAttention, type Waiting } from "./flow-run-overview";
 import { NodeInspector } from "./flow-node-inspector";
@@ -27,15 +28,16 @@ import { RunHosts } from "./flow-run-hosts";
 import { tr, trText } from "./i18n";
 
 // What a stopped or asking agent needs from the user. The action sits at the bottom of the card:
-// an asking node is answered in the chat, a stopped one is retried with a note written in the card.
+// Replies carry the displayed request ID and go back to the same visit.
 function RequestCard({c,tone,asking,title,reason,busy,reply,retry}:{c:Colors;tone:string;asking:boolean;title:string;reason:string;busy:boolean;
-  reply:()=>void;retry:(note:string)=>void}) {
+  reply:(answer:string)=>void;retry:(note:string)=>void}) {
   const [note,setNote]=useState<string|null>(null);
   const suggestion=note?.trim()??"";
   return <ActionCard c={c} tone={tone} icon={asking?"MessageSquare":"CircleAlert"} title={title}
-    actions={asking?<Button c={c} title={tr("去群聊回复")} tone="primary" icon="Reply" grow onPress={reply}/>:
+    actions={asking?<Button c={c} title={tr("答复并继续")} tone="primary" icon="Reply" grow disabled={busy||!suggestion} onPress={()=>reply(suggestion)}/>:
       note===null?<Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>setNote("")}/>:undefined}>
     <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{reason}</Text>
+    {asking&&<Field c={c} title={tr("你的答复")} multi maxLength={4000} value={note??""} onChange={setNote}/>}
     {!asking&&note!==null&&<View style={{gap:8}}>
       <Field c={c} title={tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
       <Group><Button c={c} title={tr("确认重试")} tone="primary" grow disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
@@ -186,7 +188,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     if(sending.current)return;sending.current=true;setBusy(true);
     try{const result=await fn();await refresh();after?.(result);}catch(e){failure(e);}finally{sending.current=false;setBusy(false);}
   }
-  function address(node:string) {setTarget(node);pickView("chat");}
+
   const short=width>0&&width<shortTabsWidth;
   const tabs=[{key:"records",title:short?tr("记录"):tr("节点记录"),label:tr("节点记录")},{key:"inspector",title:short?tr("说明"):tr("节点说明"),label:tr("节点说明")},
     {key:"changes",title:short?tr("更改"):tr("节点更改"),label:tr("节点更改")},
@@ -195,17 +197,16 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     {/* The node follows the selection in the run graph; the records only name it. */}
     <Text accessibilityRole="header" numberOfLines={2} style={{color:c.foreground,fontSize:16,lineHeight:23,fontWeight:"500"}}>{n.name}</Text>
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
-    {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):palette.needs_input}
+    {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} c={c} run={r} node={n} refresh={refresh}/>}
+    {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit,s.questionId])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):palette.needs_input}
       asking={!!agentWaiting} title={agentWaiting?tr("需要你回答"):s.requiredAction?tr("需要你处理"):tr("阻断原因")}
-      reason={(agentBlocked&&s.requiredAction)||trText(s.reason)||tr("本轮没有记录说明。")} busy={busy} reply={()=>address(n.id)}
+      reason={(agentBlocked&&s.requiredAction)||trText(s.reason)||tr("本轮没有记录说明。")} busy={busy} reply={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"answer",submissionId:s.questionId,suggestion}))}
       retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
-    {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<ActionCard c={c} tone={palette.needs_input} icon="ClipboardCheck" title={tr("交付待确认")} actions={<>
-      <Button c={c} title={tr("确认交付")} tone="primary" icon="Check" grow disabled={busy}
-        onPress={()=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"accept",submissionId:s.pendingSubmission!.id}))}/>
-      <Button c={c} title={tr("要求修改")} icon="Reply" grow onPress={()=>address(n.id)}/></>}>
+    {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<ActionCard c={c} tone={palette.needs_input} icon="ClipboardCheck" title={tr("交付待确认")}>
       <Markdown>{s.pendingSubmission.summary}</Markdown>
       <SubmissionEvidence key={s.pendingSubmission.id} c={c} run={r} node={n}
         record={{visit:s.pendingSubmission.visit, receipts:s.pendingSubmission.receipts??[], artifacts:s.pendingSubmission.artifacts??[]}}/>
+      <Review key={s.pendingSubmission.id} c={c} run={r} node={n} refresh={refresh}/>
     </ActionCard>}
     {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host} remote={owner}
       run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}

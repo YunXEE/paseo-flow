@@ -68,6 +68,13 @@ export function SubmissionEvidence({c,run,node,record}:Pick<HistoryProps,"c"|"ru
         return <View key={r.itemId+"-"+i} style={{gap:4,alignItems:"flex-start"}}>
           <Text style={{color:c.foreground,fontSize:13,lineHeight:20,fontWeight:"600"}}>{item?.name??r.itemId}</Text>
           {!!item?.des&&<Text style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{item.des}</Text>}
+          {r.evidence?.map((fact,j)=><View key={j} style={{gap:3}}>
+            <Text selectable style={{color:c.foregroundMuted,fontSize:12}}>{item?.criteria?.[j]}</Text>
+            <Text selectable style={{color:c.foreground,fontSize:13}}>{tr("已举证")} · {fact}</Text>
+          </View>)}
+          {r.ci&&<Text selectable style={{color:c.foregroundMuted,fontSize:12}}>CI · {r.ci.sha.slice(0,12)} · #{r.ci.attempt} · {r.ci.jobs.join(" / ")}</Text>}
+          {r.source&&<Text selectable style={{color:c.foregroundMuted,fontSize:12}}>{r.source.kind==="git"?"Git · "+r.source.commit.slice(0,12):
+            r.source.kind==="lfs"?"LFS · "+r.source.oid.slice(0,12):tr("本地快照")+" · "+r.source.sha.slice(0,12)}</Text>}
           {file?<Button c={c} size="sm" tone="outline" title={file.path} icon="FileText" active={preview?.sha===file.sha} onPress={()=>showArtifact(file)}/>:
             url?<Text accessibilityRole="link" selectable style={{color:statusPalette(c).running,fontSize:13,textDecorationLine:"underline"}}
               onPress={()=>void openExternalUrl(url).catch(failure)}>{url}</Text>:

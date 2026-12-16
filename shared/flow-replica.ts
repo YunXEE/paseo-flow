@@ -8,7 +8,7 @@ export const flowVersion = "1.7.2";
 
 const host = z.string().min(1).max(160);
 const run = z.string().min(1).max(120);
-const wireHandoff = z.object({agents:z.record(z.string(),z.number().int().positive()), suggestions:z.array(messageRefSchema)}).strict();
+const wireHandoff = z.object({direct:z.record(z.string(),z.number().int().positive()).optional(),agents:z.record(z.string(),z.number().int().positive()), suggestions:z.array(messageRefSchema)}).strict();
 // Message numbers differ on each copy. A state names the messages it points to by their author host and number there.
 export const wireStateSchema = executionSchema.omit({
   delivery:true, closedThrough:true, replyTo:true, handoff:true, arriving:true, queuedHandoffs:true, remoteStartSeq:true, remoteVisits:true,
