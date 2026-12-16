@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { checkLabels, deliveryItemSchema, newItemId, type DeliveryCheck, type DeliveryItem } from "../shared/flow";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Popover } from "./popover";
-import { showsFocusRing } from "./web";
+import { InfoHint } from "./info-hint";
 import { Button, DescriptionInput, DropdownTrigger, Field, Input, Label, MenuItem, ToggleRow, key, tokens, type Colors, type Interaction } from "./flow-ui";
 import { tr, trText } from "./i18n";
 
@@ -66,7 +66,7 @@ function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rul
     <View onLayout={e=>setNarrow(e.nativeEvent.layout.width<236)} style={{flexDirection:"row",alignItems:"center",gap:5,zIndex:2}}>
       <Icon name="ShieldCheck" size={17} color={c.foregroundMuted}/>
       <Text style={{fontSize:13,lineHeight:18,fontWeight:"500",color:c.foreground}}>{tr("程序校验")}</Text>
-      {check&&<FormHint key={check.type} c={c} text={checkHelp(check.type)} label={tr("校验说明")}/>}
+      {check&&<InfoHint key={check.type} c={c} text={checkHelp(check.type)} label={tr("校验说明")}/>}
       <DropdownTrigger c={c} compact anchor={anchor} title={narrow&&check?.type==="github-actions"?"Actions":value}
         label={tr("选择校验方式，当前为{value}",{value})} open={open} onPress={()=>setOpen(!open)} style={{marginLeft:"auto",flexShrink:1}}/>
       <Popover c={c} anchor={anchor} open={open} onClose={()=>setOpen(false)} align="end" flip width={204} label={tr("校验方式")}>
@@ -105,28 +105,6 @@ function Action({c,icon,title,onPress,disabled=false,muted=false,iconOnly=false}
   </Pressable>;
 }
 
-function FormHint({c,text,label=text,hint}:{c:Colors;text:string;label?:string;hint?:string}){
-  const [show,setShow]=useState<"hover"|"focus"|"tap"|null>(null);
-  useEffect(()=>{
-    if(show!=="tap")return;
-    const timer=setTimeout(()=>setShow(null),text.length>24?10000:3000);
-    return ()=>clearTimeout(timer);
-  },[show,text]);
-  return <>
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint??text}
-      aria-expanded={!!show} hitSlop={4} onHoverIn={()=>setShow("hover")} onHoverOut={()=>setShow(null)}
-      onFocus={e=>{if(showsFocusRing(Platform.OS,e.currentTarget))setShow("focus");}} onBlur={()=>setShow(null)}
-      onPress={()=>setShow(current=>current==="hover"?current:current==="tap"?null:"tap")}
-      style={{width:20,height:20,alignItems:"center",justifyContent:"center"}}>
-      <Icon name="Info" size={17} color={c.foregroundMuted}/>
-    </Pressable>
-    {show&&<View pointerEvents="none" style={{position:"absolute",bottom:"100%",marginBottom:4,left:0,maxWidth:"100%",
-      borderRadius:6,paddingHorizontal:8,paddingVertical:4,borderWidth:1,borderColor:tokens(c).outline,backgroundColor:c.surface1}}>
-      <Text style={{fontSize:12,lineHeight:17,color:c.foreground}}>{text}</Text>
-    </View>}
-  </>;
-}
-
 type Criterion={id:string;text:string};
 const criterion=(text:string):Criterion=>({id:key(),text});
 const values=(rows:Criterion[])=>rows.map(row=>row.text.trim()).filter(Boolean);
@@ -154,7 +132,7 @@ function Criteria({c,criteria,change}:{c:Colors;criteria?:string[];change:(v?:st
   return <View style={{gap:6}}>
     <View style={{flexDirection:"row",alignItems:"center",gap:5,minHeight:24,zIndex:1}}>
       <Text style={{fontWeight:"500",fontSize:14,lineHeight:20,color:c.foreground}}>{tr("验收标准")}</Text>
-      <FormHint c={c} text={tr("Agent 逐条举证")} hint={tr("Agent 必须逐条举证，最多 16 条，每条 1000 字。")}/>
+      <InfoHint c={c} text={tr("Agent 逐条举证")} hint={tr("Agent 必须逐条举证，最多 16 条，每条 1000 字。")}/>
     </View>
     {rows.map((row,i)=><View key={row.id} style={{flexDirection:"row",alignItems:"center",minHeight:36,paddingHorizontal:10,paddingVertical:8,gap:9,borderRadius:7,backgroundColor:c.surface2}}>
       <Text style={{fontSize:12,lineHeight:17,fontWeight:"500",color:c.foregroundMuted}}>{i+1}</Text>

@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
 import { closeOldNativeTasks, revealExplorer, showExplorerPanel, watchNativeExplorer, whenNativeLayoutReady } from "./flow-native-layout";
 import { currentTaskRequest, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
-import { currentRelay, foldDelivered, relayWindow, relaySessions, restoreDelivered, showRelay, type FoldedTabs } from "./relay-sessions";
+import { currentRelay, relayWindow, relaySessions, showRelay } from "./relay-sessions";
 import type { Badge } from "../shared/flow";
 
 function hostLayout(ws: WorkspaceRef, visible: boolean, ready = true) {
@@ -103,36 +103,22 @@ test("接力按运行、来源主机、工作区和接力源隔离，同一轮�
   assert.deepEqual(relaySessions([a,b],member(8,{relay:undefined})),[]);
 });
 
-test("接力收起仅影响空闲已交付的非活动标签，回看复用标签，关闭收起时仅还原原先打开的标签", () => {
-  const h=hostLayout(workspace("local"),true), layout=h.layout;
-  const list=[member(1),member(2),member(3,{phase:"blocked"}),member(4,{phase:"waiting"}),member(5),
-    member(6),member(7),member(8,{phase:"running"}),member(9,{waitingFor:"decision"})];
-  const main=(agentId:string)=>h.add("paseo/agent","primary",{agentId});
-  const original=main("a1"), blocked=main("a3"), waiting=main("a4"),busy=main("a5"),modified=main("a6"),
-    reading=main("a7"),running=main("a8"),decision=main("a9"),other=main("private"),graph=h.add("paseo-flow/run-graph","primary");
-  const realGet=layout.get;
-  layout.get=()=>{const s=realGet();return {...s,tabs:s.tabs.map(t=>t.id===modified?{...t,modified:true}:t)};};
-  const has=(id:string)=>layout.get().tabs.some(t=>t.id===id);
-  const idle=new Set(list.filter(b=>b.agent!=="a5").map(b=>b.agent)), folded:FoldedTabs=new Map();
-  layout.focus(reading);
-  foldDelivered(layout,list,idle,folded);
-  assert(!has(original));
-  for (const id of [blocked,waiting,busy,modified,reading,running,decision,other,graph]) assert(has(id));
-  assert.deepEqual([...folded.keys()],["a1"]);
-  showRelay(layout,"a1");
-  const opened=layout.get().focusedTabId!;
-  assert(has(opened));
-  showRelay(layout,"a8");
-  assert.equal(layout.get().focusedTabId,running);
-  assert.deepEqual(h.opened,["paseo/agent"]);
-  foldDelivered(layout,list,idle,folded);
-  assert(!has(opened));
-  restoreDelivered(layout,list,folded);
-  assert.equal(layout.get().focusedTabId,running);
-  const restored=layout.get().tabs.map(t=>t.params.agentId);
-  assert.equal(restored.filter(a=>a==="a1").length,1);
-  assert(!restored.includes("a2"));
-  assert.equal(folded.size,0);
+test("接力回看只聚焦已有会话，缺失时打开一次，保留所有原生标签", () => {
+  const {layout,add,opened}=hostLayout(workspace("local"),true);
+  const ids=Array.from({length:23},(_,i)=>add("paseo/agent","primary",{agentId:"a"+(i+1)}));
+  add("paseo-flow/run-graph","primary");
+  const before=layout.get().tabs;
+  layout.close=()=>assert.fail("closing a Paseo agent tab can archive its conversation");
+  for(const n of [7,23,1,7]){
+    showRelay(layout,"a"+n);
+    assert.equal(layout.get().focusedTabId,ids[n-1]);
+  }
+  assert.deepEqual(layout.get().tabs,before);
+  assert.deepEqual(opened,[]);
+  showRelay(layout,"a24");
+  showRelay(layout,"a24");
+  assert.deepEqual(opened,["paseo/agent"]);
+  assert.equal(layout.get().tabs.length,before.length+1);
 });
 
 test("a native layout that hydrates while subscribing releases its listener exactly once",async()=>{

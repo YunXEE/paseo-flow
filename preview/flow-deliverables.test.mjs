@@ -9,7 +9,7 @@ import { parseHTML } from "linkedom";
 export { TextInput } from "react-native-web";
 export const Icon = ({ name }) => h("span", { "data-icon": name });
 export const Modal = undefined, useToast = () => ({});
-let Deliverables, nodeStatusLabel, actionText, RunOverview, runAttention;
+let Deliverables, nodeStatusLabel, actionText, RunOverview, runAttention, FlowCanvas;
 before(async () => {
   const loader = registerHooks({
     resolve(specifier, context, next) {
@@ -19,6 +19,7 @@ before(async () => {
   });
   try {
     ({ Deliverables } = await import("../client/flow-deliverables.tsx"));
+    ({ FlowCanvas } = await import("../client/flow-canvas.tsx"));
     ({ nodeStatusLabel } = await import("../client/flow-ui.tsx"));
     ({ actionText, RunOverview, runAttention } = await import("../client/flow-run-overview.tsx"));
   } finally { loader.deregister(); }
@@ -68,6 +69,16 @@ function form(fields) {
   const markup = renderToStaticMarkup(h(Deliverables, { c, items, change: () => assert.fail("render changed the graph") }));
   return parseHTML("<main>" + markup + "</main>").document.querySelector("main");
 }
+
+test("运行图窄栏保留圆圈 i 和完整说明，不占用应用按钮旁的文字空间", () => {
+  const note="无前驱的新节点将在应用时启动";
+  const html=renderToStaticMarkup(h(FlowCanvas,{c,selection:null,drawing:{id:"g",nodes:[]},removableLinks:[],
+    note,trailing:h("button",null,"应用到本次运行")}));
+  const root=parseHTML("<main>"+html+"</main>").document.querySelector("main");
+  assert.ok(root.querySelector('[aria-label="'+note+'"][aria-expanded="false"] [data-icon="Info"]'));
+  assert.ok(!root.textContent.includes(note));
+  assert.ok(root.textContent.includes("应用到本次运行"));
+});
 
 test("交付编辑器只展开首项，举证说明默认隐藏且图标有可访问名称", () => {
   const root = form({ criteria: ["核对来源\n和版本", "报告缺口"] });

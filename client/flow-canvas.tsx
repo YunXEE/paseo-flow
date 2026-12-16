@@ -4,6 +4,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { drawingEntries, type Drawing, type FlowNode, type OutputPort, type Run } from "../shared/flow";
 import { Button, MenuItem, Segmented, controlHeight, tokens, type Colors, type Interaction } from "./flow-ui";
 import { Popover } from "./popover";
+import { InfoHint } from "./info-hint";
 import { contains, distance, fitCamera, lineHit, middle, movePositions, nodeHeight, nodeSelection, nodesInBox, nodeWidth, outletAt, place, portAt,
   reverseLinkAt, route, routedLinks, routeSignature, sameLink, selectedIds, selectionBox, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
 import { FlowSurface, kindName, outletColor } from "./flow-surface";
@@ -27,7 +28,7 @@ interface Props {
   remove:()=>void; undo:()=>void; redo:()=>void; canUndo:boolean; canRedo:boolean;
   copy:()=>void; paste:(position:Point)=>void; canPaste:boolean;
   readOnly?:boolean; states?:Run["states"]; delivered?:ReadonlyMap<string,OutputPort>;
-  // Shown at the end of the zoom bar. `note` sits before it and hides on a phone-wide canvas.
+  // Shown at the end of the zoom bar. The note is available even on narrow canvases.
   trailing?:ReactNode;
   note?:string;
 }
@@ -283,9 +284,9 @@ export function FlowCanvas(props:Props) {
       <Button c={c} size="sm" tone="ghost" iconOnly icon="Plus" title={tr("放大")} onPress={()=>zoom(1.25)}/>
       <Button c={c} size="sm" tone="ghost" icon="Scan" title={tr("适合画面")} iconOnly={tight} onPress={frame}/>
       {!props.readOnly&&<Button c={c} size="sm" tone="ghost" icon="Grid3x3" title={tr("网格吸附")} iconOnly={tight} active={snap} onPress={()=>snapping(!snap)}/>}
-      {!!props.trailing&&<View style={{marginLeft:"auto",flexShrink:1,minWidth:0,flexDirection:"row",alignItems:"center",gap:8,
-        ...(narrow?{flexBasis:"100%",justifyContent:"flex-end"}:null)}}>
-        {!!props.note&&!tight&&<Text numberOfLines={1} style={{flexShrink:1,minWidth:0,color:c.foregroundMuted,fontSize:12}}>{props.note}</Text>}
+      {!!props.trailing&&<View style={{flexGrow:1,flexShrink:1,minWidth:0,flexDirection:"row",alignItems:"center",gap:8,
+        flexWrap:"wrap",justifyContent:"flex-end",...(narrow?{flexBasis:"100%"}:null)}}>
+        {!!props.note&&<InfoHint c={c} text={props.note} end clearance={narrow?controlHeight("sm")+4:0}/>}
         {props.trailing}</View>}
     </View>
   </View>;

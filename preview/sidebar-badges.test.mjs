@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { createContext, createElement as h, useContext } from "react";
+import { createContext, createElement as h, useContext, useState } from "react";
+export { ScrollView } from "react-native-web";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
@@ -107,7 +108,7 @@ async function sidebarTitle(t, title, badge) {
 const local = { tag: "示例", node: "07 坐火交互\n核对进入与中断", ownWorkspace: true };
 const remote = { tag: "示例", node: "远端核对\r\n检查报告", originHost: "origin" };
 const legacyTitle = "示例 · 07 坐火交互\n核对进入与中断";
-test("胶囊两侧用三点图标拨动，拨动不切换会话也不打开历史菜单", async t => {
+test("接力拨动不跳转，历史只选中正在查看的轮次，宿主卸载弹窗后再跳转", async t => {
   const imports=registerHooks({...previewLoader,resolve(specifier,context,next){
     if(specifier==="@getpaseo/plugin/client" || specifier==="@getpaseo/plugin/client/ui")
       return {url:import.meta.url,shortCircuit:true};
@@ -121,8 +122,16 @@ test("胶囊两侧用三点图标拨动，拨动不切换会话也不打开历�
   t.after(()=>{root.unmount();if(before)globalThis.window=before;else delete globalThis.window;});
   const sessions=Array.from({length:8},(_,i)=>({agent:"a"+(i+1),node:"任务",phase:"done",relay:{position:i+1}}));
   const jumps=[];
-  root.render(h(RelayControl,{sessions,agentId:"a4",project:"test",folded:false,compact:false,
-    c:{surface0:"#181b1a",surface2:"#272a29",foreground:"#fafafa"},select:b=>jumps.push(b.agent)}));
+  let dismiss,closeRequested=false;
+  function Host({items=sessions}){
+    const [Menu,setMenu]=useState(null);
+    dismiss=()=>setMenu(null);
+    return h("div",null,h(RelayControl,{sessions:items,agentId:"a4",project:"test",
+      c:{surface0:"#181b1a",surface2:"#272a29",foreground:"#fafafa"},openPopover:body=>setMenu(()=>body),
+      select:b=>jumps.push([b.agent,!!doc.querySelector('[role="menuitem"]')])}),
+      Menu&&h(Menu,{close:()=>{closeRequested=true;}}));
+  }
+  root.render(h(Host));
   const buttons=()=>[...doc.querySelectorAll('[role="button"]')];
   const click=el=>el.dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
   const check=async labels=>t.waitFor(()=>{
@@ -138,7 +147,16 @@ test("胶囊两侧用三点图标拨动，拨动不切换会话也不打开历�
   await t.waitFor(()=>assert.equal(label.getAttribute("aria-expanded"),"true"));
   assert.notEqual(label.style.backgroundColor,normal);
   assert.equal(label.style.backgroundColor,selected.style.backgroundColor);
-  click(label);
+  const rows=()=>[...doc.querySelectorAll('[role="menuitem"]')];
+  assert.equal(rows().length,8);
+  assert.equal(doc.querySelector('[role="switch"]'),null);
+  assert.doesNotMatch(doc.body.textContent,/收起已交付标签|仅影响本机/);
+  assert.deepEqual(rows().map(r=>r.getAttribute("aria-selected")),["false","false","false","false","true","false","false","false"]);
+  assert.notEqual(rows()[0].style.backgroundColor,rows()[4].style.backgroundColor);
+  root.render(h(Host,{items:sessions.map(s=>s.agent==="a8"?{...s,node:"新交付"}:s)}));
+  await t.waitFor(()=>assert.match(rows()[0].textContent,/新交付/));
+  assert.equal(rows()[4].getAttribute("aria-selected"),"true");
+  dismiss();
   await t.waitFor(()=>assert.equal(label.getAttribute("aria-expanded"),"false"));
   assert.equal(label.style.backgroundColor,normal);
   click(buttons()[1]);
@@ -147,8 +165,16 @@ test("胶囊两侧用三点图标拨动，拨动不切换会话也不打开历�
   await check(["接力","Ellipsis","3","4","5","6","7","Ellipsis"]);
   click(buttons().at(-1));
   await check(["接力","Ellipsis","4","5","6","7","8"]);
-  click(buttons().at(-1));
-  await t.waitFor(()=>assert.deepEqual(jumps,["a8"]));
+  click(label);
+  await t.waitFor(()=>assert.equal(rows().length,8));
+  click(rows()[0]);
+  await t.waitFor(()=>assert.equal(closeRequested,true));
+  assert.deepEqual(jumps,[]);
+  dismiss();
+  await t.waitFor(()=>assert.deepEqual(jumps,[["a8",false]]));
+  assert.equal(label.getAttribute("aria-expanded"),"false");
+  click(buttons().find(button=>button.textContent==="6"));
+  await t.waitFor(()=>assert.deepEqual(jumps,[["a8",false],["a6",false]]));
 });
 
 test("接力标题跟随正在回看的原生会话，工作区名、工作状态均不改变", async t => {
