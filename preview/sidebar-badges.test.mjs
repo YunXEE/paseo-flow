@@ -132,6 +132,15 @@ test("胶囊两侧用三点图标拨动，拨动不切换会话也不打开历�
     assert.deepEqual(jumps,[]);
   });
   await check(["接力","Ellipsis","2","3","4","5","6","Ellipsis"]);
+  const label=buttons()[0], selected=doc.querySelector('[aria-selected="true"]');
+  const normal=label.style.backgroundColor;
+  click(label);
+  await t.waitFor(()=>assert.equal(label.getAttribute("aria-expanded"),"true"));
+  assert.notEqual(label.style.backgroundColor,normal);
+  assert.equal(label.style.backgroundColor,selected.style.backgroundColor);
+  click(label);
+  await t.waitFor(()=>assert.equal(label.getAttribute("aria-expanded"),"false"));
+  assert.equal(label.style.backgroundColor,normal);
   click(buttons()[1]);
   await check(["接力","1","2","3","4","5","Ellipsis"]);
   click(buttons().at(-1));

@@ -117,8 +117,9 @@ export function RelayControl({c,project,compact,sessions,agentId,folded,toggle,s
     <View ref={anchor} collapsable={false} testID="flow-relay-pill" style={{flexDirection:"row",alignItems:"center",gap:2,
       height:32,borderRadius:16,borderWidth:1,borderColor:t.outline,backgroundColor:c.surface0,paddingHorizontal:2}}>
       <Pressable accessibilityRole="button" accessibilityLabel={title} aria-haspopup="menu" aria-expanded={open}
-        onPress={()=>setOpen(!open)} style={{...center,height:20,paddingLeft:7,paddingRight:3}}>
-        <Text style={muted}>{title}</Text>
+        onPress={()=>setOpen(!open)} style={s=>({...center,height:20,paddingHorizontal:5,borderRadius:10,
+          backgroundColor:open||s.pressed?t.raised:(s as Interaction).hovered?c.surface2:"transparent"})}>
+        <Text style={[muted,open&&{color:c.foreground}]}>{title}</Text>
       </Pressable>
       {previous!==undefined && page(previous,tr("显示更早的轮次"))}
       {rounds.map(n => {
