@@ -10,6 +10,7 @@ import { createDraftNode, WorkFields, type ProfileList } from "./flow-node-form"
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
 import { InspectorDivider } from "./flow-divider";
+import { executionColors } from "./flow-execution-colors";
 import { createHistory } from "./flow-undo";
 import { tr } from "./i18n";
 
@@ -124,13 +125,14 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     change(removeNode(g,n.id));pick(null);
   }
   const nameOf=(id:string)=>g.nodes.find(v=>v.id===id)?.name??id;
-  const mergeSetting=n&&<View style={{gap:6}}><Label c={c} muted>{tr("多个前驱到达时")}</Label>
-    <Segmented<"any"|"all"> c={c} grow value={n.join??"any"} onChange={join=>edit({join})}
+  const routing=n?.kind==="agent"?executionColors(c):c;
+  const mergeSetting=n&&<View style={{gap:6}}><Label c={routing} muted>{tr("多个前驱到达时")}</Label>
+    <Segmented<"any"|"all"> c={routing} grow value={n.join??"any"} onChange={join=>edit({join})}
       items={[{key:"all",title:tr("等待汇合")},{key:"any",title:tr("分别启动")}]}/></View>;
   const outgoing=n?allLinks.filter(e=>e.source===n.id):[];
-  const outlets=n&&<View style={{gap:6}}><Label c={c} muted>{tr("出线")}</Label>
+  const outlets=n&&<View style={{gap:6}}><Label c={routing} muted>{tr("出线")}</Label>
     {!!outgoing.length&&<Row>{outgoing.map(e=><Button key={e.port+":"+e.target} c={c} size="sm" tone="outline" title={tr(outletName[e.port])+" → "+nameOf(e.target)} onPress={()=>pick(e)}/>)}</Row>}
-    {!readOnly&&<Label c={c} muted>{tr("从出口拖到目标节点可接线，也可依次点击出口和目标。断线时，从目标入口拖回来源出口。")}</Label>}</View>;
+    {!readOnly&&<Label c={routing} muted>{tr("从出口拖到目标节点可接线，也可依次点击出口和目标。断线时，从目标入口拖回来源出口。")}</Label>}</View>;
   const nodeState=n?runEdit?.run.states[n.id]:undefined;
   const entries=drawingEntries(g);
   const saveLabel=runEdit?tr("应用到本次运行"):tr("保存");
