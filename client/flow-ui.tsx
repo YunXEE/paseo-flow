@@ -167,12 +167,12 @@ export function Segmented<K extends string>({c,items,value,onChange,size="md",gr
   </View>;
 }
 /** An on/off setting: its words on the left, a switch on the right. */
-export function ToggleRow({c,title,detail,value,onChange,disabled=false,icon}:{c:Colors;title:string;detail?:string;value:boolean;onChange:(value:boolean)=>void;disabled?:boolean;icon?:string}) {
+export function ToggleRow({c,title,detail,value,onChange,disabled=false,icon,muted=false}:{c:Colors;title:string;detail?:string;value:boolean;onChange:(value:boolean)=>void;disabled?:boolean;icon?:string;muted?:boolean}) {
   const t=tokens(c), thumb=value?c.accentForeground:t.dim?c.foreground:"#ffffff";
-  return <View style={{flexDirection:"row",alignItems:"center",gap:icon?8:12,minHeight:icon?24:controlHeight(),opacity:disabled?.5:1}}>
+  return <View style={{flexDirection:"row",alignItems:"center",gap:icon?8:12,minHeight:icon||muted?24:controlHeight(),opacity:disabled?.5:1}}>
     {icon&&<Icon name={icon} size={17} color={c.foregroundMuted}/>}
     <View style={{flex:1,minWidth:0,gap:2}}>
-      <Text style={{color:c.foreground,fontSize:icon?13:14,lineHeight:20,fontWeight:icon?"500":"400"}}>{title}</Text>
+      <Text style={{color:muted?c.foregroundMuted:c.foreground,fontSize:icon||muted?13:14,lineHeight:20,fontWeight:icon?"500":"400"}}>{title}</Text>
       {!!detail&&<Text style={{color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{detail}</Text>}
     </View>
     <Switch accessibilityLabel={title} value={value} disabled={disabled} onValueChange={onChange} ios_backgroundColor={t.raised}

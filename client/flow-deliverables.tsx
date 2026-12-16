@@ -15,8 +15,12 @@ function Extensions({c,value,change}:{c:Colors;value:string[];change:(v:string[]
   useEffect(()=>{
     if(parseExtensions(draft).join("\n")!==value.join("\n"))setDraft(value.join(", "));
   },[draft,value]);
-  return <Field c={c} title={tr("允许的后缀（可选）")} hint={tr("例如 .md，多个用逗号分隔")} value={draft}
-    onChange={text=>{setDraft(text);change(parseExtensions(text));}}/>;
+  return <View style={{flexDirection:"row",alignItems:"center",gap:10}}>
+    <Text style={{fontSize:13,color:c.foregroundMuted}}>{tr("文件后缀")}</Text>
+    <Input c={c} size="sm" style={{flex:1,minWidth:0}} accessibilityLabel={tr("允许的后缀（可选）")}
+      placeholder={tr("可选，如 .md, .pdf")} value={draft}
+      onChangeText={text=>{setDraft(text);change(parseExtensions(text));}}/>
+  </View>;
 }
 const parsePaths=(value:string)=>value.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
 function ScopePaths({c,value,change}:{c:Colors;value:string[];change:(v:string[]|undefined)=>void}){
@@ -37,6 +41,16 @@ const checkIcons:Record<CheckType,string>={file:"FileText",url:"Globe","github-p
 function checkTitle(check?:DeliveryCheck) {
   return !check?tr("无@@delivery"):check.type==="github-pr"?"GitHub PR":tr(checkLabels[check.type]);
 }
+function checkHelp(type:CheckType){
+  switch(type){
+    case "file":return tr("检查工作区里的实际文件。提交相对路径或 Markdown 文件链接，多个后缀用逗号分隔。");
+    case "url":return tr("检查 HTTP(S) 地址格式和后缀。需要核对网页内容时可选命令行。");
+    case "github-pr":return tr("只检查 GitHub PR 链接格式，不检查合并状态。");
+    case "github-actions":return tr("提交 Actions 运行链接。核对当前 HEAD 和同一次运行中每个必需任务的结果。");
+    case "command":return tr("在节点 Workspace 运行。命令从标准输入读取含 value 的 JSON，退出码 0 表示通过。");
+    case "commit":return tr("在节点的 Git 仓库中核实提交哈希，可填多个。填写允许路径后，提交只能改动这些仓库相对路径内的文件，同名 .meta 自动允许；越界的提交、合并提交和不在当前分支上的提交会被拒收。");
+  }
+}
 function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rule?:DeliveryCheck)=>void}){
   const [open,setOpen]=useState(false),anchor=useRef<View>(null);
   function choose(type?:CheckType){
@@ -46,41 +60,38 @@ function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rul
     else if(type==="command")change({type,program:"",args:[]});
     else change(type?{type}:undefined);
   }
+  const [narrow,setNarrow]=useState(false);
   const value=checkTitle(check);
   return <>
-    <View style={{flexDirection:"row",alignItems:"center",gap:5}}>
+    <View onLayout={e=>setNarrow(e.nativeEvent.layout.width<236)} style={{flexDirection:"row",alignItems:"center",gap:5,zIndex:2}}>
       <Icon name="ShieldCheck" size={17} color={c.foregroundMuted}/>
-      <Text style={{fontSize:13,lineHeight:18,fontWeight:"500",color:c.foreground,flex:1}}>{tr("程序校验")}</Text>
-      <DropdownTrigger c={c} compact anchor={anchor} title={value} label={tr("选择校验方式，当前为{value}",{value})}
-        open={open} onPress={()=>setOpen(!open)} style={{maxWidth:"64%"}}/>
+      <Text style={{fontSize:13,lineHeight:18,fontWeight:"500",color:c.foreground}}>{tr("程序校验")}</Text>
+      {check&&<FormHint key={check.type} c={c} text={checkHelp(check.type)} label={tr("校验说明")}/>}
+      <DropdownTrigger c={c} compact anchor={anchor} title={narrow&&check?.type==="github-actions"?"Actions":value}
+        label={tr("选择校验方式，当前为{value}",{value})} open={open} onPress={()=>setOpen(!open)} style={{marginLeft:"auto",flexShrink:1}}/>
       <Popover c={c} anchor={anchor} open={open} onClose={()=>setOpen(false)} align="end" flip width={204} label={tr("校验方式")}>
         <MenuItem c={c} leading="ClipboardCheck" title={tr("仅要求提交")} selected={!check} onPress={()=>choose()}/>
         {(Object.keys(checkLabels) as CheckType[]).map(type=><MenuItem key={type} c={c} leading={checkIcons[type]}
           title={tr(checkLabels[type])} selected={check?.type===type} onPress={()=>choose(type)}/>)}
       </Popover>
     </View>
-    {check&&check.type!=="github-pr"&&<View style={{gap:8,padding:10,borderRadius:8,backgroundColor:c.surface1}}>
+    {check&&check.type!=="github-pr"&&<>
       {(check.type==="file"||check.type==="url")&&<>
         <Extensions c={c} value={check.extensions??[]} change={extensions=>change({...check,extensions})}/>
-        {check.type==="file"&&<ToggleRow c={c} title={tr("要求文本内容")} value={!!check.text} onChange={text=>change({...check,text})}/>}
-        <Label c={c} muted>{check.type==="file"?tr("检查 Workspace 内的实际文件。可提交相对路径或 Markdown 文件链接。"):tr("检查 HTTP(S) 地址格式和后缀。需要核对网页内容时可选命令行。")}</Label>
+        {check.type==="file"&&<ToggleRow c={c} muted title={tr("要求文本内容")} value={!!check.text} onChange={text=>change({...check,text})}/>}
       </>}
       {check.type==="github-actions"&&<>
         <Field c={c} title={tr("GitHub 仓库")} hint="owner/repo" value={check.repo} onChange={repo=>change({...check,repo})}/>
         <Field c={c} title={tr("工作流文件路径")} value={check.workflow} onChange={workflow=>change({...check,workflow})}/>
         <JobNames c={c} value={check.jobs} change={jobs=>change({...check,jobs})}/>
-        <Label c={c} muted>{tr("提交 Actions 运行链接。核对当前 HEAD 和同一次运行中每个必需任务的结果。")}</Label>
       </>}
       {check.type==="command"&&<>
         <Field c={c} title={tr("可执行程序")} value={check.program} hint={tr("例如 node")} onChange={program=>change({...check,program})}/>
         <Field c={c} title={tr("参数（每行一个）")} value={check.args.join("\n")} multi hint={tr("例如 tools/check-delivery.mjs")} onChange={v=>change({...check,args:v?v.split("\n"):[]})}/>
-        <Label c={c} muted>{tr("在节点 Workspace 运行。命令从标准输入读取含 value 的 JSON，退出码 0 表示通过。")}</Label>
       </>}
-      {check.type==="commit"&&<>
-        <ScopePaths c={c} value={check.paths??[]} change={paths=>change(paths?{...check,paths}:{type:"commit"})}/>
-        <Label c={c} muted>{tr("在节点的 Git 仓库中核实提交哈希，可填多个。填写允许路径后，提交只能改动这些仓库相对路径内的文件，同名 .meta 自动允许；越界的提交、合并提交和不在当前分支上的提交会被拒收。")}</Label>
-      </>}
-    </View>}
+      {check.type==="commit"&&<ScopePaths c={c} value={check.paths??[]} change={paths=>change(paths?{...check,paths}:{type:"commit"})}/>}
+      <View style={{height:1,backgroundColor:c.border}}/>
+    </>}
   </>;
 }
 
@@ -94,26 +105,26 @@ function Action({c,icon,title,onPress,disabled=false,muted=false,iconOnly=false}
   </Pressable>;
 }
 
-function EvidenceHint({c}:{c:Colors}){
+function FormHint({c,text,label=text,hint}:{c:Colors;text:string;label?:string;hint?:string}){
   const [show,setShow]=useState<"hover"|"focus"|"tap"|null>(null);
   useEffect(()=>{
     if(show!=="tap")return;
-    const timer=setTimeout(()=>setShow(null),3000);
+    const timer=setTimeout(()=>setShow(null),text.length>24?10000:3000);
     return ()=>clearTimeout(timer);
-  },[show]);
-  const text=tr("Agent 逐条举证");
-  return <View style={{flex:1,alignItems:"flex-end",justifyContent:"center"}}>
-    <Pressable accessibilityRole="button" accessibilityLabel={text} accessibilityHint={tr("Agent 必须逐条举证，最多 16 条，每条 1000 字。")}
-      accessibilityState={{expanded:!!show}} hitSlop={4} onHoverIn={()=>setShow("hover")} onHoverOut={()=>setShow(null)}
+  },[show,text]);
+  return <>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint??text}
+      aria-expanded={!!show} hitSlop={4} onHoverIn={()=>setShow("hover")} onHoverOut={()=>setShow(null)}
       onFocus={e=>{if(showsFocusRing(Platform.OS,e.currentTarget))setShow("focus");}} onBlur={()=>setShow(null)}
       onPress={()=>setShow(current=>current==="hover"?current:current==="tap"?null:"tap")}
       style={{width:20,height:20,alignItems:"center",justifyContent:"center"}}>
       <Icon name="Info" size={17} color={c.foregroundMuted}/>
     </Pressable>
-    {show&&<View pointerEvents="none" style={{position:"absolute",right:26,borderRadius:6,paddingHorizontal:9,paddingVertical:5,backgroundColor:c.foreground}}>
+    {show&&<View pointerEvents="none" style={{position:"absolute",bottom:"100%",marginBottom:4,left:0,maxWidth:"100%",
+      borderRadius:6,paddingHorizontal:9,paddingVertical:5,backgroundColor:c.foreground}}>
       <Text style={{fontSize:12,lineHeight:17,color:c.surface0}}>{text}</Text>
     </View>}
-  </View>;
+  </>;
 }
 
 type Criterion={id:string;text:string};
@@ -141,9 +152,9 @@ function Criteria({c,criteria,change}:{c:Colors;criteria?:string[];change:(v?:st
     setRows([...rows,row]);
   }
   return <View style={{gap:6}}>
-    <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",minHeight:24,zIndex:1}}>
+    <View style={{flexDirection:"row",alignItems:"center",gap:5,minHeight:24,zIndex:1}}>
       <Text style={{fontWeight:"500",fontSize:14,lineHeight:20,color:c.foreground}}>{tr("验收标准")}</Text>
-      <EvidenceHint c={c}/>
+      <FormHint c={c} text={tr("Agent 逐条举证")} hint={tr("Agent 必须逐条举证，最多 16 条，每条 1000 字。")}/>
     </View>
     {rows.map((row,i)=><View key={row.id} style={{flexDirection:"row",alignItems:"center",minHeight:36,paddingHorizontal:10,paddingVertical:8,gap:9,borderRadius:7,backgroundColor:c.surface2}}>
       <Text style={{fontSize:12,lineHeight:17,fontWeight:"500",color:c.foregroundMuted}}>{i+1}</Text>
