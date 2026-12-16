@@ -11,17 +11,12 @@ import { profileIcon } from "./profile-identity";
 import { MenuRow } from "./popover";
 import { shortDate, tr, trText } from "./i18n";
 
-export type Colors=PluginTheme["colors"] & {
-  controls?: {
-    value:string; outline:string; hover:string; focus:string;
-    track:string; selected:string; selectedText:string; selectedBorder:string;
-  };
-};
+export type Colors=PluginTheme["colors"];
 export type { StatusTone };
 export const mono=Platform.select({web:"ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",ios:"Menlo",default:"monospace"});
 export type WorkspaceChoice={id:string; project:string; projectName:string; name:string; cwd:string; git?:boolean};
 // React Native Web also reports hover. Native platforms leave it undefined.
-export type Interaction=PressableStateCallbackType & {hovered?:boolean;focused?:boolean};
+export type Interaction=PressableStateCallbackType & {hovered?:boolean};
 
 function channels(color:string) {
   const value=processColor(color);
@@ -153,22 +148,20 @@ export function Disclosure({c,title,detail,open,onToggle,inset=16}:{c:Colors;tit
 /** One choice out of a few, in Paseo's recessed track with a raised thumb. */
 export function Segmented<K extends string>({c,items,value,onChange,size="md",grow=false,disabled=false}:{c:Colors;
   items:readonly {key:K;title:string;icon?:string;disabled?:boolean;minWidth?:number}[];value:K|null;onChange:(key:K)=>void;size?:"md"|"sm";grow?:boolean;disabled?:boolean}) {
-  const t=tokens(c), height=controlHeight(size), inset=2, colors=c.controls;
+  const t=tokens(c), height=controlHeight(size), inset=2;
   return <View accessibilityRole="radiogroup" style={{flexDirection:"row",alignSelf:grow?"stretch":"flex-start",maxWidth:"100%",height,padding:inset,
-    borderRadius:height/2,backgroundColor:colors?.track??c.surface2,opacity:disabled?.5:1}}>
+    borderRadius:height/2,backgroundColor:c.surface2,opacity:disabled?.5:1}}>
     {items.map(item=>{
       const selected=item.key===value, off=disabled||!!item.disabled;
-      const ink=selected?colors?.selectedText??c.foreground:c.foregroundMuted;
       return <Pressable key={item.key} accessibilityRole="radio" accessibilityLabel={item.title} accessibilityState={{checked:selected,disabled:off}}
         disabled={off} onPress={()=>onChange(item.key)}
         style={state=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:6,minWidth:item.minWidth??0,paddingHorizontal:item.minWidth?2:size==="sm"?10:14,
           borderRadius:height/2-inset,...(grow?{flexGrow:1,flexShrink:1,flexBasis:0}:{flexShrink:1}),
-          backgroundColor:selected?colors?.selected??(t.dim?t.raised:c.surface0):(state as Interaction).hovered&&!off?colors?.hover??t.highlight:"transparent",
-          ...(colors?{borderWidth:1,borderColor:(state as Interaction).focused?colors.focus:selected?colors.selectedBorder:"transparent"}:null),
-          ...(selected&&!t.dim&&!colors?{shadowColor:"#000",shadowOpacity:.1,shadowRadius:2,shadowOffset:{width:0,height:1}}:null),
+          backgroundColor:selected?t.dim?t.raised:c.surface0:(state as Interaction).hovered&&!off?t.highlight:"transparent",
+          ...(selected&&!t.dim?{shadowColor:"#000",shadowOpacity:.1,shadowRadius:2,shadowOffset:{width:0,height:1}}:null),
           opacity:item.disabled?.5:1})}>
-        {!!item.icon&&<Icon name={item.icon} size={14} color={ink}/>}
-        <Text numberOfLines={1} style={{color:ink,fontSize:size==="sm"?12:14,fontWeight:"500",flexShrink:1}}>{item.title}</Text>
+        {!!item.icon&&<Icon name={item.icon} size={14} color={selected?c.foreground:c.foregroundMuted}/>}
+        <Text numberOfLines={1} style={{color:selected?c.foreground:c.foregroundMuted,fontSize:size==="sm"?12:14,fontWeight:"500",flexShrink:1}}>{item.title}</Text>
       </Pressable>;
     })}
   </View>;
@@ -254,17 +247,12 @@ export function MenuItem({c,leading,title,detail,note,selected,active=false,disa
  */
 export function DropdownTrigger({c,title,label,leading,open,onPress,anchor,center=false,disabled=false,style,testID,compact=false}:{c:Colors;title:string;label?:string;compact?:boolean;
   leading?:ReactNode;open:boolean;onPress:()=>void;anchor:Ref<View>;center?:boolean;disabled?:boolean;style?:StyleProp<ViewStyle>;testID?:string}) {
-  const colors=c.controls;
   return <View ref={anchor} collapsable={false} style={style}>
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label??title} aria-expanded={open} aria-haspopup="menu" disabled={disabled} onPress={onPress}
-      style={(state:Interaction)=>{
-        const lit=!disabled&&(open||state.hovered||state.focused||state.pressed);
-        return {minHeight:32,flexDirection:"row",alignItems:"center",justifyContent:center?"center":"flex-start",gap:compact?4:8,paddingHorizontal:compact?7:16,
-          borderRadius:compact?7:16,borderWidth:1,borderColor:colors?(lit?colors.focus:colors.outline):tokens(c).outline,
-          backgroundColor:colors?(lit?colors.hover:c.surface2):compact&&open?c.surface2:"transparent",opacity:disabled?.5:state.pressed?.85:1};
-      }}>
+      style={state=>({minHeight:32,flexDirection:"row",alignItems:"center",justifyContent:center?"center":"flex-start",gap:compact?4:8,paddingHorizontal:compact?7:16,
+        borderRadius:compact?7:16,borderWidth:1,borderColor:tokens(c).outline,backgroundColor:compact&&open?c.surface2:"transparent",opacity:disabled?.5:state.pressed?.85:1})}>
       {leading}
-      <Text numberOfLines={1} style={{flexGrow:center?0:1,flexShrink:1,color:colors?.value??c.foreground,fontSize:compact?13:14,lineHeight:20,fontWeight:compact?"400":"500"}}>{title}</Text>
+      <Text numberOfLines={1} style={{flexGrow:center?0:1,flexShrink:1,color:c.foreground,fontSize:compact?13:14,lineHeight:20,fontWeight:compact?"400":"500"}}>{title}</Text>
       <View style={{transform:[{translateY:1}]}}><Icon name={compact&&open?"ChevronUp":"ChevronDown"} size={14} color={c.foregroundMuted}/></View>
     </Pressable>
   </View>;

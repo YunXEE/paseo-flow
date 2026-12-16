@@ -5,7 +5,6 @@ import { links } from "./flow-geometry";
 import { outletName } from "./flow-surface";
 import { Button, Field, Label, Segmented, type Colors } from "./flow-ui";
 import { WorkFields } from "./flow-node-form";
-import { executionColors } from "./flow-execution-colors";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
 import { useRunGraphDraft } from "./flow-run-editor";
@@ -56,7 +55,6 @@ export function NodeInspector({c, host, run, nodeId, select, refresh}: {c: Color
     if (locked || draft.saving) return;
     draft.update({...draft.graph, nodes:draft.graph.nodes.map(candidate => candidate.id === node!.id ? {...candidate, ...patch} as FlowNode : candidate)});
   }
-  const routing=node.kind==="agent"?executionColors(c):c;
   return <View style={{flex:1, minHeight:0}}>
     <ScrollView key={node.id} testID="flow-node-inspector" keyboardShouldPersistTaps="handled" style={{flex:1, minHeight:0}}
       contentContainerStyle={{padding:16, gap:14}}>
@@ -67,8 +65,8 @@ export function NodeInspector({c, host, run, nodeId, select, refresh}: {c: Color
           profiles={draft.profiles} workspaces={draft.workspaces}/>}
         {node.kind === "webhook" && <WebhookFields c={c} node={node} nodes={draft.graph.nodes} edit={edit}/>}
         <View style={{gap:6}}>
-          <Label c={routing} muted>{tr("多个前驱到达时")}</Label>
-          <Segmented<"any" | "all"> c={routing} grow value={node.join ?? "any"} onChange={join => edit({join})}
+          <Label c={c} muted>{tr("多个前驱到达时")}</Label>
+          <Segmented<"any" | "all"> c={c} grow value={node.join ?? "any"} onChange={join => edit({join})}
             items={[{key:"all", title:joinNames.all}, {key:"any", title:joinNames.any}]}/>
         </View>
       </>}

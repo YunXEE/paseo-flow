@@ -6,7 +6,6 @@ import { catalogRpc, gitBranchesRpc, profilesRpc, projectWorktreesRpc, relaySour
 import { Button, DropdownTrigger, Field, Label, MenuItem, SectionHeader, Segmented, ToggleRow, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { MenuField, MenuLabel, Popover } from "./popover";
 import { Deliverables } from "./flow-deliverables";
-import { executionColors } from "./flow-execution-colors";
 import { GuidanceFields, type GuidanceGroup } from "./flow-guidance-fields";
 import type { Point } from "./flow-geometry";
 import { hostRpcSources } from "./host-rpc";
@@ -188,9 +187,8 @@ function NodeWorkTabs({c,node,hostId,edit,cwd,provider}:{c:Colors;node:WorkNode;
  * A task's host, workspace and profile. `hosts` limits the hosts a node of a running run may use: the run's hosts for
  * a new node, and its own host once the run placed it.
  */
-export function WorkFields({c:theme,nodes,node,hostId,hosts:allowed,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;nodes:readonly FlowNode[];node:WorkNode;hostId:string;
+export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;nodes:readonly FlowNode[];node:WorkNode;hostId:string;
   hosts?:readonly string[];edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
-  const c=executionColors(theme);
   const [showProfiles,setShowProfiles]=useState(false);
   const [showHosts,setShowHosts]=useState(false);
   const [,updateHosts]=useReducer((value:number)=>value+1,0);
@@ -279,7 +277,7 @@ export function WorkFields({c:theme,nodes,node,hostId,hosts:allowed,edit,profile
   const chosen=profiles.choices.find(p=>p.id===node.profileId);
   const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
   return <>
-    <NodeWorkTabs c={theme} node={node} edit={edit} hostId={remote?.hostId??hostId}
+    <NodeWorkTabs c={c} node={node} edit={edit} hostId={remote?.hostId??hostId}
       cwd={node.checkout?.path??workspaces.find(w=>w.id===node.workspaceId)?.cwd??projectChoices?.find(project=>project.projectId===node.worktree?.projectId)?.root}
       provider={chosen?.provider??(node.profileId?undefined:node.provider)}/>
     <View style={{gap:6}}>
