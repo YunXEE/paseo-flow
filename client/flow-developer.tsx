@@ -36,12 +36,13 @@ export function DeveloperSettings({host,theme,client}:PluginSurfaceProps & {clie
     if(!row.online || !row.rpc || !status?.revision || checks[i].isError)return [];
     return [{id:row.id,rpc:row.rpc,revision:status.revision}];
   });
-  const selected=(id:string)=>choices[id]??(id===host.id || rows.length<=2);
+  const checking=checks.some((q,i)=>rows[i].online && !!rows[i].rpc && q.isLoading);
+  const selected=(id:string)=>choices[id]??(id===host.id || ready.length<=2);
   const chosen=ready.filter(row=>selected(row.id));
   const updating=checks.some(q=>q.data?.updating);
-  const disabled=busy || updating;
+  const disabled=checking || busy || updating;
   async function align(){
-    if(lock.current || !chosen.length)return;
+    if(lock.current || disabled || !chosen.length)return;
     lock.current=true;setBusy(true);setErrors([]);setTarget(undefined);
     try{
       const result=await alignDevHosts(chosen);
@@ -53,7 +54,7 @@ export function DeveloperSettings({host,theme,client}:PluginSurfaceProps & {clie
   return <View style={{padding:16,gap:14}}>
     <SettingsSection title={tr("开发版本")}>
       <SettingsCard>
-        <SettingsAction label={tr("同步开发版")} actionLabel={busy?tr("正在检查…"):updating?tr("正在更新…"):tr("更新所选主机 · {n}",{n:chosen.length})}
+        <SettingsAction label={tr("同步开发版")} actionLabel={checking || busy?tr("正在检查…"):updating?tr("正在更新…"):tr("更新所选主机 · {n}",{n:chosen.length})}
           hint={tr("从 GitHub 获取版本号最高的 dev 分支，将所选主机更新到同一提交。插件会重载，运行中的任务可能短暂中断。")}
           disabled={disabled || !chosen.length} onPress={()=>void align()}/>
       </SettingsCard>
