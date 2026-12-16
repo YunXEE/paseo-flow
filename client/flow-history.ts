@@ -1,9 +1,26 @@
 import { attentionLabels, type Execution, type Message } from "../shared/flow";
 import { tr, trText } from "./i18n";
 
-// The journal stores a status prefix on the first line. Give a heading, list or table its own block.
+// Keep the daemon prefix out of the body. In particular, never infer delivery status from session housekeeping.
+export function deliveryContent(text:string) {
+  const prefix=/^(已交付|提交待验) · /.exec(text);
+  const pending=prefix?.[1]==="提交待验";
+  return {pending, label:!prefix?"":pending?tr(attentionLabels.delivery):tr("已交付"), body:text.slice(prefix?.[0].length??0)};
+}
+
+// Only the transcript preview is plain text. Details always use the original Markdown, links and hashes.
+export function deliveryExcerpt(body:string) {
+  const first=body.trim().replace(/^#{1,6}[ \t]+([^\n]+)\n\s*/,"$1 ").split(/\r?\n[ \t]*\r?\n/,1)[0];
+  return first.replace(/^[ \t]*(?:#{1,6}|[-*+>])[ \t]+/gm,"")
+    .replace(/!?\[([^\]\n]+)\]\([^)\n]*\)/g,"$1")
+    .replace(/\x60+|\*\*/g,"")
+    .replace(/\b([a-f0-9]{10})[a-f0-9]{54}\b/gi,"$1…")
+    .replace(/\s+/g," ").trim();
+}
+
 export function deliveryMarkdown(text: string) {
-  return text.replace(/^(已交付|提交待验) · /, (_, head: string) => (head === "已交付" ? tr("已交付") : tr(attentionLabels.delivery)) + "\n\n");
+  const {label,body}=deliveryContent(text);
+  return label?label+"\n\n"+body:body;
 }
 
 /** Flow writes its own records in Chinese, and they follow the app language. What people and agents wrote stays as written. */

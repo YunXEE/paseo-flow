@@ -96,6 +96,9 @@ export function StatusBadge({c,tone,children}:{c:Colors;tone:StatusTone;children
     <Text numberOfLines={1} style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{children}</Text>
   </View>;
 }
+// The host Markdown renderer takes only a string. Let unbroken paths and digests wrap without editing the text.
+export const deliveryTextStyle:ViewStyle = Platform.OS==="web"
+  ? {minWidth:0,wordBreak:"break-word",overflowWrap:"anywhere"} as ViewStyle : {minWidth:0};
 export function Card({c,children,style}:{c:Colors;children:ReactNode;style?:StyleProp<ViewStyle>}) {
   return <View style={[{gap:12,padding:16,borderRadius:10,borderWidth:1,borderColor:c.border,backgroundColor:c.surface1},style]}>{children}</View>;
 }

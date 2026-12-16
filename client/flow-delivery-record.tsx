@@ -5,7 +5,7 @@ import { Markdown } from "@getpaseo/plugin/client/ui";
 import { archiveDelivery, markDeliveryViewed, type DeliveryReview } from "../shared/flow";
 import { canWatchVisibility, observeVisibleDelivery, scrollIntoView } from "./web";
 import { deliveryMarkdown } from "./flow-history";
-import { Button, Label, StatusBadge, useFailure, type Colors, type StatusTone } from "./flow-ui";
+import { Button, deliveryTextStyle, Label, StatusBadge, useFailure, type Colors, type StatusTone } from "./flow-ui";
 import { useHostRpc } from "./owner-rpc";
 import { tr } from "./i18n";
 
@@ -67,7 +67,7 @@ export function DeliveryRecord({c,host,owner,run,node,review,active,selected,onS
   const canView=active&&!viewed&&!archived, canFile=canArchive&&(manual||viewed);
   return <View style={{gap:8}}>
     {author&&<Label c={c} muted>{author}</Label>}
-    <View ref={marker} collapsable={false} testID="coco-current-delivery">
+    <View ref={marker} collapsable={false} testID="coco-current-delivery" style={deliveryTextStyle}>
       <Markdown>{deliveryMarkdown(summary)}</Markdown>
     </View>
     <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>

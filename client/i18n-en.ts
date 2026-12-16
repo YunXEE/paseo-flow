@@ -137,7 +137,7 @@ export const en: Readonly<Record<string, string>> = {
   "{name}更多操作": "More actions for {name}",
   "{name}的菜单": "Menu for {name}",
   "{since} 起由本节点占用，交付时释放。": "Held by this node since {since}. Released on delivery.",
-  "{title} · 第 {visit} 次交付": "{title} · Delivery {visit}",
+  "第 {visit} 次交付": "Delivery {visit}",
   "{title}分组": "{title} group",
   "{v} · {pendingArchive} 个会话待归档": "{v} · {pendingArchive} {pendingArchive:session:sessions} to archive",
   "{v} · 测试失败": "{v} · Tests failed",

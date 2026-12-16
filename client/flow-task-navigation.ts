@@ -14,7 +14,7 @@ export type TaskTarget = z.infer<typeof taskTargetSchema>;
 export function requestsCurrentVisit(target:TaskTarget,node:string,visit:number) {
   return target.view==="records"&&target.node===node&&target.visit!==undefined&&Math.max(1,target.visit)===Math.max(1,visit);
 }
-// Persisted params can select a view. Acknowledging a delivery also requires a matching sidebar action.
+// Persisted params can select a view. Acknowledging a delivery also requires a matching click in the sidebar or transcript.
 export function taskPanelRequest(route:TaskTarget|undefined, click:TaskTarget|undefined):TaskTarget|undefined {
   if (!route) return click;
   if (click && route.run===click.run && route.agent===click.agent && route.view===click.view &&
@@ -126,6 +126,17 @@ export async function openSidebarWorkspace(navigation: Pick<Navigation,"openWork
   } finally {
     finishOpening(signal);
   }
+}
+
+// The transcript is already in the right workspace. Open only its task, with the same explicit intent as a sidebar click.
+export async function openDeliveryTask(client:Pick<PluginClientContext,"workspaceLayout">,host:string,workspace:string,request:TaskTarget) {
+  const signal=begin();
+  const layout=openExplorerPanel(client,{workspaceId:workspace,panelId:taskPanelId,params:request});
+  if(!await revealExplorer(layout,signal)||signal.aborted)return false;
+  state.requested=request;
+  state.requestWorkspace=workspaceKey(host,workspace);
+  notify();
+  return true;
 }
 
 export async function openSidebarConversation(navigation: Navigation,
