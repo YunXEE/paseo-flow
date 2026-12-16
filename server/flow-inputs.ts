@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { link, mkdir, readFile, rm, stat } from "node:fs/promises";
+import { link, mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
@@ -12,7 +12,9 @@ export async function preserveFile(directory:string,base:string,r:Receipt):Promi
   const inline=r.bytes!<1024 ? pointer(await readFile(file,"utf8")) : null;
   if(inline?.oid)return {kind:"lfs",oid:inline.oid,size:inline.bytes,path:r.value};
   if(await inGitWorkTree(base)){
-    const root=await repository(base),path=relative(root,file).replaceAll("\\","/");
+    // Git expands /var aliases and Windows short names. Resolve both paths before computing a pathspec.
+    const root=await realpath(await repository(base));
+    const path=relative(root,await realpath(file)).replaceAll("\\","/");
     const commit=(await git(root,["rev-parse","--verify","HEAD"]).catch(()=>"")).trim();
     const info=commit ? await blobInfo(root,commit,path) : null;
     if(info?.lfs && info.oid===r.sha256 && info.bytes===r.bytes)
