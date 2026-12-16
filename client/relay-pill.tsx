@@ -108,7 +108,7 @@ export function RelayControl({c,project,compact,sessions,agentId,folded,toggle,s
   const row = (item: Badge) => <RelayRow key={item.agent} c={c} item={item} current={item===current} jump={jump}/>;
   return <View style={{flexDirection:"row",alignSelf:"flex-start"}}>
     <View ref={anchor} collapsable={false} testID="flow-relay-pill" style={{flexDirection:"row",alignItems:"center",gap:2,
-      height:24,borderRadius:16,borderWidth:1,borderColor:t.outline,backgroundColor:c.surface0,paddingHorizontal:2}}>
+      height:32,borderRadius:16,borderWidth:1,borderColor:t.outline,backgroundColor:c.surface0,paddingHorizontal:2}}>
       <Pressable accessibilityRole="button" accessibilityLabel={title} aria-haspopup="menu" aria-expanded={open}
         onPress={()=>setOpen(!open)} style={{...center,height:20,paddingLeft:7,paddingRight:3}}>
         <Text style={muted}>{title}</Text>
