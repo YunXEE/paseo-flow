@@ -21,7 +21,7 @@ import { RunDecisions } from "./flow-run-decisions";
 import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
-import { Button, Card, Field, Group, Heading, Label, Tabs, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
+import { Button, Card, Disclosure, Field, Group, Heading, Label, Tabs, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { nodeHost, useHostRpc } from "./owner-rpc";
 import { RunHosts } from "./flow-run-hosts";
@@ -131,6 +131,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
   const [width,setWidth]=useState(0);
   const [finding,setFinding]=useState(false);
   const [jump,setJump]=useState<Waiting|null>(null);
+  const [showCrop,setShowCrop]=useState(true);
   const handledRequest=useRef<TaskTarget|undefined>(undefined);
   const boundId=bound?.id;
   const boundVisit=boundId ? deliveryReview(r,boundId)?.visit ?? r.states[boundId]?.visit : undefined;
@@ -244,7 +245,10 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
       <RunOverview c={c} run={r} attention={attention} open={jump} toggle={kind=>setJump(jump===kind?null:kind)} close={()=>setJump(null)}
         select={selectNode} error={queryError||r.error}/>
       {r.replica&&<RunHosts c={c} run={r} node={n?.id}/>}
-      {n&&<RunCrop c={c} run={r} nodeId={n.id} select={selectNode}/>}
+      {n&&<>
+        <Disclosure c={c} title={tr("缩略流程图")} open={showCrop} onToggle={()=>setShowCrop(value=>!value)}/>
+        {showCrop&&<RunCrop c={c} run={r} nodeId={n.id} select={selectNode}/>}
+      </>}
       <Tabs c={c} items={tabs} compact={short&&width<380} active={attachment?null:view} onSelect={key=>pickView(key as View_)}
         trailing={view==="chat"&&!attachment&&<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title={tr("定位消息")} active={finding} onPress={()=>setFinding(!finding)}/>}/>
       <View style={{flex:1,minHeight:0}}>{content}</View>

@@ -79,7 +79,7 @@ function CountButton({c, anchor, tone, title, count, open, onPress}: {
     open={open} onPress={onPress} style={{flex:1, minWidth:0}}/>;
 }
 
-/** The nodes behind one of the overview's menus: each node's mark and name, what it waits on, and for how long. */
+/** The trigger already flags pending actions. Keep an individual mark only for blocked nodes. */
 function JumpItems({c, run, nodes, select}: {c: Colors; run: Run; nodes: FlowNode[]; select: (id: string) => void}) {
   const now = Date.now();
   return nodes.map(node => {
@@ -91,7 +91,8 @@ function JumpItems({c, run, nodes, select}: {c: Colors; run: Run; nodes: FlowNod
     // A node with no message of its own counts from the last message before it started.
     const since = elapsed(run.messages.findLast(message => message.node === node.id)?.at ?? state.lastInteractionAt
       ?? run.messages[state.delivery - 1]?.at, now);
-    return <MenuItem key={node.id} c={c} testID={"flow-jump-" + node.id} leading={<StatusMark c={c} tone={nodeStatus(state, node.kind)}/>}
+    return <MenuItem key={node.id} c={c} testID={"flow-jump-" + node.id}
+      leading={nodeStatus(state, node.kind) === "failed" && <StatusMark c={c} tone="failed"/>}
       title={node.name} detail={detail} note={since || undefined} onPress={() => select(node.id)}/>;
   });
 }

@@ -138,7 +138,7 @@ export function ListRow({c,leading,title,detail,onPress,trailing,label}:{c:Color
 }
 /** A row that opens and closes the part below it. Its chevron turns down while open. */
 export function Disclosure({c,title,detail,open,onToggle,inset=16}:{c:Colors;title:string;detail?:string;open:boolean;onToggle:()=>void;inset?:number}) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{expanded:open}} onPress={onToggle}
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{expanded:open}} aria-expanded={open} onPress={onToggle}
     style={state=>({flexDirection:"row",alignItems:"center",gap:8,minHeight:controlHeight(),paddingHorizontal:inset,
       backgroundColor:state.pressed||(state as Interaction).hovered?tokens(c).highlight:"transparent"})}>
     {state=><>

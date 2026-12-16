@@ -739,6 +739,7 @@ export const en: Readonly<Record<string, string>> = {
   "编辑交付项 {v}": "Edit deliverable {v}",
   "编辑第 {v} 条{label}": "Edit {label} {v}",
   "缩小": "Zoom out",
+  "缩略流程图": "Flow preview",
   "缺少事件名称": "Missing event name",
   "网格吸附": "Snap to grid",
   "网页链接": "Web link",
