@@ -19,7 +19,7 @@ paseo plugin install npm:paseo-flow
 Or from GitHub at a release tag:
 
 ```sh
-paseo plugin install git:YunXEE/paseo-flow --ref v1.7.1
+paseo plugin install git:YunXEE/paseo-flow --ref v1.7.2
 ```
 
 Once `paseo plugin ls paseo-flow` shows `running`, choose **Flow** under Settings → Sidebar → Sidebar view in Paseo. To update, run `paseo plugin update paseo-flow`. Add `--ref <tag>` for a GitHub install or `--version <version>` for an npm install.

@@ -78,6 +78,8 @@ jobs:
         run: $NPM run typecheck
       - name: test
         run: $NPM test
+      - name: Check automatic release policy
+        run: node --test scripts/release-source.test.mjs
 
   package:
     name: package

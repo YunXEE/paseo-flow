@@ -19,7 +19,7 @@ paseo plugin install npm:paseo-flow
 或从 GitHub 按发布标签安装：
 
 ```sh
-paseo plugin install git:YunXEE/paseo-flow --ref v1.7.1
+paseo plugin install git:YunXEE/paseo-flow --ref v1.7.2
 ```
 
 确认 `paseo plugin ls paseo-flow` 显示 `running` 后，在 Paseo 的「设置 → 侧边栏 → 侧栏视图」选择 **Flow**。更新时运行 `paseo plugin update paseo-flow`。从 GitHub 安装的可加 `--ref <标签>`，从 npm 安装的可加 `--version <版本>`。
