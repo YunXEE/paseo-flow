@@ -9,7 +9,7 @@ import { parseHTML } from "linkedom";
 export { TextInput } from "react-native-web";
 export const Icon = ({ name }) => h("span", { "data-icon": name });
 export const Modal = undefined, useToast = () => ({});
-let Deliverables, nodeStatusLabel;
+let Deliverables, nodeStatusLabel, actionText, RunOverview, runAttention;
 before(async () => {
   const loader = registerHooks({
     resolve(specifier, context, next) {
@@ -20,6 +20,7 @@ before(async () => {
   try {
     ({ Deliverables } = await import("../client/flow-deliverables.tsx"));
     ({ nodeStatusLabel } = await import("../client/flow-ui.tsx"));
+    ({ actionText, RunOverview, runAttention } = await import("../client/flow-run-overview.tsx"));
   } finally { loader.deregister(); }
 });
 
@@ -32,6 +33,26 @@ test("节点状态区分回复、验收、判断与阻断，汇合和 Webhook �
   assert.equal(label("blocked", { joinWaiting: true }, "human"), "等待汇合");
   assert.equal(label("blocked", {}, "webhook"), "等待事件");
   assert.equal(label("blocked"), "阻断");
+});
+
+test("待处理菜单与记录卡片共用本轮的状态和内容，阻断不会显示遗留提问", () => {
+  const agent = { id: "a", kind: "agent", name: "图标修复" };
+  const decision = { id: "b", kind: "human", name: "试玩范围\n是否包含引导关卡？" };
+  const state = { phase: "blocked", visit: 1, reason: "无权限", requiredAction: "调整交付要求", questions: [{ text: "旧问题" }] };
+  assert.equal(actionText(agent, state), "调整交付要求");
+  assert.equal(actionText(agent, { ...state, requiredAction: undefined }), "无权限");
+  assert.equal(actionText(agent, { ...state, phase: "running" }), "旧问题");
+  assert.equal(actionText(agent, { ...state, phase: "waiting", reason: "新的问题" }), "新的问题");
+  assert.equal(actionText(agent, { ...state, phase: "waiting", pendingSubmission: { summary: "验收这份报告" } }), "验收这份报告");
+  const gate = { phase: "blocked", visit: 1, reason: "等你判断" };
+  assert.equal(actionText(decision, gate), "是否包含引导关卡？");
+  assert.equal(actionText(decision, { ...gate, joinWaiting: true }), "");
+
+  const run = { status: "active", graph: { name: "测试", nodes: [agent, decision] }, states: { a: state, b: gate }, messages: [] };
+  const markup = renderToStaticMarkup(h(RunOverview, { c, run, attention: runAttention(run), open: null }));
+  const doc = parseHTML(markup).document;
+  assert.equal(doc.querySelectorAll('[aria-haspopup="menu"]').length, 2);
+  assert.equal(doc.querySelector('[data-testid^="flow-status-"]'), null);
 });
 
 const c = { surface0: "#fff", surface1: "#fafafa", surface2: "#eee", foreground: "#222",

@@ -1,8 +1,7 @@
-import { useRef, type RefObject } from "react";
+import { useRef } from "react";
 import { Text, View } from "react-native";
-import { attentionKind, type FlowNode, type Run } from "../shared/flow";
-import { DropdownTrigger, MenuItem, nodeStatus, nodeStatusLabel, phaseKey, type Colors, type PhaseKey } from "./flow-ui";
-import { StatusMark, type StatusTone } from "./status-mark";
+import { attentionKind, type Execution, type FlowNode, type Run } from "../shared/flow";
+import { DropdownTrigger, MenuItem, nodeStatusLabel, phaseKey, phaseTone, type Colors, type PhaseKey } from "./flow-ui";
 import { RunProgressBar } from "./run-progress";
 import { Popover } from "./popover";
 import { chinese, tr, trText } from "./i18n";
@@ -32,6 +31,15 @@ function elapsed(from: string | undefined, now: number) {
 }
 const firstLine = (text: string) => text.split(/\r?\n/).find(line => line.trim())?.trim() ?? "";
 
+/** Preview the current request shown in records. A previous question must not override a block. */
+export function actionText(node: FlowNode, state: Execution) {
+  const action = attentionKind(state, node.kind);
+  if (action === "blocked") return state.requiredAction || trText(state.reason) || tr("本轮没有记录说明。");
+  if (action === "delivery") return state.pendingSubmission?.summary ?? "";
+  if (action === "reply") return (state.phase === "running" ? state.questions?.[0]?.text : trText(state.reason)) || tr("本轮没有记录说明。");
+  if (action === "decision") return node.name.split(/\r?\n/).slice(1).join("\n").trim() || trText(state.reason);
+  return "";
+}
 
 /** The run's name, its progress and one menu for each kind of node that waits on the user. Picking a node jumps to it. */
 export function RunOverview({c, run, attention, open, toggle, close, select, error}: {
@@ -59,8 +67,10 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
     </View>
     {items>0&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{tr("已交付 {done}/{total} 项 · 待验收 {pending} 项",{done:delivered,total:items,pending:reviews})}</Text>}
     {attention.blocked.length + attention.waiting.length > 0 && <View style={{flexDirection:"row", gap:6}}>
-      {attention.blocked.length > 0 && <CountButton c={c} anchor={blocked} tone="failed" title={tr("阻断")} count={attention.blocked.length} open={open === "blocked"} onPress={() => toggle("blocked")}/>}
-      {attention.waiting.length > 0 && <CountButton c={c} anchor={waiting} tone="needs_input" title={tr("待处理")} count={attention.waiting.length} open={open === "waiting"} onPress={() => toggle("waiting")}/>}
+      {attention.blocked.length > 0 && <DropdownTrigger c={c} anchor={blocked} title={tr("阻断") + " · " + attention.blocked.length}
+        center open={open === "blocked"} onPress={() => toggle("blocked")} style={{flex:1, minWidth:0}}/>}
+      {attention.waiting.length > 0 && <DropdownTrigger c={c} anchor={waiting} title={tr("待处理") + " · " + attention.waiting.length}
+        center open={open === "waiting"} onPress={() => toggle("waiting")} style={{flex:1, minWidth:0}}/>}
     </View>}
     {!!error && <Text selectable style={{color:c.statusDanger, fontSize:13}}>{error}</Text>}
     {/* The right-hand menu ends under its own button, so both stay inside the room. */}
@@ -71,28 +81,18 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
   </View>;
 }
 
-/** The shared dropdown trigger with a status mark and the count, sharing its row with its neighbor. */
-function CountButton({c, anchor, tone, title, count, open, onPress}: {
-  c: Colors; anchor: RefObject<View | null>; tone: StatusTone; title: string; count: number; open: boolean; onPress: () => void;
-}) {
-  return <DropdownTrigger c={c} anchor={anchor} title={title + " · " + count} leading={<StatusMark c={c} tone={tone}/>} center
-    open={open} onPress={onPress} style={{flex:1, minWidth:0}}/>;
-}
-
-/** The trigger already flags pending actions. Keep an individual mark only for blocked nodes. */
 function JumpItems({c, run, nodes, select}: {c: Colors; run: Run; nodes: FlowNode[]; select: (id: string) => void}) {
   const now = Date.now();
   return nodes.map(node => {
     const state = run.states[node.id];
     // The same words as the node's card in its records, then what the card says.
     const title = nodeStatusLabel(state, node.kind);
-    const text = firstLine(state.pendingSubmission?.summary ?? state.questions?.[0]?.text ?? (state.requiredAction || trText(state.reason)));
-    const detail = text ? title + (chinese() ? "：" : ": ") + text : title;
+    const text = firstLine(actionText(node, state));
+    const detail = <><Text style={{color:phaseTone(c, state, node.kind), fontWeight:"500"}}>{title}{text && (chinese() ? "：" : ": ")}</Text>{text}</>;
     // A node with no message of its own counts from the last message before it started.
     const since = elapsed(run.messages.findLast(message => message.node === node.id)?.at ?? state.lastInteractionAt
       ?? run.messages[state.delivery - 1]?.at, now);
     return <MenuItem key={node.id} c={c} testID={"flow-jump-" + node.id}
-      leading={nodeStatus(state, node.kind) === "failed" && <StatusMark c={c} tone="failed"/>}
-      title={node.name} detail={detail} note={since || undefined} onPress={() => select(node.id)}/>;
+      title={firstLine(node.name)} detail={detail} note={since || undefined} onPress={() => select(node.id)}/>;
   });
 }

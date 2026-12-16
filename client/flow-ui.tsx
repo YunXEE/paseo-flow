@@ -235,7 +235,7 @@ export function Menu({c,children,label,style}:{c:Colors;children:ReactNode;label
  * keyboard is on, drawn as the mouse's hover.
  */
 export function MenuItem({c,leading,title,detail,note,selected,active=false,disabled=false,destructive=false,touch=false,onPress,onHover,testID}:{c:Colors;leading?:ReactNode;title:string;
-  detail?:string;note?:string;selected?:boolean;active?:boolean;disabled?:boolean;destructive?:boolean;touch?:boolean;onPress:()=>void;onHover?:()=>void;testID?:string}) {
+  detail?:ReactNode;note?:string;selected?:boolean;active?:boolean;disabled?:boolean;destructive?:boolean;touch?:boolean;onPress:()=>void;onHover?:()=>void;testID?:string}) {
   return <MenuRow c={c} Icon={Icon} testID={testID} label={title} detail={detail} selected={selected} active={active} disabled={disabled} destructive={destructive} touch={touch}
     onPress={onPress} onHoverIn={onHover} leading={typeof leading==="string"?<Icon name={leading} size={14} color={c.foregroundMuted}/>:leading}
     trailing={note?<View style={{flexDirection:"row",alignItems:"center",gap:8}}>

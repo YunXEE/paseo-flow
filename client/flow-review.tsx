@@ -1,7 +1,7 @@
 import {useState} from "react";
 import {Text,View} from "react-native";
 import {attentionLabels,humanAction,reviseDelivery,type Run,type WorkNode} from "../shared/flow";
-import {Button,Field,Group,Label,ToggleRow,useFailure,type Colors} from "./flow-ui";
+import {Button,Field,Group,Label,ToggleRow,phaseTones,useFailure,type Colors} from "./flow-ui";
 import {Deliverables} from "./flow-deliverables";
 import {SubmissionEvidence} from "./flow-node-history";
 import {nodeHost,useHostRpc} from "./owner-rpc";
@@ -56,8 +56,8 @@ export function DeliveryDetails({c,run,node,refresh}:Props) {
   const next=node.next.map(id=>run.graph.nodes.find(n=>n.id===id)?.name).join(" · ");
   return <View style={{gap:8}}>
     {!!round&&<Label c={c} muted>{tr("工作区第 {n} 轮 · 交付要求 v{version}",{n:round.round,version})}</Label>}
-    {!!s.questions?.length&&<View style={{gap:4}}>
-      <Label c={c}>{tr(attentionLabels.reply)} · {tr("请在 Paseo 原会话回复")}</Label>
+    {(s.phase==="running"||s.phase==="waiting")&&!!s.questions?.length&&<View style={{gap:4}}>
+      <Label c={c}><Text style={{color:phaseTones(c).waiting}}>{tr(attentionLabels.reply)}</Text> · {tr("请在 Paseo 原会话回复")}</Label>
       {s.questions.map(q=><Text key={q.id} selectable style={{color:c.foreground}}>{q.text}</Text>)}
     </View>}
     {s.returned?.map(({candidate,note})=><Returned key={candidate.id} c={c} run={run} node={node} candidate={candidate} note={note}/>)}

@@ -6,7 +6,7 @@ import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { getRun, humanAction, deliveryReview, isWaitingForJoin, profilesRpc, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
 import { Review, DeliveryDetails } from "./flow-review";
 import { RunCrop } from "./flow-run-crop";
-import { RunOverview, runAttention, type Waiting } from "./flow-run-overview";
+import { RunOverview, actionText, runAttention, type Waiting } from "./flow-run-overview";
 import { NodeInspector } from "./flow-node-inspector";
 import { NodeChanges } from "./flow-node-changes";
 import { RunAppendForm } from "./flow-run-append";
@@ -192,8 +192,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
     {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} c={c} run={r} node={n} refresh={refresh}/>}
     {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit,s.questionId])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):palette.needs_input}
-      asking={!!agentWaiting} title={agentWaiting?nodeStatusLabel(s,n.kind):s.requiredAction?tr("需要你处理"):tr("阻断原因")}
-      reason={(agentBlocked&&s.requiredAction)||trText(s.reason)||tr("本轮没有记录说明。")} busy={busy} reply={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"answer",submissionId:s.questionId,suggestion}))}
+      asking={!!agentWaiting} title={nodeStatusLabel(s,n.kind)}
+      reason={actionText(n,s)} busy={busy} reply={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"answer",submissionId:s.questionId,suggestion}))}
       retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
     {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<ActionCard c={c} tone={palette.needs_input} icon="ClipboardCheck" title={nodeStatusLabel(s,n.kind)}>
       <Markdown>{s.pendingSubmission.summary}</Markdown>

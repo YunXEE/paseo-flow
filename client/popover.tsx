@@ -138,7 +138,7 @@ type Interaction = PressableStateCallbackType & { hovered?: boolean; focused?: b
  */
 export function MenuRow({ c, Icon, label, detail, leading, trailing, value, selected, next = false, indicator = false, active = false,
   disabled = false, destructive = false, touch = false, onPress, onHoverIn, accessibilityLabel, testID, anchor, onPointerEnter, onPointerLeave }: {
-  c: Colors; Icon: Glyph; label: string; detail?: string; leading?: ReactNode; trailing?: ReactNode; value?: string; selected?: boolean;
+  c: Colors; Icon: Glyph; label: string; detail?: ReactNode; leading?: ReactNode; trailing?: ReactNode; value?: string; selected?: boolean;
   next?: boolean; indicator?: boolean; active?: boolean; disabled?: boolean; destructive?: boolean; touch?: boolean; onPress: () => void; onHoverIn?: () => void;
   accessibilityLabel?: string; testID?: string; anchor?: Ref<View>; onPointerEnter?: (e: PointerEvent) => void; onPointerLeave?: (e: PointerEvent) => void;
 }) {
