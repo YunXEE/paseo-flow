@@ -8,16 +8,6 @@ export function deliveryContent(text:string) {
   return {pending, label:!prefix?"":pending?tr(attentionLabels.delivery):tr("已交付"), body:text.slice(prefix?.[0].length??0)};
 }
 
-// Only the transcript preview is plain text. Details always use the original Markdown, links and hashes.
-export function deliveryExcerpt(body:string) {
-  const first=body.trim().replace(/^#{1,6}[ \t]+([^\n]+)\n\s*/,"$1 ").split(/\r?\n[ \t]*\r?\n/,1)[0];
-  return first.replace(/^[ \t]*(?:#{1,6}|[-*+>])[ \t]+/gm,"")
-    .replace(/!?\[([^\]\n]+)\]\([^)\n]*\)/g,"$1")
-    .replace(/\x60+|\*\*/g,"")
-    .replace(/\b([a-f0-9]{10})[a-f0-9]{54}\b/gi,"$1…")
-    .replace(/\s+/g," ").trim();
-}
-
 export function deliveryMarkdown(text: string) {
   const {label,body}=deliveryContent(text);
   return label?label+"\n\n"+body:body;

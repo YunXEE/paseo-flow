@@ -10,12 +10,12 @@ import { currentTaskRequest } from "../client/flow-task-navigation.ts";
 
 export { TextInput } from "react-native-web";
 export const Icon=()=>null, Modal=undefined, useToast=()=>({});
-export const Markdown=({children})=>h("article",null,children);
+export const Markdown=({children})=>h("article",null,children,h("a",{href:"#report"}));
 export const useTranslation=undefined, defineTranslations=undefined;
 let read;
 export const useRpc=contract=>input=>{assert.equal(contract.name,getRun.name);return read(input);};
 
-test("会话交付卡只展示结果，点击定位本轮记录，失联或旧轮次保留完整原文",async t=>{
+test("会话交付卡直接呈现完整 Markdown，点击定位本轮记录，失联或旧轮次不误跳",async t=>{
   const hooks=registerHooks({resolve(specifier,context,next){
     if(specifier==="@getpaseo/plugin/client" || specifier==="@getpaseo/plugin/client/ui")
       return {url:import.meta.url,shortCircuit:true};
@@ -36,7 +36,7 @@ test("会话交付卡只展示结果，点击定位本轮记录，失联或旧�
       get:()=>({explorer:{visible}}),explorer:{show(){visible=true;}},
     }),
   });
-  const body="**检查完成**，见 [清单](docs/report.md)。\n\n- SHA-256 "+"a".repeat(64);
+  const body="**检查完成**，见 [清单](docs/report.md)。"+"保留后续结论。".repeat(35)+"\n\n- SHA-256 "+"a".repeat(64)+"\n\n末段";
   const data={run:"r",agent:"a",node:"task",visit:2,seq:9,title:"核查\n副标题",summary:"已交付 · "+body};
   const render=(entry)=>root.render(h(Component,{host:{id:"test"},agentId:"a",item:{data:entry},
     timestamp:new Date(2026,1,1,9,8),theme:{colors:{surface0:"#fff"}}}));
@@ -51,12 +51,14 @@ test("会话交付卡只展示结果，点击定位本轮记录，失联或旧�
     assert.fail(doc.body.textContent);
   };
   const button=()=>doc.querySelector('[role="button"]');
-  const click=()=>button().dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
+  const click=(target=button())=>target.dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
   render(data);
   await eventually(button);
   assert.equal(doc.querySelectorAll('[role="button"]').length,1);
-  assert.match(doc.body.textContent,/核查 · 第 2 次交付09:08已交付检查完成，见 清单/);
-  assert.doesNotMatch(doc.body.textContent,/归档|待查看|副标题|docs\/report|SHA-256|a{64}/);
+  assert.equal(doc.body.textContent,"核查 · 第 2 次交付09:08已交付"+body);
+  assert.doesNotMatch(doc.body.textContent,/归档|待查看|副标题/);
+  assert.equal(doc.querySelector("article").textContent,body);
+  click(doc.querySelector("article a"));
   assert.equal(reads,0);
   click();
   await eventually(()=>visible);
@@ -67,15 +69,13 @@ test("会话交付卡只展示结果，点击定位本轮记录，失联或旧�
 
   state.visit=3;state.review.visit=3;
   click();
-  await eventually(()=>doc.querySelector("article"));
+  await eventually(()=>reads===2);
   assert.equal(doc.querySelector("article").textContent,body);
-  click();
-  await eventually(()=>!doc.querySelector("article"));
-  read=async()=>{throw Error("offline");};
+  read=async()=>{reads++;throw Error("offline");};
   render({...data,seq:10,summary:"提交待验 · "+body});
   await eventually(()=>doc.body.textContent.includes("待验收"));
   click();
-  await eventually(()=>doc.querySelector("article"));
+  await eventually(()=>reads===3);
   assert.equal(doc.querySelector("article").textContent,body);
   assert.equal(panels.length,1);
   assert.doesNotMatch(doc.body.textContent,/归档/);

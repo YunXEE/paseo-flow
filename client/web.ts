@@ -107,6 +107,13 @@ export function canvasPaletteDrag(platform:string,view:unknown,kind:FlowNode["ki
   el.draggable=true;el.addEventListener("dragstart",start);
   return ()=>{el.draggable=previous;el.removeEventListener("dragstart",start);};
 }
+/** Nested Markdown links and copy controls own their click, even inside a pressable card. */
+export function isNestedControl(target:unknown, container:unknown) {
+  const element=target as {closest?:(selector:string)=>unknown}|null;
+  const control=element?.closest?.('a,button,input,[role="link"],[role="button"]');
+  return !!control && control!==container;
+}
+
 /** Whether the user has text selected on the page, so a press that ends a drag-select does not also toggle a card. */
 export function hasTextSelection(platform:string):boolean {
   if(platform!=="web")return false;

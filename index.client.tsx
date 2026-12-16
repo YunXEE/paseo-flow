@@ -35,9 +35,8 @@ export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({id:"project-settings",title:label("projectSettings"),icon:"FolderCog",Component:ProjectSettings});
   client.addSettingsScreen({id:"developer",title:label("developer"),icon:"Code",Component:p=><DeveloperSettings key={p.host.id} {...p} client={client}/>});
   client.addSettingsScreen({id:"flow-data",title:label("flowData"),icon:"Database",Component:p=><FlowDataSettings key={p.host.id} {...p}/>});
-  // The Explorer keeps only the Flow task, beside the node's conversation. It opens at least 640 wide; Paseo narrows it
-  // in small windows so the conversation keeps 360.
-  client.addWorkspacePanel({id:taskPanelId,title:label("task"),icon:"Route",locations:["explorer"],minWidth:640,
+  // Leave both Explorer panels at Paseo's native, user-resizable width.
+  client.addWorkspacePanel({id:taskPanelId,title:label("task"),icon:"Route",locations:["explorer"],
     params:taskTargetSchema.partial(),Component:(p:PluginWorkspacePanelProps<Partial<TaskTarget>>)=><TaskPanel {...p} client={client}/>});
   // A node workspace opens its run's graph as a tab in the middle, from the 「运行图」 header button.
   client.addWorkspacePanel({id:runGraphPanelId,title:label("runGraph"),icon:"Route",locations:["workspace"],params:runGraphParams,
@@ -45,7 +44,7 @@ export default function contribute(client: PluginClientContext) {
   const stopClaims = client.addComposerPillItem({id:"run-graph-button",title:label("runGraph"),Component:p=><RunGraphHeaderClaim {...p} client={client}/>});
   // With 「Git LFS 支持」 on, the LFS files a workspace changed get a pill of their own beside Paseo's diff pill. It opens
   // Flow 更改 in the Explorer, which lists the Git and LFS changes apart.
-  client.addWorkspacePanel({id:changesPanelId,title:label("changes"),icon:"GitCompareArrows",locations:["explorer"],minWidth:640,params:changesParams,
+  client.addWorkspacePanel({id:changesPanelId,title:label("changes"),icon:"GitCompareArrows",locations:["explorer"],params:changesParams,
     Component:ChangesPanel});
   const stopLfs = client.addComposerPillItem({id:"lfs",title:"LFS",Component:p=><LfsPill {...p} client={client}/>});
   const flow = {id:"flow", title:label("openLibrary"), icon:"Route", context:"global"} as const;

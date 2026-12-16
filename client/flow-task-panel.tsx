@@ -38,7 +38,7 @@ export function TaskPanel(p: PluginWorkspacePanelProps<Partial<TaskTarget>> & { 
   }, [host.id,workspaceId,owner,p.layout.platform]);
   return <View ref={marker} testID="coco-flow-task" style={{flex:1,minHeight:0,minWidth:0}}>
     {target ? <RunRoom key={JSON.stringify([host.id,workspaceId,target.run,target.agent])} c={theme.colors} host={host.id} runId={target.run}
-    taskWorkspace={workspaceId} initialAgent={target.agent} initialView={target.view} request={request} setTabTitle={tab.setTitle}
+    taskWorkspace={workspaceId} initialAgent={target.agent} initialView={target.view} request={request}
     compact={p.layout.compact}/> :
     <View style={{padding:16}}><Label c={theme.colors} muted>{tr("在侧栏展开工作区，选择一个 Flow 任务。")}</Label></View>}
   </View>;

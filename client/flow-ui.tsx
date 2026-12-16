@@ -267,8 +267,8 @@ export function ProfileAvatar({c,source,icon,color}:{c:Colors;source:"profile"|"
 }
 // `label` names the tab for assistive tech when its visible title is a short form.
 export interface TabItem { key:string; title:string; label?:string; disabled?:boolean }
-export function Tabs({c,items,active,onSelect,trailing}:{c:Colors;items:readonly TabItem[];active:string|null;onSelect:(key:string)=>void;trailing?:ReactNode}) {
-  return <View accessibilityRole="tablist" style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:20,paddingHorizontal:16,minHeight:42,borderBottomWidth:1,borderColor:c.border}}>
+export function Tabs({c,items,active,onSelect,trailing,compact=false}:{c:Colors;items:readonly TabItem[];compact?:boolean;active:string|null;onSelect:(key:string)=>void;trailing?:ReactNode}) {
+  return <View accessibilityRole="tablist" style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:compact?10:20,paddingHorizontal:16,minHeight:42,borderBottomWidth:1,borderColor:c.border}}>
     {items.map(item=>{
       const selected=item.key===active;
       return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label??item.title} accessibilityState={{selected,disabled:item.disabled}}

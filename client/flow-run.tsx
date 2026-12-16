@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc } from "@getpaseo/plugin/client";
@@ -25,7 +25,7 @@ import { Button, Card, Field, Group, Heading, Label, Tabs, nodeStatusLabel, phas
 import { statusPalette } from "./status-colors";
 import { nodeHost, useHostRpc } from "./owner-rpc";
 import { RunHosts } from "./flow-run-hosts";
-import { tr, trText } from "./i18n";
+import { chinese, tr, trText } from "./i18n";
 
 // What a stopped or asking agent needs from the user. The action sits at the bottom of the card:
 // Replies carry the displayed request ID and go back to the same visit.
@@ -71,7 +71,7 @@ function HumanDecision({c,run,node,visit,owner,refresh}:{c:Colors;run:string;nod
 }
 interface Props {
   c:Colors; runId:string; host:string; taskWorkspace?:string; initialAgent?:string; initialView?:TaskTarget["view"]; request?:TaskTarget;
-  setTabTitle?:(title:string|null)=>void; compact?:boolean;
+  compact?:boolean;
 }
 export function RunRoom(props:Props) {
   const get=useRpc(getRun);
@@ -106,11 +106,9 @@ function ActionCard({c,tone,icon,title,actions,children}:{c:Colors;tone:string;i
     {!!actions&&<Group>{actions}</Group>}
   </Card>;
 }
-// Below this width the tabs show their short names.
-const shortTabsWidth=440;
 type View_="records"|"inspector"|"changes"|"chat"|"decisions";
 
-function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,setTabTitle,compact=false}:Props & {
+function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,compact=false}:Props & {
   run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>; refreshDecision:()=>Promise<unknown>;
 }) {
   const post=useRpc(sendChat),readProfiles=useRpc(profilesRpc);
@@ -158,12 +156,6 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
   // A node added in the graph lives in the run's draft until it is applied. It has no records or changes yet, so picking it opens its settings.
   const pending=!!nodeId&&!n;
   useLayoutEffect(()=>{if(pending&&(view==="records"||view==="changes"))switchView("inspector");},[nodeId,pending]);
-  const nodeName=n?.name;
-  useEffect(()=>{
-    if (!setTabTitle) return;
-    setTabTitle(nodeName ? tr("Flow 任务 · {nodeName}",{nodeName}) : null);
-    return ()=>setTabTitle(null);
-  },[setTabTitle,nodeName]);
   const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
   const closed=r.status==="closed"||r.status==="closing";
   const agentBlocked=n?.kind==="agent"&&s&&waitingForAction&&s.visit>0;
@@ -189,7 +181,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     try{const result=await fn();await refresh();after?.(result);}catch(e){failure(e);}finally{sending.current=false;setBusy(false);}
   }
 
-  const short=width>0&&width<shortTabsWidth;
+  const short=width>0&&width<(chinese()?440:560);
   const tabs=[{key:"records",title:short?tr("记录"):tr("节点记录"),label:tr("节点记录")},{key:"inspector",title:short?tr("说明"):tr("节点说明"),label:tr("节点说明")},
     {key:"changes",title:short?tr("更改"):tr("节点更改"),label:tr("节点更改")},
     {key:"chat",title:short?tr("群聊"):tr("Flow 群聊"),label:tr("Flow 群聊")},{key:"decisions",title:short?tr("决策"):tr("用户决策"),label:tr("用户决策")}];
@@ -253,7 +245,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
         select={selectNode} error={queryError||r.error}/>
       {r.replica&&<RunHosts c={c} run={r} node={n?.id}/>}
       {n&&<RunCrop c={c} run={r} nodeId={n.id} select={selectNode}/>}
-      <Tabs c={c} items={tabs} active={attachment?null:view} onSelect={key=>pickView(key as View_)}
+      <Tabs c={c} items={tabs} compact={short&&width<380} active={attachment?null:view} onSelect={key=>pickView(key as View_)}
         trailing={view==="chat"&&!attachment&&<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title={tr("定位消息")} active={finding} onPress={()=>setFinding(!finding)}/>}/>
       <View style={{flex:1,minHeight:0}}>{content}</View>
     </View>

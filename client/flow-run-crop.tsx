@@ -7,7 +7,7 @@ import { FlowSurface } from "./flow-surface";
 import { nodeStatusLabel, type Colors } from "./flow-ui";
 import { tr } from "./i18n";
 
-// The selected node sits a quarter of the way in and halfway down, so the crop shows where its work goes next.
+// Leave room for successors, but keep the selected node inside a narrow Explorer.
 const zoom = .9, anchor = {x:.25, y:.5};
 const height = 200;
 
@@ -19,7 +19,8 @@ export function RunCrop({c, run, nodeId, select}: {c: Colors; run: Run; nodeId: 
   const delivered = useMemo(() => deliveredOutputs(run), [run]);
   const node = graph.nodes.find(candidate => candidate.id === nodeId);
   const size = {width, height};
-  const camera = node ? {zoom, x:width * anchor.x - (node.x + nodeWidth / 2) * zoom, y:height * anchor.y - (node.y + nodeHeight(node) / 2) * zoom}
+  const centerX = Math.min(width / 2, Math.max(width * anchor.x, nodeWidth * zoom / 2 + 16));
+  const camera = node ? {zoom, x:centerX - (node.x + nodeWidth / 2) * zoom, y:height * anchor.y - (node.y + nodeHeight(node) / 2) * zoom}
     : {zoom, x:0, y:0};
   return <View style={{paddingTop:8, paddingHorizontal:16, paddingBottom:12}}>
     <View testID="flow-run-crop" onLayout={event => {const next = Math.round(event.nativeEvent.layout.width); setWidth(old => old === next ? old : next);}}
