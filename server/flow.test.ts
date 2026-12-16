@@ -337,13 +337,24 @@ test("运行的轮次是交付次数；只有一个节点等你时列出它的�
   run.states.gate.phase="blocked";run.states.gate.visit=1;
   assert.deepEqual(runAttention(run),{waiting:1,blocked:1});
   run.states.b.phase="done";
-  assert.deepEqual(runAttention(run),{waiting:1,blocked:0,urgent:"等你决定"});
+  assert.deepEqual(runAttention(run),{waiting:1,blocked:0,urgent:"待判断"});
   append(run,"system","Flow","已交付 · 第二次","a");
   run.messages.at(-1)!.visit=2;
   assert.equal(runRound(run),2);
-  assert.deepEqual(flowIndex({version:1,drawings:[],runs:[run]}).runs.map(r=>[r.round,r.waiting,r.blocked,r.urgent]),[[2,1,0,"等你决定"]]);
+  assert.deepEqual(flowIndex({version:1,drawings:[],runs:[run]}).runs.map(r=>[r.round,r.waiting,r.blocked,r.urgent]),[[2,1,0,"待判断"]]);
   run.status="closed";
   assert.deepEqual(runAttention(run),{waiting:0,blocked:0});
+});
+test("原生提问和 Flow 提问均待回复，提交候选后显示待验收",()=>{
+  const run=makeRun(graph(work("a")),"attention");
+  const s=run.states.a;
+  s.questions=[{id:"q",visit:s.visit,text:"选择范围"}];
+  assert.deepEqual(runAttention(run),{waiting:1,blocked:0,urgent:"待回复"});
+  s.questions=undefined;
+  s.phase="waiting";
+  assert.deepEqual(runAttention(run),{waiting:1,blocked:0,urgent:"待回复"});
+  s.pendingSubmission={visit:s.visit,summary:"提交候选"};
+  assert.deepEqual(runAttention(run),{waiting:1,blocked:0,urgent:"待验收"});
 });
 test("旧主机可读取包含无项目 Flow 的完整列表，兼容字段只出现在旧响应里",()=>{
   const {project: _legacyProject,...unscoped}=graph(work("start"));

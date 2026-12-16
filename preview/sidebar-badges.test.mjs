@@ -277,7 +277,7 @@ test("a run's group shows the shared progress bar, done/total with what holds th
   // The fold chevron sits at the right end of the header, after the title and the count.
   assert.ok(header.innerHTML.indexOf("ChevronDown") > header.innerHTML.indexOf("2/8"));
   const state = document.querySelector('[data-testid="coco-flow-state"]');
-  assert.equal(state.textContent, "待确认交付");
+  assert.equal(state.textContent, "待验收");
   assert.match(state.getAttribute("style"), /color:(?:#db932e|rgba?\(219,\s*147,\s*46)/);
 });
 

@@ -1,6 +1,6 @@
 import {useState} from "react";
 import {Text,View} from "react-native";
-import {humanAction,reviseDelivery,type Run,type WorkNode} from "../shared/flow";
+import {attentionLabels,humanAction,reviseDelivery,type Run,type WorkNode} from "../shared/flow";
 import {Button,Field,Group,Label,ToggleRow,useFailure,type Colors} from "./flow-ui";
 import {Deliverables} from "./flow-deliverables";
 import {SubmissionEvidence} from "./flow-node-history";
@@ -57,13 +57,13 @@ export function DeliveryDetails({c,run,node,refresh}:Props) {
   return <View style={{gap:8}}>
     {!!round&&<Label c={c} muted>{tr("工作区第 {n} 轮 · 交付要求 v{version}",{n:round.round,version})}</Label>}
     {!!s.questions?.length&&<View style={{gap:4}}>
-      <Label c={c}>{tr("请在 Paseo 原会话回答")}</Label>
+      <Label c={c}>{tr(attentionLabels.reply)} · {tr("请在 Paseo 原会话回复")}</Label>
       {s.questions.map(q=><Text key={q.id} selectable style={{color:c.foreground}}>{q.text}</Text>)}
     </View>}
     {s.returned?.map(({candidate,note})=><Returned key={candidate.id} c={c} run={run} node={node} candidate={candidate} note={note}/>)}
     {possible&&(!editing?<Button c={c} size="sm" tone="outline" title={tr("修改本次交付要求")} onPress={()=>edit(true)}/>:
       <View style={{gap:10,padding:12,borderRadius:10,borderWidth:1,borderColor:c.border}}>
-        <Label c={c}>{tr("只影响本次运行，待验稿会退回。阻断节点仍需重试。")}</Label>
+        <Label c={c}>{tr("只影响本次运行，待验收的交付会退回。阻断节点仍需重试。")}</Label>
         {!!next&&<Label c={c} muted>{tr("直接下游 · {next}",{next})}</Label>}
         {!preview?<><Deliverables c={c} items={items} change={change}/>
           <Field c={c} title={tr("修改原因")} value={reason} onChange={setReason} maxLength={2000} multi/>

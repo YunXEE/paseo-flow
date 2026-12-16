@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentRef, WorkspaceRef } from "@getpaseo/plugin/client";
 import type { Execution, Message } from "../shared/flow";
-import { chatAuthorColors, formatChatTime, nodeHistory } from "./flow-history";
+import { chatAuthorColors, deliveryMarkdown, formatChatTime, nodeHistory, shownText } from "./flow-history";
+import { runHold } from "./run-labels";
 import { ChatScrollPosition, findChatReference } from "./flow-chat-scroll";
 import { prepareChatMessage, recipientLabel } from "./flow-chat-target";
 import { currentTaskRequest, openLibraryEntry, openSidebarConversation, openSidebarWorkspace, requestsCurrentVisit, sidebarAgent, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
@@ -10,6 +11,16 @@ import { deliveryIsVisible, observeRunVisibility } from "./web";
 import { hostRpcSources } from "./host-rpc";
 import { parseHTML } from "linkedom";
 import { decodeArtifactText, emptyText, nextText } from "./flow-artifact-text";
+
+test("旧主机摘要和历史记录采用相同的状态词，保留用户正文",()=>{
+  const hold=(urgent:string)=>runHold({urgent} as Parameters<typeof runHold>[0]);
+  assert.equal(hold("待确认交付"),"待验收");
+  assert.equal(hold("等你决定"),"待判断");
+  assert.equal(deliveryMarkdown("提交待验 · 测试结果"),"待验收\n\n测试结果");
+  assert.equal(shownText({actor:"system",text:"提交待验 · 测试结果"}),"待验收 · 测试结果");
+  assert.equal(shownText({actor:"agent",text:"等用户答复 · 是否继续？"}),"待回复 · 是否继续？");
+  assert.equal(shownText({actor:"user",text:"等用户答复 · 是否继续？"}),"等用户答复 · 是否继续？");
+});
 
 test("恢复原生页签只切换显示目标，当前节点本轮的侧栏点击才允许记录已读",()=>{
   const route:TaskTarget={run:"run",agent:"agent",view:"records",node:"node",visit:2};

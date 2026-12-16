@@ -2,7 +2,7 @@ import { Children, forwardRef, isValidElement, useCallback, useLayoutEffect, use
 import { Platform, Pressable, Switch, Text, TextInput, View, processColor, type PressableStateCallbackType, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal, TextInput as PaseoInput, useToast, type ModalComponent } from "@getpaseo/plugin/client/ui";
-import { isWaitingForJoin, progressKey, type Execution, type FlowNode, type ProgressKey, type Run } from "../shared/flow";
+import { attentionKind, attentionLabels, progressKey, type Execution, type FlowNode, type ProgressKey, type Run } from "../shared/flow";
 import { fitDescriptionInput } from "./web";
 import { borderAccent, statusPalette, translucent } from "./status-colors";
 import { phaseTones } from "./run-progress";
@@ -327,7 +327,7 @@ export const Input=forwardRef<TextInput,Omit<TextInputProps,"style"|"placeholder
   </View>;
 });
 /** A labelled Paseo text field. `heading` labels it like a section, and `bare` leaves the label out where a tab or header above already names it. */
-export function Field({c,title,value,onChange,multi=false,autoGrow=false,secure=false,hint,heading=false,bare=false,maxLength,minHeight,trailing}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;autoGrow?:boolean;secure?:boolean;hint?:string;heading?:boolean;bare?:boolean;maxLength?:number;minHeight?:number;trailing?:ReactNode}) {
+export function Field({c,title,value,onChange,multi=false,autoGrow=false,secure=false,hint,heading=false,bare=false,maxLength,minHeight,lineHeight,trailing}:{c:Colors;title:string;value:string;onChange:(s:string)=>void;multi?:boolean;autoGrow?:boolean;secure?:boolean;hint?:string;heading?:boolean;bare?:boolean;maxLength?:number;minHeight?:number;lineHeight?:number;trailing?:ReactNode}) {
   const multiline=multi||autoGrow;
   const state=useFieldState();
   const props:TextInputProps={accessibilityLabel:title,value,onChangeText:onChange,multiline,secureTextEntry:secure,maxLength,placeholder:hint,placeholderTextColor:c.foregroundMuted,
@@ -336,7 +336,7 @@ export function Field({c,title,value,onChange,multi=false,autoGrow=false,secure=
     <Text style={{color:c.foregroundMuted,fontSize:14,lineHeight:20}}>{title}</Text>;
   return <View style={{gap:8}}>
     {bare?null:trailing?<View style={{flexDirection:"row",alignItems:"center",gap:8}}><View style={{flex:1,minWidth:0}}>{label}</View>{trailing}</View>:label}
-    <View {...state.pointer}>{autoGrow?<DescriptionInput {...props}/>:<PaseoInput {...props}/>}</View>
+    <View {...state.pointer}>{autoGrow?<DescriptionInput {...props} lineHeight={lineHeight}/>:<PaseoInput {...props}/>}</View>
   </View>;
 }
 export function DescriptionInput({lineHeight=20,...props}:TextInputProps&{lineHeight?:number}) {
@@ -352,17 +352,15 @@ export function DescriptionInput({lineHeight=20,...props}:TextInputProps&{lineHe
     style={[props.style,{lineHeight,flexShrink:0},nativeHeight!==undefined&&{height:nativeHeight}]}/>;
 }
 // Paseo's words where Flow means the same thing: "运行中" while work runs, "正在启动" while it starts.
-const phaseLabels={pending:"未开始",running:"运行中",waiting:"待用户答复",blocked:"阻断",done:"已完成"} as const;
-export function nodePhaseLabel(state: Execution) {
-  if (state.phase==="running" && state.launch!=="none") return tr("正在启动");
-  return tr(phaseLabels[state.phase]);
-}
-// The run room's word for a node's state: a submission waits for acceptance and a human node for the user's choice.
-export function nodeStatusLabel(state: Execution, kind?: FlowNode["kind"]) {
-  if (state.phase==="waiting" && state.pendingSubmission) return tr("待验收");
-  if (kind==="human" && state.phase==="blocked" && !isWaitingForJoin(state)) return tr("待你判断");
-  if (state.phase==="blocked" && isWaitingForJoin(state)) return tr("等待汇合");
-  return nodePhaseLabel(state);
+const phaseLabels={pending:"未开始",running:"运行中",waiting:attentionLabels.reply,blocked:attentionLabels.blocked,done:"已完成"} as const;
+export function nodeStatusLabel(state: Execution, kind: FlowNode["kind"]="agent") {
+  const action=attentionKind(state,kind);
+  if (action) return tr(attentionLabels[action]);
+  const phase=progressKey(state,kind);
+  if (phase==="joining") return tr("等待汇合");
+  if (phase==="waiting" && kind==="webhook") return tr("等待事件");
+  if (phase==="running" && state.launch!=="none") return tr("正在启动");
+  return tr(phaseLabels[phase]);
 }
 export const webhookSourceNames = { github: "GitHub 事件", custom: "自定义" } as const;
 export const runLabels={active:"运行中",ready:"待你结束",closing:"正在结束",closed:"已结束"} as const;

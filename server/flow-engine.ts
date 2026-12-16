@@ -5,7 +5,7 @@ import { mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordC
 import {
   drawingEntries, progressKey, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
   canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
-  assignOwners, isHomeCopy, ownsNode,
+  assignOwners, attentionKind, attentionLabels, isHomeCopy, ownsNode,
   type Attachment, type Crossing, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type MessageRef, type OutputPort,
   type Replica, type Run, type RunGraphEdit, type RunSummary,
 } from "../shared/flow";
@@ -65,10 +65,11 @@ export function runAttention(r: Run) {
   for (const n of r.graph.nodes) {
     const s = r.states[n.id];
     if (!s) continue;
-    const stopped = s.phase === "blocked" && s.visit > 0 && !isWaitingForJoin(s);
-    if (n.kind === "agent" && stopped) { blocked++; label = "阻断"; }
-    else if (n.kind === "agent" && (s.phase === "waiting"||s.questions?.length)) { waiting++; label = s.pendingSubmission ? "待确认交付" : "待回复"; }
-    else if (n.kind === "human" && stopped) { waiting++; label = "等你决定"; }
+    const action = attentionKind(s,n.kind);
+    if (!action) continue;
+    if (action === "blocked") blocked++;
+    else waiting++;
+    label = attentionLabels[action];
   }
   return {waiting, blocked, ...(waiting + blocked === 1 && {urgent:label})};
 }

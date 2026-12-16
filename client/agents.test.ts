@@ -26,8 +26,8 @@ test("Flow labels retain their delivery phase and review state", () => {
   assert.deepEqual(sidebarFlowState({ phase: "running" }), { status: "running", state: "运行中" });
   assert.deepEqual(sidebarFlowState({ phase: "blocked" }), { status: "failed", state: "阻断" });
   assert.deepEqual(sidebarFlowState({ phase: "waiting" }), { status: "needs_input", state: "待回复" });
-  assert.deepEqual(sidebarFlowState({ phase: "waiting", waitingFor: "delivery" }), { status: "needs_input", state: "待确认交付" });
-  assert.deepEqual(sidebarFlowState({ phase: "done", waitingFor: "decision", unviewed: true }), { status: "needs_input", state: "等你决定" });
+  assert.deepEqual(sidebarFlowState({ phase: "waiting", waitingFor: "delivery" }), { status: "needs_input", state: "待验收" });
+  assert.deepEqual(sidebarFlowState({ phase: "done", waitingFor: "decision", unviewed: true }), { status: "needs_input", state: "待判断" });
   assert.deepEqual(sidebarFlowState(delivered), { status: "done", state: "已完成" });
   assert.deepEqual(sidebarFlowState(unread), { status: "attention", state: "待查看" });
   assert.deepEqual(sidebarFlowState(pendingArchive), { status: "attention", state: "待查看" });

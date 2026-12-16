@@ -21,7 +21,7 @@ import { RunDecisions } from "./flow-run-decisions";
 import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
-import { Button, Card, Field, Group, Heading, Label, Tabs, phaseTone, useFailure, type Colors } from "./flow-ui";
+import { Button, Card, Field, Group, Heading, Label, Tabs, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { nodeHost, useHostRpc } from "./owner-rpc";
 import { RunHosts } from "./flow-run-hosts";
@@ -34,10 +34,10 @@ function RequestCard({c,tone,asking,title,reason,busy,reply,retry}:{c:Colors;ton
   const [note,setNote]=useState<string|null>(null);
   const suggestion=note?.trim()??"";
   return <ActionCard c={c} tone={tone} icon={asking?"MessageSquare":"CircleAlert"} title={title}
-    actions={asking?<Button c={c} title={tr("答复并继续")} tone="primary" icon="Reply" grow disabled={busy||!suggestion} onPress={()=>reply(suggestion)}/>:
+    actions={asking?<Button c={c} title={tr("回复并继续")} tone="primary" icon="Reply" grow disabled={busy||!suggestion} onPress={()=>reply(suggestion)}/>:
       note===null?<Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>setNote("")}/>:undefined}>
     <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{reason}</Text>
-    {asking&&<Field c={c} title={tr("你的答复")} multi maxLength={4000} value={note??""} onChange={setNote}/>}
+    {asking&&<Field c={c} title={tr("你的回复")} multi maxLength={4000} value={note??""} onChange={setNote}/>}
     {!asking&&note!==null&&<View style={{gap:8}}>
       <Field c={c} title={tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
       <Group><Button c={c} title={tr("确认重试")} tone="primary" grow disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
@@ -199,10 +199,10 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
     {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} c={c} run={r} node={n} refresh={refresh}/>}
     {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit,s.questionId])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):palette.needs_input}
-      asking={!!agentWaiting} title={agentWaiting?tr("需要你回答"):s.requiredAction?tr("需要你处理"):tr("阻断原因")}
+      asking={!!agentWaiting} title={agentWaiting?nodeStatusLabel(s,n.kind):s.requiredAction?tr("需要你处理"):tr("阻断原因")}
       reason={(agentBlocked&&s.requiredAction)||trText(s.reason)||tr("本轮没有记录说明。")} busy={busy} reply={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"answer",submissionId:s.questionId,suggestion}))}
       retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
-    {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<ActionCard c={c} tone={palette.needs_input} icon="ClipboardCheck" title={tr("交付待确认")}>
+    {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<ActionCard c={c} tone={palette.needs_input} icon="ClipboardCheck" title={nodeStatusLabel(s,n.kind)}>
       <Markdown>{s.pendingSubmission.summary}</Markdown>
       <SubmissionEvidence key={s.pendingSubmission.id} c={c} run={r} node={n}
         record={{visit:s.pendingSubmission.visit, receipts:s.pendingSubmission.receipts??[], artifacts:s.pendingSubmission.artifacts??[]}}/>
@@ -210,7 +210,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     </ActionCard>}
     {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host} remote={owner}
       run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
-    {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={palette.needs_input} icon="Scale" title={tr("需要你判断")}>
+    {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={palette.needs_input} icon="Scale" title={nodeStatusLabel(s,n.kind)}>
       <HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} run={r.id} node={n.id} visit={s.visit} owner={owner} refresh={refreshDecision}/>
     </ActionCard>}
     <View style={{gap:12}}>

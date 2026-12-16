@@ -33,7 +33,7 @@ Once `paseo plugin ls paseo-flow` shows `running`, choose **Flow** under Setting
 - **Group chat and decisions**: nodes talk in the Flow chat, and `@node name` or `@Everyone` sends a message into the matching sessions. The decisions you record go to every node with each brief and review reminder.
 - **Human and webhook decisions**: a decision node waits for your Yes or No, or for a GitHub pull request, an Actions check, a PR comment or a signed delivery from a custom source. Pull requests can auto-merge when GitHub allows it.
 - **Edit a running graph**: add nodes or change nodes that haven't started on the run graph, then press Apply to this run. Existing records are kept.
-- **Sidebar view**: with the Flow sidebar selected, workspaces are grouped by run. Each group shows a segmented progress bar and each node's status: Delivery to confirm, Your decision, Awaiting reply, Blocked, Running or Done.
+- **Sidebar view**: with the Flow sidebar selected, workspaces are grouped by run. Each group shows a segmented progress bar and each node's status: Awaiting reply, Awaiting review, Awaiting decision, Blocked, Running or Done. The run overview groups the first three under **Needs action** and counts blocked nodes separately.
 - **Flow library**: running flows, templates, drafts and run history from every connected host in one place.
 - **English and Chinese**: the interface follows the Paseo app language, in English or Simplified Chinese. The briefs and reminders Flow sends to agents are in Chinese for now.
 

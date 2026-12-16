@@ -176,16 +176,15 @@ function ItemEditor({c,item,index,update,remove,collapse}:{c:Colors;item:Deliver
   update:(patch:Partial<DeliveryItem>)=>void;remove:()=>void;collapse:()=>void}){
   const [naming,rename]=useState(!item.name),[open,setOpen]=useState(false),anchor=useRef<View>(null);
   const title=item.name||tr("未命名交付项");
-  const divider={height:1,backgroundColor:c.border};
   return <View style={{gap:12,padding:14}}>
     <View style={{gap:6}}>
       <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
         {naming?<Input c={c} flush autoFocus accessibilityLabel={tr("交付项名称")} maxLength={160} value={item.name}
           placeholder={tr("例如：文档、演示录像或设计稿链接")} onChangeText={name=>update({name})} onBlur={()=>rename(false)}
-          onSubmitEditing={()=>rename(false)} style={{flex:1,minWidth:0}} inputStyle={{fontSize:16,fontWeight:"500",lineHeight:23,padding:0}}/>:
+          onSubmitEditing={()=>rename(false)} style={{flex:1,minWidth:0}} inputStyle={{fontSize:14,fontWeight:"500",lineHeight:20,padding:0}}/>:
           <Pressable accessibilityRole="button" accessibilityLabel={tr("编辑交付项 {v}",{v:index+1})} onPress={()=>rename(true)}
             style={{flexDirection:"row",alignItems:"center",flex:1,minWidth:0,gap:8}}>
-            <Text style={{color:c.foreground,fontWeight:"500",fontSize:16,lineHeight:23,flexShrink:1}}>{title}</Text>
+            <Text style={{color:c.foreground,fontWeight:"500",fontSize:14,lineHeight:20,flexShrink:1}}>{title}</Text>
             <Icon name="PencilLine" size={14} color={c.foregroundMuted}/>
           </Pressable>}
         <View ref={anchor} collapsable={false}>
@@ -197,13 +196,10 @@ function ItemEditor({c,item,index,update,remove,collapse}:{c:Colors;item:Deliver
         </Popover>
         <Action c={c} iconOnly icon="ChevronUp" title={tr("收起交付项 ")+(index+1)} onPress={collapse}/>
       </View>
-      <DescriptionInput accessibilityLabel={tr("交付说明")} maxLength={4000} value={item.des} lineHeight={22}
-        onChangeText={des=>update({des})} placeholder={tr("告诉 Agent 应该交什么、以什么形式提交")} placeholderTextColor={c.foregroundMuted}
-        style={{padding:0,fontSize:14,minHeight:22,color:c.foreground,outlineWidth:0}}/>
+      <Field c={c} title={tr("交付说明")} bare autoGrow minHeight={140} lineHeight={22} maxLength={4000}
+        value={item.des} onChange={des=>update({des})} hint={tr("告诉 Agent 应该交什么、以什么形式提交")}/>
     </View>
-    <View style={divider}/>
     <Criteria c={c} criteria={item.criteria} change={criteria=>update({criteria})}/>
-    <View style={divider}/>
     <View style={{gap:10}}>
       <CheckFields c={c} check={item.check} change={check=>update({check})}/>
       <ToggleRow c={c} icon="Users" title={tr("人工验收")} value={item.manualReview??!item.check} onChange={manualReview=>update({manualReview})}/>

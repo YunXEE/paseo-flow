@@ -5,7 +5,7 @@ import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
 import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
-import { Button, Field, Input, Label, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodePhaseLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Button, Field, Input, Label, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodeStatusLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { createDraftNode, WorkFields, type ProfileList } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
@@ -139,7 +139,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     {n&&settingsLocked?<>
       <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
         <Text style={{color:c.foreground,fontSize:16,fontWeight:"500",flexShrink:1}}>{n.name}</Text>
-        {nodeState&&<StatusBadge c={c} tone={nodeStatus(nodeState,n.kind)}>{nodePhaseLabel(nodeState)}</StatusBadge>}
+        {nodeState&&<StatusBadge c={c} tone={nodeStatus(nodeState,n.kind)}>{nodeStatusLabel(nodeState,n.kind)}</StatusBadge>}
       </View>
       {n.kind==="agent"&&!!n.prompt&&<Label c={c}>{n.prompt}</Label>}
       {n.kind==="agent"&&<GuidanceFields c={c} node={n} hostId={host}/>}

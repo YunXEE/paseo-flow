@@ -9,7 +9,7 @@ import { parseHTML } from "linkedom";
 export { TextInput } from "react-native-web";
 export const Icon = ({ name }) => h("span", { "data-icon": name });
 export const Modal = undefined, useToast = () => ({});
-let Deliverables;
+let Deliverables, nodeStatusLabel;
 before(async () => {
   const loader = registerHooks({
     resolve(specifier, context, next) {
@@ -17,7 +17,21 @@ before(async () => {
       return next(specifier === "react-native" ? "react-native-web" : specifier, context);
     },
   });
-  ({ Deliverables } = await import("../client/flow-deliverables.tsx").finally(() => loader.deregister()));
+  try {
+    ({ Deliverables } = await import("../client/flow-deliverables.tsx"));
+    ({ nodeStatusLabel } = await import("../client/flow-ui.tsx"));
+  } finally { loader.deregister(); }
+});
+
+test("节点状态区分回复、验收、判断与阻断，汇合和 Webhook 不要求人回复", () => {
+  const label = (phase, extra = {}, kind = "agent") => nodeStatusLabel({ phase, visit: 1, launch: "none", ...extra }, kind);
+  assert.equal(label("running", { questions: [{ text: "问题" }] }), "待回复");
+  assert.equal(label("waiting"), "待回复");
+  assert.equal(label("waiting", { pendingSubmission: { summary: "候选" } }), "待验收");
+  assert.equal(label("blocked", {}, "human"), "待判断");
+  assert.equal(label("blocked", { joinWaiting: true }, "human"), "等待汇合");
+  assert.equal(label("blocked", {}, "webhook"), "等待事件");
+  assert.equal(label("blocked"), "阻断");
 });
 
 const c = { surface0: "#fff", surface1: "#fafafa", surface2: "#eee", foreground: "#222",
@@ -35,6 +49,9 @@ test("交付编辑器只展开首项，举证说明默认隐藏且图标有可�
   assert.ok(root.querySelector('[aria-label="Agent 逐条举证"] [data-icon="Info"]'));
   assert.ok(!root.textContent.includes("Agent 逐条举证"));
   assert.equal(root.querySelectorAll("textarea").length, 3);
+  const description = root.querySelector('textarea[aria-label="交付说明"]');
+  assert.equal(description.textContent, "说明缺口");
+  assert.equal(description.style.minHeight, "140px");
   assert.equal(root.querySelector('[aria-label="验收标准 1"]').textContent, "核对来源\n和版本");
   assert.ok(root.querySelector('[aria-label="移除标准 2"]'));
   assert.ok(root.querySelector('[aria-label="展开交付项 2"]'));

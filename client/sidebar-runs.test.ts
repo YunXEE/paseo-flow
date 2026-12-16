@@ -18,7 +18,7 @@ test("the sidebar groups workspaces by run and orders groups by their most urgen
   assert.deepEqual(groups.map(g => g.title), ["Run r2", "Run r1", "其他工作区"]);
   // Inside a group: needs input, then failed, then running, then done.
   assert.deepEqual(groups[1].rows.map(r => [r.key, r.flowState?.state]), [["h:n3", "阻断"], ["h:n1", "运行中"]]);
-  assert.equal(groups[0].rows[0].flowState?.state, "待确认交付");
+  assert.equal(groups[0].rows[0].flowState?.state, "待验收");
   assert.deepEqual(groups[2].rows.map(r => r.key), ["h:plain"]);
 });
 

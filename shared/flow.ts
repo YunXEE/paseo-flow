@@ -323,6 +323,17 @@ export function isWaitingForJoin(state: Execution): boolean {
   // Earlier runs recorded the pending arrivals and the reason without a dedicated flag.
   return state.phase === "blocked" && (state.joinWaiting ?? (state.reason === joinWaitReason && Object.values(state.arrivals).some(Boolean)));
 }
+
+// Keep the same action names in the run index, graph, task cards and workspace badges.
+export const attentionLabels = {reply:"待回复", delivery:"待验收", decision:"待判断", blocked:"阻断"} as const;
+export function attentionKind(state: Execution, kind: FlowNode["kind"]): keyof typeof attentionLabels | undefined {
+  const phase = progressKey(state, kind);
+  if (phase === "waiting") {
+    if (kind === "agent") return state.pendingSubmission ? "delivery" : "reply";
+    if (kind === "human" && state.visit > 0) return "decision";
+  }
+  if (phase === "blocked" && kind === "agent" && state.visit > 0) return "blocked";
+}
 const hostId = z.string().min(1).max(160);
 export const messageRefSchema = z.object({host:hostId, seq:z.number().int().positive()}).strict();
 export type MessageRef = z.infer<typeof messageRefSchema>;

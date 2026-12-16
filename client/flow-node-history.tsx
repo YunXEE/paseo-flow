@@ -29,7 +29,7 @@ function shownEventText(message:Message, request?:Execution) {
     // Runs recorded before the rename say 维护者 where newer ones say 用户.
     (message.actor==="agent"&&["等用户答复 · ","等维护者答复 · "].some(prefix=>message.text===prefix+request.reason))|| // i18n-ignore: daemon text
     (message.actor==="system"&&["等待用户 · ","等待维护者 · "].some(prefix=>message.text===prefix+request.reason)) // i18n-ignore: daemon text
-  )) return tr("已请求用户答复");
+  )) return tr("已请求用户回复");
   return shownText(message);
 }
 // Events hang off a thin rail, one dot each: muted for Flow's own records, accented for people and agents.

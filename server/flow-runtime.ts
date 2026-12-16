@@ -8,7 +8,7 @@ import type { PaseoApi } from "./paseo-types";
 import {
   canEditPendingNode, deliveryReview, drawingSchema, isWaitingForJoin, nativeDeliveryKind, outputTargets,
   drawingEntries, maintainerRequestText, pullRequestInput, readNodeGuidance, relaySource, replaceRunNodeSettings, validateDrawing, withRelayWorkspaces,
-  assignOwners, drawingHosts, isHomeCopy, ownsNode, runsHere,
+  assignOwners, attentionKind, attentionLabels, drawingHosts, isHomeCopy, ownsNode, runsHere,
   type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type NativeDelivery, type Replica,
   type Message, type NodeGuidance, type Run, type RunGraphEdit, type WorkNode,
 } from "../shared/flow";
@@ -1709,11 +1709,12 @@ export class FlowRuntime {
       const pending=review?.archive==="manual";
       if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
       const gate=r.graph.nodes.find(g=>g.kind==="human" && r.states[g.id].phase==="blocked" && !isWaitingForJoin(r.states[g.id]) && r.states[g.id].from===n.id);
+      const action=gate?"decision":attentionKind(s,n.kind);
       rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
         ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(createdFor!==undefined&&{createdFor}),
         ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
-        action:gate?gate.name:s.questions?.length?"请在 Paseo 原会话回答":s.phase==="waiting"?(s.pendingSubmission?"待验收":"等你答复"):s.phase==="blocked"?"查看阻断":"",
-        ...(gate?{waitingFor:"decision" as const}:(s.phase==="waiting"||!!s.questions?.length)&&{waitingFor:s.pendingSubmission?"delivery" as const:"reply" as const})});
+        action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"&&s.questions?.length?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
+        ...(action&&action!=="blocked"&&{waitingFor:action})});
     }}
     return rows;
   }

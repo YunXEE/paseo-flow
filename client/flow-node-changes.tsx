@@ -3,7 +3,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { commitFilesRpc, fileDetailRpc, formatBytes, nodeChangesRpc, type ChangedFile, type DeclaredPath, type FileDetail as Detail, type NodeChanges as Changes } from "../shared/changes";
-import type { FlowNode, Run } from "../shared/flow";
+import { attentionLabels, type FlowNode, type Run } from "../shared/flow";
 import { Label, SectionHeader, StatusBadge, mono, shortTime, tokens, type Colors, type Interaction, type StatusTone } from "./flow-ui";
 import { useWorkspaceGitRefresh } from "./git-refresh";
 import { nodeHost, useHostRpc } from "./owner-rpc";
@@ -124,7 +124,7 @@ function Rounds({ scope, data, current, opened }: { scope: Scope; data: Changes;
           style={state => ({ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4, paddingHorizontal: 6, borderRadius: 6, backgroundColor: pressed(c)(state) })}>
           <Chevron c={c} open={open} size={14}/>
           <Text style={{ color: c.foreground, fontSize: 13, lineHeight: 18, fontWeight: "700" }}>{tr("第 {visit} 次", { visit: round.visit })}</Text>
-          {(round.pending || round.visit === current) && <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{round.pending ? tr("待验收") : tr("当前")}</Text>}
+          {(round.pending || round.visit === current) && <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{round.pending ? tr(attentionLabels.delivery) : tr("当前")}</Text>}
           <View style={{ flex: 1, height: 1, backgroundColor: c.border }}/>
         </Pressable>
         {open && round.commits.map(commit => <CommitCard key={commit.hash} scope={scope} commit={commit} opened={opened}/>)}

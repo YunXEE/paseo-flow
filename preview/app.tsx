@@ -40,7 +40,7 @@ const started = (days: number) => new Date(Date.now() - days * 86400000).toISOSt
 const progress = (done: number, running = 0, waiting = 0, blocked = 0) => ({ done, running, waiting, joining: 0, blocked });
 const runs: RunSummary[] = [
   { id:"atlas", flow:"atlas", name:"Atlas | 头显试玩评审", status:"active", started:started(2), completed:2, total:8, decisions:1, waiting:1, blocked:1, progress:progress(2, 1, 1, 1) },
-  { id:"montage", flow:"montage", name:"Orbit 动画迁移", status:"active", started:started(3), completed:1, total:3, decisions:1, waiting:1, urgent:"等你决定", progress:progress(1, 0, 1) },
+  { id:"montage", flow:"montage", name:"Orbit 动画迁移", status:"active", started:started(3), completed:1, total:3, decisions:1, waiting:1, urgent:"待判断", progress:progress(1, 0, 1) },
   { id:"input", flow:"input", name:"技能输入干扰修复", status:"active", started:started(4), completed:2, total:4, decisions:0, progress:progress(2, 1) },
   { id:"sandbox", flow:"sandbox", name:"交付沙盒边界回归", status:"ready", started:started(5), completed:3, total:3, decisions:0, progress:progress(3) },
 ];
