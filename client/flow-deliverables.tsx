@@ -96,7 +96,7 @@ function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rul
 }
 
 function Action({c,icon,title,onPress,disabled=false,muted=false,iconOnly=false}:{c:Colors;icon:string;title:string;onPress:()=>void;disabled?:boolean;muted?:boolean;iconOnly?:boolean}){
-  const color=muted||iconOnly?c.foregroundMuted:c.statusSuccess;
+  const color=muted||iconOnly?c.foregroundMuted:c.foreground;
   return <Pressable accessibilityRole="button" accessibilityLabel={title} disabled={disabled} onPress={onPress} hitSlop={3}
     style={s=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:5,minHeight:iconOnly?20:24,
       minWidth:20,borderRadius:5,opacity:disabled?.5:1,backgroundColor:(s as Interaction).hovered||s.pressed?tokens(c).highlight:"transparent"})}>
@@ -121,8 +121,8 @@ function FormHint({c,text,label=text,hint}:{c:Colors;text:string;label?:string;h
       <Icon name="Info" size={17} color={c.foregroundMuted}/>
     </Pressable>
     {show&&<View pointerEvents="none" style={{position:"absolute",bottom:"100%",marginBottom:4,left:0,maxWidth:"100%",
-      borderRadius:6,paddingHorizontal:9,paddingVertical:5,backgroundColor:c.foreground}}>
-      <Text style={{fontSize:12,lineHeight:17,color:c.surface0}}>{text}</Text>
+      borderRadius:6,paddingHorizontal:8,paddingVertical:4,borderWidth:1,borderColor:tokens(c).outline,backgroundColor:c.surface1}}>
+      <Text style={{fontSize:12,lineHeight:17,color:c.foreground}}>{text}</Text>
     </View>}
   </>;
 }
@@ -235,7 +235,7 @@ export function Deliverables({c,items,change}:{c:Colors;items:DeliveryItem[];cha
     {items.map((item,index)=>{
       const active=editing===item.id;
       const summary=item.check?checkTitle(item.check):item.criteria?.length?tr("{n} 条标准",{n:item.criteria.length}):"";
-      return <View key={item.id} style={{borderWidth:1,borderColor:tokens(c).outline,backgroundColor:c.surface0,borderRadius:active?12:10}}>
+      return <View key={item.id} style={{borderWidth:1,borderColor:tokens(c).outline,borderRadius:active?12:10}}>
         {active?<ItemEditor c={c} item={item} index={index} update={patch=>update(item.id,patch)} collapse={()=>edit(null)}
           remove={()=>{change(items.filter(v=>v.id!==item.id));edit(null);}}/>:
           <Pressable accessibilityRole="button" accessibilityLabel={tr("展开交付项 ")+(index+1)} accessibilityState={{expanded:false}}
