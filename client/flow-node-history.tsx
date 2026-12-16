@@ -4,7 +4,8 @@ import { openExternalUrl } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { deliveryReview, type Artifact, type Execution, type FlowNode, type Message, type Run } from "../shared/flow";
 import { DeliveryRecord } from "./flow-delivery-record";
-import { deliveryMarkdown, nodeHistory, shownAuthor, shownText } from "./flow-history";
+import { DeliveryCard } from "./flow-delivery-card";
+import { nodeHistory, shownAuthor, shownText } from "./flow-history";
 import { Preview } from "./flow-preview";
 import { nodeHost } from "./owner-rpc";
 import { Button, Heading, Label, Row, useFailure, type Colors, type Interaction } from "./flow-ui";
@@ -33,15 +34,17 @@ function shownEventText(message:Message, request?:Execution) {
   return shownText(message);
 }
 // Events hang off a thin rail, one dot each: muted for Flow's own records, accented for people and agents.
-function Events({c,events,request}:{c:Colors;events:Message[];request?:Execution}) {
+function Events({c,events,request,visit}:{c:Colors;events:Message[];request?:Execution;visit?:number}) {
   if(!events.length)return null;
   return <View style={{gap:14,marginLeft:5,paddingLeft:15,borderLeftWidth:1,borderColor:c.border}}>{events.map(m=><View key={m.seq} style={{gap:4}}>
     <View style={{position:"absolute",left:-20.5,top:4,width:10,height:10,borderRadius:5,borderWidth:2,borderColor:c.surface0,
       backgroundColor:m.actor==="system"?c.foregroundMuted:c.accent}}/>
-    <Label c={c} muted>{shownAuthor(m.by)} · {new Date(m.at).toLocaleString()}</Label>
     {m.actor==="system" && /^(已交付|提交待验) · /.test(m.text)
-      ? <Markdown>{deliveryMarkdown(m.text)}</Markdown>
-      : <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{shownEventText(m,request)}</Text>}
+      ? <DeliveryCard c={c} title={m.by} visit={m.visit??visit} timestamp={new Date(m.at)} summary={m.text}/>
+      : <>
+          <Label c={c} muted>{shownAuthor(m.by)} · {new Date(m.at).toLocaleString()}</Label>
+          <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{shownEventText(m,request)}</Text>
+        </>}
   </View>)}</View>;
 }
 
@@ -111,8 +114,8 @@ function VisitRecord({c,host,run,node,record,current,active,requestShown,reading
       {current&&!requestShown&&!!state.reason&&state.phase!=="waiting"&&<Text selectable style={{color:c.statusWarning,fontSize:14,lineHeight:22}}>{trText(state.reason)}</Text>}
       {review&&<DeliveryRecord c={c} host={host} owner={nodeHost(run,node.id)} run={run.id} node={node.id} review={review} active={active} selected={readingVisit===record.visit}
         onSelect={()=>onReadVisit(record.visit)} summary={delivery?.text||trText(state.result)||tr("第 {visit} 次交付已完成。",{visit:record.visit})}
-        author={delivery&&delivery.by+" · "+new Date(delivery.at).toLocaleString()}/>}
-      <Events c={c} events={delivery?record.events.filter(m=>m!==delivery):record.events} request={current&&requestShown?state:undefined}/>
+        title={delivery?.by??node.name} timestamp={delivery&&new Date(delivery.at)}/>}
+      <Events c={c} visit={record.visit} events={delivery?record.events.filter(m=>m!==delivery):record.events} request={current&&requestShown?state:undefined}/>
       {current&&!review&&!!state.result&&!record.events.some(m=>m.actor==="system"&&m.text.endsWith(" · "+state.result))&&
         <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{trText(state.result)}</Text>}
       <SubmissionEvidence c={c} run={run} node={node} record={record}/>

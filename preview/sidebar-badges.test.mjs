@@ -33,8 +33,8 @@ previewImports.deregister();
 const groupIcons = { attention: "CircleCheck", running: "CircleDot", needs_input: "CircleAlert", done: "CircleCheck", failed: "CircleX" };
 
 // The app supplies these SDK bindings at load time. Keep the SDK's real workspace selectors.
-export { useAgents, useProject, useProjects, useRpc, useWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
-export const Icon = () => null, Modal = Icon, TextInput = Icon, SettingsCard = Icon,
+export { useAgent, useAgents, useProject, useProjects, useRpc, useWorkspace, useWorkspaceLayout, useWorkspaces } from "@getpaseo/plugin/client";
+export const Icon = ({name}) => name==="Ellipsis" ? h("span",{"data-icon":name}) : null, Modal = Icon, TextInput = Icon, SettingsCard = Icon,
   SettingsInput = Icon, ComposerPill = Icon, copyText = async () => {}, useToast = () => ({});
 // Expose only the ProjectRef passed to Paseo. The stand-in never picks a source or loads artwork.
 export function ProjectIcon({ project }) {
@@ -107,6 +107,41 @@ async function sidebarTitle(t, title, badge) {
 const local = { tag: "示例", node: "07 坐火交互\n核对进入与中断", ownWorkspace: true };
 const remote = { tag: "示例", node: "远端核对\r\n检查报告", originHost: "origin" };
 const legacyTitle = "示例 · 07 坐火交互\n核对进入与中断";
+test("胶囊两侧用三点图标拨动，拨动不切换会话也不打开历史菜单", async t => {
+  const imports=registerHooks({...previewLoader,resolve(specifier,context,next){
+    if(specifier==="@getpaseo/plugin/client" || specifier==="@getpaseo/plugin/client/ui")
+      return {url:import.meta.url,shortCircuit:true};
+    return previewLoader.resolve(specifier,context,next);
+  }});
+  const {RelayControl}=await import("../client/relay-pill.tsx").finally(()=>imports.deregister());
+  const {window}=parseHTML("<html><body><main></main></body></html>"),doc=window.document;
+  const before=globalThis.window;
+  globalThis.window=window;
+  const root=createRoot(doc.querySelector("main"));
+  t.after(()=>{root.unmount();if(before)globalThis.window=before;else delete globalThis.window;});
+  const sessions=Array.from({length:8},(_,i)=>({agent:"a"+(i+1),node:"任务",phase:"done",relay:{position:i+1}}));
+  const jumps=[];
+  root.render(h(RelayControl,{sessions,agentId:"a4",project:"test",folded:false,compact:false,
+    c:{surface0:"#181b1a",surface2:"#272a29",foreground:"#fafafa"},select:b=>jumps.push(b.agent)}));
+  const buttons=()=>[...doc.querySelectorAll('[role="button"]')];
+  const click=el=>el.dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
+  const check=async labels=>t.waitFor(()=>{
+    assert.deepEqual(buttons().map(b=>b.querySelector("[data-icon]")?.getAttribute("data-icon")??b.textContent),labels);
+    assert.equal(buttons()[0].getAttribute("aria-expanded"),"false");
+    assert.equal(doc.querySelector('[aria-selected="true"]').textContent,"4");
+    assert.deepEqual(jumps,[]);
+  });
+  await check(["接力","Ellipsis","2","3","4","5","6","Ellipsis"]);
+  click(buttons()[1]);
+  await check(["接力","1","2","3","4","5","Ellipsis"]);
+  click(buttons().at(-1));
+  await check(["接力","Ellipsis","3","4","5","6","7","Ellipsis"]);
+  click(buttons().at(-1));
+  await check(["接力","Ellipsis","4","5","6","7","8"]);
+  click(buttons().at(-1));
+  await t.waitFor(()=>assert.deepEqual(jumps,["a8"]));
+});
+
 test("接力标题跟随正在回看的原生会话，工作区名、工作状态均不改变", async t => {
   const refs = createEntityRefs(), ref = refs.workspace(host.serverId, "w"), project = refs.project(host.serverId, "p");
   const ws = {ref,id:ref.id,hostId:ref.hostId,project,projectId:project.id,projectKind:"non_git",

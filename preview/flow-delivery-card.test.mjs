@@ -5,28 +5,37 @@ import { setTimeout as wait } from "node:timers/promises";
 import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { getRun } from "../shared/flow.ts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { getRun, markDeliveryViewed } from "../shared/flow.ts";
 import { currentTaskRequest } from "../client/flow-task-navigation.ts";
 
 export { TextInput } from "react-native-web";
-export const Icon=()=>null, Modal=undefined, useToast=()=>({});
+export const Icon=()=>null, Modal=undefined, HtmlFrame=Icon, useToast=()=>({}), openExternalUrl=()=>{};
 export const Markdown=({children})=>h("article",null,children,h("a",{href:"#report"}));
 export const useTranslation=undefined, defineTranslations=undefined;
-let read;
-export const useRpc=contract=>input=>{assert.equal(contract.name,getRun.name);return read(input);};
+let read,mark;
+export const useRpc=contract=>input=>{
+  if(contract.name===markDeliveryViewed.name)return mark(input);
+  assert.equal(contract.name,getRun.name);return read(input);
+};
 
-test("会话交付卡直接呈现完整 Markdown，点击定位本轮记录，失联或旧轮次不误跳",async t=>{
+async function mount(t,component){
   const hooks=registerHooks({resolve(specifier,context,next){
     if(specifier==="@getpaseo/plugin/client" || specifier==="@getpaseo/plugin/client/ui")
       return {url:import.meta.url,shortCircuit:true};
     return next(specifier==="react-native"?"react-native-web":specifier,context);
   }});
-  const {contributeDeliveryTimeline}=await import("../client/flow-delivery-timeline.tsx").finally(()=>hooks.deregister());
+  const loaded=await import(component).finally(()=>hooks.deregister());
   const {window}=parseHTML("<html><body><main></main></body></html>"),doc=window.document;
   const before=globalThis.window;
   globalThis.window=window;
   const root=createRoot(doc.querySelector("main"));
   t.after(()=>{root.unmount();if(before)globalThis.window=before;else delete globalThis.window;});
+  return {root,doc,window,...loaded};
+}
+
+test("会话交付卡直接呈现完整 Markdown，点击定位本轮记录，失联或旧轮次不误跳",async t=>{
+  const {root,doc,window,contributeDeliveryTimeline}=await mount(t,"../client/flow-delivery-timeline.tsx");
   const panels=[];
   let visible=false,reads=0;
   const {Component}=contributeDeliveryTimeline({
@@ -79,4 +88,40 @@ test("会话交付卡直接呈现完整 Markdown，点击定位本轮记录，�
   assert.equal(doc.querySelector("article").textContent,body);
   assert.equal(panels.length,1);
   assert.doesNotMatch(doc.body.textContent,/归档/);
+});
+
+test("节点记录复用会话交付卡，历史轮次与当前交付都不显示归档栏，查看只记录本轮",async t=>{
+  const {root,doc,window,NodeHistory}=await mount(t,"../client/flow-node-history.tsx");
+  const cache=new QueryClient(),seen=[];
+  t.after(()=>cache.clear());
+  mark=async input=>{seen.push(input);return true;};
+  const node={kind:"agent",id:"task",name:"07 坐火交互\n核对进入与中断"};
+  const body="正文".repeat(150)+"\n\n**结论** [报告](report.md) "+"a".repeat(64);
+  const messages=[1,2].map(visit=>({actor:"system",seq:visit,node:node.id,by:node.name,
+    visit,at:new Date(2026,1,1,9,8).toISOString(),text:"已交付 · "+(visit===2?body:"旧轮次")}));
+  const render=(archive,viewed,readingVisit)=>{
+    const state={agentId:"a",phase:"done",visit:2,receipts:[],commits:[],artifacts:[],review:{visit:2,viewed,archive}};
+    root.render(h(QueryClientProvider,{client:cache},h("section",{"data-state":archive},h(NodeHistory,{
+      host:"test",c:{surface0:"#111",foreground:"#fff"},run:{id:"r",messages,states:{task:state}},
+      node,active:true,readingVisit,onReadVisit:()=>{}}))));
+  };
+  const click=el=>el.dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
+  const current=()=>doc.querySelector('[data-testid="coco-current-delivery"]');
+  render("manual",false,2);
+  await t.waitFor(()=>assert(current()));
+  assert.doesNotMatch(doc.body.textContent,/归档|待查看|已查看/);
+  assert.equal(current().textContent,"07 坐火交互 · 第 2 次交付09:08已交付"+body);
+  assert.equal(doc.querySelector("article").textContent,body);
+  click(doc.querySelector("article a"));
+  assert.deepEqual(seen,[]);
+  click(doc.querySelector("article"));
+  await t.waitFor(()=>assert.deepEqual(seen,[{run:"r",node:"task",visit:2}]));
+  for(const archive of ["none","manual","queued","archived"]){
+    render(archive,true,2);
+    await t.waitFor(()=>assert(doc.querySelector('[data-state="'+archive+'"]')));
+    assert.doesNotMatch(doc.body.textContent,/归档|待查看|已查看/);
+  }
+  render("manual",true,1);
+  await t.waitFor(()=>assert.match(doc.body.textContent,/07 坐火交互 · 第 1 次交付09:08已交付旧轮次/));
+  assert.equal(seen.length,1);
 });

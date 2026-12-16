@@ -8,11 +8,6 @@ export function deliveryContent(text:string) {
   return {pending, label:!prefix?"":pending?tr(attentionLabels.delivery):tr("已交付"), body:text.slice(prefix?.[0].length??0)};
 }
 
-export function deliveryMarkdown(text: string) {
-  const {label,body}=deliveryContent(text);
-  return label?label+"\n\n"+body:body;
-}
-
 /** Flow writes its own records in Chinese, and they follow the app language. What people and agents wrote stays as written. */
 export function shownText(m: Pick<Message, "actor" | "text">) {
   if (m.actor === "system") {

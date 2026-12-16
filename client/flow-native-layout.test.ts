@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
 import { closeOldNativeTasks, revealExplorer, showExplorerPanel, watchNativeExplorer, whenNativeLayoutReady } from "./flow-native-layout";
 import { currentTaskRequest, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
-import { currentRelay, foldDelivered, relayNumbers, relaySessions, restoreDelivered, showRelay, type FoldedTabs } from "./relay-sessions";
+import { currentRelay, foldDelivered, relayWindow, relaySessions, restoreDelivered, showRelay, type FoldedTabs } from "./relay-sessions";
 import type { Badge } from "../shared/flow";
 
 function hostLayout(ws: WorkspaceRef, visible: boolean, ready = true) {
@@ -71,15 +71,23 @@ const nav = () => {
 };
 const dock = (layout: PluginWorkspaceLayout) => layout.get().panes.find(p => p.kind === "explorer")?.activeTabId;
 
-test("接力胶囊最多五个数字，长链居中，首尾只标记有省略的一侧", () => {
-  assert.deepEqual(relayNumbers(1,5),[1,2,3,4,5]);
-  assert.deepEqual(relayNumbers(1,6),[1,2,3,"…"]);
-  assert.deepEqual(relayNumbers(8,14),["…",6,7,8,9,10,"…"]);
-  assert.deepEqual(relayNumbers(14,14),["…",12,13,14]);
-  for (let i=1;i<=23;i++) {
-    const numbers = relayNumbers(i,23).filter(n=>typeof n === "number");
-    assert.deepEqual(numbers,Array.from({length:23},(_,n)=>n+1).filter(n=>Math.abs(n-i)<=2));
+test("接力每次拨动两轮，边界补足五个数字并隐藏到头一侧的按钮", () => {
+  const middle = relayWindow(8,16);
+  assert.deepEqual(middle.rounds,[6,7,8,9,10]);
+  assert.deepEqual(relayWindow(8,16,middle.previous).rounds,[4,5,6,7,8]);
+  assert.deepEqual(relayWindow(8,16,middle.next).rounds,[8,9,10,11,12]);
+  const fourth = relayWindow(4,8);
+  assert.deepEqual(fourth.rounds,[2,3,4,5,6]);
+  assert.deepEqual(relayWindow(4,8,fourth.previous),{rounds:[1,2,3,4,5],previous:undefined,next:3});
+  assert.deepEqual(relayWindow(4,8,fourth.next),{rounds:[4,5,6,7,8],previous:2,next:undefined});
+  for (let total=1;total<=23;total++) for (let selected=1;selected<=total;selected++) {
+    const {rounds,previous,next}=relayWindow(selected,total);
+    assert.equal(rounds.length,Math.min(total,5));
+    assert(rounds.includes(selected));
+    assert.equal(previous===undefined,rounds[0]===1);
+    assert.equal(next===undefined,rounds.at(-1)===total);
   }
+  assert.deepEqual(relayWindow(2,3,12).rounds,[1,2,3]);
 });
 
 function member(n:number, extra:Partial<Badge>={}): Badge {

@@ -14,15 +14,16 @@ export function currentRelay(sessions: readonly Badge[]) {
   return sessions.findLast(b => b.phase !== "done" || b.waitingFor) ?? sessions.at(-1);
 }
 
-/** Keep the selected number centered. A missing neighbor at either end is not a reason to shift the window. */
-export function relayNumbers(selected: number, total: number): (number | "…")[] {
-  const start = total <= 5 ? 1 : Math.max(1, selected - 2);
-  const end = total <= 5 ? total : Math.min(total, selected + 2);
-  const result: (number | "…")[] = [];
-  if (start > 1) result.push("…");
-  for (let i = start; i <= end; i++) result.push(i);
-  if (end < total) result.push("…");
-  return result;
+/** Center on entry, then page the visible numbers independently of the focused conversation. */
+export function relayWindow(selected: number, total: number, start = selected - 2) {
+  const count = Math.min(5, total);
+  const lastStart = total - count + 1;
+  const first = Math.max(1, Math.min(start, lastStart));
+  return {
+    rounds: Array.from({length:count}, (_, i) => first + i),
+    previous: first > 1 ? Math.max(1, first - 2) : undefined,
+    next: first < lastStart ? Math.min(lastStart, first + 2) : undefined,
+  };
 }
 
 export function showRelay(layout: PluginWorkspaceLayout, agentId: string) {

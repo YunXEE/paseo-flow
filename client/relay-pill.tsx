@@ -4,14 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { useAgent, useAgents, useRpc, useWorkspace, useWorkspaceLayout,
   type PluginComposerPillItemProps, type PluginWorkspaceLayout } from "@getpaseo/plugin/client";
-import { useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { badgesRpc, type Badge } from "../shared/flow";
 import { workspaceTitle } from "../shared/flow-title";
 import { sidebarFlowState } from "./agents";
 import { useFlowUpdates } from "./flow-room-query";
 import { tokens, type Colors, type Interaction } from "./flow-ui";
 import { Popover } from "./popover";
-import { currentRelay, foldDelivered, relayNumbers, relaySessions, restoreDelivered, showRelay, type FoldedTabs } from "./relay-sessions";
+import { currentRelay, foldDelivered, relayWindow, relaySessions, restoreDelivered, showRelay, type FoldedTabs } from "./relay-sessions";
 import { statusPalette } from "./status-colors";
 import { tr, trText, useLocale } from "./i18n";
 
@@ -82,7 +82,7 @@ function WorkspaceRelay({host,workspaceId,agentId,layout:display,theme,sessions}
     try { showRelay(layout,item.agent); }
     catch { toast.error(tr("无法打开此轮会话，请刷新后重试。")); }
   }
-  return <RelayControl c={theme.colors} project={project ?? ""} compact={display.compact} sessions={sessions}
+  return <RelayControl key={agentId} c={theme.colors} project={project ?? ""} compact={display.compact} sessions={sessions}
     agentId={agentId} folded={folded} toggle={toggle} select={select}/>;
 }
 
@@ -96,6 +96,7 @@ type ControlProps = {c:Colors; project:string; compact:boolean; sessions:Badge[]
 /** The stock ComposerPill has one press target. Each number here opens its own native conversation. */
 export function RelayControl({c,project,compact,sessions,agentId,folded,toggle,select}:ControlProps) {
   const [open,setOpen] = useState(false);
+  const [start,setStart] = useState<number>();
   const anchor = useRef<View>(null);
   const selected = sessions.findIndex(b => b.agent === agentId) + 1;
   const current = currentRelay(sessions);
@@ -104,7 +105,13 @@ export function RelayControl({c,project,compact,sessions,agentId,folded,toggle,s
   const t = tokens(c);
   const muted = {...small,color:c.foregroundMuted};
   const title = tr("接力");
-  function jump(item: Badge) { setOpen(false); select(item); }
+  const {rounds,previous,next} = relayWindow(selected,sessions.length,start);
+  function jump(item: Badge) { setOpen(false); setStart(undefined); select(item); }
+  const page = (to:number,label:string) => <Pressable accessibilityRole="button" accessibilityLabel={label}
+    onPress={()=>setStart(to)} style={s=>({...center,width:20,height:20,borderRadius:10,
+      backgroundColor:lit(s)?c.surface2:"transparent"})}>
+    <Icon name="Ellipsis" size={16} color={c.foreground}/>
+  </Pressable>;
   const row = (item: Badge) => <RelayRow key={item.agent} c={c} item={item} current={item===current} jump={jump}/>;
   return <View style={{flexDirection:"row",alignSelf:"flex-start"}}>
     <View ref={anchor} collapsable={false} testID="flow-relay-pill" style={{flexDirection:"row",alignItems:"center",gap:2,
@@ -113,16 +120,18 @@ export function RelayControl({c,project,compact,sessions,agentId,folded,toggle,s
         onPress={()=>setOpen(!open)} style={{...center,height:20,paddingLeft:7,paddingRight:3}}>
         <Text style={muted}>{title}</Text>
       </Pressable>
-      {relayNumbers(selected,sessions.length).map((n,i) => {
-        const item = n === "…" ? null : sessions[n-1];
-        return <Pressable key={item?.agent ?? "more-"+i} accessibilityRole="button" aria-selected={item ? n===selected : undefined}
-          accessibilityLabel={item ? tr("第 {v} 轮",{v:n})+" "+workspaceTitle(item.node) : tr("历史轮次 · {n}",{n:history.length})}
-          onPress={()=>item ? jump(item) : setOpen(!open)}
+      {previous!==undefined && page(previous,tr("显示更早的轮次"))}
+      {rounds.map(n => {
+        const item = sessions[n-1];
+        return <Pressable key={item.agent} accessibilityRole="button" aria-selected={n===selected}
+          accessibilityLabel={tr("第 {v} 轮",{v:n})+" "+workspaceTitle(item.node)}
+          onPress={()=>jump(item)}
           style={s=>({...center,minWidth:20,height:20,paddingHorizontal:2,borderRadius:10,
             backgroundColor:n===selected?t.raised:lit(s)?c.surface2:"transparent"})}>
-          <Text style={{fontSize:12,lineHeight:16,fontWeight:"500",color:!item||n===selected?c.foreground:c.foregroundMuted}}>{n}</Text>
+          <Text style={{fontSize:12,lineHeight:16,fontWeight:"500",color:n===selected?c.foreground:c.foregroundMuted}}>{n}</Text>
         </Pressable>;
       })}
+      {next!==undefined && page(next,tr("显示更晚的轮次"))}
     </View>
     <Popover c={c} anchor={anchor} open={open} onClose={()=>setOpen(false)} side="top" align="start" offset={6}
       width={374} radius={11} maxHeight={504} sheet={compact} label={title} testID="flow-relay-menu"
