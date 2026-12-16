@@ -147,7 +147,7 @@ export function Disclosure({c,title,detail,open,onToggle,inset=16}:{c:Colors;tit
 }
 /** One choice out of a few, in Paseo's recessed track with a raised thumb. */
 export function Segmented<K extends string>({c,items,value,onChange,size="md",grow=false,disabled=false}:{c:Colors;
-  items:readonly {key:K;title:string;icon?:string;disabled?:boolean}[];value:K|null;onChange:(key:K)=>void;size?:"md"|"sm";grow?:boolean;disabled?:boolean}) {
+  items:readonly {key:K;title:string;icon?:string;disabled?:boolean;minWidth?:number}[];value:K|null;onChange:(key:K)=>void;size?:"md"|"sm";grow?:boolean;disabled?:boolean}) {
   const t=tokens(c), height=controlHeight(size), inset=2;
   return <View accessibilityRole="radiogroup" style={{flexDirection:"row",alignSelf:grow?"stretch":"flex-start",maxWidth:"100%",height,padding:inset,
     borderRadius:height/2,backgroundColor:c.surface2,opacity:disabled?.5:1}}>
@@ -155,7 +155,7 @@ export function Segmented<K extends string>({c,items,value,onChange,size="md",gr
       const selected=item.key===value, off=disabled||!!item.disabled;
       return <Pressable key={item.key} accessibilityRole="radio" accessibilityLabel={item.title} accessibilityState={{checked:selected,disabled:off}}
         disabled={off} onPress={()=>onChange(item.key)}
-        style={state=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:6,minWidth:0,paddingHorizontal:size==="sm"?10:14,
+        style={state=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:6,minWidth:item.minWidth??0,paddingHorizontal:item.minWidth?2:size==="sm"?10:14,
           borderRadius:height/2-inset,...(grow?{flexGrow:1,flexShrink:1,flexBasis:0}:{flexShrink:1}),
           backgroundColor:selected?t.dim?t.raised:c.surface0:(state as Interaction).hovered&&!off?t.highlight:"transparent",
           ...(selected&&!t.dim?{shadowColor:"#000",shadowOpacity:.1,shadowRadius:2,shadowOffset:{width:0,height:1}}:null),
@@ -167,11 +167,12 @@ export function Segmented<K extends string>({c,items,value,onChange,size="md",gr
   </View>;
 }
 /** An on/off setting: its words on the left, a switch on the right. */
-export function ToggleRow({c,title,detail,value,onChange,disabled=false}:{c:Colors;title:string;detail?:string;value:boolean;onChange:(value:boolean)=>void;disabled?:boolean}) {
+export function ToggleRow({c,title,detail,value,onChange,disabled=false,icon}:{c:Colors;title:string;detail?:string;value:boolean;onChange:(value:boolean)=>void;disabled?:boolean;icon?:string}) {
   const t=tokens(c), thumb=value?c.accentForeground:t.dim?c.foreground:"#ffffff";
-  return <View style={{flexDirection:"row",alignItems:"center",gap:12,minHeight:controlHeight(),opacity:disabled?.5:1}}>
+  return <View style={{flexDirection:"row",alignItems:"center",gap:icon?8:12,minHeight:icon?24:controlHeight(),opacity:disabled?.5:1}}>
+    {icon&&<Icon name={icon} size={17} color={c.foregroundMuted}/>}
     <View style={{flex:1,minWidth:0,gap:2}}>
-      <Text style={{color:c.foreground,fontSize:14,lineHeight:20}}>{title}</Text>
+      <Text style={{color:c.foreground,fontSize:icon?13:14,lineHeight:20,fontWeight:icon?"500":"400"}}>{title}</Text>
       {!!detail&&<Text style={{color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{detail}</Text>}
     </View>
     <Switch accessibilityLabel={title} value={value} disabled={disabled} onValueChange={onChange} ios_backgroundColor={t.raised}
@@ -244,15 +245,15 @@ export function MenuItem({c,leading,title,detail,note,selected,active=false,disa
  * fits its value unless its container stretches it, and then the chevron sits at the end. `center` keeps a short
  * value in the middle of a stretched pill instead. `style` places the trigger in its row.
  */
-export function DropdownTrigger({c,title,label,leading,open,onPress,anchor,center=false,disabled=false,style,testID}:{c:Colors;title:string;label?:string;
+export function DropdownTrigger({c,title,label,leading,open,onPress,anchor,center=false,disabled=false,style,testID,compact=false}:{c:Colors;title:string;label?:string;compact?:boolean;
   leading?:ReactNode;open:boolean;onPress:()=>void;anchor:Ref<View>;center?:boolean;disabled?:boolean;style?:StyleProp<ViewStyle>;testID?:string}) {
   return <View ref={anchor} collapsable={false} style={style}>
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label??title} aria-expanded={open} aria-haspopup="menu" disabled={disabled} onPress={onPress}
-      style={state=>({minHeight:32,flexDirection:"row",alignItems:"center",justifyContent:center?"center":"flex-start",gap:8,paddingHorizontal:16,
-        borderRadius:16,borderWidth:1,borderColor:tokens(c).outline,backgroundColor:"transparent",opacity:disabled?.5:state.pressed?.85:1})}>
+      style={state=>({minHeight:32,flexDirection:"row",alignItems:"center",justifyContent:center?"center":"flex-start",gap:compact?4:8,paddingHorizontal:compact?7:16,
+        borderRadius:compact?7:16,borderWidth:1,borderColor:tokens(c).outline,backgroundColor:compact&&open?c.surface2:"transparent",opacity:disabled?.5:state.pressed?.85:1})}>
       {leading}
-      <Text numberOfLines={1} style={{flexGrow:center?0:1,flexShrink:1,color:c.foreground,fontSize:14,lineHeight:20,fontWeight:"500"}}>{title}</Text>
-      <View style={{transform:[{translateY:1}]}}><Icon name="ChevronDown" size={14} color={c.foregroundMuted}/></View>
+      <Text numberOfLines={1} style={{flexGrow:center?0:1,flexShrink:1,color:c.foreground,fontSize:compact?13:14,lineHeight:20,fontWeight:compact?"400":"500"}}>{title}</Text>
+      <View style={{transform:[{translateY:1}]}}><Icon name={compact&&open?"ChevronUp":"ChevronDown"} size={14} color={c.foregroundMuted}/></View>
     </Pressable>
   </View>;
 }
@@ -338,7 +339,7 @@ export function Field({c,title,value,onChange,multi=false,autoGrow=false,secure=
     <View {...state.pointer}>{autoGrow?<DescriptionInput {...props}/>:<PaseoInput {...props}/>}</View>
   </View>;
 }
-function DescriptionInput(props:TextInputProps) {
+export function DescriptionInput({lineHeight=20,...props}:TextInputProps&{lineHeight?:number}) {
   const input=useRef<TextInput>(null), lastWidth=useRef(0);
   const [nativeHeight,setNativeHeight]=useState<number>();
   useLayoutEffect(()=>fitDescriptionInput(Platform.OS,input.current),[props.value]);
@@ -348,7 +349,7 @@ function DescriptionInput(props:TextInputProps) {
       if(width!==lastWidth.current){lastWidth.current=width;fitDescriptionInput(Platform.OS,input.current);}
     }}
     onContentSizeChange={Platform.OS==="web"?undefined:event=>setNativeHeight(Math.ceil(event.nativeEvent.contentSize.height)+2)}
-    style={[props.style,{lineHeight:20,flexShrink:0},nativeHeight!==undefined&&{height:nativeHeight}]}/>;
+    style={[props.style,{lineHeight,flexShrink:0},nativeHeight!==undefined&&{height:nativeHeight}]}/>;
 }
 // Paseo's words where Flow means the same thing: "运行中" while work runs, "正在启动" while it starts.
 const phaseLabels={pending:"未开始",running:"运行中",waiting:"待用户答复",blocked:"阻断",done:"已完成"} as const;

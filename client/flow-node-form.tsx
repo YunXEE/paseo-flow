@@ -9,7 +9,7 @@ import { Deliverables } from "./flow-deliverables";
 import { GuidanceFields, type GuidanceGroup } from "./flow-guidance-fields";
 import type { Point } from "./flow-geometry";
 import { hostRpcSources } from "./host-rpc";
-import { shortDate, tr, trText } from "./i18n";
+import { chinese, shortDate, tr, trText } from "./i18n";
 
 export function createDraftNode(kind:FlowNode["kind"],position:Point):FlowNode {
   const base={id:key(),...position};
@@ -166,11 +166,16 @@ type WorkTab="prompt"|"deliverables"|GuidanceGroup;
 function NodeWorkTabs({c,node,hostId,edit,cwd,provider}:{c:Colors;node:WorkNode;hostId:string;edit:(n:Partial<WorkNode>)=>void;cwd?:string;provider?:string}) {
   const [tab,setTab]=useState<WorkTab>("prompt");
   const items=node.deliverables??[];
-  return <View style={{gap:8}}>
-    <Segmented<WorkTab> c={c} grow value={tab} onChange={setTab} items={[{key:"prompt",title:tr("任务说明")},
-      {key:"deliverables",title:items.length?tr("交付内容 · {v}",{v:items.length}):tr("交付内容")},{key:"constraints",title:tr("约束")},{key:"encouragements",title:tr("鼓励")}]}/>
+  const [compact,setCompact]=useState(false);
+  const short=compact&&!chinese();
+  return <View style={{gap:12}} onLayout={e=>setCompact(e.nativeEvent.layout.width<324)}>
+    <Segmented<WorkTab> c={c} size="sm" grow value={tab} onChange={setTab} items={[
+      {key:"prompt",title:tr("任务说明"),minWidth:56},
+      {key:"deliverables",title:short?tr("交付内容@@short"):items.length?tr("交付内容 · {v}",{v:items.length}):tr("交付内容"),minWidth:short?66:items.length>9?90:82},
+      {key:"constraints",title:short?tr("约束@@short"):tr("约束"),minWidth:short?44:32},
+      {key:"encouragements",title:short?tr("鼓励@@short"):tr("鼓励"),minWidth:short?40:32}]}/>
     {tab==="prompt"?<Field c={c} title={tr("任务说明")} bare value={node.prompt} maxLength={14000} minHeight={140} autoGrow hint={tr("说明这个节点要完成什么")} onChange={prompt=>edit({prompt})}/>:
-      tab==="deliverables"?<Deliverables c={c} items={items} change={deliverables=>edit({deliverables})}/>:
+      tab==="deliverables"?<Deliverables key={node.id} c={c} items={items} change={deliverables=>edit({deliverables})}/>:
       <GuidanceFields key={tab} c={c} node={node} edit={edit} hostId={hostId} cwd={cwd} provider={provider} only={tab}/>}
   </View>;
 }
