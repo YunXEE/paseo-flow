@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { attentionKind, type Execution, type FlowNode, type Run } from "../shared/flow";
 import { DropdownTrigger, MenuItem, nodeStatusLabel, phaseKey, phaseTone, type Colors, type PhaseKey } from "./flow-ui";
 import { RunProgressBar } from "./run-progress";
+import { StatusMark } from "./status-mark";
 import { Popover } from "./popover";
 import { chinese, tr, trText } from "./i18n";
 
@@ -70,7 +71,7 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
       {attention.blocked.length > 0 && <DropdownTrigger c={c} anchor={blocked} title={tr("阻断") + " · " + attention.blocked.length}
         center open={open === "blocked"} onPress={() => toggle("blocked")} style={{flex:1, minWidth:0}}/>}
       {attention.waiting.length > 0 && <DropdownTrigger c={c} anchor={waiting} title={tr("待处理") + " · " + attention.waiting.length}
-        center open={open === "waiting"} onPress={() => toggle("waiting")} style={{flex:1, minWidth:0}}/>}
+        leading={<StatusMark c={c} tone="needs_input"/>} center open={open === "waiting"} onPress={() => toggle("waiting")} style={{flex:1, minWidth:0}}/>}
     </View>}
     {!!error && <Text selectable style={{color:c.statusDanger, fontSize:13}}>{error}</Text>}
     {/* The right-hand menu ends under its own button, so both stay inside the room. */}

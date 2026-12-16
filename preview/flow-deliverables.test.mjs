@@ -52,7 +52,9 @@ test("待处理菜单与记录卡片共用本轮的状态和内容，阻断不�
   const markup = renderToStaticMarkup(h(RunOverview, { c, run, attention: runAttention(run), open: null }));
   const doc = parseHTML(markup).document;
   assert.equal(doc.querySelectorAll('[aria-haspopup="menu"]').length, 2);
-  assert.equal(doc.querySelector('[data-testid^="flow-status-"]'), null);
+  const waiting = doc.querySelector('[aria-label="待处理 · 1"]');
+  assert.ok(waiting);
+  assert.equal(waiting.querySelectorAll('[data-testid="flow-status-needs_input"]').length, 1);
 });
 
 const c = { surface0: "#fff", surface1: "#fafafa", surface2: "#eee", foreground: "#222",
