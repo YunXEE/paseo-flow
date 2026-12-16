@@ -1293,6 +1293,10 @@ test("接力节点在前一节点的工作区继续，沿用节点在所选工�
   assert(mock.sent.find(m=>m.id===b)?.text.includes("在绑定工作区 "+own+" 执行。本节点接力「A」，在它的工作区里继续。"));
   assert(mock.sent.find(m=>m.id===c)?.text.includes("在绑定工作区 ws 执行。新增分支"));
   assert.equal(runtime.badges().find(row=>row.agent===b)?.workspace,own);
+  const byAgent = (agent:string) => runtime.badges().find(row => row.agent === agent)?.relay;
+  assert.deepEqual(byAgent(a), {source:"A", position:1, summary:"A 完成"});
+  assert.equal(byAgent(b)?.position,2);
+  assert.equal(byAgent(c),undefined);
 
   await runtime.markViewed(id,"A",1);
   (await mock.api.agents.ref(a).refresh())!.agent.status="idle";
@@ -1300,6 +1304,7 @@ test("接力节点在前一节点的工作区继续，沿用节点在所选工�
   assert.deepEqual(mock.archived,[a]);
   assert.deepEqual(mock.archivedWorkspaces,[]);
   assert.equal(state().A.workspaceKept,true);
+  assert.equal(byAgent(b),undefined);
 
   await submit("B",b);
   await runtime.markViewed(id,"B",1);

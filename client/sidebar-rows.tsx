@@ -138,13 +138,13 @@ function RowTime({ value, color, fontSize }: { value: string; color: string; fon
 }
 // The trunk ends at the last marker, which can sit on a Flow label or at the center of a single-line row.
 const LastNodeTail = createContext<((tail: number | null) => void) | null>(null);
-export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, selected, expandable, expanded, checkingChildren = 0,
+export function SidebarWorkspace({ name, relay, metadata, icon, status, statusLabel, selected, expandable, expanded, checkingChildren = 0,
   onToggle, onOpen, counts, taskCount, diffError, actions, children, inProject = false, timestamp, opening, onFailure, badgeError, visibilityRef, flowState }: {
   name: string; metadata: WorkspaceMetadata; icon: ReactNode; status: WorkspaceIndicator; statusLabel?: string | null;
   selected: boolean; expandable: boolean; expanded: boolean; checkingChildren?: number; onToggle: () => void; onOpen: () => void;
   counts?: DiffCounts | null; taskCount?: number; diffError?: boolean; actions?: WorkspaceActions; children?: ReactNode;
   inProject?: boolean; timestamp?: string | null; opening?: boolean; onFailure?: (message: string) => void; badgeError?: boolean; visibilityRef?:Ref<View>;
-  flowState?: RowState;
+  flowState?: RowState; relay?: string;
 }) {
   const { c, style: s, Icon, statusColors, touch, display } = useSidebarLook();
   const [hover, setHover] = useState(false), [keyboard, setKeyboard] = useState(false), [menu, setMenu] = useState(false);
@@ -181,7 +181,9 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
   const bodyStyle = { flex: 1, minWidth: 0, alignSelf: "stretch", paddingTop: s.padding + (tree ? -1.33 : 0.1), paddingRight: rowEnd, gap: 1.8 } as const;
   const body = <>
     <View style={{ ...line, gap: 8 }}>
-      <Text testID="coco-workspace-title" numberOfLines={1} ellipsizeMode="tail" style={nameStyle}>{title}</Text>
+      <Text testID="coco-workspace-title" numberOfLines={1} ellipsizeMode="tail" style={nameStyle}>
+        {relay && <Text testID="flow-relay-prefix" style={{fontWeight:"700"}}>{relay}{"  "}</Text>}{title}
+      </Text>
       {showMenu ? <View style={{ width: touch ? 24 : 44 }}/> : showCounts ? <View style={{ maxWidth: "55%" }}><DiffLabel counts={counts}/></View> :
         display.trailing === "timestamp" && timestamp && <RowTime value={timestamp} color={meta.color} fontSize={meta.fontSize}/>}
     </View>

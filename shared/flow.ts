@@ -543,6 +543,8 @@ export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), out
   nodeId:id.optional(), visit:z.number().int().nonnegative().optional(), tag:z.string(), run:z.string(), originHost:id.optional(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string(), ownWorkspace:z.boolean().optional(), pendingArchive:z.boolean().optional(), unviewed:z.boolean().optional(),
   // The full name of the node this run created the workspace for, which the workspace's title came from.
   createdFor:z.string().optional(),
+  // Reachable conversations in an explicit relay. A retry in the same conversation keeps its place.
+  relay:z.object({source:id,position:z.number().int().positive(),summary:z.string()}).optional(),
   // What a waiting node waits for: the user's choice at the gate after it, its delivery's acceptance, or a reply.
   waitingFor:z.enum(["decision","delivery","reply"]).optional() })) });
 export type Badge = z.infer<typeof badgesRpc.output>[number];

@@ -1,6 +1,7 @@
 import type { WorkspaceIndicator } from "@getpaseo/plugin";
 import type { Badge, RunSummary } from "../shared/flow";
 import { sidebarFlowState } from "./agents";
+import { relaySessions } from "./relay-sessions";
 import type { RowState, RowStatus } from "./sidebar-status";
 import { tr } from "./i18n";
 
@@ -9,7 +10,7 @@ import { tr } from "./i18n";
  * when it entered its status, newest first.
  */
 export type RunGroupWorkspace = { key: string; hostId: string; id: string; status: WorkspaceIndicator; order: number };
-export type RunGroupRow = { key: string; status: RowStatus; order: number; badge?: Badge; flowState?: RowState };
+export type RunGroupRow = { key: string; status: RowStatus; order: number; badge?: Badge; flowState?: RowState; relay?: Badge[] };
 export type RunGroup = {
   key: string; title: string; host?: string; run?: RunSummary; rows: RunGroupRow[];
   /** Every node has finished: the group sinks and starts folded. */
@@ -45,7 +46,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     if (run.replica) shared.set(place(host, run.id), home);
     if (!summaries.has(key) || host === home) summaries.set(key, { host, run });
   }
-  const flows = new Map<string, { badge: Badge; state: RowState; run: string; host: string }>();
+  const flows = new Map<string, { badge: Badge; state: RowState; run: string; host: string; list: readonly Badge[] }>();
   const hidden = new Set<string>();
   for (const { host, badges: list } of badges) for (const badge of list) {
     const home = shared.get(place(host, badge.run));
@@ -57,7 +58,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
       continue;
     }
     const current = flows.get(workspace);
-    if (!current || rank[state.status] < rank[current.state.status]) flows.set(workspace, { badge, state, run, host: origin });
+    if (!current || rank[state.status] < rank[current.state.status]) flows.set(workspace, { badge, state, run, host: origin, list });
   }
   const groups = new Map<string, RunGroup>();
   const other: RunGroupRow[] = [];
@@ -72,7 +73,9 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
       const summary = summaries.get(flow.run)?.run;
       groups.set(flow.run, group = { key: flow.run, title: summary?.name ?? flow.badge.tag, host: flow.host, run: summary, rows: [], finished: false });
     }
-    group.rows.push({ key: w.key, status: flow.state.status, order: w.order, badge: flow.badge, flowState: flow.state });
+    const relay = relaySessions(flow.list, flow.badge);
+    group.rows.push({ key: w.key, status: flow.state.status, order: w.order, badge: flow.badge, flowState: flow.state,
+      ...(relay.length > 1 && {relay}) });
   }
   if (options.titleOnly !== false) for (const [key, { host, run }] of summaries) {
     if (run.status !== "closed" && !groups.has(key)) groups.set(key, { key, title: run.name, host, run, rows: [], finished: false });

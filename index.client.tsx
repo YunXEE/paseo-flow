@@ -14,6 +14,7 @@ import { contributeHostRpc } from "./client/host-rpc";
 import { contributeDeliveryTimeline } from "./client/flow-delivery-timeline";
 import { RunGraphHeaderClaim, RunGraphPanel, runGraphPanelId, runGraphParams } from "./client/flow-run-graph";
 import { LfsPill, changesPanelId } from "./client/lfs-pill";
+import { RelayPill } from "./client/relay-pill";
 import { ChangesPanel, changesParams } from "./client/flow-changes-panel";
 import { attachI18n, label, tr, useLocale } from "./client/i18n";
 
@@ -42,6 +43,7 @@ export default function contribute(client: PluginClientContext) {
   client.addWorkspacePanel({id:runGraphPanelId,title:label("runGraph"),icon:"Route",locations:["workspace"],params:runGraphParams,
     identity:p=>p.run,Component:p=><RunGraphPanel {...p} client={client}/>});
   const stopClaims = client.addComposerPillItem({id:"run-graph-button",title:label("runGraph"),Component:p=><RunGraphHeaderClaim {...p} client={client}/>});
+  const stopRelay = client.addComposerPillItem({id:"relay",title:label("relay"),Component:RelayPill});
   // With 「Git LFS 支持」 on, the LFS files a workspace changed get a pill of their own beside Paseo's diff pill. It opens
   // Flow 更改 in the Explorer, which lists the Git and LFS changes apart.
   client.addWorkspacePanel({id:changesPanelId,title:label("changes"),icon:"GitCompareArrows",locations:["explorer"],params:changesParams,
@@ -53,5 +55,5 @@ export default function contribute(client: PluginClientContext) {
   client.addCommandCenterItem({id:flow.id,action:flow.id});
   const stopHostRpc = contributeHostRpc(client);
   const stopTimeline = contributeDeliveryTimeline(client);
-  return () => { stopTimeline(); stopHostRpc(); stopClaims(); stopLfs(); };
+  return () => { stopTimeline(); stopHostRpc(); stopClaims(); stopRelay(); stopLfs(); };
 }

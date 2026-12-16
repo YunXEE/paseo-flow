@@ -9,6 +9,7 @@ import type { PaseoWorkspace } from "./paseo-types";
 import { changesSummaryRpc } from "../shared/changes";
 import { archiveFlowWorkspace, badgesRpc, getRun, listFlows, type Badge, type RunSummary } from "../shared/flow";
 import { shownWorkspaceTitle } from "../shared/flow-title";
+import { currentRelay } from "./relay-sessions";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
 import { watchNativeExplorer } from "./flow-native-layout";
 import { rememberedKeys } from "./web";
@@ -192,7 +193,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     const agent = row.badge && (agentsByWorkspace.get(w.key) ?? emptyAgents).find(a => a.id === row.badge!.agent);
     return <WorkspaceRow key={w.key} client={p.client} navigation={p.navigation} compact={p.layout.compact} active={active}
       w={w} trailing={display.trailing} local={w.hostId === host} online={online.has(w.hostId)}
-      badge={row.badge} flowState={row.flowState} agent={agent}
+      badge={row.badge} flowState={row.flowState} agent={agent} relay={row.relay}
       hostBadge={hostInfo.get(w.hostId)} raw={directories[w.hostId]?.rows[w.id]}/>;
   };
   return <SidebarFrame colors={c} Icon={SidebarGlyph} style={style} compact={p.layout.compact}
@@ -230,7 +231,7 @@ function sidebarWorkspace(w: PluginWorkspaceSnapshot) {
 }
 type WorkspaceProps = Pick<Props,"client" | "navigation"> & { active: ActiveSelection; compact: boolean;
   w: WorkspaceRef; hostBadge?: HostBadge; raw?: PaseoWorkspace;
-  trailing: SidebarDisplay["trailing"]; badge?: Badge; flowState?: RowState; agent?: AgentRef };
+  trailing: SidebarDisplay["trailing"]; badge?: Badge; flowState?: RowState; agent?: AgentRef; relay?: Badge[] };
 const projectOf = (w: PluginWorkspaceSnapshot) => w.project;
 const sameProject = (a: ProjectRef | null, b: ProjectRef | null) => a?.key === b?.key;
 const WorkspaceRow = memo(function WorkspaceRow(p: WorkspaceProps & { local: boolean; online: boolean }) {
@@ -247,6 +248,9 @@ const WorkspaceRow = memo(function WorkspaceRow(p: WorkspaceProps & { local: boo
 /** One workspace. A node's workspace opens with the node's Agent in front and its task in Flow 任务. */
 function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; project: ProjectRef; online: boolean; owner?: Owner; opening: boolean; selected: boolean }) {
   const { ws, owner, badge: b } = p, cwd = ws.cwd;
+  const activeAgent = useSyncExternalStore(p.active.subscribe, () =>
+    p.relay && p.active.current.workspace?.key === p.w.key ? p.active.current.agent?.id : undefined);
+  const shown = p.relay?.find(item => item.agent === activeAgent) ?? (p.relay && currentRelay(p.relay));
   const {ref,visible}=useFlowVisibility<View>();
   const cache = useQueryClient();
   // Opening and archiving report a failure, or what is still missing, as a Paseo toast.
@@ -281,6 +285,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
     ws.added != null ? { added: ws.added, deleted: ws.deleted ?? 0 } : null;
   const handle = () => p.client.paseo.workspaces.ref(p.w);
   return <SidebarWorkspace visibilityRef={ref} name={ws.title ? shownWorkspaceTitle(ws.title, b) : ws.name}
+    relay={shown?.relay && p.relay ? tr("接力 {n}/{total}", {n:shown.relay.position,total:p.relay.length}) : undefined}
     metadata={{ project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null,
       host: p.hostBadge,
       service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}

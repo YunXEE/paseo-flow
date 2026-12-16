@@ -28,7 +28,7 @@ import { ExternalWebhookReceiver, webhookPath } from "./external-webhook";
 import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-decision";
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
 import { archiveChanges, recordView, requireReview, settleArchives } from "./flow-delivery-review";
-import { relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
+import { markRelayBadges, relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
 import { maxDeclaredPaths, scopePath, type Claim } from "../shared/flow";
 import { defaultFlowOptions, type FlowOptions } from "../shared/flow-settings";
 import { workspaceTitle } from "../shared/flow-title";
@@ -1703,21 +1703,25 @@ export class FlowRuntime {
   }
   badges(): Badge[] {
     const rows: Badge[]=[];
-    for(const r of this.store.current.runs){const rounds=deliveryCounts(r),creators=workspaceCreators(r);for(const n of r.graph.nodes) {
-      const s=r.states[n.id];
-      if(n.kind!=="agent"||!runsHere(r,n)||!s.agentId||s.archived)continue;
-      const workspace=s.workspaceId??n.workspaceId,createdFor=creators.get(workspace);
-      const review=r.remoteSource ? undefined : deliveryReview(r,n.id);
-      const pending=review?.archive==="manual";
-      if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
-      const gate=r.graph.nodes.find(g=>g.kind==="human" && r.states[g.id].phase==="blocked" && !isWaitingForJoin(r.states[g.id]) && r.states[g.id].from===n.id);
-      const action=gate?"decision":attentionKind(s,n.kind);
-      rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
-        ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(createdFor!==undefined&&{createdFor}),
-        ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
-        action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"&&s.questions?.length?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
-        ...(action&&action!=="blocked"&&{waitingFor:action})});
-    }}
+    for(const r of this.store.current.runs){
+      const rounds=deliveryCounts(r),creators=workspaceCreators(r),start=rows.length;
+      for(const n of r.graph.nodes) {
+        const s=r.states[n.id];
+        if(n.kind!=="agent"||!runsHere(r,n)||!s.agentId||s.archived)continue;
+        const workspace=s.workspaceId??n.workspaceId,createdFor=creators.get(workspace);
+        const review=r.remoteSource ? undefined : deliveryReview(r,n.id);
+        const pending=review?.archive==="manual";
+        if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
+        const gate=r.graph.nodes.find(g=>g.kind==="human" && r.states[g.id].phase==="blocked" && !isWaitingForJoin(r.states[g.id]) && r.states[g.id].from===n.id);
+        const action=gate?"decision":attentionKind(s,n.kind);
+        rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
+          ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(createdFor!==undefined&&{createdFor}),
+          ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
+          action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"&&s.questions?.length?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
+          ...(action&&action!=="blocked"&&{waitingFor:action})});
+      }
+      markRelayBadges(r, rows.slice(start));
+    }
     return rows;
   }
   async close(id: string) {

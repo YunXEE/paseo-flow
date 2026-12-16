@@ -1,4 +1,35 @@
-import { relaySource, runsHere, type Run, type WorkNode } from "../shared/flow";
+import { relaySource, runsHere, type Badge, type Run, type WorkNode } from "../shared/flow";
+
+/** Number real sessions, not visits. Older runs have no workspace rounds, so use their launch order. */
+export function markRelayBadges(run: Run, rows: Badge[]) {
+  if (rows.length < 2 || !run.graph.nodes.some(n => n.kind === "agent" && n.relay)) return;
+  const nodes = new Map(run.graph.nodes.map(n => [n.id, n]));
+  const groups = new Map<string, {badge: Badge; round?: number; start: number; source: string; summary: string}[]>();
+  for (const badge of rows) {
+    const node = badge.nodeId && nodes.get(badge.nodeId);
+    if (!node || node.kind !== "agent") continue;
+    const state = run.states[node.id];
+    const source = node.relay ? relaySource(run.graph.nodes, node)?.id : node.id;
+    if (!source || !badge.workspace || (!state.workspaceId && !node.reuse)) continue;
+    const key = JSON.stringify([source, badge.workspace]);
+    const group = groups.get(key) ?? [];
+    const round = state.rounds?.find(r => r.workspace === badge.workspace && r.visit >= (state.sessionStartVisit ?? 1))?.round;
+    const detail = badge.waitingFor === "decision" ? badge.action :
+      badge.phase === "done" ? state.result :
+      badge.phase === "blocked" ? state.requiredAction || state.reason || badge.action :
+      state.pendingSubmission?.summary || state.questions?.[0]?.text || state.reason || node.prompt;
+    group.push({badge, round, start: state.delivery, source, summary: detail.trim().split(/\r?\n/, 1)[0].slice(0, 180)});
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    // A run upgraded while in progress has unnumbered sessions before its first recorded round.
+    group.sort((a, b) => (a.round ?? 0) - (b.round ?? 0) || a.start - b.start);
+    group.forEach(({badge, source, summary}, index) => {
+      badge.relay = {source, position: index + 1, summary};
+    });
+  }
+}
 
 /** The workspace a relay node runs in: the one its source node got, or the workspace the source reuses. */
 export function relayWorkspace(run: Run, node: WorkNode): string {

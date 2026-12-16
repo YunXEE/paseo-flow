@@ -3,13 +3,16 @@ import test from "node:test";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
 import { closeOldNativeTasks, revealExplorer, showExplorerPanel, watchNativeExplorer, whenNativeLayoutReady } from "./flow-native-layout";
 import { currentTaskRequest, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
+import { currentRelay, foldDelivered, relayNumbers, relaySessions, restoreDelivered, showRelay, type FoldedTabs } from "./relay-sessions";
+import type { Badge } from "../shared/flow";
 
 function hostLayout(ws: WorkspaceRef, visible: boolean, ready = true) {
   type Tab = PluginWorkspaceLayoutState["tabs"][number];
   const tabs: Tab[] = [];
+  let nextTabId = 1;
   let main: string, side: string;
   const add = (panelId: string, paneId: string, params: Tab["params"] = {}) => {
-    const id = `tab${tabs.length + 1}-${panelId}`;
+    const id = `tab${nextTabId++}-${panelId}`;
     tabs.push({ id, panelId, paneId, params, locations: [paneId === "dock" ? "explorer" : "workspace"], title: panelId, modified: false });
     return id;
   };
@@ -67,6 +70,62 @@ const nav = () => {
   return { routes, openWorkspace(w: WorkspaceRef) { routes.push(w.key); }, openAgent(a: AgentRef) { routes.push(a.key); } };
 };
 const dock = (layout: PluginWorkspaceLayout) => layout.get().panes.find(p => p.kind === "explorer")?.activeTabId;
+
+test("接力胶囊最多五个数字，长链居中，首尾只标记有省略的一侧", () => {
+  assert.deepEqual(relayNumbers(1,5),[1,2,3,4,5]);
+  assert.deepEqual(relayNumbers(1,6),[1,2,3,"…"]);
+  assert.deepEqual(relayNumbers(8,14),["…",6,7,8,9,10,"…"]);
+  assert.deepEqual(relayNumbers(14,14),["…",12,13,14]);
+  for (let i=1;i<=23;i++) {
+    const numbers = relayNumbers(i,23).filter(n=>typeof n === "number");
+    assert.deepEqual(numbers,Array.from({length:23},(_,n)=>n+1).filter(n=>Math.abs(n-i)<=2));
+  }
+});
+
+function member(n:number, extra:Partial<Badge>={}): Badge {
+  return {agent:"a"+n,run:"r",workspace:"same-id",tag:"t",node:"step "+n,phase:"done",round:n,action:"",
+    relay:{source:"start",position:n,summary:"ok"},...extra};
+}
+test("接力按运行、来源主机、工作区和接力源隔离，同一轮次只有一个会话", () => {
+  const a=member(1),b=member(2,{phase:"waiting",waitingFor:"reply"});
+  const items=relaySessions([b,member(3,{originHost:"other"}),member(4,{run:"r2"}),member(5,{workspace:"other"}),
+    member(6,{relay:undefined}),member(7,{relay:{source:"second",position:1,summary:""}}),a],b);
+  assert.deepEqual(items,[a,b]);
+  assert.equal(currentRelay(items),b);
+  assert.deepEqual(relaySessions([a,b],member(8,{relay:undefined})),[]);
+});
+
+test("接力收起仅影响空闲已交付的非活动标签，回看复用标签，关闭收起时仅还原原先打开的标签", () => {
+  const h=hostLayout(workspace("local"),true), layout=h.layout;
+  const list=[member(1),member(2),member(3,{phase:"blocked"}),member(4,{phase:"waiting"}),member(5),
+    member(6),member(7),member(8,{phase:"running"}),member(9,{waitingFor:"decision"})];
+  const main=(agentId:string)=>h.add("paseo/agent","primary",{agentId});
+  const original=main("a1"), blocked=main("a3"), waiting=main("a4"),busy=main("a5"),modified=main("a6"),
+    reading=main("a7"),running=main("a8"),decision=main("a9"),other=main("private"),graph=h.add("paseo-flow/run-graph","primary");
+  const realGet=layout.get;
+  layout.get=()=>{const s=realGet();return {...s,tabs:s.tabs.map(t=>t.id===modified?{...t,modified:true}:t)};};
+  const has=(id:string)=>layout.get().tabs.some(t=>t.id===id);
+  const idle=new Set(list.filter(b=>b.agent!=="a5").map(b=>b.agent)), folded:FoldedTabs=new Map();
+  layout.focus(reading);
+  foldDelivered(layout,list,idle,folded);
+  assert(!has(original));
+  for (const id of [blocked,waiting,busy,modified,reading,running,decision,other,graph]) assert(has(id));
+  assert.deepEqual([...folded.keys()],["a1"]);
+  showRelay(layout,"a1");
+  const opened=layout.get().focusedTabId!;
+  assert(has(opened));
+  showRelay(layout,"a8");
+  assert.equal(layout.get().focusedTabId,running);
+  assert.deepEqual(h.opened,["paseo/agent"]);
+  foldDelivered(layout,list,idle,folded);
+  assert(!has(opened));
+  restoreDelivered(layout,list,folded);
+  assert.equal(layout.get().focusedTabId,running);
+  const restored=layout.get().tabs.map(t=>t.params.agentId);
+  assert.equal(restored.filter(a=>a==="a1").length,1);
+  assert(!restored.includes("a2"));
+  assert.equal(folded.size,0);
+});
 
 test("a native layout that hydrates while subscribing releases its listener exactly once",async()=>{
   const h=hostLayout(workspace("sync"),false,false);

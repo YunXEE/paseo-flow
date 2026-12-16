@@ -73,10 +73,10 @@ async function mountSidebar(t, { client, navigation, workspaces, projects = [] }
     if (previous === undefined) delete globalThis.window;
     else globalThis.window = previous;
   });
-  function render(hosts = [host]) {
+  function render(hosts = [host], active = { workspace: null, agent: null }) {
     root.render(h(QueryClientProvider, { client: cache }, h(PluginClientStateProvider, { source },
       h(Hosts.Provider, { value: hosts }, h(FlowSidebar, { client, navigation,
-        active: { workspace: null, agent: null }, layout: { compact: true },
+        active, layout: { compact: true },
         theme: { colors: { surface0: "#181b1a", surface2: "#888888", foregroundMuted: "#999999" } } })))));
   }
   return { document: window.document, render, cache };
@@ -107,6 +107,23 @@ async function sidebarTitle(t, title, badge) {
 const local = { tag: "示例", node: "07 坐火交互\n核对进入与中断", ownWorkspace: true };
 const remote = { tag: "示例", node: "远端核对\r\n检查报告", originHost: "origin" };
 const legacyTitle = "示例 · 07 坐火交互\n核对进入与中断";
+test("接力标题跟随正在回看的原生会话，工作区名、工作状态均不改变", async t => {
+  const refs = createEntityRefs(), ref = refs.workspace(host.serverId, "w"), project = refs.project(host.serverId, "p");
+  const ws = {ref,id:ref.id,hostId:ref.hostId,project,projectId:project.id,projectKind:"non_git",
+    projectDisplayName:"Preview",indicator:"running",name:"workspace",title:"Update Figma"};
+  const badges = badgesRpc.output.parse([1,2,3,4,5].map(n=>({...local,workspace:ref.id,agent:"a"+n,run:"r",
+    round:n,phase:n===5?"waiting":"done",action:"",relay:{source:"start",position:n,summary:""}})));
+  const client = {paseo:{hosts:{list:async()=>({self:host})}},rpc:async method=>method===badgesRpc?badges:{drawings:[],runs:[]}};
+  const {document,render} = await mountSidebar(t,{client,workspaces:[ws]});
+  for (const n of [5,1,3]) {
+    render([host],{workspace:ref,agent:refs.agent(host.serverId,"a"+n)});
+    await t.waitFor(()=>{
+      assert.equal(document.querySelector('[data-testid="flow-relay-prefix"]')?.textContent.trim(),"接力 "+n+"/5");
+      assert.equal(document.querySelector('[data-testid="coco-workspace-title"]').textContent,"接力 "+n+"/5  Update Figma");
+      assert.equal(document.querySelector('[data-testid="coco-flow-state"]').textContent,"待回复");
+    });
+  }
+});
 for (const [label, badge, title, expected] of [
   ["旧本地自动标题只显示节点首行", local, legacyTitle, "07 坐火交互"],
   ["旧远端自动标题只显示节点首行", remote, remote.node, "远端核对"],
