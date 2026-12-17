@@ -243,15 +243,12 @@ function handle(act){
   case 'join':if(all())dispatch();else toast('缺少有效交付，08 不会启动。');break;
   case 'change':
    if(S.move)return;
-   modal('本人修改 · '+b.name+'样板','<p class="muted">只影响本次运行的当前路线。原稿和确认历史保留，修改后须提交新版本。</p><label class="field">正文上限（100 至 5000 字）<input id="limit" value="'+b.limit+'" type="number" min="100" max="5000"></label><br>'+check('manual',b.manual,'方案文档需要人工验收')+'<p class="muted">增补候选仍须单独勾选。</p><label class="field">变更原因<input id="changeReason" maxlength="180" value="缩短方案，便于逐条复核"></label><div class="actions">'+btn('save','预览变更','primary')+'</div>');return;
+   modal('本人修改 · '+b.name+'样板','<p class="muted">只影响本次运行的当前路线。原稿和确认历史保留，修改后须提交新版本。</p><label class="field">正文上限（100 至 5000 字）<input id="limit" value="'+b.limit+'" type="number" min="100" max="5000"></label><br>'+check('manual',b.manual,'方案文档需要人工验收')+'<p class="muted">增补候选仍须单独勾选。</p><div class="actions">'+btn('save','应用到本次运行','primary')+'</div>');return;
   case 'save':{
-   const cap=Number($('#limit').value),manual=$('[data-change="manual"]').checked,reason=$('#changeReason').value.trim();
-   if(!Number.isInteger(cap)||cap<100||cap>5000||!reason||cap===b.limit&&manual===b.manual){
-     if(!$('#invalid'))m.insertAdjacentHTML('beforeend','<p id="invalid" class="warn">请填写有效的新要求和变更原因。</p>');return}
-   S.patch={cap,manual,reason};m.close();
-   modal('核对影响范围',note('当前路线与 08 的输入',b.limit+' 字 → '+cap+' 字。文档验收从'+(b.manual?'开启':'关闭')+'改为'+(manual?'开启':'关闭')+'。旧确认将失效。')+'<p>'+esc(reason)+'</p><div class="actions">'+btn('apply','本人确认变更','primary')+'</div>');return}
-  case 'apply':{
-   const {cap,manual,reason}=S.patch;delete S.patch;m.close();saveOld(b,'已替换');b.rule++;b.limit=cap;b.manual=manual;b.state=b.word>cap?'short':'revise';b.why=reason+(b.state==='short'?'。上次举证 '+b.word+' 字，超过新上限 '+cap+' 字。':'');S.tab=0;log('要求 r'+b.rule+' 已保存，旧版确认失效。');break}
+   const cap=Number($('#limit').value),manual=$('[data-change="manual"]').checked;
+   if(!Number.isInteger(cap)||cap<100||cap>5000||cap===b.limit&&manual===b.manual){
+     if(!$('#invalid'))m.insertAdjacentHTML('beforeend','<p id="invalid" class="warn">请填写有效的新要求。</p>');return}
+   m.close();saveOld(b,'已替换');b.rule++;b.limit=cap;b.manual=manual;b.state=b.word>cap?'short':'revise';b.why='交付要求已更新至 r'+b.rule+(b.state==='short'?'。上次举证 '+b.word+' 字，超过新上限 '+cap+' 字。':'');S.tab=0;log('要求 r'+b.rule+' 已保存，旧版确认失效。');break}
   case 'answer':if(S.ask===0){S.ask=1;S.answer=arg;log('已接收 '+arg+'，恢复 1 次。仍等待同版本 CI。')}break;
   case 'chat':log('收到普通群聊消息，问题和验收状态保持不变。');break;
   case 'dup':log('旧回复编号不匹配或已处理，忽略重放。');break;

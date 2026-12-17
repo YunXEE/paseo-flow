@@ -1,7 +1,7 @@
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "./paseo-types";
 import { z } from "zod";
-import { changesDeliverables, reviseDelivery, archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, maintainerRequestText, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
+import { reviseDelivery, archiveDelivery, archiveFlowWorkspace, artifactRpc, canMentionAll, chatMembers, chatTargetSchema, decisionClaimSchema, maintainerRequestText, mergeFlowPullRequest, markDeliveryViewed, webhookIntegration, profilesRpc, setBroadcastPermission, submittedItemSchema, updateDecision, type Run } from "../shared/flow";
 import { profileChoices } from "./flow-profiles";
 import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, gitBranchesRpc, projectWorktreesRpc, clearFlowCache, closeRun, deleteFlow, flowChanged, getRun, humanAction, listFlows, publicRun, saveFlow, sendChat, startFlow } from "../shared/flow";
 import { inputGuidance } from "./flow-inputs";
@@ -9,7 +9,6 @@ import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { DevUpdates } from "./flow-developer";
 import { devLatestRpc, devStatusRpc, devUpdateRpc } from "../shared/flow-developer";
-import { provisionReviewKey, requireOwnerKey } from "./flow-contract";
 import { flowIndex } from "./flow-engine";
 import { workspaceSkillsRpc } from "../shared/flow-skills";
 import { workspaceSkills } from "./flow-skills";
@@ -37,8 +36,6 @@ export function flowChatPage(run: Run, nodeId: string, after: number, contextOnl
 
 export function contributeFlow(server: PluginServerContext) {
   const flow=new FlowRuntime(new FlowStore());
-  try{provisionReviewKey(flow.store.evidenceDirectory);}
-  catch{console.warn("Flow review.key unavailable. Protected operations remain locked.");}
   const attach=(api:PaseoApi)=>{flow.attach(api);return flow;};
   const worker=new RemoteFlowWorker(join(dirname(flow.store.evidenceDirectory),"remote","state.json"));
   // 实验性 settings of this host. Until the first read they are the defaults: everything off.
@@ -113,18 +110,15 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(startFlow,async({flow:id,revision,request,hosts},{paseo})=>({id:await attach(paseo).start(id,revision,request,undefined,hosts)}));
   server.handle(getRun,({run},{paseo})=>publicRun(attach(paseo).store.run(run)));
   server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
-  server.handle(applyRunGraph,async({run,ownerKey,...edit},{paseo})=>{
-    if(changesDeliverables(edit))await requireOwnerKey(flow.store.evidenceDirectory,ownerKey);
-    return {run:await attach(paseo).applyGraph(run,edit)};
-  });
+  server.handle(applyRunGraph,async({run,...edit},{paseo})=>({run:await attach(paseo).applyGraph(run,edit)}));
   server.handle(artifactRpc,({run,sha,offset},{paseo})=>attach(paseo).artifact(run,sha,offset));
   server.handle(reviseDelivery,async(i,{paseo})=>{
-    await attach(paseo).revise(i.run,i.node,i.visit,i.version,i.items,i.reason,i.ownerKey,i.candidate);
+    await attach(paseo).revise(i.run,i.node,i.visit,i.version,i.items,i.candidate);
     return true;
   });
   server.handle(humanAction,async(i,{paseo})=>{
     const runtime=attach(paseo);
-    if(i.action==="accept") await runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId,i.reviewed,i.ownerKey);
+    if(i.action==="accept") await runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId,i.reviewed);
     else if(i.action==="answer"||i.action==="return")await runtime.respond(i.run,i.node,i.visit,i.action,i.submissionId,i.suggestion);
     else await runtime.action(i.run,i.node,i.visit,i.action,i.suggestion,i.waitForDispatch);
     return true;

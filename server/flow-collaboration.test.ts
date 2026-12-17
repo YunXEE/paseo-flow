@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
-import type { Drawing, FlowNode, WorkNode } from "../shared/flow";
+import { humanAction, reviseDelivery, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { append, enter, makeRun } from "./flow-engine";
 import { flowChatPage } from "./flow-plugin";
 import { FlowRuntime } from "./flow-runtime";
@@ -272,13 +272,11 @@ test("自选附件不能放行没有作者校验的交付；人工只确认最�
   assert.equal(f.run().states.B.visit,1);
   assert.equal(f.run().messages.filter(m=>m.text.startsWith("已交付清单") && m.node==="A").length,1);
 });
-test("人工验收逐项绑定同一候选，缺项、错误密钥、重放和并发重复不能放行",async t=>{
+test("人工验收直接确认当前候选，缺项、重复项、重放和并发重复不能放行",async t=>{
   const a=agentNode("A",["B"]);
   a.deliverables=["plan","proof"].map(id=>({id,name:id,des:"",criteria:["完成范围","数据来源"],manualReview:true,check:{type:"url"}}));
   const f=await fixture(t,[a,agentNode("B")]);
   await f.runtime.tick();
-  const owner="test-only-maintainer-proof-key-12345";
-  await writeFile(join(f.directory,"review.key"),owner);
   const items=a.deliverables.map(({id})=>({itemId:id,value:"https://example.org/"+id,evidence:["章节 A 至 D","文档统计共 308 字"]}));
   const report=()=>f.runtime.report(f.id("A"),1,"报告",false,[],[],items);
   const original=items[0].evidence;
@@ -289,10 +287,14 @@ test("人工验收逐项绑定同一候选，缺项、错误密钥、重放和�
   items[0].evidence=original;
   assert.equal(await report(),"pending");
   const first=f.run().states.A.pendingSubmission!.id!;
-  const accept=(id:string,checked=["plan","proof"],key=owner)=>f.runtime.confirmSubmission(f.seed,"A",1,id,checked,key);
+  const accept=(id:string,checked=["plan","proof"])=>{
+    const i=humanAction.input.parse({run:f.seed,node:"A",visit:1,action:"accept",submissionId:id,reviewed:checked});
+    return f.runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId,i.reviewed);
+  };
+  await assert.rejects(accept(first,[]),/逐项/);
   await assert.rejects(accept(first,["plan"]),/逐项/);
   await assert.rejects(accept(first,["plan","plan"]),/逐项/);
-  await assert.rejects(accept(first,undefined,"wrong"),/密钥/);
+  await assert.rejects(accept(first,["plan","unknown"]),/逐项/);
   assert.equal(f.run().states.B.visit,0);
   await f.runtime.respond(f.seed,"A",1,"return",first,"请修订");
   assert.equal(await report(),"pending");
@@ -304,25 +306,25 @@ test("人工验收逐项绑定同一候选，缺项、错误密钥、重放和�
   assert.equal(f.run().states.B.visit,1);
 });
 
-test("修改仅限本轮，旧候选和旧版本失效",async t=>{
+test("直接应用本轮交付要求，无需填写原因，旧候选和旧版本失效",async t=>{
   const a=agentNode("A",["B"]);
   a.profileId="choco";
   a.deliverables=[{id:"design",name:"方案",des:"",manualReview:true}];
   const f=await fixture(t,[a,agentNode("B")]);
   await f.runtime.tick();
-  const owner="test-only-maintainer-proof-key-12345";
-  await writeFile(join(f.directory,"review.key"),owner);
   const items=[{itemId:"design",value:"新方案文档"}];
   await f.runtime.report(f.id("A"),1,"第一版",false,[],[],items);
   const pending=f.run().states.A.pendingSubmission!;
   const revised=[{...a.deliverables[0],manualReview:false,criteria:["上限 500 字"]}];
-  const edit=(key:string)=>f.runtime.revise(f.seed,"A",1,1,revised,"变更目标",key,pending.id);
-  await assert.rejects(edit(""),/密钥/);
-  await edit(owner);
-  await assert.rejects(edit(owner),/变化/);
+  const i=reviseDelivery.input.parse({run:f.seed,node:"A",visit:1,version:1,items:revised,candidate:pending.id});
+  const edit=()=>f.runtime.revise(i.run,i.node,i.visit,i.version,i.items,i.candidate);
+  await edit();
+  await assert.rejects(edit(),/变化/);
   await assert.rejects(f.runtime.confirmSubmission(f.seed,"A",1,pending.id),/变化/);
   await assert.rejects(f.runtime.report(f.id("A"),1,"重交",false,[],[],items),/已更新/);
   assert.equal(f.run().states.A.revisions?.[0].before[0].manualReview,true);
+  assert.equal(f.run().states.A.returned?.[0].candidate.id,pending.id);
+  assert.equal(f.run().states.A.returned?.[0].note,"交付要求已更新至 v2");
   assert.equal(f.run().states.A.requirementsVersion,2);
   assert.equal(await f.runtime.report(f.id("A"),1,"重交",false,[],[],[{...items[0],evidence:["按正文统计共 342 字"]}],[],undefined,2),"submitted");
   assert.equal(f.run().states.B.visit,1);
@@ -377,7 +379,7 @@ test("直接上游一次列清单，原件按需取回，重试、旧游标和�
   assert.deepEqual(await rt.readInputs(f.id("B"),1),first);
   await assert.rejects(rt.readInputFile(f.id("C"),1,input.fileRef),/不属于/);
   await assert.rejects(rt.readInputFile(f.id("B"),2,input.fileRef),/交付权/);
-  await assert.rejects(rt.readInputFile(f.id("B"),1,"../review.key"),/不属于/);
+  await assert.rejects(rt.readInputFile(f.id("B"),1,"../state.json"),/不属于/);
   const file=await rt.readInputFile(f.id("B"),1,input.fileRef);
   assert.equal(await readFile(file.path,"utf8"),original);
   assert.equal(file.sha256,input.sha256);

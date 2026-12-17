@@ -6,15 +6,16 @@ import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getRun, markDeliveryViewed } from "../shared/flow.ts";
+import { getRun, markDeliveryViewed, reviseDelivery } from "../shared/flow.ts";
 import { currentTaskRequest } from "../client/flow-task-navigation.ts";
 
 export { TextInput } from "react-native-web";
 export const Icon=()=>null, Modal=undefined, HtmlFrame=Icon, useToast=()=>({}), openExternalUrl=()=>{};
 export const Markdown=({children})=>h("article",null,children,h("a",{href:"#report"}));
 export const useTranslation=undefined, defineTranslations=undefined;
-let read,mark;
+let read,mark,revise;
 export const useRpc=contract=>input=>{
+  if(contract.name===reviseDelivery.name)return revise(input);
   if(contract.name===markDeliveryViewed.name)return mark(input);
   assert.equal(contract.name,getRun.name);return read(input);
 };
@@ -27,12 +28,51 @@ async function mount(t,component){
   }});
   const loaded=await import(component).finally(()=>hooks.deregister());
   const {window}=parseHTML("<html><body><main></main></body></html>"),doc=window.document;
-  const before=globalThis.window;
+  const before=globalThis.window,previousDocument=globalThis.document;
   globalThis.window=window;
+  globalThis.document=doc;
   const root=createRoot(doc.querySelector("main"));
-  t.after(()=>{root.unmount();if(before)globalThis.window=before;else delete globalThis.window;});
+  t.after(()=>{
+    root.unmount();
+    if(before)globalThis.window=before;else delete globalThis.window;
+    if(previousDocument)globalThis.document=previousDocument;else delete globalThis.document;
+  });
   return {root,doc,window,...loaded};
 }
+
+test("交付要求改完直接应用，取消丢弃改动，验收仍需逐项勾选",async t=>{
+  const {root,doc,window,DeliveryDetails,Review}=await mount(t,"../client/flow-review.tsx");
+  const item={id:"plan",name:"设计稿",des:"",manualReview:true,criteria:["正文上限","附图"]};
+  const node={id:"a",kind:"agent",name:"设计",deliverables:[item],next:[]};
+  const state={phase:"waiting",visit:2,requirementsVersion:3,pendingSubmission:{id:"draft"}};
+  const run={id:"r",status:"active",states:{a:state},graph:{nodes:[node]}};
+  const requests=[];
+  revise=async input=>{requests.push(input);return true;};
+  let refreshes=0;
+  const props={c:{surface0:"#fff",surface1:"#fff",accent:"#20744a"},run,node,refresh:async()=>{refreshes++;}};
+  const field=label=>doc.querySelector('[aria-label="'+label+'"]');
+  async function click(label){
+    for(let i=0;i<100&&!field(label);i++)await wait(10);
+    assert.ok(field(label),doc.body.textContent);
+    field(label).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
+    await wait(0);
+  }
+  root.render(h(DeliveryDetails,props));
+  await click("修改本次交付要求");
+  await click("移除标准 2");
+  await click("取消");
+  assert.equal(requests.length,0);
+  await click("修改本次交付要求");
+  assert.doesNotMatch(doc.body.textContent,/修改原因|预览变更|维护者密钥/);
+  await click("移除标准 2");
+  await click("应用到本次运行");
+  assert.deepEqual(requests,[{run:"r",node:"a",visit:2,version:3,candidate:"draft",items:[{...item,criteria:["正文上限"]}]}]);
+  assert.equal(refreshes,1);
+  root.render(h(Review,props));
+  for(let i=0;i<100&&!field("确认交付");i++)await wait(10);
+  assert.equal(field("确认交付").getAttribute("aria-disabled"),"true");
+  assert.doesNotMatch(doc.body.textContent,/维护者密钥/);
+});
 
 test("会话交付卡直接呈现完整 Markdown，点击定位本轮记录，失联或旧轮次不误跳",async t=>{
   const {root,doc,window,contributeDeliveryTimeline}=await mount(t,"../client/flow-delivery-timeline.tsx");

@@ -1,9 +1,5 @@
 import type { DeliveryItem, Execution, Receipt, Run, WorkNode } from "../shared/flow";
 import { hasHumanGate } from "./flow-collaboration";
-import { createHash, timingSafeEqual, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 
 export function reviewItems(items:DeliveryItem[] = []) {
   return items.filter(item=>item.manualReview).map(item=>item.id);
@@ -36,20 +32,6 @@ export function checkCandidate(node:WorkNode,receipts:Receipt[]) {
     expected.delete(r.itemId);
   }
   if(expected.size)throw Error("交付清单与本轮任务不符");
-}
-
-// Paseo 0.21 exposes a host API, not a signed principal. Never issue this capability over RPC.
-export function provisionReviewKey(directory:string) {
-  const parent=join(directory,"..");
-  mkdirSync(parent,{recursive:true,mode:0o700});
-  try{writeFileSync(join(parent,"review.key"),randomBytes(32).toString("base64url"),{flag:"wx",mode:0o600});}
-  catch(error){if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;}
-}
-export async function requireOwnerKey(directory:string,provided?:string) {
-  const secret=await readFile(join(directory,"..","review.key"),"utf8").catch(()=>"");
-  const digest=(text:string)=>createHash("sha256").update(text).digest();
-  if(!provided || secret.trim().length<32 || !timingSafeEqual(digest(secret.trim()),digest(provided.trim())))
-    throw Error("需验证维护者密钥。请从执行主机的 Flow 数据目录读取 review.key");
 }
 
 export function assignRound(run:Run,state:Execution,workspace:string) {

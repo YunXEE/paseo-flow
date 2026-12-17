@@ -1,4 +1,4 @@
-import { assignRound, checkCandidate, needsReview, reviewItems, requireOwnerKey } from "./flow-contract";
+import { assignRound, checkCandidate, needsReview, reviewItems } from "./flow-contract";
 import { inputsFor, inputGuidance, inputPrompt, materializeInput } from "./flow-inputs";
 import { validateNodeSettings, type DeliveryItem } from "../shared/flow";
 import { createHash, randomUUID } from "node:crypto";
@@ -888,8 +888,7 @@ export class FlowRuntime {
     });
   }
 
-  async revise(id:string,nodeId:string,visit:number,version:number,items:DeliveryItem[],reason:string,key:string,candidate?:string) {
-    await requireOwnerKey(this.store.evidenceDirectory,key);
+  async revise(id:string,nodeId:string,visit:number,version:number,items:DeliveryItem[],candidate?:string) {
     await this.locked(id,async()=>{
       this.store.update(id,r=>{
         const s=r.states[nodeId],node=r.graph.nodes.find(n=>n.id===nodeId);
@@ -899,11 +898,12 @@ export class FlowRuntime {
         this.requireOwner(r,nodeId);
         if(r.replica || r.remoteSource || node.remote)throw Error("跨主机运行暂不支持修改交付要求");
         const before=node.deliverables??[];
-        if(!reason.trim() || !items.length || JSON.stringify(items)===JSON.stringify(before))throw Error("请修改交付要求并说明原因");
+        if(!items.length || JSON.stringify(items)===JSON.stringify(before))throw Error("请修改交付要求");
         if(items.some(i=>i.check?.type==="command" && !before.some(old=>old.id===i.id && JSON.stringify(old.check)===JSON.stringify(i.check))))
           throw Error("运行中不能新增或替换可执行命令");
         node.deliverables=items;
         validateNodeSettings(node,true,node);
+        const reason="交付要求已更新至 v"+(version+1);
         (s.revisions??=[]).push({version,visit,reason,before,after:items});
         s.requirementsVersion=version+1;
         if(s.pendingSubmission){
@@ -911,7 +911,7 @@ export class FlowRuntime {
           delete s.pendingSubmission;
           s.phase="running";s.reason="";
         }
-        append(r,"user","用户","本次运行修改交付要求 · "+node.name+" v"+(version+1)+" · "+reason,null);
+        append(r,"user","用户",node.name+" · "+reason,null);
         if(s.phase==="running"){
           const message=r.messages.at(-1)!;
           message.text+="\n请先用 flow_read_chat(contextOnly=true) 重新读取 deliverables，再按新版交付。";
@@ -938,11 +938,8 @@ export class FlowRuntime {
     }));
   }
 
-  async confirmSubmission(id:string,nodeId:string,visit:number,submissionId?:string,reviewed:string[]=[],key?:string) {
+  async confirmSubmission(id:string,nodeId:string,visit:number,submissionId?:string,reviewed:string[]=[]) {
     await this.locked(id,async()=>{
-      const current=this.store.run(id).graph.nodes.find(n=>n.id===nodeId);
-      if(current?.kind==="agent" && reviewItems(current.deliverables).length)
-        await requireOwnerKey(this.store.evidenceDirectory,key);
       this.store.update(id,r=>{
         const state=r.states[nodeId], pending=state?.pendingSubmission;
         const node=r.graph.nodes.find(n=>n.id===nodeId);
