@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -328,33 +328,53 @@ test("修改仅限本轮，旧候选和旧版本失效",async t=>{
   assert.equal(f.run().states.B.visit,1);
 });
 
-test("直接上游逐页取阅，重开保留位置，汇合后不要求重读祖先",async t=>{
+test("直接上游一次列清单，原件按需取回，重试、旧游标和未读均不影响交付",async t=>{
   const nodes=[agentNode("A",["B","C"]),agentNode("B",["D"]),agentNode("C",["D"]),agentNode("D")];
   for(const n of nodes)n.deliverables=[{id:"plan",name:"报告",des:"",manualReview:false}];
   nodes[0].deliverables![0].check={type:"file",text:true};
+  nodes[1].constraints=[{kind:"text",value:"核对版本，flow_read_inputs 逐页读完所有直接交付。保留所有反例。"}];
   nodes[3].join="all";
   const f=await fixture(t,nodes);
   let rt=f.runtime;
   await rt.tick();
   const send=(n:string)=>rt.report(f.id(n),1,"交付",false,[],[],[{itemId:"plan",value:n==="A"?"report.txt":"正文 "+n}]);
-  await writeFile(join(f.directory,"report.txt"),"a".repeat(12288)+"tail");
+  const original="x".repeat(12287)+"中文原件".repeat(15000);
+  await writeFile(join(f.directory,"report.txt"),original);
   await send("A");
   await writeFile(join(f.directory,"report.txt"),"replace");
-  await assert.rejects(send("B"),/上游/);
-  assert.equal((await rt.readInputs(f.id("B"),1)).more,true);
+  const brief=f.sent.find(m=>m.agent===f.id("B"))!.text;
+  assert.match(brief,/flow_read_file/);
+  assert.match(brief,/保留所有反例/);
+  assert.doesNotMatch(brief,/逐页|more=false/);
+  assert.doesNotMatch(JSON.stringify(flowChatPage(f.run(),"B",0,true).constraints),/逐页/);
+  assert.deepEqual(f.run().graph.nodes[1],nodes[1]);
+  const first=await rt.readInputs(f.id("B"),1);
+  assert.equal(first.more,false);
+  assert.equal(first.inputs.length,1);
+  const input=first.inputs[0];
+  assert.equal(input.kind,"snapshot");
+  assert(input.fileRef);
+  assert(JSON.stringify(first).length<1024);
+  rt.store.update(f.seed,r=>{r.states.B.inputReads={[input.key]:"done"};});
   rt=f.reopen();
-  await assert.rejects(send("B"),/上游/);
-  const page=await rt.readInputs(f.id("B"),1);
-  assert("content" in page && page.content==="tail" && !page.more);
+  const before=rt.store.current;
+  assert.deepEqual(await rt.readInputs(f.id("B"),1),first);
+  await assert.rejects(rt.readInputFile(f.id("C"),1,input.fileRef),/不属于/);
+  await assert.rejects(rt.readInputFile(f.id("B"),2,input.fileRef),/交付权/);
+  await assert.rejects(rt.readInputFile(f.id("B"),1,"../review.key"),/不属于/);
+  const file=await rt.readInputFile(f.id("B"),1,input.fileRef);
+  assert.equal(await readFile(file.path,"utf8"),original);
+  assert.equal(file.sha256,input.sha256);
+  assert.deepEqual(await rt.readInputFile(f.id("B"),1,input.fileRef),file);
+  assert.equal(rt.store.current,before);
   await send("B");
   assert.equal(f.run().states.D.visit,0);
-  while((await rt.readInputs(f.id("C"),1)).more){}
-  await send("C");
-  const first=await rt.readInputs(f.id("D"),1);
-  assert("node" in first && first.node==="B" && first.more);
-  await assert.rejects(send("D"),/上游/);
-  const last=await rt.readInputs(f.id("D"),1);
-  assert("node" in last && last.node==="C" && !last.more);
+  await send("C"); // No read tool call at all.
+  const all=await rt.readInputs(f.id("D"),1);
+  assert.deepEqual(all.inputs.map(i=>i.node),["B","C"]);
+  const detail=await rt.readInputs(f.id("D"),1,all.inputs[1].key);
+  assert.equal(detail.inputs[0].receipt?.value,"正文 C");
+  await assert.rejects(rt.readInputs(f.id("D"),1,input.key),/不属于/);
   await send("D");
   assert.equal(f.run().states.D.phase,"done");
 });

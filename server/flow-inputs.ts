@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { link, mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
-import { receiptSchema,type DeliverySource,type Receipt,type Run } from "../shared/flow";
+import { readNodeGuidance,receiptSchema,type DeliverySource,type Receipt,type Run } from "../shared/flow";
 import { blobInfo, checkedPath, git, inGitWorkTree, pointer, repository } from "./git";
 
 export async function preserveFile(directory:string,base:string,r:Receipt):Promise<DeliverySource> {
@@ -49,45 +49,70 @@ export function inputsFor(run:Run,node:string){
     if(source?.kind!=="agent")throw Error("找不到上游交付节点");
     const receipts=run.states[id].receipts.filter(r=>r.visit===visit);
     if(receipts.length!==(source.deliverables?.length??0))throw Error("缺少上游交付，请恢复来源");
+    const expected=new Map(source.deliverables?.map(i=>[i.id,i]));
     return receipts.map(receipt=>{
-      const item=source.deliverables?.find(i=>i.id===receipt.itemId);
-      const key=createHash("sha256").update(JSON.stringify([node,state.visit,id,visit,receiptSchema.parse(receipt)])).digest("hex");
-      return {key,node:id,name:source.name,item:item?.name,receipt};
+      const item=expected.get(receipt.itemId);
+      if(!item)throw Error("上游交付清单与本轮任务不符");
+      expected.delete(item.id);
+      const key=createHash("sha256").update(JSON.stringify([run.id,node,state.visit,id,visit,receiptSchema.parse(receipt)])).digest("hex");
+      return {key,source,item,receipt};
     });
   });
 }
-export function requireInputs(run:Run,node:string){
-  const missing=inputsFor(run,node).filter(i=>run.states[node].inputReads?.[i.key]!=="done");
-  if(missing.length)throw Error("尚未读取直接上游交付，请调用 flow_read_inputs 直到 more=false · "+missing.map(i=>i.name+" / "+i.item).join("、"));
+
+// Translate only the retired tool instruction at delivery time. Never edit the saved graph.
+export function inputPrompt(text:string) {
+  return text.replace(/flow_read_inputs\s*逐页读完所有直接交付/g,
+    "flow_read_inputs 一次查询直接上游清单，按任务要求核对原件");
 }
-const page=12*1024;
-export async function readInputContent(directory:string,base:string,r:Receipt,offset:number){
-  const ref=r.source;
-  if(!ref || ref.kind==="lfs")return {next:"done"};
-  const total=r.bytes!;
-  if(!Number.isSafeInteger(offset)||offset<0||offset>=total)throw Error("无效的取阅位置");
-  const end=Math.min(total,offset+page);
-  const bytes:Buffer[]=[];
-  if(ref.kind==="snapshot"){
-    const file=join(directory,ref.sha);
-    if((await stat(file)).size!==total)throw Error("交付快照不完整");
-    for await(const part of createReadStream(file,{start:offset,end:end-1}))bytes.push(part);
-  }else{
-    const root=await repository(base);
-    if((await git(root,["rev-parse","--verify",ref.commit+":"+ref.path])).trim()!==ref.blob)
-      throw Error("找不到原始版本，请恢复 Git 对象");
-    const child=spawn("git",["--no-replace-objects","cat-file","blob",ref.blob],{cwd:root,windowsHide:true,stdio:["ignore","pipe","ignore"]});
-    const exit=new Promise<number|null>((resolve,reject)=>child.once("error",reject).once("close",resolve));
-    let pos=0;
-    for await(const chunk of child.stdout){
-      if(pos+chunk.length>offset && pos<end)bytes.push(chunk.subarray(Math.max(0,offset-pos),end-pos));
-      pos+=chunk.length;
+export function inputGuidance(node:Parameters<typeof readNodeGuidance>[0]) {
+  const {constraints,encouragements}=readNodeGuidance(node);
+  const convert=(item:typeof constraints[number])=>item.kind==="text"?{...item,value:inputPrompt(item.value)}:item;
+  return {constraints:constraints.map(convert),encouragements:encouragements.map(convert)};
+}
+
+async function verifyCopy(path:string,sha:string,bytes:number) {
+  const info=await lstat(path);
+  if(!info.isFile()||info.size!==bytes)throw Error("上游原件长度与回执不符");
+  const hash=createHash("sha256");
+  for await(const chunk of createReadStream(path))hash.update(chunk);
+  if(hash.digest("hex")!==sha)throw Error("上游原件 SHA-256 与回执不符");
+}
+
+async function exportBlob(base:string,ref:Extract<DeliverySource,{kind:"git"}>,path:string) {
+  const root=await repository(base);
+  if(!/^[a-f0-9]{40,64}$/.test(ref.blob) ||
+    (await git(root,["--no-replace-objects","rev-parse","--verify",ref.commit+":"+ref.path])).trim()!==ref.blob)
+    throw Error("找不到原始版本，请恢复 Git 对象");
+  const child=spawn("git",["--no-replace-objects","cat-file","blob",ref.blob],{cwd:root,windowsHide:true,stdio:["ignore","pipe","ignore"]});
+  const exit=new Promise<void>((resolve,reject)=>child.once("error",reject)
+    .once("close",code=>code===0?resolve():reject(Error("读取 Git 交付物失败"))));
+  try {await Promise.all([exit,pipeline(child.stdout,createWriteStream(path,{flags:"wx",mode:0o600}))]);}
+  catch(e){child.kill();throw e;}
+}
+
+// Return a separate, verified file for native tools. Never hand out the archive or a mutable checkout.
+export async function materializeInput(directory:string,base:string,r:Receipt) {
+  const {source:ref,sha256,bytes}=r;
+  if(!ref||ref.kind==="lfs")throw Error("没有可供读取的交付原件");
+  if(!sha256||!/^[a-f0-9]{64}$/.test(sha256)||!bytes||!Number.isSafeInteger(bytes)||
+    (ref.kind==="snapshot"&&ref.sha!==sha256))throw Error("上游文件回执无效");
+  const folder=join(directory,"inputs"),path=join(folder,sha256);
+  const result={path,sha256,bytes,name:r.value};
+  try {await verifyCopy(path,sha256,bytes);return result;}
+  catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
+  await mkdir(folder,{recursive:true,mode:0o700});
+  const temp=join(folder,randomUUID()+".tmp");
+  try {
+    if(ref.kind==="git")await exportBlob(base,ref,temp);
+    else await pipeline(createReadStream(join(directory,ref.sha)),createWriteStream(temp,{flags:"wx",mode:0o600}));
+    await verifyCopy(temp,sha256,bytes);
+    try {await link(temp,path);}
+    catch(e){
+      if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;
+      await verifyCopy(path,sha256,bytes);
     }
-    if(await exit!==0||pos!==total)throw Error("读取 Git 交付物失败");
-  }
-  const data=Buffer.concat(bytes);
-  if(data.length!==end-offset)throw Error("读取交付物失败");
-  const text=data.toString("utf8");
-  const binary=text.includes("\u0000") || !Buffer.from(text).equals(data);
-  return {offset,encoding:binary?"base64":"utf8",content:binary?data.toString("base64"):text,next:end===total?"done":String(end)};
+  } finally {await rm(temp,{force:true});}
+  await chmod(path,0o400);
+  return result;
 }

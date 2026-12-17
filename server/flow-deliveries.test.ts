@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deliveryItemSchema, inCommitScope, nodeCommitScope, scopePath } from "../shared/flow";
 import { verifyActions } from "./flow-github";
 import { checkCommitScope, collectDeliveries } from "./flow-deliveries";
+import { materializeInput } from "./flow-inputs";
 
 test("commit scope paths normalize to repository-relative entries and allow sibling .meta files", () => {
   assert.equal(scopePath(" ./Assets\\Arts//Foo/ "), "Assets/Arts/Foo");
@@ -75,6 +76,29 @@ test("Actions 交付必须在相同仓库、工作流、提交和执行轮次下
     const bad={...jobs[1],...fail};
     await assert.rejects(verifyActions(url,rule,sha,async path=>path.includes("/jobs?")?{total_count:2,jobs:[jobs[0],bad]}:record));
   }
+});
+
+test("按需取回固定 Git 版本，拒绝损坏的快照和指针",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-original-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const archive=join(dir,"cache"),name="report.txt",path=join(dir,name);
+  const items=[deliveryItemSchema.parse({id:"report",name,check:{type:"file"}})];
+  const deliver=async()=>(await collectDeliveries(dir,items,[{itemId:"report",value:name}],1,archive)).receipts[0];
+  const git=(...args:string[])=>execFileSync("git",["-C",dir,"-c","core.autocrlf=false","-c","user.name=test","-c","user.email=test@example.org","-c","commit.gpgSign=false",...args]);
+  git("init","-q");
+  await writeFile(path,"初稿");
+  git("add",name);git("commit","-qm","initial");
+  const pinned=await deliver();
+  assert.equal(pinned.source?.kind,"git");
+  await writeFile(path,"后稿");
+  const snapshot=await deliver();
+  assert.equal(snapshot.source?.kind,"snapshot");
+  const files=await Promise.all([materializeInput(archive,dir,pinned),materializeInput(archive,dir,pinned)]);
+  assert.equal(files[0].path,files[1].path);
+  assert.equal(await readFile(files[0].path,"utf8"),"初稿");
+  await writeFile(join(archive,snapshot.sha256!),"坏稿");
+  await assert.rejects(materializeInput(archive,dir,snapshot),/SHA-256/);
+  await assert.rejects(materializeInput(archive,dir,{...snapshot,source:{kind:"lfs",oid:"a".repeat(64),size:4,path:name}}),/原件/);
 });
 
 test("LFS 只交付指针，不在档案目录复制对象，缺指针时拒绝归档",async t=>{
