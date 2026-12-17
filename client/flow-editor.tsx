@@ -161,6 +161,8 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
       <Label c={c} muted>{tr("出口 · {v}",{v:tr(outletName[edge.port])})}</Label></>:
       selectedNodes.length>1?<><SectionHeader c={c} title={tr("已选中 {v} 个节点",{v:selectedNodes.length})}/>
         <Label c={c} muted>{tr("拖动其中任一节点移动整组。")}</Label></>:<><SectionHeader c={c} title={tr("Flow 属性")}/>
+        {!runEdit&&<Field c={c} title={tr("Flow 目标")} value={g.goal??""} autoGrow minHeight={78} maxLength={4000}
+          onChange={goal=>change({...g,goal:goal||undefined},"goal")}/>}
         <Label c={c} muted>{tr("起点 · {v}",{v:(entries.map(nameOf).join("、")||tr("待添加"))})}</Label>
         <Label c={c} muted>{tr("{v} 个节点 · {v2} 条连线",{v:g.nodes.length,v2:allLinks.length})}</Label>
         <Label c={c} muted>{runEdit?(readOnly?tr("选择节点查看运行状态和出线。"):tr("从工具栏选择节点，在画布空白处点击放置。")):tr("选择节点，编辑任务、交付内容和 Agent Profile。")}</Label></>}

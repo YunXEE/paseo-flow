@@ -211,6 +211,7 @@ export const runGraphEditSchema = z.object({
 }).strict();
 export type RunGraphEdit = z.infer<typeof runGraphEditSchema>;
 export const drawingSchema = z.object({ id, project: id.optional(), name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),
+  goal:z.string().max(4000).optional(),
   entry: id.nullable(), entries:id.array().max(maxFlowNodes).optional(), nodes: z.array(nodeSchema.transform(normalizeNodeGuidance)).max(maxFlowNodes) });
 export type Drawing = z.infer<typeof drawingSchema>;
 export const messageActorSchema = z.enum(["user", "agent", "system"]);

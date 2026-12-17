@@ -72,6 +72,7 @@ export const en: Readonly<Record<string, string>> = {
   "Flow 任务": "Flow task",
   "Flow 名称": "Flow name",
   "Flow 属性": "Flow properties",
+  "Flow 目标": "Flow goal",
   "Flow 已结束，仍可点名未归档的会话答问。": "The flow has ended. You can still mention sessions that aren't archived to ask questions.",
   "Flow 库": "Flow library",
   "Flow 库 · 运行图": "Flow library · Run graph",

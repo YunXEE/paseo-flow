@@ -828,6 +828,11 @@ export class FlowRuntime {
     throw Error("预览不属于本次运行");
   }
 
+  readOverview(agent:string) {
+    const {run}=this.required(agent);
+    return {goal:this.store.run(run).graph.goal??""};
+  }
+
   private directInputs(agent:string,visit:number) {
     const a=this.required(agent);
     const run=this.store.run(a.run);

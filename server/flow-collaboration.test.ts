@@ -328,6 +328,22 @@ test("修改仅限本轮，旧候选和旧版本失效",async t=>{
   assert.equal(f.run().states.B.visit,1);
 });
 
+test("Flow 目标按需读取当次快照，不进入启动消息和群聊上下文",async t=>{
+  const f=await fixture(t,[agentNode("A"),agentNode("B")],["A","B"]);
+  const goal="验证所有动画替换后的行为保持一致";
+  const a=f.id("A");
+  assert.deepEqual(f.runtime.readOverview(a),{goal:""});
+  f.runtime.store.update(f.seed,run=>{run.graph.goal=goal;});
+  const rt=f.reopen();
+  await rt.tick();
+  assert.deepEqual(rt.readOverview(a),{goal});
+  assert.throws(()=>rt.readOverview("unbound"),/绑定/);
+  assert(!JSON.stringify(flowChatPage(f.run(),"A",0)).includes(goal));
+  assert.deepEqual(rt.readOverview(f.id("B")),{goal});
+  for(const id of [a,f.id("B")])assert(f.sent.some(m=>m.agent===id));
+  assert(f.sent.every(m=>!m.text.includes(goal)));
+});
+
 test("直接上游一次列清单，原件按需取回，重试、旧游标和未读均不影响交付",async t=>{
   const nodes=[agentNode("A",["B","C"]),agentNode("B",["D"]),agentNode("C",["D"]),agentNode("D")];
   for(const n of nodes)n.deliverables=[{id:"plan",name:"报告",des:"",manualReview:false}];
