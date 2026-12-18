@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { alignLegacyPortRows } from "../shared/flow-layout";
-import { arrowAtMidpoint, contains, duplicateNodes, fitCamera, lineHit, links, movePositions, nodeHeight, nodesInBox, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, routeSignature, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
+import { arrowAtMidpoint, contains, duplicateNodes, fitCamera, linkSelectionAt, links, movePositions, nodeHeight, nodesInBox, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, routeSignature, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
 import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
 import { placeArrows, routeHops, routeJunctions, tracedLinks, type Route, type RoutePoint } from "./flow-route";
 
@@ -210,7 +210,8 @@ test("回路和回退连线均有正交路径可选中，菱形角落的空白�
   for(const port of ["yes","no"] as const){
     const points=route(gate,port,portAt(gate,"in"),gate);
     assert.deepEqual(points[0],portAt(gate,port));assert.deepEqual(points.at(-1),portAt(gate,"in"));
-    for(let i=1;i<points.length;i++){assert(points[i].x===points[i-1].x||points[i].y===points[i-1].y);assert(lineHit(points,points[i],1));}
+    const loop:Omit<Route,"points">={source:gate.id,port,target:gate.id};
+    for(let i=1;i<points.length;i++){assert(points[i].x===points[i-1].x||points[i].y===points[i-1].y);assert.deepEqual(linkSelectionAt([{...loop,points}],points[i],1),loop);}
     assert(points.some(p=>p.y>gate.y+nodeHeight(gate)));
   }
   assert(!contains(gate,gate));assert(contains(gate,{x:gate.x+84,y:gate.y+50}));
@@ -228,13 +229,35 @@ test("新走线绕开中间的节点，交叉处横线跨过，每条线一个�
   assert(!crosses(path.points,b));
   assert.deepEqual(path.points[0],portAt(a,"next"));
   assert.deepEqual(path.points.at(-1),portAt(c,"in"));
-  assert.equal(routedLinks(nodes,true)[0].points.length,2);
   const tangle=routedLinks([{...a,next:["c"]},{...actor("d",300,-200),next:["e"]},c,actor("e",300,200)]);
   const arrows=placeArrows(tangle);
   assert.equal(arrows.length,tangle.length);
-  tangle.forEach((edge,i)=>assert(arrows[i]&&lineHit(edge.points,arrows[i]!,1)));
+  tangle.forEach((edge,i)=>assert(arrows[i]&&linkSelectionAt([edge],arrows[i]!,1)));
   const across=[{x:0,y:50},{x:200,y:50}],down=[{x:100,y:0},{x:100,y:100}];
   assert.deepEqual(routeHops([{points:across},{points:down}]),[[[100]],[[]]]);
+});
+test("点共用段选中经过该段的完整连线，点分支只选一条，反向拖动只断一条",()=>{
+  const a={...actor("A",0,120),next:["B","C"]},b=actor("B",432,0),c=actor("C",432,240);
+  const nodes=[a,b,c],routes=routedLinks(nodes),[ab,ac]=links(nodes);
+  assert.deepEqual(linkSelectionAt(routes,{x:240,y:154},6),{links:[ab,ac]});
+  assert.deepEqual(linkSelectionAt(routes,{x:386,y:34},6),ab);
+  assert.deepEqual(linkSelectionAt(routes,{x:386,y:274},6),ac);
+  assert.equal(linkSelectionAt(routes,{x:240,y:164},6),null);
+  const disconnect=reverseLinkAt(links(nodes),nodes,"B",portAt(a,"next"),10);
+  assert.deepEqual(disconnect,ab);
+  assert.deepEqual(links(setLink({...graph,nodes,entry:"A"},disconnect!,true).nodes),[ac]);
+});
+test("只选点击位置实际重合的线，排除附近平行线、十字交叉以及仅在端点相接的线",()=>{
+  const wire=(id:string,y:number,start:number,end:number):Route=>({source:id,port:"next",target:"dst",points:[{x:start,y},{x:end,y}]});
+  const a=wire("A",20,0,100),b=wire("B",20,120,40),c=wire("C",24,0,120),d=wire("D",20,120,160);
+  const vertical:Route={source:"V",port:"yes",target:"dst",points:[{x:60,y:0},{x:60,y:100}]};
+  const routes=[a,b,c,d,vertical];
+  const [ab,bb,cb,,vb]=routes.map(({source,port,target})=>({source,port,target}));
+  assert.deepEqual(linkSelectionAt(routes,{x:12,y:20},6),ab);
+  assert.deepEqual(linkSelectionAt(routes,{x:70,y:21},6),{links:[ab,bb]});
+  assert.deepEqual(linkSelectionAt(routes,{x:70,y:23},6),cb);
+  assert.deepEqual(linkSelectionAt(routes,{x:60,y:20},6),vb);
+  assert.deepEqual(linkSelectionAt(routes,{x:120,y:20},6),bb);
 });
 // The vertical strokes of a drawing: vertical pieces at one x that overlap or touch are one stroke.
 function strokes(routes:readonly {points:readonly RoutePoint[]}[]){

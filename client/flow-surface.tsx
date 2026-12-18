@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 import {freeOutputs, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { nodeStatusLabel, phaseKey, phaseStatus, phaseTones, webhookSourceNames, type Colors, type PhaseKey } from "./flow-ui";
 import { StatusMark } from "./status-mark";
-import { nodeHeight, nodeWidth, outputPorts, portAt, sameLink, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
+import { nodeHeight, nodeWidth, outputPorts, portAt, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
 import { placeArrows, routeHops, routeJunctions, type Arrow } from "./flow-route";
 import { tr, useLocale } from "./i18n";
 
@@ -141,15 +141,18 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
 });
 // Lines thicken with the drawing, so they keep their weight against the nodes when zoomed in and stay fine when zoomed out.
 export const wireWeight=(zoom:number)=>Math.max(1.2,Math.min(2.8,1.7*zoom));
+const wireKey=(e:Link)=>JSON.stringify([e.source,e.port,e.target]);
 export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,delivered,canAppend=false,focus}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
   routes:RoutedLink[];selection:Selection;entry:readonly string[];preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean;
   focus?:string}) {
   const tones=useMemo(()=>phaseTones(c),[c]);
-  const marks=useMemo(()=>({arrows:placeArrows(routes),hops:routeHops(routes),joins:routeJunctions(routes)}),[routes]);
+  const marks=useMemo(()=>({keys:new Map(routes.map(e=>[e,wireKey(e)])),arrows:placeArrows(routes),hops:routeHops(routes),joins:routeJunctions(routes)}),[routes]);
   const selected=new Set(selectedIds(selection));
-  const isActive=(e:RoutedLink)=>!!selection&&"source" in selection&&sameLink(selection,e);
+  const activeKeys=new Set(selection&&"links" in selection?selection.links.map(wireKey)
+    :selection&&"source" in selection?[wireKey(selection)]:[]);
+  const isActive=(e:RoutedLink)=>activeKeys.has(marks.keys.get(e)!);
   const isDim=(e:RoutedLink)=>!!focus&&e.source!==focus&&e.target!==focus;
-  const toneOf=(e:RoutedLink)=>delivered?runOutletColor(c,delivered.get(e.source),e.port):isActive(e)?c.accent:e.port==="next"?c.foregroundMuted:outletColor(c,e.port);
+  const toneOf=(e:RoutedLink)=>isActive(e)?c.accent:delivered?runOutletColor(c,delivered.get(e.source),e.port):e.port==="next"?c.foregroundMuted:outletColor(c,e.port);
   // Lines share tracks, so the faded ones go first and the selected one last, where nothing covers it.
   const rank=(e:RoutedLink)=>isActive(e)?2:isDim(e)?0:1;
   const order=routes.map((_,i)=>i).sort((a,b)=>rank(routes[a])-rank(routes[b])||a-b);
@@ -160,7 +163,7 @@ export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,
       const e=routes[i];
       if(jumps&&!marks.hops[i].some(x=>x.length))return null;
       const active=isActive(e);
-      return <Wire key={(jumps?"jumps:":"")+JSON.stringify([e.source,e.port,e.target])} route={e.points} camera={camera} arrow={marks.arrows[i]} hops={marks.hops[i]}
+      return <Wire key={(jumps?"jumps:":"")+marks.keys.get(e)} route={e.points} camera={camera} arrow={marks.arrows[i]} hops={marks.hops[i]}
         tone={toneOf(e)} weight={wireWeight(camera.zoom)+(active?1.3:0)} dim={isDim(e)} jumps={jumps}/>;}))}
     {/* A dot where lines join, so a join never reads as a crossing; crossings jump instead. */}
     {marks.joins.map(j=>{

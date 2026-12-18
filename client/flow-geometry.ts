@@ -11,7 +11,7 @@ export type Output = OutputPort;
 export interface Outlet { source: string; port: Output }
 export interface Link extends Outlet { target: string }
 export type RoutedLink = Link & {points:Point[]};
-export type Selection = { node: string } | { nodes: readonly string[] } | Link | null;
+export type Selection = { node: string } | { nodes: readonly string[] } | Link | { links: readonly Link[] } | null;
 export type Tool = "select" | "pan" | "box" | FlowNode["kind"];
 
 export {nodeWidth, nodeHeight};
@@ -170,23 +170,23 @@ export function removeNode(graph: Drawing, id: string): Drawing {
   const entries=graph.entries?.filter(entry=>entry!==id);
   return {...graph,nodes,entries,entry:entries ? entries[0]??null : graph.entry===id?null:graph.entry};
 }
-// Orthogonal leads start outside the source and always enter the left side of the target.
-export function route(source: FlowNode, port: Output, target: Point, targetNode?: FlowNode, offset = 0): Point[] {
+// A loose lead follows the pointer until it snaps to a node.
+export function route(source: FlowNode, port: Output, target: Point, targetNode?: FlowNode): Point[] {
   const from = portAt(source,port);
   if (port !== "no" && target.x > from.x && target.y === from.y) return [from, target];
-  const lead = 24, approach = target.x - lead - offset;
+  const lead = 24, approach = target.x - lead;
   const points: Point[] = [from];
   const add=(x:number,y:number)=>points.push({x,y});
   if (port==="no") {
-    const below = Math.max(from.y+lead, targetNode ? targetNode.y+nodeHeight(targetNode)+lead : from.y+lead)+offset;
+    const below = Math.max(from.y+lead, targetNode ? targetNode.y+nodeHeight(targetNode)+lead : from.y+lead);
     if (approach>from.x && target.y>=from.y+lead) add(from.x,target.y);
     else {add(from.x,below);add(approach,below);add(approach,target.y);}
   } else if (target.x-from.x>=lead*2) {
     const mid=(from.x+target.x)/2;
     add(mid,from.y);add(mid,target.y);
   } else {
-    const below = Math.max(source.y+nodeHeight(source),targetNode?targetNode.y+nodeHeight(targetNode):target.y)+lead+offset;
-    add(from.x+lead+offset,from.y);add(from.x+lead+offset,below);add(approach,below);add(approach,target.y);
+    const below = Math.max(source.y+nodeHeight(source),targetNode?targetNode.y+nodeHeight(targetNode):target.y)+lead;
+    add(from.x+lead,from.y);add(from.x+lead,below);add(approach,below);add(approach,target.y);
   }
   add(target.x,target.y);
   return points.filter((p,i)=>i===0||p.x!==points[i-1].x||p.y!==points[i-1].y);
@@ -198,38 +198,34 @@ export function route(source: FlowNode, port: Output, target: Point, targetNode?
 export function routeSignature(nodes: readonly FlowNode[]): string {
   return nodes.map(n => [n.id, n.kind, n.x, n.y, ...outputPorts(n).map(port => outputTargets(n, port).join(" "))].join(",")).join(";");
 }
-/**
- * Every link of the graph, routed together so lines go around nodes and keep apart from each other.
- * `quick` takes the older per-link Z shapes, which cost almost nothing, for frames that redraw while a node is dragged.
- */
-export function routedLinks(nodes: readonly FlowNode[], quick = false): RoutedLink[] {
-  return quick ? quickLinks(nodes) : orthoRoutes(nodes);
+/** Use the same layout for the preview and the committed graph. */
+export function routedLinks(nodes: readonly FlowNode[]): RoutedLink[] {
+  return orthoRoutes(nodes);
 }
-// Reserve a separate horizontal track where return paths would cover one another.
-function quickLinks(nodes: readonly FlowNode[]): RoutedLink[] {
-  const lookup = new Map(nodes.map(n=>[n.id,n]));
-  const tracks = new Map<number,{left:number;right:number}[]>();
-  return links(nodes).flatMap(edge=>{
-    const source=lookup.get(edge.source),target=lookup.get(edge.target);
-    if(!source||!target)return [];
-    const input=portAt(target,"in"),bottom=Math.max(source.y+nodeHeight(source),target.y+nodeHeight(target));
-    for(let offset=0;;offset+=16){
-      const points=route(source,edge.port,input,target,offset);
-      const index=points.findIndex((p,i)=>i>0 && p.y>bottom && p.y===points[i-1].y);
-      if(index!==-1){
-        const a=points[index-1],b=points[index],left=Math.min(a.x,b.x),right=Math.max(a.x,b.x);
-        const occupied=tracks.get(a.y)??[];
-        if(occupied.some(t=>left<t.right && right>t.left))continue;
-        occupied.push({left,right});tracks.set(a.y,occupied);
-      }
-      return [{...edge,points}];
-    }
-  });
-}
-export function lineHit(points: Point[], p: Point, tolerance: number): boolean {
-  return points.slice(1).some((b,i)=>{
-    const a=points[i];
-    return distance(p,{x:Math.max(Math.min(a.x,b.x),Math.min(Math.max(a.x,b.x),p.x)),
-      y:Math.max(Math.min(a.y,b.y),Math.min(Math.max(a.y,b.y),p.y))}) <= tolerance;
-  });
+
+// Pick the nearest stroke, then every actual wire sharing that part of it.
+// A crossing, an adjacent track inside the hit radius, or a shared endpoint alone isn't a shared stroke.
+export function linkSelectionAt(routes: readonly RoutedLink[], p: Point, tolerance: number): Selection {
+  type Hit = {edge:Link; horizontal:boolean; line:number; lo:number; hi:number; interior:boolean};
+  const hits:Hit[]=[];
+  let best=tolerance;
+  for(const edge of routes)for(let i=1;i<edge.points.length;i++){
+    const a=edge.points[i-1],b=edge.points[i],horizontal=a.y===b.y;
+    const line=horizontal?a.y:a.x,at=horizontal?p.x:p.y;
+    const lo=horizontal?Math.min(a.x,b.x):Math.min(a.y,b.y);
+    const hi=horizontal?Math.max(a.x,b.x):Math.max(a.y,b.y);
+    if(lo===hi)continue;
+    const d=Math.hypot((horizontal?p.y:p.x)-line,Math.max(lo-at,0,at-hi));
+    if(d>best)continue;
+    if(d<best){hits.length=0;best=d;}
+    hits.push({edge,horizontal,line,lo,hi,interior:lo<at&&at<hi});
+  }
+  // At a junction prefer the through line. At a crossing the horizontal line hops over the vertical.
+  const first=hits.find(h=>h.interior&&!h.horizontal)??hits.find(h=>h.interior)??hits[0];
+  if(!first)return null;
+  const matched=new Set<Link>();
+  for(const h of hits)if(h.horizontal===first.horizontal && h.line===first.line &&
+    h.lo<first.hi && h.hi>first.lo)matched.add(h.edge);
+  const found=[...matched].map(({source,port,target})=>({source,port,target}));
+  return found.length===1?found[0]:{links:found};
 }

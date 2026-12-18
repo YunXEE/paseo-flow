@@ -52,7 +52,8 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const selectedNodes=selectedIds(selection).map(id=>g.nodes.find(x=>x.id===id)).filter(node=>node!==undefined);
   const n=selectedNodes.length===1?selectedNodes[0]:undefined;
   const edge=selection&&"source" in selection?allLinks.find(e=>sameLink(e,selection)):undefined;
-  const selected=nodeSelection(selectedNodes.map(node=>node.id))??edge??null;
+  // A shared stroke highlights its connections, but never supplies a single deletion target.
+  const selected=nodeSelection(selectedNodes.map(node=>node.id))??edge??(selection&&"links" in selection?selection:null);
   const savedNode=!!n&&!!runEdit?.base.nodes.some(node=>node.id===n.id);
   const savedEdge=!!edge&&!removableLinks.includes(edge);
   const readOnly=runEdit?.readOnly??false;

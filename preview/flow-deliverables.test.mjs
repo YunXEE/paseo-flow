@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test, { before } from "node:test";
-import { createElement as h } from "react";
+import { createElement as h, useState } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
+import { links, setLink } from "../client/flow-geometry.ts";
 
 // Supply the UI bindings normally provided by the Paseo host.
 export { TextInput } from "react-native-web";
@@ -104,6 +107,71 @@ test("达到标准上限时禁止继续添加，只展开当前校验的参数�
   assert.equal(root.querySelector('[aria-label="必需任务名称（每行一个）"]').textContent, "win\nmac");
   assert.ok(!root.querySelector('[aria-label="可执行程序"]'));
   assert.ok(root.querySelector('input[aria-label="人工验收"][checked]'));
+});
+
+test("画布共用段同时高亮，反拖只断开指定连线，接线和大图移动的预览与落点一致", t => {
+  const { window } = parseHTML("<html><body><main></main></body></html>");
+  const previous = globalThis.window;
+  globalThis.window = window;
+  const root = createRoot(window.document.querySelector("main"));
+  t.after(() => {
+    root.unmount();
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const node = (id, x, y, next = []) => ({ id, name: id, x, y, kind: "agent", next });
+  const nodes = [node("A", 0, 120, ["B","C"]), node("B", 432, 0), node("C", 432, 240),
+    ...Array.from({length:22}, (_,i) => node("extra"+i, 900, i*120))];
+  let drawing;
+  function Canvas() {
+    const [g, update] = useState({id:"g", nodes, entry:"A"});
+    const [selection, select] = useState(null);
+    drawing = g;
+    return h(FlowCanvas, { c, selection, select, drawing:g, removableLinks:links(g.nodes),
+      move:positions => update({...g, nodes:g.nodes.map(n => ({...n, ...positions.get(n.id)}))}),
+      connect:edge => { update(setLink(g,edge)); select(edge); },
+      disconnect:edge => { update(setLink(g,edge,true)); select(null); } });
+  }
+  flushSync(() => root.render(h(Canvas)));
+  const stage = window.document.querySelector('[data-testid="flow-drawing-surface"]');
+  stage.setPointerCapture = () => {};
+  stage.getBoundingClientRect = () => ({left:0,top:0});
+  const pointer = (type,x,y) => flushSync(() => stage.dispatchEvent(Object.assign(new window.Event("pointer"+type),
+    {pointerId:1,button:0,clientX:x,clientY:y})));
+  const arrows = () => [...stage.querySelectorAll('[data-testid="flow-wire-arrow"]')];
+  const wires = () => [...stage.firstElementChild.children].map(el => el.outerHTML);
+  const off = arrows()[0].style.borderLeftColor;
+  pointer("down",240,154); pointer("up",240,154);
+  assert.equal(arrows().filter(a => a.style.borderLeftColor !== off).length,2);
+  pointer("down",385,34); pointer("up",385,34);
+  assert.equal(arrows().filter(a => a.style.borderLeftColor !== off).length,1);
+  pointer("down",432,34); pointer("move",168,154); pointer("up",168,154);
+  assert.deepEqual(drawing.nodes[0].next,["C"]);
+  pointer("down",168,154); pointer("move",432,34);
+  assert.equal(arrows().length,2);
+  assert.deepEqual(drawing.nodes[0].next,["C"]);
+  const connected = wires();
+  pointer("up",432,34);
+  assert.deepEqual(wires(),connected);
+  const frames = [], previousFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = fn => frames.push(fn);
+  t.after(() => {
+    if (previousFrame === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = previousFrame;
+  });
+  pointer("down",470,270);
+  const beforeMove = wires();
+  pointer("move",482,300); pointer("move",494,318);
+  assert.equal(frames.length,1);
+  flushSync(frames.shift());
+  const moved = wires();
+  assert.notDeepEqual(moved,beforeMove);
+  pointer("up",494,318);
+  assert.equal(drawing.nodes[2].x,456);
+  assert.deepEqual(wires(),moved);
+  pointer("down",494,318); pointer("move",568,318); pointer("cancel",568,318);
+  flushSync(frames.shift());
+  assert.deepEqual(wires(),moved);
 });
 
 test("本地文件使用独立后缀输入与文本开关，校验说明只在请求时显示", () => {

@@ -5,8 +5,8 @@ import { drawingEntries, type Drawing, type FlowNode, type OutputPort, type Run 
 import { Button, MenuItem, Segmented, controlHeight, tokens, type Colors, type Interaction } from "./flow-ui";
 import { Popover } from "./popover";
 import { InfoHint } from "./info-hint";
-import { contains, distance, fitCamera, lineHit, middle, movePositions, nodeHeight, nodeSelection, nodesInBox, nodeWidth, outletAt, place, portAt,
-  reverseLinkAt, route, routedLinks, routeSignature, sameLink, selectedIds, selectionBox, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
+import { contains, distance, fitCamera, linkSelectionAt, middle, movePositions, nodeHeight, nodeSelection, nodesInBox, nodeWidth, outletAt, place, portAt,
+  reverseLinkAt, route, routedLinks, routeSignature, sameLink, selectedIds, selectionBox, setLink, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
 import { FlowSurface, kindName, outletColor } from "./flow-surface";
 import { canvasDesktopInput, canvasPaletteDrag, type CanvasInput } from "./web";
 import { tr } from "./i18n";
@@ -17,7 +17,7 @@ type Wire = Outlet | {target:string};
 type Gesture =
   | {kind:"pan";id:number;start:Point;camera:Camera}
   | {kind:"pinch";start:Point;span:number;camera:Camera}
-  | {kind:"move";id:number;node:FlowNode;nodes:FlowNode[];start:Point}
+  | {kind:"move";id:number;node:FlowNode;nodes:FlowNode[];start:Point;framePending?:boolean}
   | {kind:"box";id:number;start:Point}
   | {kind:"wire";id:number;start:Point;wire:Wire}
   | {kind:"place";id:number;shape:Kind;start:Point};
@@ -69,12 +69,15 @@ export function FlowCanvas(props:Props) {
   const graphId=useRef<string|null>(null);
   const nodes=useMemo(()=>ghost?g.nodes.map(n=>ghost.has(n.id)?{...n,...ghost.get(n.id)!}:n):g.nodes,[g.nodes,ghost]);
   const lookup=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
+  const forward=wire&&"source" in wire?wire:null;
+  const origin=forward&&lookup.get(forward.source);
+  const candidate=forward&&cursor?nodeAt(cursor):undefined;
+  // Snapping a new link can move other wires onto the same track. Preview that entire layout.
+  const pending=origin&&forward&&candidate?{...forward,target:candidate.id}:null;
+  const routeNodes=pending?setLink(g,pending).nodes:nodes;
   // Typing a name or a task description leaves the routes as they are.
-  const routeKey=routeSignature(nodes);
-  // A large graph reroutes as a whole in tens of milliseconds, too slow for every frame of a drag.
-  // While a node moves, its lines take the quick shapes; the full routing returns when it is dropped.
-  const quick=!!ghost&&nodes.length>24;
-  const edges=useMemo(()=>routedLinks(nodes,quick),[routeKey,quick]);
+  const routeKey=routeSignature(routeNodes);
+  const edges=useMemo(()=>routedLinks(routeNodes),[routeKey]);
   function wiring(w:Wire|null){wireRef.current=w;setWire(w);if(!w)setCursor(null);}
   function reset(){gesture.current=null;points.current.clear();setGhost(null);setMarquee(null);wiring(null);}
   function choose(t:Tool){reset();setTool(t);}
@@ -113,7 +116,7 @@ export function FlowCanvas(props:Props) {
     const output=!props.readOnly&&!selectingBox&&outletAt(nodes,world,radius);
     if(output){
       select({node:output.source});gesture.current={kind:"wire",id,start:p,wire:output};
-      wiring(output);setCursor(world);return;
+      wiring(output);setCursor(null);return;
     }
     if(!props.readOnly&&!selectingBox){
       const target=nodes.slice().reverse().find(n=>distance(portAt(n,"in"),world)<=radius
@@ -133,8 +136,8 @@ export function FlowCanvas(props:Props) {
       return;
     }
     if(selectingBox){gesture.current={kind:"box",id,start:p};return;}
-    const edge=edges.slice().reverse().find(e=>lineHit(e.points,world,6/cameraRef.current.zoom));
-    select(edge?{source:edge.source,port:edge.port,target:edge.target}:null);
+    const edge=linkSelectionAt(edges,world,6/cameraRef.current.zoom);
+    select(edge);
     if(!edge)gesture.current={kind:"pan",id,start:p,camera:cameraRef.current};
   }
   function nodePositions(action:Extract<Gesture,{kind:"move"}>,p:Point) {
@@ -158,7 +161,16 @@ export function FlowCanvas(props:Props) {
     if(active.id!==id)return;
     if(active.kind==="pan")view({...active.camera,x:active.camera.x+p.x-active.start.x,y:active.camera.y+p.y-active.start.y});
     if(active.kind==="wire")setCursor(toWorld(p,cameraRef.current));
-    if(active.kind==="move")setGhost(distance(p,active.start)>=3?nodePositions(active,p):null);
+    if(active.kind==="move"&&!active.framePending){
+      // Coalesce pointer events instead of changing routers during a drag. Release always uses the final pointer.
+      const paint=()=>{
+        active.framePending=false;
+        const latest=points.current.get(id);
+        if(gesture.current===active&&latest)setGhost(distance(latest,active.start)>=3?nodePositions(active,latest):null);
+      };
+      if(typeof requestAnimationFrame==="function"){active.framePending=true;requestAnimationFrame(paint);}
+      else paint();
+    }
     if(active.kind==="box")setMarquee(distance(p,active.start)>=3?{start:active.start,end:p}:null);
   }
   function end(id:number,p:Point){
@@ -221,11 +233,8 @@ export function FlowCanvas(props:Props) {
   const native=Platform.OS==="web"?{}:{onStartShouldSetResponder:()=>true,
     onTouchStart:(e:GestureResponderEvent)=>dispatchTouches(e,"down"),onTouchMove:(e:GestureResponderEvent)=>dispatchTouches(e,"move"),
     onTouchEnd:(e:GestureResponderEvent)=>dispatchTouches(e,"up"),onTouchCancel:reset,onResponderTerminate:reset};
-  const forward=wire&&"source" in wire?wire:null;
-  const origin=forward&&lookup.get(forward.source);
-  const candidate=forward&&cursor?nodeAt(cursor):undefined;
   const reverse=wire&&"target" in wire?lookup.get(wire.target):undefined;
-  let preview=origin&&forward&&cursor?{tone:outletColor(c,forward.port),points:route(origin,forward.port,candidate?portAt(candidate,"in"):cursor,candidate)}:null;
+  let preview=origin&&forward&&cursor&&!pending?{tone:outletColor(c,forward.port),points:route(origin,forward.port,cursor)}:null;
   if(reverse&&cursor){
     const edge=reverseLinkAt(props.removableLinks,nodes,reverse.id,cursor,portHitRadius/cameraRef.current.zoom);
     const path=edge&&edges.find(other=>sameLink(edge,other));
@@ -267,7 +276,7 @@ export function FlowCanvas(props:Props) {
     </View>
     <View ref={stage} testID="flow-drawing-surface" accessibilityLabel={tr("Flow 绘图画布")} {...native}
       onLayout={e=>resize(e.nativeEvent.layout)} style={{flex:1,minHeight:140,overflow:"hidden",backgroundColor:c.surface0}}>
-      <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={marquee?boxSelection(marquee.start,marquee.end):selection}
+      <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={marquee?boxSelection(marquee.start,marquee.end):pending??selection}
         entry={drawingEntries(g)} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}/>
       {marquee&&<View pointerEvents="none" testID="flow-selection-box"
         style={{position:"absolute",borderWidth:1,borderColor:c.accent,...selectionBox(marquee.start,marquee.end)}}/>}
