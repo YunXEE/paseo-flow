@@ -4,7 +4,7 @@ import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../sh
 import { alignLegacyPortRows } from "../shared/flow-layout";
 import { arrowAtMidpoint, contains, duplicateNodes, fitCamera, lineHit, links, movePositions, nodeHeight, nodesInBox, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, routeSignature, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
 import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
-import { placeArrows, routeHops, type RoutePoint } from "./flow-route";
+import { placeArrows, routeHops, routeJunctions, tracedLinks, type Route, type RoutePoint } from "./flow-route";
 
 const actor=(id:string,x=0,y=0):WorkNode=>({id,x,y,name:id,kind:"agent",workspaceId:"ws",provider:"codex",skill:"",prompt:"",next:[],join:"any"});
 const gate:FlowNode={id:"gate",x:-450,y:100,name:"Gate",kind:"human",yes:null,no:null};
@@ -235,6 +235,65 @@ test("新走线绕开中间的节点，交叉处横线跨过，每条线一个�
   tangle.forEach((edge,i)=>assert(arrows[i]&&lineHit(edge.points,arrows[i]!,1)));
   const across=[{x:0,y:50},{x:200,y:50}],down=[{x:100,y:0},{x:100,y:100}];
   assert.deepEqual(routeHops([{points:across},{points:down}]),[[[100]],[[]]]);
+});
+// The vertical strokes of a drawing: vertical pieces at one x that overlap or touch are one stroke.
+function strokes(routes:readonly {points:readonly RoutePoint[]}[]){
+  const byX=new Map<number,[number,number][]>();
+  for(const {points} of routes) for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i];
+    if(a.x===b.x&&a.y!==b.y)(byX.get(a.x)??byX.set(a.x,[]).get(a.x)!).push([Math.min(a.y,b.y),Math.max(a.y,b.y)]);
+  }
+  let n=0;
+  for(const list of byX.values()){list.sort((p,q)=>p[0]-q[0]);let end=-Infinity;for(const [lo,hi] of list){if(lo>end)n++;end=Math.max(end,hi);}}
+  return n;
+}
+const linkKeys=(nodes:readonly FlowNode[])=>new Set(links(nodes).map(l=>l.source+"\n"+l.port+"\n"+l.target));
+test("同一列间的竖线合股成主干，画出来的连通关系与真实连线一致",()=>{
+  // The screenshot graph: both outlets feed the same three nodes, so all six links share one bus.
+  const one={...actor("one",0,0),next:["mono","montage","events"]},two={...actor("two",0,240),next:["mono","montage","events"]};
+  const right=[actor("montage",432,-24),actor("events",432,132),actor("mono",432,276)];
+  const bus=routedLinks([one,two,...right]);
+  assert.equal(strokes(bus),1);
+  assert.deepEqual(tracedLinks(bus),linkKeys([one,two]));
+  assert(routeHops(bus).flat(2).length===0);
+  assert.equal(routeJunctions(bus).length,3);
+  const arrows=placeArrows(bus);
+  bus.forEach((link,i)=>{
+    const last=link.points.at(-1)!,before=link.points.at(-2)!;
+    assert(arrows[i]&&arrows[i]!.y===last.y&&arrows[i]!.x>before.x&&arrows[i]!.x<last.x&&arrows[i]!.dx===1,"the arrow sits on the stretch into the target");
+    bus.forEach((other,j)=>{if(other.target===link.target)assert.deepEqual(arrows[j],arrows[i]);});
+  });
+  // One outlet also links outside the shared block: it gets its own track and the drawing still implies no 02 → mono.
+  const partial=[one,{...two,next:["montage","events"]},...right];
+  const split=routedLinks(partial);
+  assert.equal(strokes(split),2);
+  assert.deepEqual(tracedLinks(split),linkKeys(partial));
+  assert.equal(new Set(routeHops(split).flat(2)).size,1);
+  // A fan-out and a fan-in each take one trunk.
+  const fan=routedLinks([{...actor("src",0,120),next:["a","b","c"]},actor("a",432,0),actor("b",432,132),actor("c",432,264)]);
+  const gather=routedLinks([{...actor("a",0,0),next:["dst"]},{...actor("b",0,132),next:["dst"]},{...actor("c",0,264),next:["dst"]},actor("dst",432,132)]);
+  assert.equal(strokes(fan),1);assert.equal(strokes(gather),1);
+  // Lines that cannot share keep apart, and the two that must cross jump once.
+  const cross=[{...actor("one",0,0),next:["low"]},{...actor("two",0,240),next:["high"]},actor("high",432,-24),actor("low",432,276)];
+  const crossed=routedLinks(cross);
+  assert.equal(strokes(crossed),2);
+  assert.deepEqual(tracedLinks(crossed),linkKeys(cross));
+  assert.equal(routeHops(crossed).flat(2).length,1);
+});
+test("连线在拐弯处汇合时画结点不画跨线弧，读回能发现画出来的假连线",()=>{
+  const across=[{x:0,y:50},{x:200,y:50}],down=[{x:100,y:0},{x:100,y:100}],turn=[{x:100,y:0},{x:100,y:50},{x:200,y:50}];
+  assert.deepEqual(routeHops([{points:across},{points:down}]),[[[100]],[[]]]);
+  assert.deepEqual(routeHops([{points:across},{points:down},{points:turn}]),[[[]],[[]],[[],[]]]);
+  assert.deepEqual(routeJunctions([{points:across},{points:down},{points:turn}]).map(j=>[j.x,j.y]),[[100,50]]);
+  // A bus for {a, b} → {x, y} that a's own line to z runs straight through: b now seems to reach z.
+  const drawn:Route[]=[
+    {source:"a",port:"next",target:"x",points:[{x:0,y:20},{x:100,y:20},{x:100,y:0},{x:300,y:0}]},
+    {source:"b",port:"next",target:"x",points:[{x:0,y:80},{x:100,y:80},{x:100,y:0},{x:300,y:0}]},
+    {source:"a",port:"next",target:"y",points:[{x:0,y:20},{x:100,y:20},{x:100,y:60},{x:300,y:60}]},
+    {source:"b",port:"next",target:"y",points:[{x:0,y:80},{x:100,y:80},{x:100,y:60},{x:300,y:60}]},
+    {source:"a",port:"next",target:"z",points:[{x:0,y:20},{x:140,y:20},{x:140,y:120},{x:300,y:120}]},
+  ];
+  assert(tracedLinks(drawn).has("b\nnext\nz"));
 });
 test("改名或改任务说明不重算连线，移动、改类型或接线才重算",()=>{
   const linked=setLink(graph,{source:"gate",port:"yes",target:"a"});

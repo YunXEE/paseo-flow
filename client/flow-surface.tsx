@@ -4,7 +4,7 @@ import {freeOutputs, type Execution, type FlowNode, type OutputPort, type Run} f
 import { nodeStatusLabel, phaseKey, phaseStatus, phaseTones, webhookSourceNames, type Colors, type PhaseKey } from "./flow-ui";
 import { StatusMark } from "./status-mark";
 import { nodeHeight, nodeWidth, outputPorts, portAt, sameLink, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
-import { placeArrows, routeHops, type Arrow } from "./flow-route";
+import { placeArrows, routeHops, routeJunctions, type Arrow } from "./flow-route";
 import { tr, useLocale } from "./i18n";
 
 export const kindName = {agent:"Agent",human:"人工判断",webhook:"Webhook"} as const;
@@ -145,16 +145,29 @@ export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,
   routes:RoutedLink[];selection:Selection;entry:readonly string[];preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean;
   focus?:string}) {
   const tones=useMemo(()=>phaseTones(c),[c]);
-  const marks=useMemo(()=>({arrows:placeArrows(routes),hops:routeHops(routes)}),[routes]);
+  const marks=useMemo(()=>({arrows:placeArrows(routes),hops:routeHops(routes),joins:routeJunctions(routes)}),[routes]);
   const selected=new Set(selectedIds(selection));
+  const isActive=(e:RoutedLink)=>!!selection&&"source" in selection&&sameLink(selection,e);
+  const isDim=(e:RoutedLink)=>!!focus&&e.source!==focus&&e.target!==focus;
+  const toneOf=(e:RoutedLink)=>delivered?runOutletColor(c,delivered.get(e.source),e.port):isActive(e)?c.accent:e.port==="next"?c.foregroundMuted:outletColor(c,e.port);
+  // Lines share tracks, so the faded ones go first and the selected one last, where nothing covers it.
+  const rank=(e:RoutedLink)=>isActive(e)?2:isDim(e)?0:1;
+  const order=routes.map((_,i)=>i).sort((a,b)=>rank(routes[a])-rank(routes[b])||a-b);
+  const dot=Math.max(2.2,wireWeight(camera.zoom)*1.4);
   return <View pointerEvents="none" style={{position:absolute,left:0,right:0,top:0,bottom:0,overflow:"hidden"}}>
     <Grid c={c} size={size} camera={camera}/>
-    {[false,true].map(jumps=>routes.map((e,i)=>{
+    {[false,true].map(jumps=>order.map(i=>{
+      const e=routes[i];
       if(jumps&&!marks.hops[i].some(x=>x.length))return null;
-      const active=selection&&"source" in selection&&sameLink(selection,e);
+      const active=isActive(e);
       return <Wire key={(jumps?"jumps:":"")+JSON.stringify([e.source,e.port,e.target])} route={e.points} camera={camera} arrow={marks.arrows[i]} hops={marks.hops[i]}
-        tone={delivered?runOutletColor(c,delivered.get(e.source),e.port):active?c.accent:e.port==="next"?c.foregroundMuted:outletColor(c,e.port)} weight={wireWeight(camera.zoom)+(active?1.3:0)}
-        dim={!!focus&&e.source!==focus&&e.target!==focus} jumps={jumps}/>;}))}
+        tone={toneOf(e)} weight={wireWeight(camera.zoom)+(active?1.3:0)} dim={isDim(e)} jumps={jumps}/>;}))}
+    {/* A dot where lines join, so a join never reads as a crossing; crossings jump instead. */}
+    {marks.joins.map(j=>{
+      const p=toScreen(j,camera), lines=j.routes.map(i=>routes[i]), top=lines.find(isActive)??lines.find(e=>!isDim(e))??lines[0];
+      return <Faded key={"join:"+j.x+","+j.y} dim={lines.every(isDim)}><View testID="flow-wire-join" style={{position:absolute,left:p.x-dot,top:p.y-dot,width:dot*2,height:dot*2,
+        borderRadius:dot,backgroundColor:toneOf(top)}}/></Faded>;
+    })}
     {preview&&<Wire route={preview.points} camera={camera} tone={preview.tone} weight={wireWeight(camera.zoom)+.8} preview/>}
     {nodes.map(n=>{const p=toScreen(n,camera);
       if(p.x+nodeWidth*camera.zoom < -20||p.y+nodeHeight(n)*camera.zoom < -20||p.x>size.width+20||p.y>size.height+20)return null;
