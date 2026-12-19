@@ -83,6 +83,35 @@ async function mountSidebar(t, { client, navigation, workspaces, projects = [] }
   return { document: window.document, render, cache };
 }
 
+test("Paseo 0.22 renders standalone and project workspaces together and opens the correct native workspace", async t => {
+  const refs = createEntityRefs(), project = refs.project(host.serverId, "repo"), opened = [];
+  const workspaces = ["Research", "Library"].map((name, index) => ({
+    ref:refs.workspace(host.serverId,name), hostId:host.serverId, id:name, name, title:null, directory:"/" + name,
+    indicator:index ? "running" : "waiting", project:index ? project : null, projectId:index ? project.id : null,
+    projectDisplayName:index ? "Atlas" : null, projectKind:index ? "non_git" : null, projectRootPath:index ? "/repo" : null,
+  }));
+  const navigation = {openWorkspace:ref => opened.push(ref.key)};
+  const client = {paseo:{hosts:{list:async () => ({self:host})}}, rpc:async method => {
+    if (method === badgesRpc) return [];
+    assert.equal(method,listFlows);
+    return {drawings:[],runs:[]};
+  }};
+  const {document,render} = await mountSidebar(t,{client,navigation,workspaces,projects:[{ref:project,hostId:host.serverId,displayName:"Atlas"}]});
+  render();
+  const rows = () => [...document.querySelectorAll('[data-testid="coco-workspace-row"]')];
+  await t.waitFor(() => assert.equal(rows().length, 2));
+  for (const [index,ws] of workspaces.entries()) {
+    const row = rows().find(el => el.querySelector('[data-testid="coco-workspace-title"]').textContent === ws.name);
+    assert.ok(row);
+    assert.equal(row.querySelector("[data-project]")?.getAttribute("data-project"),index ? host.serverId+"/repo" : undefined);
+    assert.equal(row.querySelector('[data-testid="coco-meta-Folder"]')?.textContent,index ? "Atlas" : undefined);
+    assert.equal(row.querySelector('[data-testid="coco-meta-Server"]')?.textContent,host.label);
+    const button = row.querySelector('[data-testid="coco-workspace-title"]').closest('[role="button"]');
+    button.dispatchEvent(Object.assign(new window.Event("click", {bubbles:true}),{altKey:false}));
+  }
+  assert.deepEqual(opened,workspaces.map(w => w.ref.key));
+});
+
 // FlowSidebar joins the workspace title and the badge before it renders SidebarWorkspace.
 async function sidebarTitle(t, title, badge) {
   const refs = createEntityRefs(), ref = refs.workspace(host.serverId, "w"), project = refs.project(host.serverId, "p");

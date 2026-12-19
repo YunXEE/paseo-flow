@@ -1,15 +1,13 @@
 // Read the live plugin through the same daemon RPCs used by the client. This check creates no Flow or Agent.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { createHostClient } from "@getpaseo/client/node";
+import { smokeHost } from "../scripts/smoke-host";
 import { applyRunGraph,badgesRpc,catalogRpc,flowChanged,getRun,humanAction,listFlows,mergeFlowPullRequest,profilesRpc,setBroadcastPermission,updateDecision } from "../shared/flow";
 import { nodeChangesRpc } from "../shared/changes";
 
-const client=new DaemonClient({url:process.env.PASEO_URL||"ws://127.0.0.1:6767/ws",clientId:"flow-smoke",clientType:"cli",
-  localCredential:async()=>(await readFile(join(process.env.PASEO_HOME||join(homedir(),".paseo"),"local-credential"),"utf8")).trim(),reconnect:{enabled:false},connectTimeoutMs:10000});
+const {host,auth}=await smokeHost();
+const client=createHostClient(host,{clientId:"flow-smoke",clientType:"cli",...auth,reconnect:{enabled:false},connectTimeoutMs:10000});
 const pluginId="paseo-flow";
 const rpc=(name:string,input:Record<string,unknown>)=>client.invokePluginRpc(pluginId,name,input);
 try{
@@ -58,9 +56,10 @@ try{
   const profiles=profilesRpc.output.parse(await rpc(profilesRpc.name,{}));
   const native=(await client.getDaemonConfig()).config.agentProfiles??[];
   assert.deepEqual(profiles.map(p=>[p.id,p.name]),native.map(p=>[p.id,p.name]));
-  assert(ws.length);const project=process.env.FLOW_PROJECT||ws[0].project;
-  const index=listFlows.output.parse(await rpc(listFlows.name,{project,version:2}));
+  // A 0.22 host may have only standalone conversations and no executable workspace.
+  const project=process.env.FLOW_PROJECT||ws[0]?.project;
   const library=listFlows.output.parse(await rpc(listFlows.name,{version:2}));
+  const index=project?listFlows.output.parse(await rpc(listFlows.name,{project,version:2})):library;
   const liveRuns=[];
   for(const summary of library.runs.filter(r=>r.status==="active")){
     const run=getRun.output.parse(await rpc(getRun.name,{run:summary.id}));
@@ -73,7 +72,7 @@ try{
   assert(legacyLibrary.drawings.every(d=>typeof d.project==="string"));
   assert(legacyLibrary.runs.every(r=>typeof r.project==="string" && typeof r.workspaceId==="string"));
   assert(index.drawings.every(d=>library.drawings.some(item=>item.id===d.id)));
-  assert(index.runs.every(r=>library.runs.some(item=>item.id===r.id&&item.project===project)));
+  assert(index.runs.every(r=>library.runs.some(item=>item.id===r.id&&(!project||item.project===project))));
   const badges=badgesRpc.output.parse(await rpc(badgesRpc.name,{}));
   const task=badges.find(b=>index.runs.some(r=>r.id===b.run));
   const run=task?getRun.output.parse(await rpc(getRun.name,{run:task.run})):null;

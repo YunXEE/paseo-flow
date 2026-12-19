@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
-import { addOutputTarget, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { addOutputTarget, catalogRpc, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, enter, finish, flowIndex, makeRun, runAttention, runRound } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { migrateRetiredDecisions } from "../shared/flow-legacy";
 import { FlowRuntime } from "./flow-runtime";
 import { relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
-import { flowChatPage } from "./flow-plugin";
+import { flowChatPage, workspaceCatalog } from "./flow-plugin";
 import { RemoteFlowWorker } from "./flow-remote-worker";
 import { remoteWorkerRpc } from "../shared/flow-remote";
 import { git, inGitWorkTree } from "./git";
@@ -23,6 +23,34 @@ import { collectDeliveries } from "./flow-deliveries";
 import { workspaceSkills } from "./flow-skills";
 import { skillsFromCommands } from "../shared/flow-skills";
 import { flowVersion } from "../shared/flow-replica";
+
+test("Flow catalog skips projectless, pathless, internal and archiving entries across Paseo 0.22 pages", async () => {
+  const seen: (string|undefined)[] = [];
+  const base = {id:"main", name:"main", projectId:"repo", projectDisplayName:"Repository", projectRootPath:"/repo", projectKind:"git"};
+  const api = {workspaces:{list:async ({page}:{page:{cursor?:string}}) => {
+    seen.push(page.cursor);
+    return page.cursor ? {entries:[base, {...base, id:"second", title:"Fix", projectCustomName:"Custom", workspaceDirectory:"/fix"}],
+      pageInfo:{hasMore:false}} : {entries:[{...base,projectId:null,workspaceDirectory:"/loose"}, {...base,projectRootPath:null},
+      {...base,internal:true}, {...base,archivingAt:"now"}],pageInfo:{hasMore:true,nextCursor:"page2"}};
+  }}} as unknown as PaseoApi;
+  assert.deepEqual(catalogRpc.output.parse(await workspaceCatalog(api)), [
+    {id:"main",name:"main",project:"repo",projectName:"Repository",cwd:"/repo",git:true},
+    {id:"second",name:"Fix",project:"repo",projectName:"Custom",cwd:"/fix",git:true},
+  ]);
+  assert.deepEqual(seen, [undefined,"page2"]);
+});
+
+test("a missing or repeated workspace cursor cannot yield a partial Flow catalog", async () => {
+  for (const nextCursor of [null, "same"]) {
+    let calls = 0;
+    const api = {workspaces:{list:async () => ({
+      entries:[], pageInfo:{hasMore:++calls < 3, nextCursor},
+    })}} as unknown as PaseoApi;
+    await assert.rejects(workspaceCatalog(api), /工作区列表/);
+    assert.equal(calls,nextCursor ? 2 : 1);
+  }
+});
+
 test("workspace Skill suggestions ask a conversation of the chosen provider and keep only its skills", async () => {
   const seen: string[] = [];
   const api = {
@@ -74,6 +102,39 @@ const work=(id:string,...next:string[]):WorkNode=>({id,name:id,x:0,y:0,kind:"age
   profileId:"standard",deliverables:[{id:"result",name:"实现提交",des:"提交本轮修改",check:{type:"commit"}}],prompt:id,skill:"",next});
 const human=(id:string,yes:string|null,no:string|null):FlowNode=>({id,name:id,x:0,y:0,kind:"human",yes,no});
 const graph=(...nodes:FlowNode[]):Drawing=>({id:"flow",project:"project",name:"示例",revision:0,entry:nodes[0]?.id??null,nodes});
+
+test("Paseo 0.22 can decline post-merge worktree cleanup without reporting the workspace archived", async t => {
+  const dir=await mkdtemp(join(tmpdir(),"flow-archive-warning-"));
+  const repo=join(dir,"repo"), branch="task";
+  const store=new FlowStore(join(dir,"state.json")),runtime=new FlowRuntime(store);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  await mkdir(repo);
+  await git(repo,["init","-b",branch]);
+  await git(repo,["-c","user.name=Flow","-c","user.email=flow@example.invalid","commit","--allow-empty","-m","base"]);
+  const head=(await git(repo,["rev-parse","HEAD"])).trim();
+  const run=makeRun(graph({...work("implement","gate"),worktree:{base:"main",archiveOnMerge:true},
+    deliverables:[{id:"pr",name:"PR",des:"",check:{type:"github-pr" as const}}]},
+    {id:"gate",kind:"webhook",name:"gate",event:"either",pullRequest:{autoMerge:false},yes:null,no:null,x:0,y:0}),"key");
+  run.status="ready";
+  Object.assign(run.states.implement,{phase:"done",workspaceId:"isolated",worktreeBranch:branch});
+  run.states.gate.pullRequest={url:"https://github.com/example/repo/pull/1",head,cleanup:"pending"};
+  store.change(db=>db.runs.push(run));
+  let attempts=0;
+  const host=native(repo).api;
+  const ref=host.workspaces.ref.bind(host.workspaces);
+  runtime.attach({...host,workspaces:{...host.workspaces,ref:(id:string)=>id==="isolated"?{
+    directory:repo,refresh:async()=>({}),archive:async()=>{
+      attempts++;
+      return {error:null,archivedAt:null,warnings:[{message:"Keep this workspace"}]};
+    },
+  }:ref(id)}} as unknown as PaseoApi);
+  await runtime.tick();
+  assert.equal(attempts,1);
+  assert.match(store.run(run.id).states.gate.pullRequest!.cleanup!,/清理 Worktree 未完成.*Keep this workspace/);
+  assert.equal((await git(repo,["rev-parse","HEAD"])).trim(),head);
+  await runtime.tick();
+  assert.equal(attempts,1);
+});
 test("Flow invalidations follow durable writes, identify the changed run, and stop on release",async t=>{
   const root=await mkdtemp(join(tmpdir(),"flow-changes-"));
   t.after(()=>rm(root,{recursive:true,force:true}));

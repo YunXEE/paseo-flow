@@ -1,4 +1,5 @@
 import { assignRound, checkCandidate, needsReview, reviewItems } from "./flow-contract";
+import { requireWorkspaceArchive } from "../shared/workspace-archive";
 import { inputsFor, inputGuidance, inputPrompt, materializeInput } from "./flow-inputs";
 import { validateNodeSettings, type DeliveryItem } from "../shared/flow";
 import { createHash, randomUUID } from "node:crypto";
@@ -1282,8 +1283,7 @@ export class FlowRuntime {
             return;
           }
           const anchor=await this.worktreeSource(node);
-          const result=await handle.archive(messageId(id+"/"+gate.id+"/archive-worktree"));
-          if(result.error)throw Error(result.error);
+          requireWorkspaceArchive(await handle.archive(messageId(id+"/"+gate.id+"/archive-worktree")));
           if(existsSync(directory)) { note("工作区已归档，Paseo 保留了工作树目录"); return; }
           const remaining=await git(anchor,["worktree","list","--porcelain","-z"]);
           if (remaining.split("\0").includes("branch refs/heads/"+expected)) { note("工作树已清理，任务分支仍在其他工作树使用"); return; }
@@ -1843,8 +1843,7 @@ export class FlowRuntime {
           const handle = this.api.workspaces.ref(ref);
           const workspace = await handle.refresh();
           if (workspace && !workspace.archivingAt) {
-            const result = await handle.archive();
-            if (result.error) throw Error(result.error);
+            requireWorkspaceArchive(await handle.archive());
           }
         }
         this.store.update(id, run => {
@@ -1884,8 +1883,7 @@ export class FlowRuntime {
             throw Error("「"+node.name+"」的会话仍在运行，等待空闲后再归档");
         }
       }
-      const result = await this.api!.workspaces.ref(workspace).archive();
-      if (result.error) throw Error(result.error);
+      requireWorkspaceArchive(await this.api!.workspaces.ref(workspace).archive());
     });
   }
 
@@ -1906,8 +1904,7 @@ export class FlowRuntime {
           const handle = this.api!.workspaces.ref(share.workspace);
           const workspace = await handle.refresh();
           if (workspace && !workspace.archivingAt) {
-            const result = await handle.archive();
-            if (result.error) throw Error(result.error);
+            requireWorkspaceArchive(await handle.archive());
           }
         }
         this.store.update(id, current => { delete current.states[node.id].workspaceKept; });
@@ -1944,8 +1941,7 @@ export class FlowRuntime {
       }
       const share = sharedWorkspace(run, node);
       if (share?.release) {
-        const result = await this.api!.workspaces.ref(share.workspace).archive();
-        if (result.error) throw Error(result.error);
+        requireWorkspaceArchive(await this.api!.workspaces.ref(share.workspace).archive());
       }
       this.store.update(id, current => {
         const seen = requireReview(current, node, visit);

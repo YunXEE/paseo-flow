@@ -9,6 +9,7 @@ import type { PaseoWorkspace } from "./paseo-types";
 import { changesSummaryRpc } from "../shared/changes";
 import { archiveFlowWorkspace, badgesRpc, getRun, listFlows, type Badge, type RunSummary } from "../shared/flow";
 import { shownWorkspaceTitle } from "../shared/flow-title";
+import { requireWorkspaceArchive } from "../shared/workspace-archive";
 import { currentRelay } from "./relay-sessions";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
 import { watchNativeExplorer } from "./flow-native-layout";
@@ -24,7 +25,7 @@ import { changesSummaryKey } from "./lfs-pill";
 import { selectRunningService, useSidebarDirectory } from "./sidebar-services";
 import { forgeMetadata } from "./sidebar-metadata";
 import type { HostBadge } from "./host-appearance";
-import { projectCatalog, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
+import { projectCatalog, workspaceGroups, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 import { projectTileSize } from "./sidebar-project-tile";
 import { hostRpcSources } from "./host-rpc";
 import { listWorkspaceAgents, showAgentInSidebar } from "./agents";
@@ -130,7 +131,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
   const hostFilter = display.hostFilters, projectFilter = display.projectFilters;
   const where = useCallback((w: PluginWorkspaceSnapshot) => !w.archivingAt && (display.background || !w.background)
     && (!hostFilter.length || hostFilter.includes(w.hostId)), [display.background, hostFilter]);
-  const listed = useWorkspaces({ where, orderBy: ["statusEnteredAt", "desc"], groupBy: w => [w.indicator, "project:" + w.project.key, "all"] });
+  const listed = useWorkspaces({ where, orderBy: ["statusEnteredAt", "desc"], groupBy: workspaceGroups });
   const conversations = useAgents({ where: showAgentInSidebar, groupBy: agent => agent.workspace.key });
   const agentsByWorkspace = useMemo(() => new Map(conversations.map(group => [group.key, group.items])), [conversations]);
   const { workspaces, entries } = useMemo(() => {
@@ -192,7 +193,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     const w = listed.ref;
     const agent = row.badge && (agentsByWorkspace.get(w.key) ?? emptyAgents).find(a => a.id === row.badge!.agent);
     return <WorkspaceRow key={w.key} client={p.client} navigation={p.navigation} compact={p.layout.compact} active={active}
-      w={w} trailing={display.trailing} local={w.hostId === host} online={online.has(w.hostId)}
+      w={w} muted={c.foregroundMuted} trailing={display.trailing} local={w.hostId === host} online={online.has(w.hostId)}
       badge={row.badge} flowState={row.flowState} agent={agent} relay={row.relay}
       hostBadge={hostInfo.get(w.hostId)} raw={directories[w.hostId]?.rows[w.id]}/>;
   };
@@ -225,28 +226,28 @@ function RunGroupSection({ group, active, collapsed, more, fold, showMore, rende
 
 function sidebarWorkspace(w: PluginWorkspaceSnapshot) {
   return { name: w.name, title: w.title, cwd: w.directory || w.projectRootPath, projectKind: w.projectKind,
-    projectId: w.projectId, projectDisplayName: w.projectDisplayName, branch: w.branch, pinnedAt: w.pinnedAt,
+    projectDisplayName: w.projectDisplayName, branch: w.branch, pinnedAt: w.pinnedAt,
     statusEnteredAt: w.statusEnteredAt, indicator: w.indicator, indicatorLabel: w.indicatorLabel,
     added: w.diffStat?.additions, deleted: w.diffStat?.deletions };
 }
 type WorkspaceProps = Pick<Props,"client" | "navigation"> & { active: ActiveSelection; compact: boolean;
-  w: WorkspaceRef; hostBadge?: HostBadge; raw?: PaseoWorkspace;
+  w: WorkspaceRef; muted: string; hostBadge?: HostBadge; raw?: PaseoWorkspace;
   trailing: SidebarDisplay["trailing"]; badge?: Badge; flowState?: RowState; agent?: AgentRef; relay?: Badge[] };
 const projectOf = (w: PluginWorkspaceSnapshot) => w.project;
 const sameProject = (a: ProjectRef | null, b: ProjectRef | null) => a?.key === b?.key;
 const WorkspaceRow = memo(function WorkspaceRow(p: WorkspaceProps & { local: boolean; online: boolean }) {
   useLocale();
-  const ws = useWorkspace(p.w, sidebarWorkspace), project = useWorkspace(p.w, projectOf, sameProject);
+  const ws = useWorkspace(p.w, sidebarWorkspace), project = useWorkspace<ProjectRef | null>(p.w, projectOf, sameProject);
   const current = useSyncExternalStore(p.active.subscribe, () => p.active.current.workspace?.key === p.w.key);
   const opening = useSyncExternalStore(subscribeTaskSelection, () => pendingSidebarTarget(p.w.hostId, p.w.id) !== undefined);
   const elsewhere = useSyncExternalStore(subscribeTaskSelection, hasPendingSidebarTarget);
   const installed = useSyncExternalStore(subscribeHosts, () => hostRpcSources.getCommands(p.w.hostId));
   const owner = p.online ? installed ?? (p.local ? p.client : undefined) : undefined;
-  return ws && project ? <WorkspaceEntry {...p} ws={ws} project={project} owner={owner} opening={opening} selected={opening || (current && !elsewhere)}/> : null;
+  return ws ? <WorkspaceEntry {...p} ws={ws} project={project} owner={owner} opening={opening} selected={opening || (current && !elsewhere)}/> : null;
 });
 
 /** One workspace. A node's workspace opens with the node's Agent in front and its task in Flow 任务. */
-function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; project: ProjectRef; online: boolean; owner?: Owner; opening: boolean; selected: boolean }) {
+function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; project: ProjectRef | null; online: boolean; owner?: Owner; opening: boolean; selected: boolean }) {
   const { ws, owner, badge: b } = p, cwd = ws.cwd;
   const activeAgent = useSyncExternalStore(p.active.subscribe, () =>
     p.relay && p.active.current.workspace?.key === p.w.key ? p.active.current.agent?.id : undefined);
@@ -290,14 +291,15 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
       host: p.hostBadge,
       service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}
     timestamp={ws.statusEnteredAt}
-    icon={<ProjectIcon project={p.project} size={projectTileSize} displayName={ws.projectDisplayName}/>}
+    icon={p.project ? <ProjectIcon project={p.project} size={projectTileSize} displayName={ws.projectDisplayName ?? undefined}/> :
+      <Icon name="Folder" size={projectTileSize} color={p.muted}/>}
     status={ws.indicator} statusLabel={ws.indicatorLabel} flowState={p.flowState}
     expanded={false} expandable={false}
     selected={p.selected} opening={p.opening} onFailure={failed}
     counts={counts}
     onToggle={open} onOpen={open} actions={{
       pinned: !!ws.pinnedAt, pin: async () => { await handle().setPinned(!ws.pinnedAt); },
-      copy: () => copyText(cwd), rename: async title => { await handle().setTitle(title || null); },
+      copy: cwd ? () => copyText(cwd) : undefined, rename: async title => { await handle().setTitle(title || null); },
       archive: async () => {
         const commands=hostRpcSources.getCommands(p.w.hostId)??owner;
         if(commands){await commands.rpc(archiveFlowWorkspace,{workspace:p.w.id});return;}
@@ -305,8 +307,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
         const api=getPaseoClient(p.w.hostId);
         const members=await listWorkspaceAgents(options=>api.agents.list(options),p.w.id);
         if(members.some(a=>a.flowRun))throw Error(tr("请先连接此主机的 Flow 插件，以便核对交付。"));
-        const result=await handle().archive();
-        if(result.error)throw Error(result.error);
+        requireWorkspaceArchive(await handle().archive());
       },
     }}/>;
 }

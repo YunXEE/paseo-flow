@@ -8,7 +8,7 @@ Flow 是一个 Paseo 插件。在画布上画出 Agent 工作流，就能让它�
 
 ### 安装
 
-需要 Paseo 0.21.0 或更高版本，并在主机上启用插件。正式版跨主机运行时，各参与主机应安装同一版本的 Flow。
+支持 Paseo 0.22.0，最低宿主版本仍为 0.21.0。请在主机上启用插件。正式版跨主机运行时，各参与主机应安装同一版本的 Flow。
 
 从 npm 安装：
 
@@ -16,17 +16,19 @@ Flow 是一个 Paseo 插件。在画布上画出 Agent 工作流，就能让它�
 paseo plugin install npm:paseo-flow
 ```
 
-或从 GitHub 按发布标签安装：
+1.8.0 发布后，也可按 GitHub 标签安装。
 
 ```sh
-paseo plugin install git:YunXEE/paseo-flow --ref v1.7.2
+paseo plugin install git:YunXEE/paseo-flow --ref v1.8.0
 ```
 
 确认 `paseo plugin ls paseo-flow` 显示 `running` 后，在 Paseo 的「设置 → 侧边栏 → 侧栏视图」选择 **Flow**。更新时运行 `paseo plugin update paseo-flow`。从 GitHub 安装的可加 `--ref <标签>`，从 npm 安装的可加 `--version <版本>`。
 
+Paseo 0.22 的无项目工作区可以从侧栏打开。Flow 的执行目录只列出有项目和有效路径的工作区。
+
 ### 开发版同步
 
-在尚未安装 Flow 的测试主机上，用 `paseo plugin install git:YunXEE/paseo-flow --ref dev/1.7.2` 安装。每台主机都需要 Git、npm 和可用的 Paseo CLI。已有 npm 安装时，切换来源前先备份运行记录和插件设置。不要并行运行两份指向同一数据目录的 Flow。
+在尚未安装 Flow 的测试主机上，用 `paseo plugin install git:YunXEE/paseo-flow --ref dev/1.8.0` 安装。每台主机都需要 Git、npm 和可用的 Paseo CLI。已有 npm 安装时，切换来源前先备份运行记录和插件设置。不要并行运行两份指向同一数据目录的 Flow。
 
 打开「设置 → 插件 → Flow → 开发者」，选中已连接的 Git 安装，点击「更新所选主机」。它会从官方仓库选择版本号最高的 `dev/X.Y.Z` 分支，按同一个提交更新并重载插件。运行可能短暂中断。更新后核对两端的提交号，离线或失败的主机需要重新同步。通过命令行更新时，每次都要指定 `--ref`，否则 Paseo 会检查默认分支。
 

@@ -4,7 +4,7 @@ import { crossingSchema, decisionSchema, drawingSchema, executionSchema, message
 
 /** Protocol compatibility is mandatory even when the Git installation permits different releases. */
 export const replicaProtocol = 1;
-export const flowVersion = "1.7.2";
+export const flowVersion = "1.8.0";
 
 const host = z.string().min(1).max(160);
 const run = z.string().min(1).max(120);

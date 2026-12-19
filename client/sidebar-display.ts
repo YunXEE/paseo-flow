@@ -1,4 +1,10 @@
 import { z } from "zod";
+import type { WorkspaceIndicator } from "@getpaseo/plugin";
+
+/** Since Paseo 0.22, a workspace can be listed without a project placement. */
+export function workspaceGroups(w: { indicator: WorkspaceIndicator; project: { key: string } | null }) {
+  return w.project ? [w.indicator, "project:" + w.project.key, "all"] : [w.indicator, "all"];
+}
 
 export const displaySchema = z.object({
   title: z.enum(["title", "branch"]).default("title"),

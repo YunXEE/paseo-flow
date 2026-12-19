@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, type Placement } from "./sidebar-display";
+import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, workspaceGroups, type Placement } from "./sidebar-display";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { hostRpcSources } from "./host-rpc";
+
+test("Paseo 0.22 keeps standalone workspaces in global and status groups without a project placement", () => {
+  assert.deepEqual(workspaceGroups({indicator:"waiting", project:null}), ["waiting", "all"]);
+  const project = {key:"host-a:repo"};
+  assert.deepEqual(workspaceGroups({indicator:"running", project}), ["running", "project:host-a:repo", "all"]);
+});
 
 const placements = [
   { key: "win/u", hostId: "win", name: "Orbit", identity: "remote:u" },

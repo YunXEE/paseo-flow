@@ -18,7 +18,7 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 
 ## Setup
 
-- Paseo 0.21.0 or later, with plugins enabled on each host. Tested on Windows and macOS.
+- Paseo 0.22.0 is supported. The minimum host version is 0.21.0. Enable plugins on each host.
 - Every host in a run needs the same Flow version. One Paseo client must stay connected to all participating hosts for their copies to sync.
 - Task nodes use Agent Profiles. Create them in Paseo's settings first.
 - Worktree features need projects managed by Git.

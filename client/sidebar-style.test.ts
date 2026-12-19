@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultSidebarStyle, migrateSidebarStyle } from "./sidebar-style";
+import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleControls } from "./sidebar-style";
 import { SidebarStyleEdits } from "./sidebar-style-edits";
+
+test("the session indent control is retired without rejecting saved sidebar styles", () => {
+  assert.deepEqual(sidebarStyleControls.map(c => c.key), ["fontSize", "padding", "radius"]);
+  assert.equal(migrateSidebarStyle({...defaultSidebarStyle, indent:24}).indent, 24);
+});
 
 test("the old untouched sidebar follows the new defaults while saved custom styles survive", () => {
   const previous = { fontSize: 14, padding: 8, indent: 22, radius: 8, accent: null };

@@ -9,6 +9,17 @@ import { append, applyRunIncrement, finish, makeRun, reachableNodes } from "./fl
 import { restoreDeliveryReviews } from "./flow-delivery-review";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
+import { requireWorkspaceArchive } from "../shared/workspace-archive";
+
+test("workspace cleanup keeps declined archives pending on Paseo 0.22 and accepts older acknowledgements", () => {
+  const warnings = [{message:"Commit changes first"}];
+  assert.throws(() => requireWorkspaceArchive({error:"Blocked", archivedAt:null, warnings}), /Blocked/);
+  assert.throws(() => requireWorkspaceArchive({error:null, archivedAt:null, warnings}), /Commit changes first/);
+  assert.throws(() => requireWorkspaceArchive({error:null, archivedAt:null}), /主机尚未确认归档/);
+  assert.throws(() => requireWorkspaceArchive({error:null, canceled:true}), /主机尚未确认归档/);
+  requireWorkspaceArchive({error:null, archivedAt:"2026-12-16T00:00:00Z"});
+  requireWorkspaceArchive({error:null});
+});
 
 function work(id: string, ...next: string[]): WorkNode {
   return {id,name:id,kind:"agent",workspaceId:"agents-ws",profileId:"test",prompt:id,skill:"",join:"any",next,x:0,y:0};
@@ -27,7 +38,7 @@ async function fixtures(t: TestContext, run: Run) {
   const archives: string[] = [], workspaces: string[] = [], sent: string[] = [];
   const timeline = new Map<string,NativeDelivery>(), timelineFailures = new Set<string>();
   const active = new Set<string>();
-  const fail = new Set<string>();
+  const fail = new Set<string>(), workspaceWarnings = new Set<string>();
   const api = {agents:{ref:(id: string) => ({
     refresh:async() => ({agent:{id, status:active.has(id)?"running":"idle", archivedAt:archives.includes(id)?"yes":null}}),
     archive:async() => {if(fail.has(id))throw Error("native archive failed");archives.push(id);return {archivedAt:"yes"};},
@@ -37,11 +48,19 @@ async function fixtures(t: TestContext, run: Run) {
       return {seq:1,epoch:"native"};
     }},
     send:async(text:string)=>{sent.push(text);},
-  })},workspaces:{ref:(id:string)=>({refresh:async()=>workspaces.includes(id)?null:{id},archive:async()=>{workspaces.push(id);return {error:null};}})}} as unknown as PaseoApi;
+  })},workspaces:{ref:(id:string)=>({
+    refresh:async()=>workspaces.includes(id)?null:{id},
+    archive:async(...args:unknown[])=>{
+      assert.deepEqual(args,[], "Flow must not force an archive past a host warning");
+      if(workspaceWarnings.has(id))return {error:null,archivedAt:null,warnings:[{message:"Commit changes first"}]};
+      workspaces.push(id);
+      return {error:null};
+    }
+  })}} as unknown as PaseoApi;
   let runtime = new FlowRuntime(store, 0);
   runtime.attach(api);
   t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
-  return {archives,workspaces,active,fail,sent,timeline,timelineFailures,get runtime(){return runtime;},
+  return {archives,workspaces,workspaceWarnings,active,fail,sent,timeline,timelineFailures,get runtime(){return runtime;},
     read:()=>runtime.store.run(run.id),
     reopen:()=>{runtime.dispose();runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);runtime.attach(api);}};
 }
@@ -120,6 +139,30 @@ test("待归档是不可达：没有未完成节点能把工作送回的已交�
   // The run is quiet: every delivered task waits to be archived.
   assert.equal(line.status,"ready");
   assert.deepEqual(["a","b"].map(id=>deliveryReview(line,id)?.archive),["manual","manual"]);
+});
+
+test("Paseo 0.22 declines workspace cleanup after agent archival, then retries only the workspace after restart", async t => {
+  const run=start(work("task"));
+  const state=run.states.task;
+  state.ownWorkspace=true;
+  state.workspaceId="owned";
+  finish(run,"task",1,"delivery");
+  const host=await fixtures(t,run);
+  await host.runtime.markViewed(run.id,"task",1);
+  host.workspaceWarnings.add("owned");
+  await assert.rejects(host.runtime.archiveNode(run.id,"task",1),/Commit changes first/);
+  assert.deepEqual(host.archives,[state.agentId]);
+  assert.deepEqual(host.workspaces,[]);
+  host.reopen();
+  const pending=deliveryReview(host.read(),"task");
+  assert.equal(pending?.archive,"manual");
+  assert.match(pending?.error??"",/Commit changes first/);
+  assert(!host.read().states.task.archived);
+  host.workspaceWarnings.clear();
+  await host.runtime.archiveNode(run.id,"task",1);
+  assert.deepEqual(host.archives,[state.agentId]);
+  assert.deepEqual(host.workspaces,["owned"]);
+  assert.deepEqual(deliveryReview(host.read(),"task"),{visit:1,viewed:true,archive:"archived"});
 });
 
 test("待归档的会话可以先看后手动归档，失败可重试；结束运行不重复归档", async t => {

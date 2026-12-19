@@ -20,6 +20,27 @@ import { changesSummaryRpc, commitFilesRpc, fileDetailRpc, nodeChangesRpc, works
 import { defaultFlowOptions, experimentalSettings, type FlowOptions } from "../shared/flow-settings";
 import { maxDeclaredPaths } from "../shared/flow";
 
+/** The sidebar can open standalone workspaces. The Flow execution catalog needs a project and a directory. */
+export async function workspaceCatalog(paseo: Pick<PaseoApi, "workspaces">) {
+  const list = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await paseo.workspaces.list({page:{limit:200,cursor}});
+    for (const w of page.entries) {
+      const cwd = w.workspaceDirectory || w.projectRootPath;
+      if (w.internal || w.archivingAt || !w.projectId || !cwd) continue;
+      list.push({id:w.id, project:w.projectId, projectName:w.projectCustomName || w.projectDisplayName || w.projectId,
+        name:w.title || w.name, cwd, git:w.projectKind === "git"});
+    }
+    if (!page.pageInfo.hasMore) return list;
+    const next = page.pageInfo.nextCursor;
+    if (!next || seen.has(next)) throw Error("主机返回的工作区列表不完整，请重试");
+    seen.add(next);
+    cursor = next;
+  }
+}
+
 export function flowChatPage(run: Run, nodeId: string, after: number, contextOnly=false) {
   const node = run.graph.nodes.find(node => node.id === nodeId);
   const task = node?.kind === "agent" ? node : undefined;
@@ -88,18 +109,9 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(replicaAckRpc,({run,peer,hash,journal},{paseo})=>attach(paseo).acknowledgeReplica(run,peer,hash,journal));
   server.handle(profilesRpc,(_,{paseo})=>profileChoices(paseo));
   server.handle(workspaceSkillsRpc,(scope,{paseo})=>workspaceSkills(paseo,scope));
-  server.handle(catalogRpc,async(_,{paseo})=>{
+  server.handle(catalogRpc,(_,{paseo})=>{
     attach(paseo);
-    const list=[];
-    let cursor: string|undefined;
-    do {
-      const page=await paseo.workspaces.list({page:{limit:200,cursor}});
-      for(const w of page.entries) if(!w.internal && !w.archivingAt) list.push({id:w.id,project:w.projectId,
-        projectName:w.projectCustomName || w.projectDisplayName || w.projectId,name:w.title || w.name,cwd:w.workspaceDirectory || w.projectRootPath,
-          git:w.projectKind==="git"});
-      cursor=page.pageInfo.hasMore ? page.pageInfo.nextCursor || undefined : undefined;
-    } while(cursor);
-    return list;
+    return workspaceCatalog(paseo);
   });
   server.handle(projectWorktreesRpc,({projectId},{paseo})=>attach(paseo).projectWorktrees(projectId));
   server.handle(gitBranchesRpc,(source,{paseo})=>attach(paseo).gitBranches(source));

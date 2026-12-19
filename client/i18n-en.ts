@@ -240,7 +240,6 @@ export const en: Readonly<Record<string, string>> = {
   "会话仍在运行，等待空闲后再归档": "The session is still running. It's archived once idle",
   "会话和工作区的主机不同，请刷新侧栏。": "The session and the workspace are on different hosts. Refresh the sidebar.",
   "会话的归属与本次运行不符": "The session doesn't belong to this run",
-  "会话缩进": "Session indent",
   "例如 Assets/Arts/Foo\nDCC/Foo": "For example Assets/Arts/Foo\nDCC/Foo",
   "例如 fix/input-conflict": "For example fix/input-conflict",
   "例如 node": "For example node",
