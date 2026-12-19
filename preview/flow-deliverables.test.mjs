@@ -10,7 +10,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { links, setLink } from "../client/flow-geometry.ts";
 
 // Supply the UI bindings normally provided by the Paseo host.
-export { TextInput } from "react-native-web";
+import { TextInput as NativeInput } from "react-native-web";
+// React DOM initializes without browser change events here. Bridge the host input's onChangeText explicitly.
+export const TextInput=props=>props.accessibilityLabel==="来源分支 A"
+  ? h("input",{"aria-label":props.accessibilityLabel,value:props.value,onInput:e=>props.onChangeText(e.target.value),onChange:()=>{}})
+  : h(NativeInput,props);
 export const Icon = ({ name }) => h("span", { "data-icon": name });
 export const Modal = undefined, useToast = () => ({});
 export const useHosts=()=>[],useRpc=()=>async()=>({git:true,local:[],remote:[]});
@@ -74,7 +78,7 @@ test("待处理菜单与记录卡片共用本轮的状态和内容，阻断不�
 
 const c = { surface0: "#fff", surface1: "#fafafa", surface2: "#eee", foreground: "#222",
   foregroundMuted: "#777", border: "#ddd", accent: "#20744a", statusSuccess: "#20744a" };
-test("未选项目也能从来源分支 A 选直接前驱的工作树，断线后提示重选",t=>{
+test("来源分支 A 可手填尚不存在的远端分支，连线不影响固定值",t=>{
   const {window}=parseHTML("<html><body><main></main></body></html>"),previous=globalThis.window;
   globalThis.window=window;
   const cache=new QueryClient(),doc=window.document,root=createRoot(doc.querySelector("main")),originalEvent=globalThis.Event;
@@ -87,30 +91,34 @@ test("未选项目也能从来源分支 A 选直接前驱的工作树，断线�
     if(previous)globalThis.window=previous;else delete globalThis.window;
   });
   const plan={kind:"agent",name:"方案",id:"plan",next:["ui"],worktree:{base:"main",branchName:"dev/0.4.12"}};
-  const older={...plan,id:"older",name:"调研",next:["plan"]};
-  let node={kind:"agent",name:"界面",id:"ui",next:[],workspaceId:"",prompt:"",worktree:{base:"",branchName:"feat/ui"}};
+  let node={kind:"agent",name:"界面",id:"ui",next:[],workspaceId:"",prompt:"",worktree:{projectId:"p",base:"main",branchName:"feat/ui"}};
+  cache.setQueryData(["flow-git-branches","local",{projectId:"p"}],{git:true,local:[{name:"main",ref:"main"}],remote:[]});
   function render(){
     flushSync(()=>root.render(h(QueryClientProvider,{client:cache},h(WorkFields,{
-      c,nodes:[older,plan,node],node,hostId:"local",profiles:{choices:[]},workspaces:[],edit:patch=>{node={...node,...patch};},
+      c,nodes:[plan,node],node,hostId:"local",profiles:{choices:[]},workspaces:[],edit:patch=>{node={...node,...patch};},
     }))));
   }
   const field=name=>doc.querySelector('[aria-label="'+name+'"]');
   const click=name=>flushSync(()=>field(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false})));
   render();
-  assert.ok(field("选择来源分支 A"));
-  click("选择来源分支 A");
-  assert.ok(doc.body.textContent.includes("上一节点的工作树"));
-  assert.equal(field("调研"),null);
-  assert.ok(field("方案").textContent.includes("dev/0.4.12"));
-  click("方案");
-  render();
-  assert.equal(node.worktree.baseNode,"plan");
-  assert.equal(node.worktree.branchName,"feat/ui");
-  assert.equal(field("选择来源分支 A").textContent,"方案 · dev/0.4.12");
-  assert.ok(doc.body.textContent.includes("使用上一节点的仓库"));
+  const input=field("来源分支 A");
+  assert.equal(input.value,"main");
+  input.value="dev/0.4.12";
+  flushSync(()=>input.dispatchEvent(new window.Event("input",{bubbles:true})));
   plan.next=[];
   render();
-  assert.ok(doc.body.textContent.includes("请重新选择同一主机上直接连入的任务节点"));
+  assert.equal(node.worktree.base,"dev/0.4.12");
+  assert.equal(node.worktree.baseMode,"remote");
+  assert.equal(node.worktree.branchName,"feat/ui");
+  assert.ok(doc.body.textContent.includes("origin/master"));
+  assert.ok(!doc.body.textContent.includes("仓库里没有"));
+  plan.next=["ui"];
+  click("选择来源分支 A");
+  assert.equal(field("方案"),null);
+  click("main");
+  render();
+  assert.equal(node.worktree.base,"main");
+  assert.equal(node.worktree.baseMode,undefined);
 });
 
 function form(fields) {

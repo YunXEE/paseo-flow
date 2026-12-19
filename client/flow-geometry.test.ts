@@ -44,6 +44,12 @@ test("框选后整组移动保持间距，复制只重接组内连线和 PR 来�
   assert.equal(copy[1].y-copy[0].y,60);
   assert.deepEqual(copy[0].kind==="agent"&&copy[0].worktree?.base,"refs/heads/main");
   assert.equal(copy[0].kind==="agent"&&copy[0].worktree?.branchName,undefined);
+  const fixed={...task,workspaceId:"",worktree:{base:"dev/0.4.12",baseMode:"remote" as const,projectId:"p",branchName:"feat/ui"}};
+  const next=duplicateNodes([fixed],{x:0,y:0},nodes,()=>"fixed-copy")[0] as WorkNode;
+  assert.equal(next.worktree?.base,"dev/0.4.12");
+  assert.equal(next.worktree?.baseMode,"remote");
+  assert.equal(next.worktree?.projectId,"p");
+  assert.equal(next.worktree?.branchName,undefined);
   assert.deepEqual(copy[1].kind==="webhook"&&copy[1].pullRequest,{autoMerge:false,node:"copy1",item:"pr"});
   assert.deepEqual(task.next,["hook","outside"]);
   assert.deepEqual(links(duplicateNodes([task],{x:0,y:0},nodes,()=>"single")),[]);
@@ -54,18 +60,6 @@ test("框选后整组移动保持间距，复制只重接组内连线和 PR 来�
   assert.equal(relays[1].kind==="agent"&&relays[1].relay,"r1");
   const alone=duplicateNodes([relay],{x:0,y:0},nodes,()=>"alone")[0];
   assert.equal(alone.kind==="agent"&&alone.relay,"");
-});
-test("复制工作树节点只跟随一起复制的上一节点，目标分支仍需另填",()=>{
-  const plan:WorkNode={...actor("plan"),workspaceId:"",worktree:{projectId:"p",base:"main",branchName:"dev/0.4.12"},next:["build"]};
-  const build:WorkNode={...actor("build"),workspaceId:"",worktree:{base:"",baseNode:"plan",branchName:"feat/ui"}};
-  let i=0;
-  const copy=(nodes:WorkNode[])=>duplicateNodes(nodes,{x:0,y:0},[plan,build],()=>"copy"+ ++i) as WorkNode[];
-  const [a,b]=copy([plan,build]);
-  assert.equal(a.worktree?.projectId,"p");
-  assert.equal(b.worktree?.baseNode,a.id);
-  assert.deepEqual(a.next,[b.id]);
-  assert.equal(b.worktree?.branchName,undefined);
-  assert.equal(copy([build])[0].worktree?.baseNode,undefined);
 });
 test("画布从判断的同一出口可反复接线，删除单条连线或节点保留其余分支",()=>{
   const existing=setLink(graph,{source:"gate",port:"yes",target:"a"});
