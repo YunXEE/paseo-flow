@@ -62,8 +62,9 @@ export function duplicateNodes(nodes:readonly FlowNode[],at:Point,existing:reado
       node=withOutputTargets(node,port,targets);
     }
     if(node.kind==="agent" && node.worktree) {
-      const {base,archiveOnMerge}=node.worktree;
-      node={...node,worktree:{base,archiveOnMerge}};
+      const {base,baseNode,projectId,archiveOnMerge}=node.worktree;
+      // Only link to a copied source. The new target branch name is always the user's choice.
+      node={...node,worktree:{base,projectId,archiveOnMerge,baseNode:baseNode ? ids.get(baseNode) : undefined}};
     }
     // A relay follows its source into the copy. A source left behind leaves relay on with no node chosen.
     if(node.kind==="agent" && node.relay) node={...node,relay:ids.get(node.relay)??""};

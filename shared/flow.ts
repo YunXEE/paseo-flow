@@ -114,7 +114,8 @@ const workFields = { name:common.name, kind: z.literal("agent"), workspaceId: z.
   remote: remotePlacementSchema.optional(),
   // Read older templates and run snapshots with their retired worktree fields.
   // 新建工作树 branches off `projectId`'s repository on the node's host. Nodes saved before Flow 1.6.4 name a workspace of it in workspaceId.
-  worktree:z.object({base:z.string().trim().max(240), createFrom:z.string().trim().max(240).optional(),
+  // A baseNode binds to the upstream visit's delivered commit. Keep base empty, never fall back to a branch by name.
+  worktree:z.object({base:z.string().trim().max(240), baseNode:id.optional(), createFrom:z.string().trim().max(240).optional(),
     branchName:z.string().trim().max(240).optional(), branchMode:z.literal("exact").optional(),
     archiveOnMerge:z.boolean().optional(), projectId:z.string().min(1).max(160).optional()}).strict().optional(),
   // 沿用工作区: run in the chosen workspace itself. Without it, Flow creates a new workspace in that workspace's checkout.
@@ -233,8 +234,10 @@ export type NativeDelivery = z.infer<typeof nativeDeliverySchema>;
 export const artifactSchema=z.object({sha:z.string().regex(/^[0-9a-f]{64}$/),name:z.string(),path:z.string(),mime:z.string(),bytes:z.number().int().nonnegative(),visit:z.number().int()});
 export type Artifact=z.infer<typeof artifactSchema>;
 const recordedCommitSchema=z.object({hash:z.string(),cwd:z.string(),visit:z.number().int()});
+const worktreeSnapshotSchema=z.object({root:z.string().min(1),head:z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)});
 export const pendingSubmissionSchema=z.object({
   id:id.optional(), summary:z.string(), visit:z.number().int().positive(),
+  worktreeSnapshot:worktreeSnapshotSchema.optional(),
   receipts:z.array(receiptSchema).optional(), commits:z.array(recordedCommitSchema).optional(), artifacts:z.array(artifactSchema).optional(),
 });
 const deliveryReviewSchema = z.object({
@@ -287,6 +290,8 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   // A node that relays from this one still worked in its own workspace when this node archived. The last of them closes it.
   workspaceKept:z.boolean().optional(),
   worktreeBranch:z.string().min(1).optional(),
+  // Keep older visits for queued handoffs, independently of explicitly submitted Git deliverables.
+  worktreeSnapshots:z.record(z.string().regex(/^[1-9]\d*$/),worktreeSnapshotSchema).optional(),
   pullRequest:z.object({url:z.string().url(), head:z.string().optional(), mergeable:z.boolean().optional(),
     dispatched:z.array(z.string()).optional(), watcher:z.string().optional(), cleanup:z.string().optional()}).optional(),
   arriving:z.record(z.string(),z.array(handoffSchema.nullable())).optional(), queuedHandoffs:z.array(handoffSchema.nullable()).optional(),
@@ -622,11 +627,54 @@ export function withRelayWorkspaces<T extends FlowNode>(list: readonly T[], scop
   });
 }
 
-/** Relay continues in one workspace, so its source must be an agent node on the same host that runs before it. */
-export function validateRelays(nodes: readonly FlowNode[]) {
+/** Only the task at the other end of an incoming edge has a workspace we can branch from on this host. */
+export function worktreeSources(nodes: readonly FlowNode[], node: WorkNode) {
+  return nodes.filter((source):source is WorkNode=>source.kind==="agent" && source.id!==node.id &&
+    source.remote?.hostId===node.remote?.hostId && source.next.includes(node.id));
+}
+
+/** Before launch, a chain of relays and forks gets its profile directory from the first configured checkout. */
+export function workspaceOrigin(nodes: readonly FlowNode[], node: WorkNode) {
+  const seen = new Set<string>();
+  let current = node;
+  while (current.relay || current.worktree?.baseNode) {
+    if (seen.has(current.id)) return;
+    seen.add(current.id);
+    const parent = current.relay || current.worktree?.baseNode;
+    const source = nodes.find(candidate => candidate.id === parent);
+    if (source?.kind !== "agent") return;
+    current = source;
+  }
+  return current;
+}
+
+/** Git cannot create a branch below a name that already exists as a branch. */
+export function branchNamesConflict(a:string,b:string) {
+  const left=a.trim().toLowerCase(),right=b.trim().toLowerCase();
+  return left===right || left.startsWith(right+"/") || right.startsWith(left+"/");
+}
+
+/** Check references after all edges (including the edges in a live graph edit) are installed. */
+export function validateWorkspaceSources(nodes: readonly FlowNode[]) {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const forks = new Map<string,string[]>();
   for (const node of nodes) {
-    if (node.kind !== "agent" || !node.relay) continue;
-    const source = nodes.find(candidate => candidate.id === node.relay);
+    if (node.kind !== "agent") continue;
+    const baseNode = node.worktree?.baseNode;
+    if (baseNode) {
+      const source = worktreeSources(nodes,node).find(n=>n.id===baseNode);
+      if (!source) throw Error("「"+node.name+"」的工作树来源须是同一主机上直接连入的任务节点");
+      if (!workspaceOrigin(nodes,node)) throw Error("「"+node.name+"」的工作树来源形成了循环或已失效");
+      const branch=node.worktree?.branchName;
+      if (branch) {
+        const taken=forks.get(baseNode)??(source.worktree?.branchName?[source.worktree.branchName]:[]);
+        if (taken.some(name=>branchNamesConflict(name,branch))) throw Error("「"+node.name+"」的新分支 B 与上一节点或并行节点冲突，请换一个分支名");
+        taken.push(branch);
+        forks.set(baseNode,taken);
+      }
+    }
+    if (!node.relay) continue;
+    const source = byId.get(node.relay);
     if (source?.kind !== "agent") throw Error("「"+node.name+"」的接力节点已不存在，请重新选择");
     if ((node.remote?.hostId ?? "") !== (source.remote?.hostId ?? "")) throw Error("「"+node.name+"」：接力只能沿用同一主机上节点的工作区");
     if (!upstreamAgents(nodes, node.id).some(candidate => candidate.id === source.id))
@@ -661,6 +709,9 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   const items=n.deliverables ?? [];
   if (new Set(items.map(item=>item.id)).size !== items.length) throw Error("「"+n.name+"」有重复的交付项 ID");
   if (!runnable) return;
+  if (n.worktree?.baseNode && (n.worktree.base || n.worktree.projectId || n.workspaceId))
+    throw Error("「"+n.name+"」已从上一节点取工作树，不能另选仓库或分支");
+  if (n.worktree?.baseNode && !n.worktree.branchName?.trim()) throw Error("请为「"+n.name+"」填写新分支 B");
   if (n.worktree && n.remote?.mode==="new") throw Error("请为「"+n.name+"」选择新建工作树的仓库工作区");
   if (n.relay==="") throw Error("请为「"+n.name+"」选择接力节点");
   if ((n.reuse || n.relay) && n.worktree) throw Error("「"+n.name+"」同时选择了沿用工作区和新建工作树");
@@ -681,7 +732,7 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   if (n.remote?.mode==="new" && !n.remote.projectId && !n.checkout) throw Error("请为「"+n.name+"」选择新建工作区所在的工作树");
   if (n.remote?.mode==="existing" && n.remote.projectId) throw Error("「"+n.name+"」的沿用模式须直接选择工作区");
   if (n.remote?.projectId && n.workspaceId) throw Error("「"+n.name+"」同时指定了新建和沿用工作区");
-  if (!n.relay && !n.workspaceId && !n.checkout && !n.worktree?.projectId && n.remote?.mode!=="new")
+  if (!n.relay && !n.workspaceId && !n.checkout && !n.worktree?.projectId && !n.worktree?.baseNode && n.remote?.mode!=="new")
     throw Error("请为「"+n.name+"」选择"+(n.worktree?"新建工作树的项目":"执行工作区"));
   if (!n.profileId && !(legacyProvider && n.provider === legacyProvider)) throw Error("请为「"+n.name+"」选择 Paseo Agent Profile");
 }
@@ -710,7 +761,7 @@ export function validateDrawing(g: Drawing, runnable = false): void {
   if (!runnable) return;
   const entries=drawingEntries(g);
   if (!entries.length || !g.nodes.some(n => n.kind === "agent" || n.kind === "webhook")) throw Error("请添加任务或 Webhook 节点并指定起点");
-  validateRelays(g.nodes);
+  validateWorkspaceSources(g.nodes);
   for(const node of g.nodes) if(node.kind==="webhook"){
     if (node.pullRequest && !pullRequestInput(g.nodes,node)) throw Error("请为「"+node.name+"」绑定一个上游 GitHub PR 链接交付项");
     if (!node.pullRequest && !node.source) throw Error("请为「"+node.name+"」选择 Webhook 来源");

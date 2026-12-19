@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
-import { addOutputTarget, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { addOutputTarget, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, withRelayWorkspaces, worktreeSources, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, enter, finish, flowIndex, makeRun, runAttention, runRound } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { migrateRetiredDecisions } from "../shared/flow-legacy";
@@ -576,6 +576,193 @@ test("工作树直接使用 A 和 B，远端来源先 fetch，建树失败记在
   assert.match(run.states.blank.reason,/新分支 B/);
   for(const id of ["collision","missing","missing-local","blank"]) assert.equal(run.states[id].phase,"blocked");
   assert.equal((await git(remote,["for-each-ref","--format=%(refname)","refs/heads"])).trim(),"refs/heads/dev/remote");
+});
+
+const fork=(id:string,baseNode:string,...next:string[]):WorkNode=>({...work(id,...next),workspaceId:"",
+  worktree:{base:"",baseNode,branchName:"feat/"+id}});
+
+test("来源分支 A 只列同主机的直接前驱任务，不能隔节点、跨判断、逆向或跨机取工作树",()=>{
+  const plan=work("plan","task","gate","other"), task={...work("task","build"),reuse:true};
+  const gate=human("gate","build",null), build=fork("build","task","later");
+  const nodes=[plan,gate,task,build,work("later"),work("other")];
+  assert.deepEqual(worktreeSources(nodes,build).map(n=>n.id),["task"]);
+  validateDrawing(graph(...nodes),true);
+  for(const source of ["plan","gate","later","other","missing","build"]){
+    assert.throws(()=>validateDrawing(graph(...nodes.map(n=>n===build?fork("build",source,"later"):n)),true),/直接连入/);
+  }
+  const remote={hostId:"other-host",mode:"existing"} as const;
+  assert.deepEqual(worktreeSources(nodes,{...build,remote}),[]);
+  assert.throws(()=>validateDrawing(graph(task,{...build,remote},work("later")),true),/直接连入/);
+  validateDrawing(graph({...task,remote},{...build,remote},work("later")),true);
+  assert.throws(()=>validateDrawing(graph(fork("a","b","b"),fork("b","a","a")),true),/循环/);
+  const ui=fork("ui","plan"),core=fork("core","plan");
+  const start={...work("plan","ui","core"),worktree:{base:"main",branchName:"dev/0.4.12"}};
+  for(const branchName of ["feat/ui","dev/0.4.12/core"])
+    assert.throws(()=>validateDrawing(graph(start,ui,{...core,worktree:{...core.worktree!,branchName}}),true),/新分支 B 与上一节点或并行节点冲突/);
+  assert.throws(()=>validateDrawing(graph(task,{...build,worktree:{...build.worktree!,base:"main"}},work("later")),true),/另选仓库/);
+});
+
+async function forkFixture(t:TestContext) {
+  const dir=await mkdtemp(join(tmpdir(),"flow-fork-")),root=join(dir,"repo"),file=join(dir,"state.json");
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await mkdir(root);
+  await git(root,["init","-b","main"]);
+  const commit=async(cwd:string,value:string)=>{
+    await writeFile(join(cwd,"plan.txt"),value);
+    await git(cwd,["add","plan.txt"]);
+    await git(cwd,["-c","user.name=Flow","-c","user.email=flow@example.invalid","commit","-m",value]);
+    return (await git(cwd,["rev-parse","HEAD"])).trim();
+  };
+  const first=await commit(root,"start");
+  const workspaces=new Map([["ws",{directory:root,projectId:"project"}]]);
+  const mock=native(root,workspaces);
+  const attempts=new Map<string,string>();
+  mock.api.workspaces.create=(async({source})=>{
+    assert(source.kind==="worktree"&&source.action==="branch-off"&&source.cwd&&source.branchName&&source.refName);
+    const id="tree-"+attempts.size,directory=join(dir,id);
+    attempts.set(source.branchName,source.refName);
+    await git(source.cwd,["worktree","add","-b",source.branchName,directory,source.refName]);
+    workspaces.set(id,{directory,projectId:"project"});
+    return {id,directory};
+  }) as typeof mock.api.workspaces.create;
+  const api={...mock.api,projects:{list:async()=>({projects:[
+    {projectId:"project",projectRootPath:root,projectKind:"git",projectDisplayName:"Repo"},
+  ]})}} as unknown as PaseoApi;
+  function open(){
+    const runtime=new FlowRuntime(new FlowStore(file),0);
+    runtime.attach(api);
+    t.after(()=>runtime.dispose());
+    return runtime;
+  }
+  return {open,root,workspaces,attempts,commit,first,mock};
+}
+
+test("方案工作树交付后并行分叉：退回、待验重开和分支前移都不会串用提交或脏文件",async t=>{
+  const {open,workspaces,attempts,commit,mock}=await forkFixture(t);
+  let runtime=open();
+  const plan:WorkNode={...work("plan","ui","core"),name:"方案",workspaceId:"",
+    worktree:{base:"main",branchName:"dev/0.4.12",projectId:"project"},
+    deliverables:[{...work("plan").deliverables![0],manualReview:true}]};
+  const drawing=runtime.save(graph(plan,fork("ui","plan"),fork("core","plan")));
+  const id=await runtime.start(drawing.id,drawing.revision,"parallel");
+  const state=()=>runtime.store.run(id).states;
+  const path=(node:string)=>workspaces.get(state()[node].workspaceId!)!.directory;
+  const cwd=path("plan"), agent=state().plan.agentId!;
+  assert.match(mock.sent[0].text,/未提交的改动不会传递/);
+  const submit=(hash:string)=>runtime.report(agent,1,"方案交付",false,[],[],[{itemId:"result",value:hash}]);
+  assert.equal(await submit(await commit(cwd,"draft")),"pending");
+  await runtime.respond(id,"plan",1,"return",state().plan.pendingSubmission!.id,"请补充设计");
+  const delivered=await commit(cwd,"accepted");
+  await writeFile(join(cwd,"private.txt"),"untracked");
+  assert.equal(await submit(delivered),"pending");
+  const pending=state().plan.pendingSubmission!;
+  assert.equal(pending.worktreeSnapshot?.head,delivered);
+  assert.equal(state().plan.worktreeSnapshots,undefined);
+  assert.deepEqual([...attempts.keys()],["dev/0.4.12"]);
+  await commit(cwd,"later");
+  runtime.dispose();
+  runtime=open();
+  await runtime.confirmSubmission(id,"plan",1,pending.id,["result"]);
+  assert.equal(state().plan.worktreeSnapshots?.[1].head,delivered);
+  for (const name of ["ui","core"]) {
+    assert.equal(state()[name].phase,"running",state()[name].reason);
+    assert.equal(attempts.get("feat/"+name),delivered);
+    assert.equal((await git(path(name),["branch","--show-current"])).trim(),"feat/"+name);
+    assert.equal((await git(path(name),["rev-parse","HEAD"])).trim(),delivered);
+    assert.equal(await readFile(join(path(name),"plan.txt"),"utf8"),"accepted");
+    await assert.rejects(readFile(join(path(name),"private.txt")),{code:"ENOENT"});
+  }
+  assert.equal(new Set([cwd,path("ui"),path("core")]).size,3);
+  await writeFile(join(path("ui"),"plan.txt"),"local edit");
+  assert.equal(await readFile(join(path("core"),"plan.txt"),"utf8"),"accepted");
+  assert.equal(await readFile(join(cwd,"plan.txt"),"utf8"),"later");
+});
+
+test("从沿用工作区的上一节点追加工作树，使用它交付时的 HEAD，不依赖 Commit 交付项",async t=>{
+  const {open,root,attempts,commit,first}=await forkFixture(t);
+  const runtime=open();
+  const drawing=runtime.save(graph({...work("plan"),reuse:true,deliverables:[{id:"note",name:"方案",des:"",manualReview:false}]}));
+  const id=await runtime.start(drawing.id,drawing.revision,"append-fork");
+  const agent=runtime.store.run(id).states.plan.agentId!;
+  assert.equal(await runtime.report(agent,1,"方案",false,[],[],[{itemId:"note",value:"notes.md"}]),"submitted");
+  await commit(root,"later");
+  await runtime.appendNode(id,{source:"plan",port:"next"},fork("ui","plan"));
+  assert.equal(attempts.get("feat/ui"),first);
+  assert.equal(runtime.store.run(id).states.ui.phase,"running");
+});
+
+test("从接力节点分叉时读它实际沿用的工作树，取接力后的提交",async t=>{
+  const {open,root,workspaces,attempts,commit,first}=await forkFixture(t);
+  const linked=join(root,"..","linked");
+  await git(root,["worktree","add","-b","dev/0.4.12",linked,first]);
+  workspaces.set("ws",{directory:linked,projectId:"project"});
+  const runtime=open();
+  const plan={...work("plan","relay"),reuse:true};
+  const relay={...work("relay","ui"),workspaceId:"",relay:"plan"};
+  const drawing=runtime.save(graph(plan,relay,fork("ui","relay")));
+  const id=await runtime.start(drawing.id,drawing.revision,"relay-fork");
+  const state=()=>runtime.store.run(id).states;
+  await runtime.report(state().plan.agentId!,1,"方案",false,[],[],[{itemId:"result",value:first}]);
+  assert.equal(state().relay.workspaceId,"ws");
+  const revised=await commit(linked,"revision");
+  await runtime.report(state().relay.agentId!,1,"修订",false,[],[],[{itemId:"result",value:revised}]);
+  assert.equal(state().ui.phase,"running",state().ui.reason);
+  assert.equal(attempts.get("feat/ui"),revised);
+  assert.equal((await git(root,["rev-parse","HEAD"])).trim(),first);
+});
+
+test("汇合时判断节点转发的另一轮交付不能覆盖工作树直连边的轮次",()=>{
+  const child:WorkNode={...fork("ui","plan"),join:"all"};
+  const run=makeRun(graph(work("plan","ui","gate"),human("gate","ui",null),child),"forwarded");
+  enter(run,"ui","plan",{agents:{plan:1},direct:{plan:1},suggestions:[]});
+  enter(run,"ui","gate",{agents:{plan:2},direct:{plan:2},suggestions:[]});
+  assert.equal(run.states.ui.handoff?.direct?.plan,1);
+  assert.equal(run.states.ui.handoff?.agents.plan,2);
+});
+
+test("等待汇合只取选定入线的提交，最后到达的前驱不能改变建树起点",async t=>{
+  const {open,root,attempts,commit,first}=await forkFixture(t);
+  const runtime=open();
+  const parents=["plan","other"].map(name=>({...work(name,"ui"),reuse:true}));
+  const drawing=runtime.save({...graph(...parents,{...fork("ui","plan"),join:"all"}),entries:["plan","other"]});
+  const id=await runtime.start(drawing.id,drawing.revision,"join-fork");
+  const state=()=>runtime.store.run(id).states;
+  await runtime.report(state().plan.agentId!,1,"方案",false,[],[],[{itemId:"result",value:first}]);
+  assert.equal(attempts.size,0);
+  const second=await commit(root,"other");
+  await runtime.report(state().other.agentId!,1,"另一条线",false,[],[],[{itemId:"result",value:second}]);
+  assert.equal(state().ui.phase,"running",state().ui.reason);
+  assert.equal(attempts.get("feat/ui"),first);
+});
+
+test("上一节点尚无提交时明确提示，不从其他仓库或默认分支建树",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-no-head-"));
+  const runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  await git(dir,["init","-b","main"]);
+  const mock=native(dir);
+  runtime.attach(mock.api);
+  const drawing=runtime.save(graph({...work("plan","ui"),reuse:true,deliverables:[]},fork("ui","plan")));
+  const id=await runtime.start(drawing.id,drawing.revision,"empty-fork");
+  const state=()=>runtime.store.run(id).states;
+  await assert.rejects(runtime.report(state().plan.agentId!,1,"尚无提交",false),/工作区没有可读取的 Git 提交/);
+  assert.equal(state().plan.phase,"running");
+  assert.equal(state().ui.visit,0);
+  assert.equal(mock.created.length,1);
+});
+
+test("任一到达时不能从另一条连线或同名分支补取提交",async t=>{
+  const {open,root,attempts,first}=await forkFixture(t);
+  const runtime=open();
+  await git(root,["branch","plan"]);
+  const parents=["plan","other"].map(name=>({...work(name,"ui"),reuse:true}));
+  const drawing=runtime.save({...graph(...parents,fork("ui","plan")),entries:["plan","other"]});
+  const id=await runtime.start(drawing.id,drawing.revision,"wrong-parent");
+  const state=()=>runtime.store.run(id).states;
+  await runtime.report(state().other.agentId!,1,"另一条线",false,[],[],[{itemId:"result",value:first}]);
+  assert.equal(state().ui.phase,"blocked");
+  assert.match(state().ui.reason,/未收到上一节点「plan」直接交付/);
+  assert.equal(attempts.size,0);
 });
 
 test("跨机节点沿用或新建工作区，执行端校验文件和提交，原运行接力并归档",async t=>{

@@ -4,7 +4,7 @@ import { deliveredOutputs, forwardPredecessors } from "../shared/flow-topology";
 import { mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordCompletion, settleArchives } from "./flow-delivery-review";
 import {
   drawingEntries, progressKey, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
-  canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
+  canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, validateWorkspaceSources, webhookModeNames, withRelayWorkspaces,
   assignOwners, attentionKind, attentionLabels, isHomeCopy, ownsNode,
   type Attachment, type Crossing, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type MessageRef, type OutputPort,
   type Replica, type Run, type RunGraphEdit, type RunSummary,
@@ -182,10 +182,14 @@ function takeJoinedHandoff(run: Run, id: string, required: Set<string>, trigger:
   if (returning !== undefined && state.handoff) receipts.push({agents:state.handoff.agents, suggestions:[]});
   // Older visits also recorded the actual sending node in from, even without a zero counter.
   if (state.from && required.has(state.from)) state.arrivals[state.from] ??= 0;
+  const target=sources.get(id);
+  const baseNode=target?.kind==="agent" && !state.visit ? target.worktree?.baseNode : undefined;
+  let baseVisit:number|undefined;
   for (const source of pending) {
     if (!required.has(source) && source !== returning) continue;
     state.arrivals[source]--;
     const receipt = state.arriving?.[source]?.shift();
+    if (source===baseNode) baseVisit=receipt?.direct?.[source];
     if (receipt) receipts.push(receipt);
     else {
       // An arrival that was already waiting when an older store was upgraded.
@@ -195,7 +199,13 @@ function takeJoinedHandoff(run: Run, id: string, required: Set<string>, trigger:
     }
   }
   const from = returning ?? (pending.includes(trigger) ? trigger : pending[0]);
-  return {from, handoff:mergeHandoffs(receipts)};
+  const handoff=mergeHandoffs(receipts);
+  // A decision can forward a different visit of the same task. Only the selected edge supplies a fork.
+  if (baseNode && handoff.direct) {
+    if (baseVisit) handoff.direct[baseNode]=baseVisit;
+    else delete handoff.direct[baseNode];
+  }
+  return {from,handoff};
 }
 
 export function enter(r: Run, id: string, from: string | null, handoff?: Handoff) {
@@ -331,7 +341,7 @@ function placeNodes(run: Run, nodes: readonly FlowNode[]) {
     const older = run.graph.nodes.some(node => node.kind === "agent" && node.remote);
     const stranger = !older && nodes.find(node => node.kind === "agent" && node.remote);
     if (stranger) throw Error("「"+stranger.name+"」在其他主机上执行，但本次运行开始时只选了这台主机");
-    const picked = nodes.find(node => node.kind === "agent" && node.remote && (node.checkout || node.worktree?.projectId));
+    const picked = nodes.find(node => node.kind === "agent" && node.remote && (node.checkout || node.worktree?.projectId || node.worktree?.baseNode));
     if (picked) throw Error("「"+picked.name+"」：这次运行开始于 Flow 1.6 之前，其他主机上的节点请选择沿用工作区");
     return;
   }
@@ -433,7 +443,7 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
   }
   const graph = {...run.graph, nodes:withRelayWorkspaces([...nodes.values()])};
   validateDrawingTopology(graph);
-  validateRelays(graph.nodes);
+  validateWorkspaceSources(graph.nodes);
   const owners = placeNodes(run, graph.nodes);
   const incoming = new Set(graph.nodes.flatMap(outputs));
   const roots = edit.nodes.filter(n => !incoming.has(n.id));
@@ -476,7 +486,7 @@ export function checkSuccessor(run: Run, at: Attachment, node: FlowNode) {
   if (node.id in run.states || outputs(node).length) throw Error("只能追加一个全新的、尚未连线的节点");
   validateNodeSettings(node,true);
   const nodes=[...run.graph.nodes.map(n=>n.id===source.id?addOutputTarget(n,at.port,node.id):n),node];
-  validateRelays(nodes);
+  validateWorkspaceSources(nodes);
   return {source, owners:placeNodes(run,nodes)};
 }
 

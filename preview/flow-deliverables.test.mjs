@@ -6,22 +6,30 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { links, setLink } from "../client/flow-geometry.ts";
 
 // Supply the UI bindings normally provided by the Paseo host.
 export { TextInput } from "react-native-web";
 export const Icon = ({ name }) => h("span", { "data-icon": name });
 export const Modal = undefined, useToast = () => ({});
-let Deliverables, nodeStatusLabel, actionText, RunOverview, runAttention, FlowCanvas;
+export const useHosts=()=>[],useRpc=()=>async()=>({git:true,local:[],remote:[]});
+export const getPaseoClient=()=>({projects:{list:async()=>({projects:[]})}});
+// Keep the form's menus in the test document without a native modal or positioning surface.
+export const Popover=({open,children})=>open?children:null, MenuLabel=({children})=>children, MenuField=()=>null;
+let Deliverables, nodeStatusLabel, actionText, RunOverview, runAttention, FlowCanvas, WorkFields;
 before(async () => {
   const loader = registerHooks({
     resolve(specifier, context, next) {
-      if (specifier === "@getpaseo/plugin/client/ui") return { url: import.meta.url, shortCircuit: true };
+      if (specifier === "@getpaseo/plugin/client/ui" ||
+        (specifier === "@getpaseo/plugin/client" && context.parentURL?.endsWith("/flow-node-form.tsx")) ||
+        (specifier === "./popover" && context.parentURL?.endsWith("/flow-node-form.tsx"))) return { url: import.meta.url, shortCircuit: true };
       return next(specifier === "react-native" ? "react-native-web" : specifier, context);
     },
   });
   try {
     ({ Deliverables } = await import("../client/flow-deliverables.tsx"));
+    ({ WorkFields } = await import("../client/flow-node-form.tsx"));
     ({ FlowCanvas } = await import("../client/flow-canvas.tsx"));
     ({ nodeStatusLabel } = await import("../client/flow-ui.tsx"));
     ({ actionText, RunOverview, runAttention } = await import("../client/flow-run-overview.tsx"));
@@ -66,6 +74,45 @@ test("待处理菜单与记录卡片共用本轮的状态和内容，阻断不�
 
 const c = { surface0: "#fff", surface1: "#fafafa", surface2: "#eee", foreground: "#222",
   foregroundMuted: "#777", border: "#ddd", accent: "#20744a", statusSuccess: "#20744a" };
+test("未选项目也能从来源分支 A 选直接前驱的工作树，断线后提示重选",t=>{
+  const {window}=parseHTML("<html><body><main></main></body></html>"),previous=globalThis.window;
+  globalThis.window=window;
+  const cache=new QueryClient(),doc=window.document,root=createRoot(doc.querySelector("main")),originalEvent=globalThis.Event;
+  const previousDocument=globalThis.document;
+  globalThis.Event=window.Event;
+  globalThis.document=doc;
+  t.after(()=>{
+    root.unmount();cache.clear();globalThis.Event=originalEvent;
+    if(previousDocument)globalThis.document=previousDocument;else delete globalThis.document;
+    if(previous)globalThis.window=previous;else delete globalThis.window;
+  });
+  const plan={kind:"agent",name:"方案",id:"plan",next:["ui"],worktree:{base:"main",branchName:"dev/0.4.12"}};
+  const older={...plan,id:"older",name:"调研",next:["plan"]};
+  let node={kind:"agent",name:"界面",id:"ui",next:[],workspaceId:"",prompt:"",worktree:{base:"",branchName:"feat/ui"}};
+  function render(){
+    flushSync(()=>root.render(h(QueryClientProvider,{client:cache},h(WorkFields,{
+      c,nodes:[older,plan,node],node,hostId:"local",profiles:{choices:[]},workspaces:[],edit:patch=>{node={...node,...patch};},
+    }))));
+  }
+  const field=name=>doc.querySelector('[aria-label="'+name+'"]');
+  const click=name=>flushSync(()=>field(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false})));
+  render();
+  assert.ok(field("选择来源分支 A"));
+  click("选择来源分支 A");
+  assert.ok(doc.body.textContent.includes("上一节点的工作树"));
+  assert.equal(field("调研"),null);
+  assert.ok(field("方案").textContent.includes("dev/0.4.12"));
+  click("方案");
+  render();
+  assert.equal(node.worktree.baseNode,"plan");
+  assert.equal(node.worktree.branchName,"feat/ui");
+  assert.equal(field("选择来源分支 A").textContent,"方案 · dev/0.4.12");
+  assert.ok(doc.body.textContent.includes("使用上一节点的仓库"));
+  plan.next=[];
+  render();
+  assert.ok(doc.body.textContent.includes("请重新选择同一主机上直接连入的任务节点"));
+});
+
 function form(fields) {
   const items = [{ id: "a", name: "核查结论", des: "说明缺口", manualReview: false, ...fields },
     { id: "b", name: "动画片段索引", des: "来源版本", check: { type: "file" } }];

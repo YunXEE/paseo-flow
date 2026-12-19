@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, realpathSync } from "node:fs";
 import { lstat, open, realpath, readFile } from "node:fs/promises";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 let running = 0;
 const waiting: Array<() => void> = [];
@@ -39,6 +39,15 @@ export async function repository(cwd: string): Promise<string> {
   if (!isAbsolute(cwd)) throw new Error("请选择仓库的绝对路径。");
   try { return (await git(cwd, ["rev-parse", "--show-toplevel"])).trim(); }
   catch { throw new Error(`不是 Git 仓库或目录不可访问：${cwd}`); }
+}
+/** Read this checkout's commit, but keep a stable anchor if Paseo later archives the linked worktree. */
+export async function worktreeSnapshot(cwd:string) {
+  if (!isAbsolute(cwd)) throw Error("请选择仓库的绝对路径。");
+  const refs=await git(cwd,["rev-parse","--path-format=absolute","--git-common-dir","--show-toplevel","--verify","HEAD^{commit}"]);
+  const [common,checkout,head]=refs.trimEnd().split(/\r?\n/);
+  if (!checkout || !head || !isAbsolute(checkout) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head))
+    throw Error("无法读取工作树的 Git 提交");
+  return {root:basename(common)===".git"?dirname(common):checkout,head};
 }
 /**
  * The branches a new worktree can start from, most recently committed first. Remote branches are the remote-tracking
