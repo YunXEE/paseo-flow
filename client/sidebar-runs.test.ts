@@ -45,6 +45,47 @@ test("the same Flow running twice shows two groups, the later one marked #2; fin
   assert.deepEqual(groups.map(g => [g.title, g.finished]), [["Run r2 #2", false], ["Run r3", false], ["Run r1", true]]);
 });
 
+test("a viewed relay in a Flow-created worktree stays with its active run until archive", () => {
+  const sessions = [2, 1, 3].map(position => badge("tree", "r", {
+    agent: "agent-" + position, node: "task-" + position, phase: "done", pendingArchive: true,
+    createdFor: "task-1", ownWorkspace: undefined, relay: { source: "source", position, summary: "sent" },
+  }));
+  const here = [w("tree", 1), w("own", 2), w("chosen", 3)];
+  const active = run("r", { completed: 3, pendingArchive: 3, waiting: 1 });
+  const render = (list: Badge[], summary?: RunSummary, background = false) => sidebarRunGroups(here, [
+    { host: "h", badges: [...list,
+      badge("own", "r", { phase: "done", pendingArchive: true, createdFor: "single" }),
+      badge("chosen", "r", { phase: "done", pendingArchive: true, ownWorkspace: undefined })] }
+  ], [{ host: "h", runs: summary ? [summary] : [] }], { background });
+  const groups = render(sessions, active);
+  assert.deepEqual(groups.map(g => [g.title, g.rows.map(row => row.key)]),
+    [["Run r", ["h:tree"]], ["其他工作区", ["h:chosen"]]]);
+  assert.equal(groups[0].finished, false);
+  assert.equal(groups[0].rows[0].flowState?.state, "待归档");
+  assert.deepEqual(groups[0].rows[0].relay?.map(b => b.agent), ["agent-1", "agent-2", "agent-3"]);
+  assert.equal(groups[0].rows[0].badge?.agent, "agent-3");
+  // Badges may arrive before the index. A live or unviewed session always wins over a fallback.
+  assert.equal(render(sessions)[0].rows[0].key, "h:tree");
+  assert.equal(render([...sessions, badge("tree", "r2")], active)[0].rows[0].badge?.run, "r2");
+  const unread = [{ ...sessions[0], unviewed: true }, ...sessions.slice(1)];
+  assert.equal(render(unread, active)[0].rows[0].badge?.agent, "agent-2");
+  assert.equal(render(sessions, active, true)[0].rows.length, 3);
+  for (const background of [true, false]) {
+    const closed = render(sessions, { ...active, status: "closed" }, background);
+    assert.deepEqual(closed.flatMap(g => g.rows.map(r => r.key)), ["h:chosen"]);
+  }
+  assert.equal(sidebarRunGroups([], [{host:"h", badges:sessions}], [{host:"h",runs:[active]}])[0].rows.length, 0);
+});
+
+test("worktree ownership is scoped to the host and replica home, including after the creator session is archived", () => {
+  const atB = { ...w("tree", 1), key: "b:tree", hostId: "b" };
+  const shared = run("copy", { replica: { home: "h", hosts: ["h", "b"] } });
+  const pending = badge("tree", "copy", { phase:"done", pendingArchive:true, ownWorkspace:undefined, createdFor:"original" });
+  const groups = sidebarRunGroups([w("tree", 0), atB], [{host:"b", badges:[pending]}],
+    [{host:"b",runs:[shared]},{host:"h",runs:[shared]}]);
+  assert.deepEqual(groups.map(g => [g.host, g.rows.map(row => row.key)]), [["h", ["b:tree"]], [undefined, ["h:tree"]]]);
+});
+
 test("a group shows seven rows with every unfinished one, and a folded group keeps the open workspace", () => {
   const rows: RunGroupRow[] = Array.from({ length: 10 }, (_, i) => ({ key: "k" + i, status: i < 2 ? "running" : "done", order: i }));
   const shown = visibleGroupRows(rows, { collapsed: false, more: false });

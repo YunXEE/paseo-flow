@@ -25,14 +25,20 @@ const finishedRank = rank.done;
 const time = (date?: string | null) => date ? Date.parse(date) || 0 : 0;
 const place = (host: string, id: string) => JSON.stringify([host, id]);
 const byUrgency = (a: RunGroupRow, b: RunGroupRow) => rank[a.status] - rank[b.status] || a.order - b.order || a.key.localeCompare(b.key);
-const urgency = (group: RunGroup) => group.rows.length ? Math.min(...group.rows.map(r => rank[r.status]))
-  : !group.run || group.run.status === "ready" || group.run.status === "closing" ? finishedRank : rank.running;
+const urgency = (group: RunGroup) => {
+  // A PR listener has no session row. A remaining worktree must not make its active run look finished.
+  const active = group.run?.status === "active";
+  if (!group.rows.length) return active ? rank.running : finishedRank;
+  const watching = active && group.rows.some(row => row.badge?.pendingArchive && row.badge.createdFor !== undefined);
+  return Math.min(watching ? rank.running : finishedRank, ...group.rows.map(r => rank[r.status]));
+};
 const latest = (group: RunGroup) => Math.min(Infinity, ...group.rows.map(r => r.order));
 
 /**
  * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node. A node waiting to be
  * archived whose delivery was viewed is a background workspace: it leaves the sidebar, with the workspace it owns, unless
- * 「显示后台工作区」 is on. A run left with no rows keeps only its title.
+ * 「显示后台工作区」 is on. A Flow-created worktree remains grouped while the run is active, even when its last
+ * conversation is waiting for archive. A run left with no rows keeps only its title.
  */
 export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   badges: readonly { host: string; badges: readonly Badge[] }[],
@@ -46,15 +52,24 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     if (run.replica) shared.set(place(host, run.id), home);
     if (!summaries.has(key) || host === home) summaries.set(key, { host, run });
   }
-  const flows = new Map<string, { badge: Badge; state: RowState; run: string; host: string; list: readonly Badge[] }>();
+  type Match = { badge: Badge; state: RowState; run: string; host: string; list: readonly Badge[] };
+  const flows = new Map<string, Match>(), worktrees = new Map<string, Match>();
   const hidden = new Set<string>();
   for (const { host, badges: list } of badges) for (const badge of list) {
     const home = shared.get(place(host, badge.run));
     const workspace = place(host, badge.workspace), run = place(badge.originHost ?? home ?? host, badge.run);
     const origin = home ? summaries.get(run)?.host ?? host : badge.originHost ?? host;
-    const state = sidebarFlowState(badge);
-    if (badge.pendingArchive && !badge.unviewed && !options.background || summaries.get(run)?.run.status === "closed") {
-      if (badge.ownWorkspace) hidden.add(workspace);
+    const state = sidebarFlowState(badge), status = summaries.get(run)?.run.status;
+    // ownWorkspace belongs to one session. createdFor also covers worktrees and is present on every relay badge.
+    if (badge.ownWorkspace || badge.createdFor !== undefined) hidden.add(workspace);
+    if (status === "closed") continue;
+    if (badge.pendingArchive && !badge.unviewed && !options.background) {
+      if (badge.createdFor !== undefined && !badge.ownWorkspace && (status === "active" || status === undefined)) {
+        const previous = worktrees.get(workspace);
+        if (!previous || (badge.relay?.position ?? 0) > (previous.badge.relay?.position ?? 0)) {
+          worktrees.set(workspace, { badge, state, run, host: origin, list });
+        }
+      }
       continue;
     }
     const current = flows.get(workspace);
@@ -63,7 +78,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   const groups = new Map<string, RunGroup>();
   const other: RunGroupRow[] = [];
   for (const w of workspaces) {
-    const at = place(w.hostId, w.id), flow = flows.get(at);
+    const at = place(w.hostId, w.id), flow = flows.get(at) ?? worktrees.get(at);
     if (!flow) {
       if (!hidden.has(at)) other.push({ key: w.key, status: w.status, order: w.order });
       continue;

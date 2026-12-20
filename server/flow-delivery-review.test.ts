@@ -10,6 +10,7 @@ import { restoreDeliveryReviews } from "./flow-delivery-review";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { requireWorkspaceArchive } from "../shared/workspace-archive";
+import { sidebarRunGroups } from "../client/sidebar-runs";
 
 test("workspace cleanup keeps declined archives pending on Paseo 0.22 and accepts older acknowledgements", () => {
   const warnings = [{message:"Commit changes first"}];
@@ -72,6 +73,31 @@ function legacySnapshot(run: Run) {
   }
   return snapshot;
 }
+
+test("接力工作树等待 PR 合并，全部节点已查看后不转入其他工作区", async t => {
+  const run=start({...work("build","test"),worktree:{base:"main",branchName:"task"}},
+    {...work("test","pr"),relay:"build",deliverables:[{id:"pr",name:"PR",des:"",check:{type:"github-pr" as const}}]},
+    {id:"pr",kind:"webhook",name:"合并",event:"either",pullRequest:{autoMerge:false},yes:null,no:null,x:0,y:0});
+  Object.assign(run.states.build,{workspaceId:"worktree",worktreeBranch:"task"});
+  finish(run,"build",1,"ready");
+  run.states.test.workspaceId="worktree";
+  finish(run,"test",1,"verified");
+  assert.equal(run.status,"active");
+  assert.equal(run.states.pr.reason,"等待 GitHub PR 合并");
+  const host=await fixtures(t,run);
+  for (const id of ["build","test"]) await host.runtime.markViewed(run.id,id,1);
+  const badges=host.runtime.badges();
+  assert.equal(badges.length,2);
+  assert(badges.every(b=>b.pendingArchive&&!b.unviewed&&!b.ownWorkspace&&b.createdFor==="build"));
+  const before=structuredClone(host.read());
+  const groups=sidebarRunGroups([{key:"tree",hostId:"mac",id:"worktree",status:"done",order:0}],
+    [{host:"mac",badges}],[{host:"mac",runs:[{id:run.id,flow:run.graph.id,name:run.graph.name,status:run.status,
+      started:run.started,completed:2,total:3,decisions:0,pendingArchive:2}]}]);
+  assert.deepEqual(groups.map(g=>[g.run?.id,g.finished,g.rows.map(r=>[r.key,r.relay?.length])]),[[run.id,false,[["tree",2]]]]);
+  assert.deepEqual(host.read(),before);
+  assert.deepEqual(host.archives,[]);
+  assert.deepEqual(host.workspaces,[]);
+});
 
 test("原生对话展示真实交付，重连复用同一行，旧轮和其他会话不能代读", async t => {
   const run=start(work("task","gate"),human("gate",null,"task"));
