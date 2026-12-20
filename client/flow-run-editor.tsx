@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
 import { homeHost } from "./owner-rpc";
 import { useQuery, useQueryClient } from "@tanstack/react-query";

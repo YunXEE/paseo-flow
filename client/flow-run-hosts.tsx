@@ -1,4 +1,5 @@
-import { Text, View } from "react-native";
+import { Text } from "./flow-theme";
+import { View } from "react-native";
 import { useHosts } from "@getpaseo/plugin/client";
 import type { Run } from "../shared/flow";
 import type { Colors } from "./flow-ui";

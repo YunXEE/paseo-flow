@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { defineSettings } from "@getpaseo/plugin";
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsInput, useToast, type SettingsInputHandle } from "@getpaseo/plugin/client/ui";
@@ -36,7 +37,7 @@ export function useDisplayPreferences() {
 }
 
 export const sidebarSettings = defineSettings({
-  id: "sidebar-style", scope: "device", version: 3, schema: sidebarStyleSchema, migrate: migrateSidebarStyle,
+  id: "sidebar-style", scope: "device", version: 4, schema: sidebarStyleSchema, migrate: migrateSidebarStyle,
 });
 
 const styleEdits = new SidebarStyleEdits();
@@ -71,7 +72,7 @@ export function SidebarSettings({ theme, layout }: PluginSurfaceProps) {
   }, [accent]);
   function importStyle() {
     try {
-      change(sidebarStyleSchema.parse(JSON.parse(json ?? "")));
+      change(migrateSidebarStyle(JSON.parse(json ?? ""), 3));
       setJson(null);
       setJsonError("");
     } catch { setJsonError(tr("请输入有效的侧栏样式 JSON")); }

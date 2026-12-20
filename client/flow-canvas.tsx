@@ -1,6 +1,7 @@
+import { Text, useFlowTheme } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, Text, View, type GestureResponderEvent } from "react-native";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Platform, Pressable, View, type GestureResponderEvent } from "react-native";
 import { drawingEntries, type Drawing, type FlowNode, type OutputPort, type Run } from "../shared/flow";
 import { Button, MenuItem, Segmented, controlHeight, tokens, type Colors, type Interaction } from "./flow-ui";
 import { Popover } from "./popover";
@@ -39,19 +40,21 @@ type Judge=keyof typeof judges;
 function ShapeTool({kind,active,c,onPress,title=tr(kindName[kind]),menu=false}:{kind:Kind;active:boolean;c:Colors;onPress:()=>void;title?:string;menu?:boolean}) {
   const ref=useRef<View>(null);
   useEffect(()=>canvasPaletteDrag(Platform.OS,ref.current,kind),[kind]);
-  const tone=kind==="agent"?c.accent:c.statusWarning;
-  const t=tokens(c), height=controlHeight("sm");
+  const {touch}=useFlowTheme();
+  const tone=c.foregroundMuted;
+  const t=tokens(c), height=controlHeight("sm",touch);
   return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={menu?tr("选择判断节点 · {title}",{title}):tr("放置{title}",{title})} accessibilityState={{selected:active,expanded:menu?active:undefined}}
-    onPress={onPress} style={state=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:8,paddingHorizontal:16,height,overflow:"hidden",
+    onPress={onPress} style={state=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:8,paddingHorizontal:12,minHeight:height,overflow:"hidden",
       borderWidth:1,borderColor:active?c.accent:t.outline,borderRadius:height/2,
       backgroundColor:(state as Interaction).hovered&&!active?t.highlight:"transparent"})}>
     {active&&<View style={{position:"absolute",left:0,right:0,top:0,bottom:0,backgroundColor:c.accent,opacity:.22}}/>}
-    <View style={{width:kind==="agent"?14:10,height:10,borderColor:tone,borderWidth:1.5,borderRadius:kind==="agent"?2:0,
-      transform:[{rotate:kind==="agent"?"0deg":"45deg"}]}}/><Text style={{fontSize:14,fontWeight:"500",color:c.foreground}}>{title}</Text>
+    <View style={{width:kind==="agent"?14:10,height:10,borderColor:tone,borderWidth:touch?1.75:1.5,borderRadius:kind==="agent"?2:0,
+      transform:[{rotate:kind==="agent"?"0deg":"45deg"}]}}/><Text style={{fontSize:12,fontWeight:"500",color:c.foreground}}>{title}</Text>
     {menu&&<View style={{transform:[{translateY:1}]}}><Icon name="ChevronDown" size={14} color={c.foregroundMuted}/></View>}
   </Pressable>;
 }
 export function FlowCanvas(props:Props) {
+  const {touch}=useFlowTheme();
   const {drawing:g,c,selection,select}=props;
   const stage=useRef<View>(null),sizeRef=useRef<Size>({width:0,height:0});
   const [size,setSize]=useState(sizeRef.current);
@@ -281,11 +284,11 @@ export function FlowCanvas(props:Props) {
       {marquee&&<View pointerEvents="none" testID="flow-selection-box"
         style={{position:"absolute",borderWidth:1,borderColor:c.accent,...selectionBox(marquee.start,marquee.end)}}/>}
       {!!hint&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,bottom:8,alignItems:"center"}}>
-        <View style={{maxWidth:"100%",paddingHorizontal:12,paddingVertical:4,borderRadius:999,borderWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
+        <View style={{maxWidth:"100%",paddingHorizontal:12,paddingVertical:4,borderRadius:9999,borderWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
           <Text numberOfLines={2} style={{fontSize:12,lineHeight:17,color:c.foreground,textAlign:"center"}}>{hint}</Text></View>
       </View>}
       {!g.nodes.length&&tool==="select"&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,top:"46%",alignItems:"center"}}>
-        <Text style={{color:c.foregroundMuted,backgroundColor:c.surface0,fontSize:13,padding:6}}>{tr("把节点拖到这里，或选择形状后点画布放置")}</Text></View>}
+        <Text style={{color:c.foregroundMuted,backgroundColor:c.surface0,fontSize:14,padding:6}}>{tr("把节点拖到这里，或选择形状后点画布放置")}</Text></View>}
     </View>
     <View style={{flexDirection:"row",flexWrap:narrow?"wrap":"nowrap",alignItems:"center",gap:4,paddingHorizontal:8,paddingVertical:4,borderTopWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
       <Button c={c} size="sm" tone="ghost" iconOnly icon="Minus" title={tr("缩小")} onPress={()=>zoom(.8)}/>
@@ -295,7 +298,7 @@ export function FlowCanvas(props:Props) {
       {!props.readOnly&&<Button c={c} size="sm" tone="ghost" icon="Grid3x3" title={tr("网格吸附")} iconOnly={tight} active={snap} onPress={()=>snapping(!snap)}/>}
       {!!props.trailing&&<View style={{flexGrow:1,flexShrink:1,minWidth:0,flexDirection:"row",alignItems:"center",gap:8,
         flexWrap:"wrap",justifyContent:"flex-end",...(narrow?{flexBasis:"100%"}:null)}}>
-        {!!props.note&&<InfoHint c={c} text={props.note} end clearance={narrow?controlHeight("sm")+4:0}/>}
+        {!!props.note&&<InfoHint c={c} text={props.note} end clearance={narrow?controlHeight("sm",touch)+4:0}/>}
         {props.trailing}</View>}
     </View>
   </View>;

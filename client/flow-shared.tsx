@@ -1,7 +1,8 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useRef, useState } from "react";
-import { ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { ScrollView, View, useWindowDimensions } from "react-native";
 import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { formatBytes } from "../shared/changes";
 import { browseDeliveries, deliveryPreview, inlinePreview, shareDelivery, sharedDeliveries, type Material, type MaterialFile, type MaterialMatch } from "../shared/flow-exchange";
 import { hostRpcSources } from "./host-rpc";

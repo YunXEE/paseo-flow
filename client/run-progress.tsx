@@ -8,7 +8,7 @@ type Colors = PluginTheme["colors"];
 // Status colors follow Paseo's sidebar dots: blue runs, amber waits for the user, red is stuck.
 export function phaseTones(c: Colors): Record<ProgressKey, string> {
   const palette = statusPalette(c);
-  return { pending: c.foregroundMuted, running: palette.running, waiting: palette.needs_input, blocked: palette.failed, joining: c.foregroundMuted, done: c.statusSuccess };
+  return { pending: c.foregroundMuted, running: palette.running, waiting: palette.needs_input, blocked: palette.failed, joining: c.foregroundMuted, done: palette.attention };
 }
 
 // The progress bar runs from finished work to the states that still hold the run. Its colors match the node marks.

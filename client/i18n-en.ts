@@ -1,5 +1,7 @@
 // English for Flow's interface. Each key is the Chinese text in the code; see client/i18n.ts.
 export const en: Readonly<Record<string, string>> = {
+  "选择预设": "Choose a profile",
+  "{label} {v} 的操作": "Actions for {label} {v}",
   "尚无决策。节点可按需查阅你记录的决策。": "No decisions yet. Nodes can look up recorded decisions when needed.",
   "删除这条决策？": "Delete this decision?",
   "关键词或消息序号 #123": "Keyword or message number #123",
@@ -1028,7 +1030,6 @@ export const en: Readonly<Record<string, string>> = {
   "选「是」走「是」分支；选「否」要写返工建议，节点按建议返工。": "Yes takes the Yes branch. No needs rework notes, and the node reworks with them.",
   "选择": "Select",
   "选择 Agent Profile": "Choose Agent Profile",
-  "选择 Paseo Agent Profile": "Choose a Paseo Agent Profile",
   "选择 Skill {name}": "Choose skill {name}",
   "选择 Workspace 后可查找 Skill。": "Choose a workspace to look up skills.",
   "选择{label}": "Choose {label}",

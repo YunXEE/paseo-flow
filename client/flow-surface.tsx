@@ -1,3 +1,4 @@
+import { useFlowTheme } from "./flow-theme";
 import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import {freeOutputs, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
@@ -97,11 +98,12 @@ const Wire=memo(function Wire({route,camera,tone,weight,arrow,hops,preview=false
 const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,delivered,run,dim=false}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
   state?:Execution;tones:Record<PhaseKey,string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>;run:boolean;dim?:boolean}){
   useLocale();
+  const {fontSize}=useFlowTheme();
   const phase=state?.phase, key=phaseKey(state,n.kind);
   const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
   const live=run&&key!=="pending"&&key!=="done", idle=run&&key==="pending";
   const color=hover||selected?c.accent:live?tones[key]:c.border;
-  const tone=tones[key];
+  const tone=n.kind==="webhook"&&key==="waiting"?tones.running:tones[key];
   const fill=idle?c.surface0:c.surface1, borderStyle=idle?"dashed" as const:"solid" as const;
   const wash=run&&!idle&&<View style={{position:absolute,left:0,right:0,top:0,bottom:0,backgroundColor:tone,opacity:live?.18:.07}}/>;
   const readable=z>=(run?.5:.28);
@@ -117,16 +119,16 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
       <View style={{position:absolute,left:x+(w-diamond)/2,top:y+(h-diamond)/2,width:diamond,height:diamond,transform:[{scaleX:w/h}]}}>
         <View style={{width:diamond,height:diamond,backgroundColor:fill,borderColor:color,borderWidth:line,borderStyle,transform:[{rotate:"45deg"}],overflow:"hidden"}}>
           {wash}</View></View>}
-    {entry&&readable&&<Text numberOfLines={1} style={{position:absolute,left:x+9*z,top:y-17*z,color:c.accent,fontSize:10*z,fontWeight:"600"}}>{tr("起点")}</Text>}
+    {entry&&readable&&<Text numberOfLines={1} style={{position:absolute,left:x+9*z,top:y-17*z,color:c.accent,fontSize:fontSize.sm*z,fontWeight:"500"}}>{tr("起点")}</Text>}
     {readable&&<View style={{position:absolute,left:x+(n.kind==="agent"?14:21)*z,top:y,
       width:w-(n.kind==="agent"?26:42)*z,height:h,justifyContent:"center",alignItems:n.kind==="agent"?"flex-start":"center"}}>
-      {showCaption&&<Text numberOfLines={1} style={{color:run?c.foregroundMuted:tone,fontSize:10*z,fontWeight:"500",maxWidth:"100%"}}>{caption}</Text>}
-      <Text numberOfLines={2} style={{color:idle?c.foregroundMuted:c.foreground,fontSize:14*z,fontWeight:"600",textAlign:n.kind==="agent"?"left":"center"}}>{n.name}</Text>
+      {showCaption&&<Text numberOfLines={1} style={{color:run?c.foregroundMuted:tone,fontSize:fontSize.sm*z,fontWeight:"500",maxWidth:"100%"}}>{caption}</Text>}
+      <Text numberOfLines={2} style={{color:idle?c.foregroundMuted:c.foreground,fontSize:fontSize.base*z,fontWeight:"500",textAlign:n.kind==="agent"?"left":"center"}}>{n.name}</Text>
     </View>}
     {(["in",...outputPorts(n)] as const).map(port=>{
       const p=toScreen(portAt(n,port),v),radius=Math.max(run?1.5:3,5*z);
       if(run&&port==="in")return readable?<View key={port} testID={"flow-port-"+n.id+"-in"} style={{position:absolute,left:p.x-7,top:p.y-7,width:14,height:14,
-          borderRadius:7,backgroundColor:c.surface0,alignItems:"center",justifyContent:"center"}}><StatusMark c={c} tone={phaseStatus(key)}/></View>:
+          borderRadius:9999,backgroundColor:c.surface0,alignItems:"center",justifyContent:"center"}}><StatusMark c={c} tone={n.kind==="webhook"&&key==="waiting"?"running":phaseStatus(key)}/></View>:
         <View key={port} testID={"flow-port-"+n.id+"-in"} style={{position:absolute,left:p.x-radius,top:p.y-radius,width:radius*2,height:radius*2,borderRadius:radius,
           backgroundColor:key==="pending"?c.surface0:tone,borderWidth:key==="pending"?1:0,borderColor:c.foregroundMuted}}/>;
       const tint=port==="in"?c.foregroundMuted:delivered?runOutletColor(c,delivered.get(n.id),port):outletColor(c,port);
@@ -134,7 +136,7 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
       return <Fragment key={port}><View testID={"flow-port-"+n.id+"-"+port} style={{position:absolute,left:p.x-radius,top:p.y-radius,width:radius*2,height:radius*2,
         borderWidth:Math.max(1,1.5*z),borderRadius:radius,backgroundColor:c.surface0,borderColor:tint}}/>
         {(port==="yes"||port==="no")&&z>.45&&<Text style={{position:absolute,left:p.x+labelOffset,top:p.y+(port==="yes"?-19:2)*z,color:tint,
-          backgroundColor:c.surface0,fontSize:10*z,fontWeight:"700"}}>{tr(outletName[port])}</Text>}
+          backgroundColor:c.surface0,fontSize:fontSize.sm*z,fontWeight:"500"}}>{tr(outletName[port])}</Text>}
       </Fragment>;
     })}
   </Faded>;

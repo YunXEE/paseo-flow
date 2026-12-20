@@ -1,8 +1,10 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Platform, Text, View } from "react-native";
+import { Platform, View } from "react-native";
 import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PluginWorkspaceSnapshot, WorkspaceIndicator } from "@getpaseo/plugin";
-import { Icon, ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { getPaseoClient, useAgents, useHosts, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import type { PaseoWorkspace } from "./paseo-types";
@@ -203,7 +205,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     onSettings={() => { p.client.openSettings("sidebar-style"); p.dismiss(); }}>
     {!p.layout.compact && <ActiveExplorer active={active} host={host} client={p.client}/>}
     {(preferences.busy && !preferences.error) || styleSettings.status === "loading" ? <Text style={{ padding: 12, color: c.foregroundMuted }}>{tr("正在读取侧栏偏好…")}</Text> : <>
-      {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 11, color: c.statusWarning }}>{tr("Flow 状态暂不可用：{v}",{v:unavailable.join("、")})}</Text>}
+      {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 12, color: c.statusWarning }}>{tr("Flow 状态暂不可用：{v}",{v:unavailable.join("、")})}</Text>}
       {groups.map(group => <RunGroupSection key={group.key} group={group} active={active}
         collapsed={folds.get(group.key) ?? group.finished} more={more.has(group.key)} fold={fold} showMore={showMore} renderRow={renderRow}/>)}
     </>}

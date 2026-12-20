@@ -59,7 +59,7 @@ const PreviewIcon: SidebarIcon = ({name, size, color}) => {
   const Glyph = icons[name || "Circle"];
   return <Glyph size={size} color={color} aria-hidden="true"/>;
 };
-const styleKey = "coco.sidebar.preview.v3";
+const styleKey = "coco.sidebar.preview.v4";
 const displayKey = "coco.sidebar.preview.display.v1";
 function readDisplay() {
   try { return displaySchema.parse(JSON.parse(localStorage.getItem(displayKey) ?? "{}")); } catch { return defaultDisplay; }
@@ -69,6 +69,8 @@ function readDraft(): SidebarStyle {
   try {
     const saved = localStorage.getItem(styleKey);
     if (saved !== null) return sidebarStyleSchema.parse(JSON.parse(saved));
+    const legacy = localStorage.getItem("coco.sidebar.preview.v3");
+    if (legacy !== null) return migrateSidebarStyle(JSON.parse(legacy), 3);
     const previous = localStorage.getItem("coco.sidebar.preview.v2");
     if (previous !== null) return migrateSidebarStyle(JSON.parse(previous), 2);
     return migrateSidebarStyle(JSON.parse(localStorage.getItem("coco.sidebar.preview.v1") ?? "{}"));

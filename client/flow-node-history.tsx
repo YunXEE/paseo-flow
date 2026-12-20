@@ -1,8 +1,11 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
+import { Markdown } from "@getpaseo/plugin/client/ui";
 import { deliveryReview, itemsAt, type Artifact, type Execution, type FlowNode, type Message, type Run } from "../shared/flow";
+import { canPreview, previewMime } from "../shared/flow-media";
 import { DeliveryRecord } from "./flow-delivery-record";
 import { DeliveryCard } from "./flow-delivery-card";
 import { nodeHistory, shownAuthor, shownText } from "./flow-history";
@@ -36,8 +39,8 @@ function shownEventText(message:Message, request?:Execution) {
 // Events hang off a thin rail, one dot each: muted for Flow's own records, accented for people and agents.
 function Events({c,events,request,visit}:{c:Colors;events:Message[];request?:Execution;visit?:number}) {
   if(!events.length)return null;
-  return <View style={{gap:14,marginLeft:5,paddingLeft:15,borderLeftWidth:1,borderColor:c.border}}>{events.map(m=><View key={m.seq} style={{gap:4}}>
-    <View style={{position:"absolute",left:-20.5,top:4,width:10,height:10,borderRadius:5,borderWidth:2,borderColor:c.surface0,
+  return <View style={{gap:14,marginLeft:4,paddingLeft:16,borderLeftWidth:1,borderColor:c.border}}>{events.map(m=><View key={m.seq} style={{gap:4}}>
+    <View style={{position:"absolute",left:-21.5,top:4,width:10,height:10,borderRadius:9999,borderWidth:2,borderColor:c.surface0,
       backgroundColor:m.actor==="system"?c.foregroundMuted:c.accent}}/>
     {m.actor==="system" && /^(已交付|提交待验) · /.test(m.text)
       ? <DeliveryCard c={c} title={m.by} visit={m.visit??visit} timestamp={new Date(m.at)} summary={m.text}/>
@@ -56,7 +59,10 @@ interface HistoryProps {
 export function SubmissionEvidence({c,run,node,record}:Pick<HistoryProps,"c"|"run"|"node"> & {
   record:Pick<Visit,"visit"|"receipts"|"artifacts">&{requirementsVersion?:number};
 }) {
-  const [preview,show]=useState<Artifact|null>(null);
+  const [selected,show]=useState<Artifact|null>(null);
+  // Old receipts may carry stale or mismatched metadata. A receipt always survives as text.
+  const files=record.artifacts.filter(a=>canPreview(a.path,a.bytes)&&previewMime(a.path)===a.mime&&previewMime(a.name)===a.mime);
+  const preview=selected&&files.find(a=>a.sha===selected.sha&&a.path===selected.path&&a.visit===selected.visit);
   const failure=useFailure();
   const remote=node.kind==="agent"?node.remote:undefined;
   const binding=run.states[node.id].remoteVisits?.find(value=>value.visit===record.visit);
@@ -66,10 +72,10 @@ export function SubmissionEvidence({c,run,node,record}:Pick<HistoryProps,"c"|"ru
   return <>
       {record.receipts.map((r,i)=>{
         const item=items.find(v=>v.id===r.itemId);
-        const file=record.artifacts.find(a=>a.path===r.value&&a.sha===r.sha256),url=webLink(r.value);
+        const file=files.find(a=>a.path===r.value&&a.sha===r.sha256),url=webLink(r.value);
         if(file)previewed.add(file);
         return <View key={r.itemId+"-"+i} style={{gap:4,alignItems:"flex-start"}}>
-          <Text style={{color:c.foreground,fontSize:13,lineHeight:20,fontWeight:"600"}}>{item?.name??r.itemId}</Text>
+          <Text style={{color:c.foreground,fontSize:14,lineHeight:20,fontWeight:"500"}}>{item?.name??r.itemId}</Text>
           {!!item?.des&&<Text selectable style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{item.des}</Text>}
           {r.evidence?.map((fact,j)=><View key={j} style={{alignSelf:"stretch",flexDirection:"row",flexWrap:"wrap",gap:8,alignItems:"baseline"}}>
             {!!item?.criteria?.[j]&&<Text selectable style={{flexGrow:1,flexBasis:112,color:c.foregroundMuted,fontSize:12}}>{item.criteria[j]}</Text>}
@@ -78,16 +84,16 @@ export function SubmissionEvidence({c,run,node,record}:Pick<HistoryProps,"c"|"ru
           {r.ci&&<Text selectable style={{color:c.foregroundMuted,fontSize:12}}>CI · {r.ci.sha.slice(0,12)} · #{r.ci.attempt} · {r.ci.jobs.join(" / ")}</Text>}
           {r.source&&!(r.source.kind==="git"&&r.source.commit===r.ci?.sha)&&<Text selectable style={{color:c.foregroundMuted,fontSize:12}}>{r.source.kind==="git"?"Git · "+r.source.commit.slice(0,12):
             r.source.kind==="lfs"?"LFS · "+r.source.oid.slice(0,12):tr("本地快照")+" · "+r.source.sha.slice(0,12)}</Text>}
-          {file?<Button c={c} size="sm" tone="outline" title={file.path} icon="FileText" active={preview?.sha===file.sha} onPress={()=>showArtifact(file)}/>:
-            url?<Text accessibilityRole="link" selectable style={{color:statusPalette(c).running,fontSize:13,textDecorationLine:"underline"}}
+          {file?<Button c={c} size="sm" tone="outline" title={file.path} icon="FileText" active={preview===file} onPress={()=>showArtifact(file)}/>:
+            url?<Text accessibilityRole="link" selectable style={{color:statusPalette(c).running,fontSize:14,textDecorationLine:"underline"}}
               onPress={()=>void openExternalUrl(url).catch(failure)}>{url}</Text>:
-            item?.check?.type==="file" || item?.check?.type==="commit" ? <Text selectable style={{color:c.foreground,fontSize:13}}>{r.value}</Text> :
+            item?.check?.type==="file" || item?.check?.type==="commit" ? <Text selectable style={{color:c.foreground,fontSize:14}}>{r.value}</Text> :
             <View style={{alignSelf:"stretch"}}><Markdown>{r.value}</Markdown></View>}
         </View>;
       })}
-      {record.artifacts.some(a=>!previewed.has(a))&&<Row>
-        {record.artifacts.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} size="sm" tone="outline" title={tr("预览 {name}",{name:a.name})} icon="Eye"
-          active={preview?.sha===a.sha} onPress={()=>showArtifact(a)}/>)}</Row>}
+      {files.some(a=>!previewed.has(a))&&<Row>
+        {files.filter(a=>!previewed.has(a)).map((a,i)=><Button key={a.path+i} c={c} size="sm" tone="outline" title={tr("预览 {name}",{name:a.name})} icon="Eye"
+          active={preview===a} onPress={()=>showArtifact(a)}/>)}</Row>}
       {preview&&<Preview c={c} run={run.id} a={preview} owner={nodeHost(run,node.id)}
         remote={remote&&binding&&!run.replica?{hostId:remote.hostId,workerRun:binding.workerRun}:undefined}/>}
   </>;
@@ -103,10 +109,10 @@ function VisitRecord({c,host,run,node,record,current,active,requestShown,reading
   return <View style={{gap:12}}>
     <Pressable accessibilityRole="button" accessibilityState={{expanded}} accessibilityLabel={tr("第 {visit} 次记录",{visit:record.visit})}
       onPress={()=>{setOpen(!expanded);onReadVisit(!expanded&&review?record.visit:undefined);}}
-      style={state=>({flexDirection:"row",alignItems:"center",gap:8,paddingVertical:5,paddingHorizontal:6,marginHorizontal:-6,borderRadius:6,
+      style={state=>({flexDirection:"row",alignItems:"center",gap:8,paddingVertical:4,paddingHorizontal:6,marginHorizontal:-6,borderRadius:6,
         backgroundColor:state.pressed||(state as Interaction).hovered?c.surface1:"transparent"})}>
       <Icon name={expanded?"ChevronDown":"ChevronRight"} size={14} color={c.foregroundMuted}/>
-      <Text style={{color:c.foreground,fontSize:13,lineHeight:18,fontWeight:"700"}}>{tr("第 {visit} 次",{visit:record.visit})}</Text>
+      <Text style={{color:c.foreground,fontSize:14,lineHeight:18,fontWeight:"500"}}>{tr("第 {visit} 次",{visit:record.visit})}</Text>
       {current&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{tr("当前")}</Text>}
       <View style={{flex:1,height:1,marginLeft:4,backgroundColor:c.border}}/>
     </Pressable>

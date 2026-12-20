@@ -5,16 +5,24 @@ import { SidebarStyleEdits } from "./sidebar-style-edits";
 
 test("the session indent control is retired without rejecting saved sidebar styles", () => {
   assert.deepEqual(sidebarStyleControls.map(c => c.key), ["fontSize", "padding", "radius"]);
-  assert.equal(migrateSidebarStyle({...defaultSidebarStyle, indent:24}).indent, 24);
+  const custom={...defaultSidebarStyle,fontSize:17,padding:5,radius:6,accent:"#554433"};
+  for(const version of [1,2,3,4]){
+    const legacy=JSON.parse(JSON.stringify({...custom,indent:24}));
+    assert.deepEqual(migrateSidebarStyle(legacy,version),custom);
+    assert.deepEqual(migrateSidebarStyle(custom,version),custom);
+  }
+  assert.deepEqual(migrateSidebarStyle({},3),defaultSidebarStyle);
+  assert.throws(()=>migrateSidebarStyle({...custom,unknownKey:1},3));
 });
 
 test("the old untouched sidebar follows the new defaults while saved custom styles survive", () => {
   const previous = { fontSize: 14, padding: 8, indent: 22, radius: 8, accent: null };
-  assert.deepEqual(defaultSidebarStyle, { fontSize: 14, padding: 4, indent: 12, radius: 8, accent: null });
+  assert.deepEqual(defaultSidebarStyle, { fontSize: 14, padding: 4, radius: 8, accent: null });
   assert.deepEqual(migrateSidebarStyle(previous), defaultSidebarStyle);
   for (const change of [{ padding: 7 }, { accent: "#556677" }]) {
     const custom = { ...previous, ...change };
-    assert.deepEqual(migrateSidebarStyle(custom), custom);
+    const {indent,...expected}=custom;
+    assert.deepEqual(migrateSidebarStyle(custom), expected);
   }
   assert.deepEqual(migrateSidebarStyle({ ...defaultSidebarStyle, radius: 16, padding: 6 }, 2), { ...defaultSidebarStyle, padding: 6 });
   assert.equal(migrateSidebarStyle({ ...defaultSidebarStyle, radius: 12 }, 2).radius, 12);
@@ -31,13 +39,13 @@ test("live drags preserve the latest value across slow device writes and editor 
   edits.change({ fontSize: 15 });
   const first = edits.flush(original);
   edits.change({ fontSize: 18 });
-  edits.change({ indent: 26 });
-  assert.deepEqual(edits.getSnapshot().patch, { fontSize: 18, indent: 26 });
+  edits.change({ radius: 6 });
+  assert.deepEqual(edits.getSnapshot().patch, { fontSize: 18, radius: 6 });
   release(true);
   await first;
   await edits.flush(original);
   const onceSaved = { ...defaultSidebarStyle, fontSize: 15 };
-  const final = { ...onceSaved, fontSize: 18, indent: 26 };
+  const final = { ...onceSaved, fontSize: 18, radius: 6 };
   await edits.flush({ ...original, values: onceSaved, revision: "second", save: async (style, revision) => {
     assert.equal(revision, "second");
     assert.deepEqual(style, final);

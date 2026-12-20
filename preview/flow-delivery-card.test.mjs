@@ -77,6 +77,20 @@ test("交付要求改完直接应用，取消丢弃改动，直接确认整次�
   assert.deepEqual(requests.at(-1),{run:"r",node:"a",visit:2,submissionId:"draft",action:"accept"});
 });
 
+test("历史交付只对已有格式提供预览，旧 CSV 即便被标成文本也只显示路径",async t=>{
+  const {root,doc,SubmissionEvidence}=await mount(t,"../client/flow-node-history.tsx");
+  const node={kind:"agent",id:"a",deliverables:[{id:"sheet",name:"映射表",check:{type:"file"}}]};
+  const receipt={itemId:"sheet",value:"Docs/list.csv",sha256:"a".repeat(64)};
+  const csv={path:receipt.value,name:"list.csv",mime:"text/plain",sha:receipt.sha256,bytes:200,visit:2};
+  const record={visit:2,receipts:[receipt],artifacts:[
+    csv,{...csv,name:"spoof.txt"},{...csv,path:"report.png",name:"report.png",mime:"text/plain"},
+    {...csv,path:"shot.png",name:"shot.png",mime:"image/png",sha:"b".repeat(64)}
+  ]};
+  root.render(h(SubmissionEvidence,{node,record,c:{surface0:"#fff"},run:{id:"r",states:{a:{visit:2}}}}));
+  await t.waitFor(()=>assert.match(doc.body.textContent,/Docs\/list\.csv/));
+  assert.deepEqual(Array.from(doc.querySelectorAll('[role="button"]'),x=>x.getAttribute("aria-label")),["预览 shot.png"]);
+});
+
 test("会话交付卡直接呈现完整 Markdown，点击定位本轮记录，失联或旧轮次不误跳",async t=>{
   const {root,doc,window,contributeDeliveryTimeline}=await mount(t,"../client/flow-delivery-timeline.tsx");
   const panels=[];

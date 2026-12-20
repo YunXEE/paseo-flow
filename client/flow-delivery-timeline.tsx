@@ -1,3 +1,4 @@
+import { FlowTheme } from "./flow-theme";
 import { useEffect, useRef } from "react";
 import { View } from "react-native";
 import { useRpc, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
@@ -39,5 +40,5 @@ function TimelineDelivery({agentId,host,item,theme,timestamp,client}:Props) {
 
 export function contributeDeliveryTimeline(client: PluginClientContext) {
   return client.addTimelineRenderer({kind:nativeDeliveryKind,version:1,schema:nativeDeliverySchema,
-    Component:p=><TimelineDelivery key={JSON.stringify([p.host.id,p.agentId,p.item.data.run,p.item.data.seq])} {...p} client={client}/>});
+    Component:p=><FlowTheme theme={p.theme}><TimelineDelivery key={JSON.stringify([p.host.id,p.agentId,p.item.data.run,p.item.data.seq])} {...p} client={client}/></FlowTheme>});
 }

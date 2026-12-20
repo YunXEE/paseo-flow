@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useEffect, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useSettings, type PluginClientContext, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { defineSettings } from "@getpaseo/plugin";
@@ -63,7 +64,7 @@ function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:stri
     </View>
     {task?<RunRoom openAgent={navigation?.openAgent} c={c} runId={runId} host={host.id} compact/>:<>
       <RunGraphPane c={c} host={host.id} runId={runId}/>
-      <View style={{paddingTop:10,paddingHorizontal:16,paddingBottom:28,borderTopWidth:1,borderColor:c.border}}>
+      <View style={{paddingTop:12,paddingHorizontal:16,paddingBottom:28,borderTopWidth:1,borderColor:c.border}}>
         <Group><Button c={c} tone="primary" icon="Route" title={tr("Flow 任务")} grow onPress={()=>showTask(true)}/></Group>
       </View></>}
   </View>;
@@ -185,7 +186,7 @@ function Workbench({client,...props}:Props) {
     }
   }
   return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
-    <View style={{paddingHorizontal:8,paddingVertical:6,borderBottomWidth:1,borderColor:c.border,gap:7}}>
+    <View style={{paddingHorizontal:8,paddingVertical:6,borderBottomWidth:1,borderColor:c.border,gap:8}}>
       <Row><Button c={c} title={tr("返回库")} tone="ghost" icon="ChevronLeft" onPress={()=>guard(library)}/></Row>
       {notice&&<View style={{flexDirection:"row",alignItems:"center",gap:8}}>
         <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{draftNoticeText(notice,!!graph)}</Text>
@@ -214,7 +215,7 @@ function Workbench({client,...props}:Props) {
         profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:trText(profiles.error?.message),refresh:()=>void profiles.refetch()}} actions={<>
           <Button c={c} size="sm" tone="ghost" icon="Braces" title={tr("图定义 JSON")} active={io} onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/>
           <Button c={c} size="sm" icon="Play" title={tr("运行此 Flow")} disabled={working||!graph.nodes.length} onPress={runFlow}/></>}>
-      {io&&<ScrollView keyboardShouldPersistTaps="handled" style={{maxHeight:"30%",flexGrow:0}} contentContainerStyle={{gap:5}}>
+      {io&&<ScrollView keyboardShouldPersistTaps="handled" style={{maxHeight:"30%",flexGrow:0}} contentContainerStyle={{gap:4}}>
         <Field c={c} title={tr("可复制到项目仓库的图定义")} multi value={json} onChange={source}
           trailing={<Button c={c} size="sm" tone="outline" title={tr("从 JSON 更新当前画布")} onPress={()=>{
             try {

@@ -1,9 +1,11 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useAgent, useRpc, useWorkspace, useWorkspaceLayout,
   type PluginComposerPillItemProps, type PluginComposerPillPopoverProps } from "@getpaseo/plugin/client";
-import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { badgesRpc, type Badge } from "../shared/flow";
 import { workspaceTitle } from "../shared/flow-title";
 import { sidebarFlowState } from "./agents";
@@ -87,7 +89,7 @@ export function RelayControl({c,project,sessions,agentId,openPopover,select}:Con
     });
   }
   const page = (to:number,label:string) => <Pressable accessibilityRole="button" accessibilityLabel={label}
-    onPress={()=>setStart(to)} style={s=>({...center,width:20,height:20,borderRadius:10,
+    onPress={()=>setStart(to)} style={s=>({...center,width:20,height:20,borderRadius:9999,
       backgroundColor:lit(s)?c.surface2:"transparent"})}>
     <Icon name="Ellipsis" size={16} color={c.foreground}/>
   </Pressable>;
@@ -95,7 +97,7 @@ export function RelayControl({c,project,sessions,agentId,openPopover,select}:Con
     <View testID="flow-relay-pill" style={{flexDirection:"row",alignItems:"center",gap:2,
       height:32,borderRadius:16,borderWidth:1,borderColor:t.outline,backgroundColor:c.surface0,paddingHorizontal:2}}>
       <Pressable accessibilityRole="button" accessibilityLabel={title} aria-haspopup="menu" aria-expanded={open}
-        onPress={openHistory} style={s=>({...center,height:20,paddingHorizontal:5,borderRadius:10,
+        onPress={openHistory} style={s=>({...center,height:20,paddingHorizontal:4,borderRadius:9999,
           backgroundColor:open||s.pressed?t.raised:(s as Interaction).hovered?c.surface2:"transparent"})}>
         <Text style={[muted,open&&{color:c.foreground}]}>{title}</Text>
       </Pressable>
@@ -105,7 +107,7 @@ export function RelayControl({c,project,sessions,agentId,openPopover,select}:Con
         return <Pressable key={item.agent} accessibilityRole="button" aria-selected={n===selected}
           accessibilityLabel={tr("第 {v} 轮",{v:n})+" "+workspaceTitle(item.node)}
           onPress={()=>{ setStart(undefined); select(item); }}
-          style={s=>({...center,minWidth:20,height:20,paddingHorizontal:2,borderRadius:10,
+          style={s=>({...center,minWidth:20,height:20,paddingHorizontal:2,borderRadius:9999,
             backgroundColor:n===selected?t.raised:lit(s)?c.surface2:"transparent"})}>
           <Text style={{fontSize:12,lineHeight:16,fontWeight:"500",color:n===selected?c.foreground:c.foregroundMuted}}>{n}</Text>
         </Pressable>;
@@ -122,13 +124,13 @@ function RelayMenu({c,project,sessions,agentId,jump}:Pick<ControlProps,"c"|"proj
   const muted = {...small,color:c.foregroundMuted};
   const row = (item: Badge) => <RelayRow key={item.agent} c={c} item={item} selected={item.agent===agentId} jump={jump}/>;
   return <ScrollView testID="flow-relay-menu" style={{width:374,maxWidth:"100%",minHeight:0,flexShrink:1}}
-    keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingHorizontal:5,paddingVertical:5}}>
-    <View style={{flexDirection:"row",alignItems:"center",gap:8,height:34,paddingHorizontal:11}}>
+    keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingHorizontal:4,paddingVertical:4}}>
+    <View style={{flexDirection:"row",alignItems:"center",gap:8,height:34,paddingHorizontal:12}}>
       <Text style={{...muted,fontWeight:"500"}}>{tr("当前轮次")}</Text>
       <Text numberOfLines={1} style={{...muted,marginLeft:"auto",flexShrink:1}}>{project}</Text>
     </View>
     {row(current)}
-    <View style={{justifyContent:"center",height:34,paddingHorizontal:11}}>
+    <View style={{justifyContent:"center",height:34,paddingHorizontal:12}}>
       <Text style={{...muted,fontWeight:"500"}}>{tr("历史轮次 · {n}",{n:history.length})}</Text>
     </View>
     {history.map(row)}
@@ -144,10 +146,10 @@ function RelayRow({c,item,selected,jump}:{c:Colors;item:Badge;selected:boolean;j
   const muted = {...small,color:c.foregroundMuted};
   const summary = item.relay?.summary || item.action;
   return <Pressable accessibilityRole="menuitem" aria-selected={selected} onPress={()=>jump(item)}
-    style={s=>({flexDirection:"row",alignItems:"center",height:58,paddingHorizontal:11,gap:10,
+    style={s=>({flexDirection:"row",alignItems:"center",height:58,paddingHorizontal:12,gap:8,
       borderRadius:6,backgroundColor:selected?c.surface2:lit(s)?tokens(c).highlight:"transparent"})}>
     <Text numberOfLines={1} style={{...muted,minWidth:44}}>{tr("第 {v} 轮",{v:item.relay?.position})}</Text>
-    <View style={{flex:1,minWidth:0,gap:3}}>
+    <View style={{flex:1,minWidth:0,gap:4}}>
       <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
         <Text numberOfLines={1} style={{...normal,color:c.foreground,flex:1}}>{workspaceTitle(item.node)}</Text>
         <Text style={{...small,color}}>{delivered?tr("已交付"):state.state}</Text>

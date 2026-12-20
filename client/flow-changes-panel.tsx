@@ -1,8 +1,9 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useEffect, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { z } from "zod";
 import { formatByteChange, workspaceChangesRpc, workspaceFileDetailRpc, type ChangesSummary } from "../shared/changes";
 import { useChangesSummary, type ChangesView } from "./lfs-pill";
@@ -50,7 +51,7 @@ export function ChangesPanel({ theme, host, workspaceId, params, revision }: Plu
   const lfsCount = counted ? counted.lfs.files : data?.lfs.length ?? 0;
   const files = view === "git" ? data?.git : data?.lfs;
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: c.surface0 }}>
-    <View style={{ gap: 10, paddingTop: 12, paddingBottom: 10, paddingHorizontal: 16, borderBottomWidth: 1, borderColor: c.border }}>
+    <View style={{ gap: 8, paddingTop: 12, paddingBottom: 12, paddingHorizontal: 16, borderBottomWidth: 1, borderColor: c.border }}>
       {!!data && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
         <Icon name="GitBranch" size={14} color={c.foregroundMuted}/>
         <Text numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: mono }}>{data.branch ?? tr("分离的 HEAD")}</Text>

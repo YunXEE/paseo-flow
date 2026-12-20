@@ -1,9 +1,11 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import {useRef,useState} from "react";
-import {Text,View} from "react-native";
-import {Icon,Markdown} from "@getpaseo/plugin/client/ui";
+import { View } from "react-native";
+import { Markdown } from "@getpaseo/plugin/client/ui";
 import type {PluginHostNavigationActions} from "@getpaseo/plugin/client";
 import {attentionLabels,humanAction,isWaitingForJoin,reviseDelivery,type Run,type WorkNode} from "../shared/flow";
-import {Button,Card,Field,Group,Label,phaseTones,useFailure,type Colors} from "./flow-ui";
+import {Button,Card,Field,Group,Label,useFailure,type Colors} from "./flow-ui";
 import {Deliverables} from "./flow-deliverables";
 import {SubmissionEvidence} from "./flow-node-history";
 import {nodeHost,useHostRpc} from "./owner-rpc";
@@ -50,8 +52,8 @@ function NativeQuestions({c,run,node,openAgent,host}:Omit<Props,"refresh">&Navig
   const destination=run.replica?.owners[node.id]??node.remote?.hostId??host;
   const agentId=s.agentId;
   return <Card c={c}>
-    <Group><Icon name="MessageSquare" size={16} color={phaseTones(c).waiting}/>
-      <Text accessibilityRole="header" style={{color:phaseTones(c).waiting,fontSize:14,fontWeight:"500"}}>{tr(attentionLabels.reply)}</Text></Group>
+    <Group><Icon name="MessageSquare" size={16} color={c.statusWarning}/>
+      <Text accessibilityRole="header" style={{color:c.statusWarning,fontSize:14,fontWeight:"500"}}>{tr(attentionLabels.reply)}</Text></Group>
     {questions.map(q=><Text key={q.id} selectable style={{fontSize:14,color:c.foreground}}>{q.text}</Text>)}
     {openAgent&&agentId?<Button c={c} title={tr("在原会话回复")} icon="ArrowUpRight" tone="outline"
       onPress={()=>openAgent({agentId,serverId:destination})}/>:<Label c={c} muted>{tr("请在 Paseo 原会话回复")}</Label>}
@@ -70,9 +72,7 @@ export function DeliveryDetails({c,run,node,refresh,host,openAgent}:Props&Naviga
   const next=node.next.map(id=>run.graph.nodes.find(n=>n.id===id)?.name).filter(Boolean).join(" · ");
   const changeRequirements=possible&&<Button c={c} size="sm" tone="outline" label={tr("修改本次交付要求")}
     title={tr("修改要求")} onPress={()=>{change(node.deliverables??[]);edit(true);}}/>;
-  const context=<View style={{flex:1,minWidth:0}}>
-    <Label c={c} muted>{round?tr("第 {n} 轮 · 交付要求 v{version}",{n:round.round,version}):tr("交付要求 v{version}",{version})}</Label>
-  </View>;
+  const context=<Label c={c} muted>{round?tr("第 {n} 轮 · 交付要求 v{version}",{n:round.round,version}):tr("交付要求 v{version}",{version})}</Label>;
   return <>
     <NativeQuestions c={c} run={run} node={node} host={host} openAgent={openAgent}/>
     {possible&&editing?<Card c={c}>
@@ -91,16 +91,19 @@ export function DeliveryDetails({c,run,node,refresh,host,openAgent}:Props&Naviga
       </Group>
     </Card>:candidate?<Card c={c}>
       <Group>
-        <Icon name="ClipboardCheck" size={16} color={c.statusWarning}/>
-        <Text accessibilityRole="header" style={{fontSize:14,fontWeight:"500",color:c.statusWarning}}>{tr("待验收")}</Text>
-        {context}{changeRequirements}
+        <View style={{flexGrow:1,flexBasis:144,flexDirection:"row",alignItems:"center",flexWrap:"wrap",columnGap:8,rowGap:4}}>
+          <Group><Icon name="ClipboardCheck" size={16} color={c.statusWarning}/>
+            <Text accessibilityRole="header" style={{fontSize:14,fontWeight:"500",color:c.statusWarning}}>{tr("待验收")}</Text></Group>
+          {context}
+        </View>
+        {changeRequirements}
       </Group>
       <Markdown>{candidate.summary}</Markdown>
       <SubmissionEvidence key={"evidence-"+candidate.id} c={c} run={run} node={node} record={{
         visit:candidate.visit,requirementsVersion:candidate.requirementsVersion,
         receipts:candidate.receipts??[],artifacts:candidate.artifacts??[]}}/>
       <Review key={"review-"+candidate.id} c={c} run={run} node={node} refresh={refresh}/>
-    </Card>:(possible||!!round)&&<Group>{context}{changeRequirements}</Group>}
+    </Card>:(possible||!!round)&&<Group><View style={{flexGrow:1}}>{context}</View>{changeRequirements}</Group>}
     {s.returned?.map(({candidate,note},i)=><Returned key={candidate.id??i} c={c} run={run} node={node} candidate={candidate} note={note}/>)}
   </>;
 }

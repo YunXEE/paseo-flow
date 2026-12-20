@@ -10,7 +10,7 @@ import { drawingSchema } from "../shared/flow.ts";
 import { defaultFlowOptions } from "../shared/flow-settings.ts";
 
 // Keep host controls in the document while exercising the real forms, buttons, queries and schema.
-export const Icon=({name})=>h("i",{"data-icon":name}), Modal=undefined, useToast=()=>({error:assert.fail});
+export const Icon=({name,size})=>h("i",{"data-icon":name,"data-size":size}), Modal=undefined, useToast=()=>({error:assert.fail});
 export const Popover=({open,children})=>open?children:null,MenuLabel=({children})=>children,MenuField=()=>null;
 export const useHosts=()=>[],useRpc=()=>async()=>[],getPaseoClient=()=>({projects:{list:async()=>({projects:[]})}});
 export const TextInput=({accessibilityLabel,ref,value,onChangeText,onBlur,editable,testID})=>
@@ -23,16 +23,17 @@ export const SettingsRow=({label,error,children})=>h("div",null,label,error,chil
 export const SettingsSwitch=({label,value,disabled,onValueChange})=>h("button",{"aria-label":label,disabled,onClick:()=>onValueChange(!value)},String(value));
 export const SettingsAction=()=>null, SettingsSelect=()=>null;
 const c={surface0:"#fff",surface1:"#fafafa",surface2:"#eee",foreground:"#222",foregroundMuted:"#777",border:"#ddd",accent:"#20744a",statusSuccess:"#20744a"};
-let OverviewFields,RenameFlow,ProjectSettings,GuidanceFields,RunChat;
+let OverviewFields,RenameFlow,ProjectSettings,GuidanceFields,RunChat,theme,ui;
 before(async()=>{
   const loader=registerHooks({resolve(specifier,context,next){
     if(specifier==="@getpaseo/plugin/client/ui" ||
       (specifier==="@getpaseo/plugin/client" && /\/(flow-node-form|flow-skill-catalog|project-settings)\.tsx?$/.test(context.parentURL)) ||
-      (specifier==="./popover"&&context.parentURL.endsWith("/flow-node-form.tsx")))
+      (specifier==="./popover"&&/\/(flow-guidance-fields|flow-node-form)\.tsx$/.test(context.parentURL)))
       return {url:import.meta.url,shortCircuit:true};
     return next(specifier==="react-native"?"react-native-web":specifier,context);
   }});
   try{
+    theme=await import("../client/flow-theme.tsx");ui=await import("../client/flow-ui.tsx");
     ({OverviewFields,RenameFlow}=await import("../client/flow-overview-fields.tsx"));
     ({ProjectSettings}=await import("../client/project-settings.tsx"));
     ({GuidanceFields}=await import("../client/flow-guidance-fields.tsx"));
@@ -100,9 +101,37 @@ test("项目复核拒绝零和小数，离开输入框提交新值，停用保�
 });
 test("旧节点的鼓励开关默认关闭，已有的鼓励内容独立保留",t=>{
   const node={id:"a",name:"A",workspaceId:"ws",encouragements:[{kind:"text",value:"解释缺口"}]};
-  const {field,doc}=mount(t,()=>h(GuidanceFields,{c,node,hostId:"local",only:"encouragements",edit:()=>{}}));
+  let saved;
+  const {field,doc,click}=mount(t,()=>{
+    const [entry,set]=useState(node);
+    return h(GuidanceFields,{c,node:entry,hostId:"local",only:"encouragements",edit:patch=>{saved={...entry,...patch};set(saved);}});
+  });
   const toggle=field("鼓励使用子代理");
-  assert.ok(toggle);assert.equal(toggle.checked||false,false);assert.match(doc.body.textContent,/解释缺口/);
+  assert.equal(toggle.getAttribute("role"),"switch");
+  assert.equal(toggle.getAttribute("aria-checked"),"false");
+  click("鼓励使用子代理");
+  assert.equal(toggle.getAttribute("aria-checked"),"true");assert.equal(saved.encourageSubagents,true);
+  assert.deepEqual(saved.encouragements,node.encouragements);
+  click("鼓励使用子代理");
+  assert.equal(toggle.getAttribute("aria-checked"),"false");assert.match(doc.body.textContent,/解释缺口/);
+});
+
+test("约束和鼓励共用行尾菜单，编辑和移除只作用于选中的条目",t=>{
+  const initial={id:"a",name:"A",workspaceId:"ws",constraints:[{kind:"text",value:"保留"},{kind:"text",value:"待编辑"}],
+    encouragements:[{kind:"text",value:"说明差异"}]};
+  let node=initial;
+  const {field,click,input}=mount(t,()=>{
+    const [entry,set]=useState(initial);
+    return h(GuidanceFields,{c,node:entry,hostId:"local",edit:patch=>{node={...entry,...patch};set(node);}});
+  });
+  assert.equal(field("移除约束 2"),null);
+  click("约束 2 的操作");click("编辑约束 2");input("编辑第 2 条约束","已编辑");click("收起此项");
+  assert.deepEqual(node.constraints.map(e=>e.value),["保留","已编辑"]);
+  click("约束 2 的操作");click("鼓励");
+  assert.equal(field("移除约束 2"),null);
+  click("鼓励 1 的操作");click("移除鼓励 1");
+  assert.equal(node.encouragements.length,0);assert.equal(node.constraints.length,2);
+  assert.ok(field("添加鼓励"));click("约束");assert.ok(field("添加约束"));
 });
 
 test("复核分钟保存尚未完成时关掉复核，不丢开关也不覆盖并行设置",async t=>{
@@ -148,4 +177,42 @@ test("群聊从完整历史检索内容或作者，定位自动展开，返回�
   assert.match(doc.body.textContent,/窄屏复验通过/);
   click("检索");input("搜索群聊","#79");click("定位到消息 #79");
   assert.match(doc.body.textContent,/第 78 条/);assert.doesNotMatch(doc.body.textContent,/窄屏复验通过/);
+});
+
+test("Paseo 主题分别控制界面、正文、代码和触屏密度，窄面板不强制切换",t=>{
+  const media={matches:false,addEventListener(_,fn){this.sync=fn;},removeEventListener(_,fn){assert.equal(fn,this.sync);}};
+  const old=globalThis.matchMedia;globalThis.matchMedia=()=>media;
+  t.after(()=>{if(old)globalThis.matchMedia=old;else delete globalThis.matchMedia;});
+  const sizes={base:18,sm:15,content:19,code:16};
+  const {doc,field}=mount(t,()=>h(theme.FlowTheme,{theme:{colors:c,fontSize:sizes}},
+    h(theme.Text,{testID:"small",style:{fontSize:12}},"A"),
+    h(theme.Text,{testID:"content",style:{fontSize:15,lineHeight:21}},"B"),
+    h(theme.Text,{testID:"code",style:{fontSize:12,fontFamily:ui.mono}},"C"),
+    h(ui.Button,{c,size:"sm",title:"Small",icon:"Check",onPress:()=>{}}),
+    h(ui.Button,{c,title:"Normal",icon:"Check",onPress:()=>{}}),
+    h(ui.ToggleRow,{c,value:true,title:"Always",disabled:true,onChange:assert.fail})));
+  const text=id=>doc.querySelector('[data-testid="'+id+'"]').style;
+  assert.equal(text("small").fontSize,"15px");
+  assert.equal(text("content").fontSize,"19px");
+  assert.equal(text("content").lineHeight,"27px");
+  assert.equal(text("code").fontSize,"16px");assert.equal(text("code").lineHeight,"24px");
+  const dimensions=()=>[field("Small").style.minHeight,field("Normal").style.minHeight,field("Always").style.width,field("Always").style.height,
+    ...Array.from(doc.querySelectorAll("[data-icon]"),x=>x.getAttribute("data-size"))];
+  assert.deepEqual(dimensions(),["28px","32px","34px","20px","12","14"]);
+  flushSync(()=>{media.matches=true;media.sync();});
+  assert.deepEqual(dimensions(),["32px","44px","44px","26px","14","18"]);
+  assert.equal(field("Always").getAttribute("aria-checked"),"true");
+  assert.equal(field("Always").getAttribute("aria-disabled"),"true");
+});
+
+test("默认浅深主题使用 Paseo 的描边与侧栏状态值，完成圆点和文字使用各自的颜色",()=>{
+  const light={...c,surface0:"#ffffff",surface2:"#f4f4f5",foreground:"#1a1a1e",statusSuccess:"#3e704a"};
+  const dark={...c,surface0:"#181B1A",surface2:"#272A29",foreground:"#fafafa",statusSuccess:"#6cb17b"};
+  const sample=c=>{const t=ui.tokens(c);return [t.raised,t.highlight,t.hover,t.selected,t.outline,t.focus,ui.phaseTones(c).done]};
+  assert.deepEqual(sample(light),["#e4e4e7","#f3f3f3","#e5e5e6","#d4d4d5","rgba(26,26,30,0.09)","rgba(26,26,30,0.18)","#299f51"]);
+  assert.deepEqual(sample(dark),["#434645","#222423","#1f2120","#282a29","rgba(250,250,250,0.059)","rgba(250,250,250,0.109)","#35c264"]);
+  assert.equal(ui.phaseTone(light,{phase:"done"}),light.statusSuccess);
+  assert.equal(ui.nodeStatus({phase:"blocked"},"webhook"),"running");
+  assert.equal(ui.nodeStatus({phase:"blocked"},"human"),"needs_input");
+  assert.equal(ui.fieldStyle(dark,{size:"sm",touch:true,fontSize:26}).paddingVertical,0);
 });

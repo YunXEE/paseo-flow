@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useState, useSyncExternalStore } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useHosts } from "@getpaseo/plugin/client";
 import { canSync, flowVersion, peerInfoRpc } from "../shared/flow-replica";
 import { hostRpcSources } from "./host-rpc";
@@ -55,7 +56,7 @@ export function StartHostsDialog({c, self, needed, onStart, onClose}: {
   return <Dialog c={c} title={tr("选择参与主机")} busy={busy} error={error || (missing.length ? tr("请先连接 {v}，并确认它运行着 Flow。",{v:missing.map(label).join("、")}) : "")}
     onClose={onClose} actions={[{title:tr("取消"), onPress:onClose},
       {title:tr("开始运行"), tone:"primary", onPress:() => { if (!missing.length) void start(); }}]}
-    message={<View style={{gap:10}}>
+    message={<View style={{gap:8}}>
       <Text style={{color:c.foregroundMuted, fontSize:12, lineHeight:17}}>{tr("每台参与主机都保存一份实时运行记录，各自推进自己的节点。运行开始后不能增减主机。")}</Text>
       <ToggleRow c={c} title={label(self)} detail={tr("本机 · 发起本次运行")} value disabled onChange={() => {}}/>
       {rows.map(id => <ToggleRow key={id} c={c} title={label(id)} value={chosen.includes(id)} disabled={needed.includes(id) || !peers.includes(id)}

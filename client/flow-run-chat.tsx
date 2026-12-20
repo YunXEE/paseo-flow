@@ -1,6 +1,7 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import { broadcastTarget, type FlowNode, type Message, type ProfileChoice } from "../shared/flow";
 import { ChatScrollPosition, findChatReference, recentChatLimit } from "./flow-chat-scroll";
 import { recipientLabel } from "./flow-chat-target";

@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { drawingEntries, canEditPendingNode, maxFlowNodes, runNodeHosts, type Drawing, type FlowNode, type Run } from "../shared/flow";
 import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
@@ -172,7 +173,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
         <Label c={c} muted>{tr("{v} 个节点 · {v2} 条连线",{v:g.nodes.length,v2:allLinks.length})}</Label>
         <Label c={c} muted>{runEdit?(readOnly?tr("选择节点查看运行状态和出线。"):tr("从工具栏选择节点，在画布空白处点击放置。")):tr("选择节点，编辑任务、交付内容和 Agent Profile。")}</Label></>}
   </ScrollView>;
-  if(runEdit?.graphOnly)return <View style={{flex:1,minHeight:0,minWidth:0,gap:7}}>
+  if(runEdit?.graphOnly)return <View style={{flex:1,minHeight:0,minWidth:0,gap:8}}>
     <View pointerEvents={busy?"none":"auto"} style={{flex:1,minWidth:0,minHeight:0}}>
       <FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit.run.states} delivered={delivered} readOnly={readOnly}
         removableLinks={removableLinks} disconnect={disconnect}
@@ -184,7 +185,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     </View>
     {children}
   </View>;
-  return <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{flex:1,minHeight:0,minWidth:0,gap:7}}>
+  return <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{flex:1,minHeight:0,minWidth:0,gap:8}}>
     {(!runEdit||actions)&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
       {!runEdit&&<View style={{flexDirection:"row",alignItems:"center",flexGrow:1,flexShrink:1,flexBasis:wide?260:170,maxWidth:wide?420:undefined,
         minWidth:140,gap:4}}>

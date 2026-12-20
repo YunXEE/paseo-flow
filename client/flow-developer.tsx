@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useRef, useState, useSyncExternalStore } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useQueries } from "@tanstack/react-query";
 import { useHosts, type PluginClientContext, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";

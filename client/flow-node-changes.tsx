@@ -1,7 +1,8 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useState, type ReactNode } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { commitFilesRpc, fileDetailRpc, formatBytes, nodeChangesRpc, type ChangedFile, type DeclaredPath, type FileDetail as Detail, type NodeChanges as Changes } from "../shared/changes";
 import { attentionLabels, type FlowNode, type Run } from "../shared/flow";
 import { Label, SectionHeader, StatusBadge, mono, shortTime, tokens, type Colors, type Interaction, type StatusTone } from "./flow-ui";
@@ -59,13 +60,13 @@ export function Section({ c, title, children }: { c: Colors; title: string; chil
 }
 /** Rows that belong together, in one card with a line between rows. */
 export function Box({ c, children, inner = false }: { c: Colors; children: ReactNode[]; inner?: boolean }) {
-  return <View style={inner ? { backgroundColor: c.surface0 } : { borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, overflow: "hidden" }}>
+  return <View style={inner ? { backgroundColor: c.surface0 } : { borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, overflow: "hidden" }}>
     {children.map((row, i) => <View key={i} style={i || inner ? { borderTopWidth: 1, borderColor: c.border } : undefined}>{row}</View>)}
   </View>;
 }
 function LfsTag({ c }: { c: Colors }) {
-  return <View style={{ paddingVertical: 1, paddingHorizontal: 5, borderRadius: 4, borderWidth: 1, borderColor: c.border }}>
-    <Text style={{ color: c.foregroundMuted, fontSize: 10, lineHeight: 15 }}>LFS</Text>
+  return <View style={{ paddingVertical: 2, paddingHorizontal: 4, borderRadius: 4, borderWidth: 1, borderColor: c.border }}>
+    <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 15 }}>LFS</Text>
   </View>;
 }
 function Chevron({ c, open, size = 16 }: { c: Colors; open: boolean; size?: number }) {
@@ -97,14 +98,14 @@ function ClaimRow({ c, entry, lfs, open, toggle }: { c: Colors; entry: DeclaredP
   const detailColor = entry.status === "queued" ? c.statusWarning : entry.status === "revoked" ? c.statusDanger : c.foregroundMuted;
   return <View>
     <Pressable accessibilityRole="button" accessibilityLabel={entry.path} aria-expanded={open} onPress={toggle}
-      style={state => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 39, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: pressed(c)(state) })}>
+      style={state => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 39, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: pressed(c)(state) })}>
       <Icon name={entry.directory ? "Folder" : "File"} size={16} color={c.foregroundMuted}/>
-      <Text numberOfLines={1} ellipsizeMode="middle" style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 11, lineHeight: 17, fontFamily: mono }}>{entry.path}</Text>
+      <Text numberOfLines={1} ellipsizeMode="middle" style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: mono }}>{entry.path}</Text>
       {lfs && entry.lfs && <LfsTag c={c}/>}
       <StatusBadge c={c} tone={words.tone}>{tr(words.label)}</StatusBadge>
       <Chevron c={c} open={open}/>
     </Pressable>
-    {open && <View style={{ paddingLeft: 38, paddingRight: 12, paddingBottom: 9 }}>
+    {open && <View style={{ paddingLeft: 32, paddingRight: 12, paddingBottom: 8 }}>
       <Text selectable style={{ color: detailColor, fontSize: 12, lineHeight: 17 }}>{claimDetail(entry)}</Text>
     </View>}
   </View>;
@@ -123,7 +124,7 @@ function Rounds({ scope, data, current, opened }: { scope: Scope; data: Changes;
           onPress={() => setFolded(all => ({ ...all, [round.visit]: open }))}
           style={state => ({ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4, paddingHorizontal: 6, borderRadius: 6, backgroundColor: pressed(c)(state) })}>
           <Chevron c={c} open={open} size={14}/>
-          <Text style={{ color: c.foreground, fontSize: 13, lineHeight: 18, fontWeight: "700" }}>{tr("第 {visit} 次", { visit: round.visit })}</Text>
+          <Text style={{ color: c.foreground, fontSize: 14, lineHeight: 18, fontWeight: "500" }}>{tr("第 {visit} 次", { visit: round.visit })}</Text>
           {(round.pending || round.visit === current) && <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{round.pending ? tr(attentionLabels.delivery) : tr("当前")}</Text>}
           <View style={{ flex: 1, height: 1, backgroundColor: c.border }}/>
         </Pressable>
@@ -142,9 +143,9 @@ function CommitCard({ scope, commit, opened }: { scope: Scope; commit: Changes["
     staleTime: Infinity, refetchOnWindowFocus: false, retry: false });
   const count = files.data ? tr("{count} 个文件", { count: files.data.files.length + (files.data.truncated ? "+" : "") }) : "";
   const info = [commit.hash.slice(0, 8), commit.date ? shortTime(commit.date) : "", count].filter(Boolean).join(" · ");
-  return <View style={{ borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, overflow: "hidden" }}>
+  return <View style={{ borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, overflow: "hidden" }}>
     <Pressable accessibilityRole="button" accessibilityLabel={commit.title || commit.hash} aria-expanded={open} onPress={() => setOpen(!open)}
-      style={state => ({ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 11, paddingHorizontal: 14, backgroundColor: pressed(c)(state) })}>
+      style={state => ({ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12, paddingHorizontal: 14, backgroundColor: pressed(c)(state) })}>
       <Icon name="GitCommitHorizontal" size={16} color={c.foregroundMuted}/>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text numberOfLines={2} style={{ color: commit.missing ? c.foregroundMuted : c.foreground, fontSize: 14, lineHeight: 20 }}>
@@ -185,7 +186,7 @@ export function FileRow({ scope, file, commit, opened, prefix = "uncommitted" }:
 
 /** A path whose folders give way before its file name does, since the web can't cut text in the middle. */
 function PathText({ c, path }: { c: Colors; path: string }) {
-  const cut = path.lastIndexOf("/") + 1, text = { fontSize: 11, lineHeight: 17, fontFamily: mono };
+  const cut = path.lastIndexOf("/") + 1, text = { fontSize: 12, lineHeight: 17, fontFamily: mono };
   return <View accessible accessibilityLabel={path} style={{ flex: 1, minWidth: 0, flexDirection: "row" }}>
     {cut > 0 && <Text numberOfLines={1} style={{ ...text, flexShrink: 1, color: c.foregroundMuted }}>{path.slice(0, cut)}</Text>}
     <Text numberOfLines={1} style={{ ...text, flexShrink: 0, maxWidth: "100%", color: c.foreground }}>{path.slice(cut)}</Text>
@@ -206,14 +207,14 @@ function FileDetail({ scope, file, commit }: { scope: FileScope; file: ChangedFi
         tr("二进制文件，不显示文本差异。")}</Text> :
         !lines.join("").trim() ? <Text style={muted}>{tr("没有文本差异。")}</Text> :
         <ScrollView horizontal style={{ borderRadius: 6, backgroundColor: c.surface2 }} contentContainerStyle={{ padding: 8 }}>
-          <Text selectable style={{ color: c.foreground, fontSize: 11, lineHeight: 16, fontFamily: mono }}>
-            {lines.slice(0, shownLines).map((line, i) => <Text key={i} style={{ fontFamily: mono, fontSize: 11, lineHeight: 16, color: line.startsWith("+") && !line.startsWith("+++") ? c.statusSuccess :
+          <Text selectable style={{ color: c.foreground, fontSize: 12, lineHeight: 16, fontFamily: mono }}>
+            {lines.slice(0, shownLines).map((line, i) => <Text key={i} style={{ fontFamily: mono, fontSize: 12, lineHeight: 16, color: line.startsWith("+") && !line.startsWith("+++") ? c.statusSuccess :
               line.startsWith("-") && !line.startsWith("---") ? c.statusDanger : line.startsWith("@@") ? c.foregroundMuted : c.foreground }}>{i ? "\n" + line : line}</Text>)}
             {lines.length > shownLines || data.truncated ? "\n" + tr("…差异较长，只显示开头一部分。") : ""}
           </Text>
         </ScrollView>}
       <Text style={{ color: c.foreground, fontSize: 12, lineHeight: 17, fontWeight: "500" }}>{tr("版本历史 · {total}", { total: data.total })}</Text>
-      {data.history.slice(0, shownHistory).map(version => <View key={version.hash} style={{ gap: 1 }}>
+      {data.history.slice(0, shownHistory).map(version => <View key={version.hash} style={{ gap: 2 }}>
         <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 12, lineHeight: 17 }}>r{version.revision} · {version.title}</Text>
         <Text style={muted}>{version.hash.slice(0, 8)} · {shortTime(version.date)}</Text>
       </View>)}

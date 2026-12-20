@@ -1,6 +1,6 @@
+import { Text, useFlowTheme } from "./flow-theme";
 import { createContext, useContext, useEffect, useRef, useState, type JSXElementConstructor, type ReactNode, type Ref, type RefObject } from "react";
-import { Animated, Easing, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions,
-  type PointerEvent, type PressableStateCallbackType, type ViewStyle } from "react-native";
+import { Animated, Easing, Modal, Platform, Pressable, ScrollView, TextInput, View, useWindowDimensions, type PointerEvent, type PressableStateCallbackType, type ViewStyle } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { borderAccent, statusPalette } from "./status-colors";
 import { popoverKeys } from "./web";
@@ -144,7 +144,7 @@ export function MenuRow({ c, Icon, label, detail, leading, trailing, value, sele
 }) {
   const end = trailing ?? (next ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
     {!!value && <Text numberOfLines={1} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 14, lineHeight: 18 }}>{value}</Text>}
-    {indicator && <View testID="coco-menu-indicator" style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.accent }}/>}
+    {indicator && <View testID="coco-menu-indicator" style={{ width: 6, height: 6, borderRadius: 9999, backgroundColor: c.accent }}/>}
     <Icon name="ChevronRight" size={14} color={c.foregroundMuted}/>
   </View> : selected ? <Icon name="Check" size={16} color={c.foregroundMuted}/> : null);
   const row = <Pressable testID={testID} accessibilityRole={selected === undefined ? "menuitem" : "checkbox"} accessibilityLabel={accessibilityLabel ?? label}
@@ -181,12 +181,13 @@ export function MenuField({ c, value, onChangeText, onSubmit, label, placeholder
   c: Colors; value: string; onChangeText: (text: string) => void; onSubmit: () => void; label: string; placeholder?: string; autoFocus?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
-  return <View style={{ flexDirection: "row", alignItems: "center", minHeight: 28, marginHorizontal: 4, paddingHorizontal: 8, paddingVertical: 4,
+  const {fontSize,touch}=useFlowTheme();
+  return <View style={{ flexDirection: "row", alignItems: "center", minHeight: touch ? 32 : 28, marginHorizontal: 4, paddingHorizontal: 8, paddingVertical: 4,
     borderWidth: 1, borderColor: focused ? c.accent : borderAccent(c), borderRadius: 6, backgroundColor: c.surface2 }}>
     <TextInput autoFocus={autoFocus} accessibilityLabel={label} value={value} onChangeText={onChangeText} onSubmitEditing={onSubmit}
       placeholder={placeholder} placeholderTextColor={c.foregroundMuted}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      style={{ flex: 1, minWidth: 0, paddingVertical: 0, paddingHorizontal: 0, color: c.foreground, fontSize: 12, lineHeight: 18, outlineWidth: 0 }}/>
+      style={{ flex: 1, minWidth: 0, paddingVertical: 0, paddingHorizontal: 0, color: c.foreground, fontSize: fontSize.sm, lineHeight: Math.round(fontSize.sm*1.4), outlineWidth: 0 }}/>
   </View>;
 }
 

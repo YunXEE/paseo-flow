@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import {useMemo, useState} from "react";
-import {Pressable, ScrollView, Text, View, useWindowDimensions} from "react-native";
+import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 import type {Message} from "../shared/flow";
 import {shownAuthor, shownText} from "./flow-history";
 import {findChatReference} from "./flow-chat-scroll";

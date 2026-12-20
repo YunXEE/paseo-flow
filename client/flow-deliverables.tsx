@@ -1,7 +1,8 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { checkLabels, deliveryItemSchema, newItemId, type DeliveryCheck, type DeliveryItem } from "../shared/flow";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { Popover } from "./popover";
 import { InfoHint } from "./info-hint";
 import { Button, DescriptionInput, DropdownTrigger, Field, Input, Label, MenuItem, ToggleRow, key, tokens, type Colors, type Interaction } from "./flow-ui";
@@ -15,8 +16,8 @@ function Extensions({c,value,change}:{c:Colors;value:string[];change:(v:string[]
   useEffect(()=>{
     if(parseExtensions(draft).join("\n")!==value.join("\n"))setDraft(value.join(", "));
   },[draft,value]);
-  return <View style={{flexDirection:"row",alignItems:"center",gap:10}}>
-    <Text style={{fontSize:13,color:c.foregroundMuted}}>{tr("文件后缀")}</Text>
+  return <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+    <Text style={{fontSize:14,color:c.foregroundMuted}}>{tr("文件后缀")}</Text>
     <Input c={c} size="sm" style={{flex:1,minWidth:0}} accessibilityLabel={tr("允许的后缀（可选）")}
       placeholder={tr("可选，如 .md, .pdf")} value={draft}
       onChangeText={text=>{setDraft(text);change(parseExtensions(text));}}/>
@@ -63,9 +64,9 @@ function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rul
   const [narrow,setNarrow]=useState(false);
   const value=checkTitle(check);
   return <>
-    <View onLayout={e=>setNarrow(e.nativeEvent.layout.width<236)} style={{flexDirection:"row",alignItems:"center",gap:5,zIndex:2}}>
-      <Icon name="ShieldCheck" size={17} color={c.foregroundMuted}/>
-      <Text style={{fontSize:13,lineHeight:18,fontWeight:"500",color:c.foreground}}>{tr("程序校验")}</Text>
+    <View onLayout={e=>setNarrow(e.nativeEvent.layout.width<236)} style={{flexDirection:"row",alignItems:"center",gap:4,zIndex:2}}>
+      <Icon name="ShieldCheck" size={16} color={c.foregroundMuted}/>
+      <Text style={{fontSize:14,lineHeight:18,fontWeight:"500",color:c.foreground}}>{tr("程序校验")}</Text>
       {check&&<InfoHint key={check.type} c={c} text={checkHelp(check.type)} label={tr("校验说明")}/>}
       <DropdownTrigger c={c} compact anchor={anchor} title={narrow&&check?.type==="github-actions"?"Actions":value}
         label={tr("选择校验方式，当前为{value}",{value})} open={open} onPress={()=>setOpen(!open)} style={{marginLeft:"auto",flexShrink:1}}/>
@@ -98,10 +99,10 @@ function CheckFields({c,check,change}:{c:Colors;check?:DeliveryCheck;change:(rul
 function Action({c,icon,title,onPress,disabled=false,muted=false,iconOnly=false}:{c:Colors;icon:string;title:string;onPress:()=>void;disabled?:boolean;muted?:boolean;iconOnly?:boolean}){
   const color=muted||iconOnly?c.foregroundMuted:c.foreground;
   return <Pressable accessibilityRole="button" accessibilityLabel={title} disabled={disabled} onPress={onPress} hitSlop={3}
-    style={s=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:5,minHeight:iconOnly?20:24,
-      minWidth:20,borderRadius:5,opacity:disabled?.5:1,backgroundColor:(s as Interaction).hovered||s.pressed?tokens(c).highlight:"transparent"})}>
+    style={s=>({flexDirection:"row",alignItems:"center",justifyContent:"center",gap:4,minHeight:iconOnly?20:24,
+      minWidth:20,borderRadius:9999,opacity:disabled?.5:1,backgroundColor:(s as Interaction).hovered||s.pressed?tokens(c).highlight:"transparent"})}>
     <Icon name={icon} size={iconOnly?18:16} color={color}/>
-    {!iconOnly&&<Text style={{fontSize:muted?12:13,fontWeight:muted?"400":"500",color}}>{title}</Text>}
+    {!iconOnly&&<Text style={{fontSize:muted?12:14,fontWeight:muted?"400":"500",color}}>{title}</Text>}
   </Pressable>;
 }
 
@@ -130,16 +131,16 @@ function Criteria({c,criteria,change}:{c:Colors;criteria?:string[];change:(v?:st
     setRows([...rows,row]);
   }
   return <View style={{gap:6}}>
-    <View style={{flexDirection:"row",alignItems:"center",gap:5,minHeight:24,zIndex:1}}>
+    <View style={{flexDirection:"row",alignItems:"center",gap:4,minHeight:24,zIndex:1}}>
       <Text style={{fontWeight:"500",fontSize:14,lineHeight:20,color:c.foreground}}>{tr("验收标准")}</Text>
       <InfoHint c={c} text={tr("Agent 逐条举证")} hint={tr("Agent 必须逐条举证，最多 16 条，每条 1000 字。")}/>
     </View>
-    {rows.map((row,i)=><View key={row.id} style={{flexDirection:"row",alignItems:"center",minHeight:36,paddingHorizontal:10,paddingVertical:8,gap:9,borderRadius:7,backgroundColor:c.surface2}}>
+    {rows.map((row,i)=><View key={row.id} style={{flexDirection:"row",alignItems:"center",minHeight:36,paddingHorizontal:12,paddingVertical:8,gap:8,borderRadius:8,backgroundColor:c.surface2}}>
       <Text style={{fontSize:12,lineHeight:17,fontWeight:"500",color:c.foregroundMuted}}>{i+1}</Text>
       <View style={{flex:1,minWidth:0}}>
         <DescriptionInput accessibilityLabel={tr("验收标准 {n}",{n:i+1})} value={row.text} placeholder={tr("例如，列出四节标题和各节字数")}
-          placeholderTextColor={c.foregroundMuted} maxLength={1000} autoFocus={focus.current===row.id} lineHeight={18}
-          style={{color:c.foreground,fontSize:13,padding:0,minHeight:18,outlineWidth:0}}
+          placeholderTextColor={c.foregroundMuted} maxLength={1000} autoFocus={focus.current===row.id} lineHeight={20}
+          style={{color:c.foreground,padding:0,minHeight:20,outlineWidth:0}}
           onChangeText={text=>edit(rows.map(r=>r===row?{...r,text}:r))}/>
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel={tr("移除标准 {n}",{n:i+1})} hitSlop={6}
@@ -159,7 +160,7 @@ function ItemEditor({c,item,index,update,remove,collapse}:{c:Colors;item:Deliver
       <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
         {naming?<Input c={c} flush autoFocus accessibilityLabel={tr("交付项名称")} maxLength={160} value={item.name}
           placeholder={tr("例如：文档、演示录像或设计稿链接")} onChangeText={name=>update({name})} onBlur={()=>rename(false)}
-          onSubmitEditing={()=>rename(false)} style={{flex:1,minWidth:0}} inputStyle={{fontSize:14,fontWeight:"500",lineHeight:20,padding:0}}/>:
+          onSubmitEditing={()=>rename(false)} style={{flex:1,minWidth:0}} inputStyle={{fontWeight:"500",padding:0}}/>:
           <Pressable accessibilityRole="button" accessibilityLabel={tr("编辑交付项 {v}",{v:index+1})} onPress={()=>rename(true)}
             style={{flexDirection:"row",alignItems:"center",flex:1,minWidth:0,gap:8}}>
             <Text style={{color:c.foreground,fontWeight:"500",fontSize:14,lineHeight:20,flexShrink:1}}>{title}</Text>
@@ -178,7 +179,7 @@ function ItemEditor({c,item,index,update,remove,collapse}:{c:Colors;item:Deliver
         value={item.des} onChange={des=>update({des})} hint={tr("告诉 Agent 应该交什么、以什么形式提交")}/>
     </View>
     <Criteria c={c} criteria={item.criteria} change={criteria=>update({criteria})}/>
-    <View style={{gap:10}}>
+    <View style={{gap:8}}>
       <CheckFields c={c} check={item.check} change={check=>update({check})}/>
       <ToggleRow c={c} icon="Users" title={tr("人工验收")} value={item.manualReview??!item.check} onChange={manualReview=>update({manualReview})}/>
       {item.manualReview===undefined&&!item.check&&<Label c={c} muted>{tr("沿用旧规则，未校验的交付由人工或后续判断节点确认。")}</Label>}
@@ -205,7 +206,7 @@ export function Deliverables({c,items,change}:{c:Colors;items:DeliveryItem[];cha
     const item={id:newItemId(),name:"",des:"",manualReview:false};
     change([...items,item]);edit(item.id);setJson(null);setError("");
   }
-  return <View style={{gap:10}}>
+  return <View style={{gap:8}}>
     {items.map((item,index)=>{
       const active=editing===item.id;
       const summary=item.check?checkTitle(item.check):item.criteria?.length?tr("{n} 条标准",{n:item.criteria.length}):"";
@@ -215,9 +216,9 @@ export function Deliverables({c,items,change}:{c:Colors;items:DeliveryItem[];cha
           <Pressable accessibilityRole="button" accessibilityLabel={tr("展开交付项 ")+(index+1)} accessibilityState={{expanded:false}}
             onPress={()=>edit(item.id)} style={{flexDirection:"row",alignItems:"center",gap:8,paddingHorizontal:14,paddingVertical:12}}>
             <Text style={{flex:1,minWidth:0,color:c.foreground,fontSize:14,lineHeight:20,fontWeight:"500"}}>{item.name||tr("未命名交付项")}</Text>
-            {!!item.manualReview&&<Icon name="Users" size={15} color={c.foregroundMuted}/>}
+            {!!item.manualReview&&<Icon name="Users" size={16} color={c.foregroundMuted}/>}
             {!!summary&&<Text numberOfLines={1} style={{maxWidth:"50%",color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{summary}</Text>}
-            <Icon name="ChevronDown" size={17} color={c.foregroundMuted}/>
+            <Icon name="ChevronDown" size={16} color={c.foregroundMuted}/>
           </Pressable>}
       </View>;
     })}

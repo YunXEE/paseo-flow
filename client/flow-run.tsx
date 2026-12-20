@@ -1,8 +1,9 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc, type PluginHostNavigationActions } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { getRun, humanAction, deliveryReview, isWaitingForJoin, profilesRpc, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
 import { DeliveryDetails } from "./flow-review";
 import { RunCrop } from "./flow-run-crop";
@@ -195,13 +196,13 @@ function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,
     <Text accessibilityRole="header" numberOfLines={2} style={{color:c.foreground,fontSize:16,lineHeight:23,fontWeight:"500"}}>{n.name}</Text>
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
     {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} host={host} openAgent={openAgent} c={c} run={r} node={n} refresh={refresh}/>}
-    {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit,s.questionId])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):palette.needs_input}
+    {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit,s.questionId])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):c.statusWarning}
       asking={!!agentWaiting} title={nodeStatusLabel(s,n.kind)}
       cause={agentBlocked&&s.requiredAction?trText(s.reason):undefined} reason={actionText(n,s)} busy={busy} reply={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"answer",submissionId:s.questionId,suggestion}))}
       retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
     {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host} remote={owner}
       run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
-    {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={palette.needs_input} icon="Scale" title={nodeStatusLabel(s,n.kind)}>
+    {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={c.statusWarning} icon="Scale" title={nodeStatusLabel(s,n.kind)}>
       <HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} run={r.id} node={n.id} visit={s.visit} owner={owner} refresh={refreshDecision}/>
     </ActionCard>}
     <View style={{gap:12}}>

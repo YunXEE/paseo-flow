@@ -1,9 +1,9 @@
-import { Platform, Pressable, Text, View } from "react-native";
+import { Text } from "./flow-theme";
+import { Platform, Pressable, View } from "react-native";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { workspaceTitle } from "../shared/flow-title";
 import { deliveryContent } from "./flow-history";
 import { Card, deliveryTextStyle, type Colors, type Interaction } from "./flow-ui";
-import { statusPalette } from "./status-colors";
 import { hasTextSelection, isNestedControl } from "./web";
 import { tr } from "./i18n";
 
@@ -23,11 +23,11 @@ export function DeliveryCard({c,title,visit,timestamp,summary,onPress}:Props) {
       <Text style={{...meta,flexShrink:1,minWidth:0}}>{heading}</Text>
       {!!time&&<Text style={{...meta,marginLeft:"auto",paddingLeft:8}}>{time}</Text>}
     </View>
-    {!!label&&<Text style={{fontWeight:"500",fontSize:14,lineHeight:20,color:pending?statusPalette(c).needs_input:c.statusSuccess}}>{label}</Text>}
+    {!!label&&<Text style={{fontWeight:"500",fontSize:14,lineHeight:20,color:pending?c.statusWarning:c.statusSuccess}}>{label}</Text>}
     {!!body&&<View style={bodyStyle}><Markdown>{body}</Markdown></View>}
   </>;
-  const inset={gap:10,padding:16,borderRadius:10};
-  return <Card c={c} style={{gap:0,padding:0,borderRadius:11,minWidth:0}}>
+  const inset={gap:8,padding:16,borderRadius:8};
+  return <Card c={c} style={{gap:0,padding:0,minWidth:0}}>
     {onPress?<Pressable accessibilityRole="button"
       accessibilityLabel={heading+" · "+(label?label+" · ":"")+tr("查看本次交付")}
       onPress={event=>{

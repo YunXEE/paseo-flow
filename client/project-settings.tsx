@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { experimentalSettings, holdChoices, reviewMinutesValue, type FlowOptions } from "../shared/flow-settings";
@@ -82,8 +83,8 @@ export function ProjectSettings({ theme }: PluginSurfaceProps) {
               editable={values.reviewEnabled} keyboardType="number-pad" inputMode="numeric" returnKeyType="done"
               selectTextOnFocus onChangeText={setDraft} onBlur={commitTime} blurOnSubmit
               onKeyPress={e=>{if(e.nativeEvent.key==="Escape")setDraft(null);}}
-              style={{width:92}} inputStyle={{textAlign:"center",fontSize:theme.fontSize?.base??14}}/>
-            <Text style={{color:c.foregroundMuted,fontSize:theme.fontSize?.base??14}}>{tr("分钟")}</Text>
+              style={{width:92}} inputStyle={{textAlign:"center"}}/>
+            <Text style={{color:c.foregroundMuted,fontSize:14}}>{tr("分钟")}</Text>
           </View>
         </SettingsRow>
       </SettingsCard>
@@ -100,6 +101,6 @@ export function ProjectSettings({ theme }: PluginSurfaceProps) {
           hint={tr("输入框上方多一个 LFS 胶囊，LFS 文件和其他 Git 改动分开统计；节点占用的 LFS 文件由 Flow 加锁")}/>
       </SettingsCard>
     </SettingsSection>
-    {!!settings.saveError && <Text style={{ color: c.statusDanger, fontSize: theme.fontSize?.sm??12 }}>{trText(settings.saveError)}</Text>}
+    {!!settings.saveError && <Text style={{ color: c.statusDanger, fontSize: 12 }}>{trText(settings.saveError)}</Text>}
   </View>;
 }

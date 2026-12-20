@@ -1,3 +1,4 @@
+import { FlowTheme } from "./client/flow-theme";
 import type { PluginClientContext, PluginGlobalCommandContext, PluginSidebarItemProps, PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { WorkbenchScreen } from "./client/flow-workbench";
@@ -29,26 +30,26 @@ export default function contribute(client: PluginClientContext) {
   attachI18n(client);
   setNavigationPlatform(Platform.OS);
   const name="Flow";
-  client.addScreen({ id:"flow",title:label("library"),Component:p=><WorkbenchScreen {...p} client={client}/> });
+  client.addScreen({ id:"flow",title:label("library"),Component:p=><FlowTheme theme={p.theme}><WorkbenchScreen {...p} client={client}/></FlowTheme> });
   client.addSidebarHeaderItem({id:"flow-library",title:label("library"),Component:LibraryItem});
-  client.addSidebarView({id:"flow-workspace-status",title:name,Component:p=><FlowSidebar {...p} client={client}/>});
-  client.addSettingsScreen({id:"sidebar-style",title:label("sidebarStyle"),icon:"SlidersHorizontal",Component:SidebarSettings});
-  client.addSettingsScreen({id:"project-settings",title:label("projectSettings"),icon:"FolderCog",Component:ProjectSettings});
-  client.addSettingsScreen({id:"developer",title:label("developer"),icon:"Code",Component:p=><DeveloperSettings key={p.host.id} {...p} client={client}/>});
-  client.addSettingsScreen({id:"flow-data",title:label("flowData"),icon:"Database",Component:p=><FlowDataSettings key={p.host.id} {...p}/>});
+  client.addSidebarView({id:"flow-workspace-status",title:name,Component:p=><FlowTheme theme={p.theme}><FlowSidebar {...p} client={client}/></FlowTheme>});
+  client.addSettingsScreen({id:"sidebar-style",title:label("sidebarStyle"),icon:"SlidersHorizontal",Component:p=><FlowTheme theme={p.theme}><SidebarSettings {...p}/></FlowTheme>});
+  client.addSettingsScreen({id:"project-settings",title:label("projectSettings"),icon:"FolderCog",Component:p=><FlowTheme theme={p.theme}><ProjectSettings key={p.host.id} {...p}/></FlowTheme>});
+  client.addSettingsScreen({id:"developer",title:label("developer"),icon:"Code",Component:p=><FlowTheme theme={p.theme}><DeveloperSettings key={p.host.id} {...p} client={client}/></FlowTheme>});
+  client.addSettingsScreen({id:"flow-data",title:label("flowData"),icon:"Database",Component:p=><FlowTheme theme={p.theme}><FlowDataSettings key={p.host.id} {...p}/></FlowTheme>});
   // Leave both Explorer panels at Paseo's native, user-resizable width.
   client.addWorkspacePanel({id:taskPanelId,title:label("task"),icon:"Route",locations:["explorer"],
-    params:taskTargetSchema.partial(),Component:(p:PluginWorkspacePanelProps<Partial<TaskTarget>>)=><TaskPanel {...p} client={client}/>});
+    params:taskTargetSchema.partial(),Component:(p:PluginWorkspacePanelProps<Partial<TaskTarget>>)=><FlowTheme theme={p.theme}><TaskPanel {...p} client={client}/></FlowTheme>});
   // A node workspace opens its run's graph as a tab in the middle, from the 「运行图」 header button.
   client.addWorkspacePanel({id:runGraphPanelId,title:label("runGraph"),icon:"Route",locations:["workspace"],params:runGraphParams,
-    identity:p=>p.run,Component:p=><RunGraphPanel {...p} client={client}/>});
-  const stopClaims = client.addComposerPillItem({id:"run-graph-button",title:label("runGraph"),Component:p=><RunGraphHeaderClaim {...p} client={client}/>});
-  const stopRelay = client.addComposerPillItem({id:"relay",title:label("relay"),Component:RelayPill});
+    identity:p=>p.run,Component:p=><FlowTheme theme={p.theme}><RunGraphPanel {...p} client={client}/></FlowTheme>});
+  const stopClaims = client.addComposerPillItem({id:"run-graph-button",title:label("runGraph"),Component:p=><FlowTheme theme={p.theme}><RunGraphHeaderClaim {...p} client={client}/></FlowTheme>});
+  const stopRelay = client.addComposerPillItem({id:"relay",title:label("relay"),Component:p=><FlowTheme theme={p.theme}><RelayPill {...p}/></FlowTheme>});
   // With 「Git LFS 支持」 on, the LFS files a workspace changed get a pill of their own beside Paseo's diff pill. It opens
   // Flow 更改 in the Explorer, which lists the Git and LFS changes apart.
   client.addWorkspacePanel({id:changesPanelId,title:label("changes"),icon:"GitCompareArrows",locations:["explorer"],params:changesParams,
-    Component:ChangesPanel});
-  const stopLfs = client.addComposerPillItem({id:"lfs",title:"LFS",Component:p=><LfsPill {...p} client={client}/>});
+    Component:p=><FlowTheme theme={p.theme}><ChangesPanel {...p}/></FlowTheme>});
+  const stopLfs = client.addComposerPillItem({id:"lfs",title:"LFS",Component:p=><FlowTheme theme={p.theme}><LfsPill {...p} client={client}/></FlowTheme>});
   const flow = {id:"flow", title:label("openLibrary"), icon:"Route", context:"global"} as const;
   client.addAction({...flow,run:({openScreen}:PluginGlobalCommandContext)=>openScreen({screenId:"flow",params:{}})});
   client.addKeybinding({action:flow.id,combo:"Mod+Alt+Shift+F"});

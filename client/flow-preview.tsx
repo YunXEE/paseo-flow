@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useMemo, useState } from "react";
-import { Image, Platform, Text, View } from "react-native";
+import { Image, Platform, View } from "react-native";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HtmlFrame, Markdown } from "@getpaseo/plugin/client/ui";
 import { artifactRpc, type Artifact } from "../shared/flow";
@@ -59,7 +60,7 @@ function TextPreview({a,c,read,queryKey}:PartProps) {
     {q.isLoading&&<Label c={c} muted>{tr("正在读取预览…")}</Label>}
     {q.error&&<Text style={{color:c.statusDanger}}>{trText(q.error.message)}</Text>}
     {a.mime==="text/markdown"?!!markdown&&<Markdown>{markdown}</Markdown>:
-      pages.map((page,i)=>!!page.text&&<Text key={i} selectable style={{color:c.foreground,fontSize:13,lineHeight:21}}>{page.text}</Text>)}
+      pages.map((page,i)=>!!page.text&&<Text key={i} selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{page.text}</Text>)}
     {q.hasNextPage&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6}}>
       <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{tr("已显示 {v}，共 {v2}",{v:formatBytes(shown),v2:formatBytes(a.bytes)})}</Text>
       <Button c={c} size="sm" tone="outline" icon="ChevronDown" title={q.isFetchingNextPage?tr("正在读取…"):tr("继续显示")} disabled={q.isFetchingNextPage} onPress={()=>void q.fetchNextPage()}/></View>}

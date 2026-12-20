@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import type { Drawing, SuggestedSubagent } from "../shared/flow";
 import { ProfileField, type ProfileList } from "./flow-node-form";
 import { Button, Dialog, Field, Input, Label, Row, SectionHeader, type Colors } from "./flow-ui";

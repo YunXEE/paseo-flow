@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import type { ReactNode } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { canEditPendingNode, runNodeHosts, type FlowNode, type Run } from "../shared/flow";
 import { links } from "./flow-geometry";
 import { outletName } from "./flow-surface";

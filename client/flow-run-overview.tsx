@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useRef } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { attentionKind, type Execution, type FlowNode, type Run } from "../shared/flow";
 import { DropdownTrigger, MenuItem, nodeStatusLabel, phaseKey, phaseTone, type Colors, type PhaseKey } from "./flow-ui";
 import { RunProgressBar } from "./run-progress";
@@ -60,7 +61,7 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
     if(!["closing","closed"].includes(run.status)&&state.pendingSubmission)reviews++;
   }
 
-  return <View style={{paddingHorizontal:16, paddingVertical:10, gap:8}}>
+  return <View style={{paddingHorizontal:16, paddingVertical:12, gap:8}}>
     <Text accessibilityRole="header" numberOfLines={2} style={{color:c.foreground, fontSize:16, lineHeight:21, fontWeight:"500"}}>{run.graph.name}</Text>
     <View style={{flexDirection:"row", alignItems:"center", gap:8}}>
       <RunProgressBar c={c} counts={counts} total={total}/>
@@ -73,7 +74,7 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
       {attention.waiting.length > 0 && <DropdownTrigger c={c} anchor={waiting} title={tr("待处理") + " · " + attention.waiting.length}
         leading={<StatusMark c={c} tone="needs_input"/>} center open={open === "waiting"} onPress={() => toggle("waiting")} style={{flex:1, minWidth:0}}/>}
     </View>}
-    {!!error && <Text selectable style={{color:c.statusDanger, fontSize:13}}>{error}</Text>}
+    {!!error && <Text selectable style={{color:c.statusDanger, fontSize:14}}>{error}</Text>}
     {/* The right-hand menu ends under its own button, so both stay inside the room. */}
     <Popover c={c} open={!!open && attention[open].length > 0} onClose={close} anchor={open === "waiting" ? waiting : blocked}
       align={open === "waiting" ? "end" : "start"} width={340} maxHeight={360} label={open === "waiting" ? tr("待处理的节点") : tr("阻断的节点")} testID="flow-jump-popover">

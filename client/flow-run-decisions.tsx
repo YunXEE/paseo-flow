@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { updateDecision, type Run } from "../shared/flow";
 import { Button, Confirm, Field, Label, Row, SectionHeader, shortTime, useFailure, type Colors } from "./flow-ui";
@@ -54,7 +55,7 @@ export function RunDecisions({c,run,refresh}:{c:Colors;run:Run;refresh:()=>Promi
         <Text selectable style={{color:c.foreground,fontSize:15,lineHeight:21}}>{row.text}</Text>
         <Label c={c} muted>{[author, row.visit ? tr("第 {visit} 次",{visit:row.visit}) : "",
           shortTime(row.at), row.updatedAt ? tr("用户已修改") : ""].filter(Boolean).join(" · ")}</Label>
-        {showSource===row.id&&<Text selectable style={{color:c.foregroundMuted,fontSize:13}}>{source?.text??tr("本次运行记录中找不到这条原话。")}</Text>}
+        {showSource===row.id&&<Text selectable style={{color:c.foregroundMuted,fontSize:14}}>{source?.text??tr("本次运行记录中找不到这条原话。")}</Text>}
         {edit?.id===row.id ? editor : <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:4}}>
           {!!row.sourceSeq&&<Button c={c} size="sm" tone="ghost" icon="MessageSquare" title={showSource===row.id?tr("收起原话"):tr("查看原话 #{sourceSeq}",{sourceSeq:row.sourceSeq})}
             onPress={()=>setShowSource(showSource===row.id?undefined:row.id)}/>}

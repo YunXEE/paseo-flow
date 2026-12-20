@@ -1,9 +1,10 @@
+import { Text } from "./flow-theme";
+import { Icon } from "./flow-icon";
 import { useRef, useState, type ReactNode } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { closeRun, deleteFlow, type Drawing, type listFlows, type RunSummary } from "../shared/flow";
 import { useFlowLibraryHosts } from "./flow-library-hosts";
 import { DeliveryBrowser, ReceivedPackages, ShareDialog, type DeliveryTarget } from "./flow-shared";

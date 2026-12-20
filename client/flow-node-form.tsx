@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { getPaseoClient, useHosts, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { catalogRpc, gitBranchesRpc, profilesRpc, projectWorktreesRpc, relaySource, upstreamAgents, type BranchChoice, type FlowNode, type ProfileChoice, type WorkNode, type WorktreeChoice } from "../shared/flow";
@@ -35,7 +36,7 @@ export function ProfileField({c,profiles,selected,multiple=false,choose}:{
       <Button c={c} size="sm" tone="ghost" icon="RotateCw" title={profiles.loading?tr("读取中…"):tr("刷新")}
         label={tr("刷新 Agent Profiles")} disabled={profiles.loading} onPress={profiles.refresh}/>
     </View>
-    {!!profiles.choices.length&&<Select c={c} label={multiple?tr("选择建议子代理"):tr("选择 Agent Profile")} value={chosen?.name??tr("选择 Paseo Agent Profile")} open={open} setOpen={setOpen}>
+    {!!profiles.choices.length&&<Select c={c} label={multiple?tr("选择建议子代理"):tr("选择 Agent Profile")} value={chosen?.name??tr("选择预设")} open={open} setOpen={setOpen}>
       {profiles.choices.map(p=><MenuItem key={p.id} c={c} title={p.name} detail={describe(p)} selected={selected.includes(p.id)}
         onPress={()=>{choose(p.id);setOpen(false);}}/>)}
     </Select>}
@@ -164,7 +165,7 @@ function WorktreeFields({c,plan,local,sourceChosen,branches,edit}:{
   c:Colors; plan:NonNullable<WorkNode["worktree"]>;local:boolean;sourceChosen:boolean;branches:BranchList;edit:(plan:NonNullable<WorkNode["worktree"]>)=>void;
 }) {
   const {branchName,archiveOnMerge}=plan;
-  return <View style={{gap:7}}>
+  return <View style={{gap:8}}>
     <BranchField c={c} plan={plan} sourceChosen={sourceChosen} branches={branches} choose={(base,baseMode)=>edit({...plan,base,baseMode,baseNode:undefined})}/>
     <Field c={c} title={tr("新分支 B")} value={branchName??""} maxLength={240} hint={tr("例如 fix/input-conflict")}
       onChange={next=>edit({...plan,branchName:next})}/>

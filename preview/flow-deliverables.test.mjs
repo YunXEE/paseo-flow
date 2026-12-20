@@ -161,7 +161,7 @@ test("达到标准上限时禁止继续添加，只展开当前校验的参数�
   assert.ok(root.querySelector('[aria-label="工作流文件路径"]'));
   assert.equal(root.querySelector('[aria-label="必需任务名称（每行一个）"]').textContent, "win\nmac");
   assert.ok(!root.querySelector('[aria-label="可执行程序"]'));
-  assert.ok(root.querySelector('input[aria-label="人工验收"][checked]'));
+  assert.ok(root.querySelector('[role="switch"][aria-label="人工验收"][aria-checked="true"]'));
 });
 
 test("画布共用段同时高亮，反拖只断开指定连线，接线和大图移动的预览与落点一致", t => {
@@ -232,10 +232,10 @@ test("画布共用段同时高亮，反拖只断开指定连线，接线和大�
 test("本地文件使用独立后缀输入与文本开关，校验说明只在请求时显示", () => {
   const root = form({ check: { type: "file", extensions: [".md", ".txt"], text: true } });
   assert.equal(root.querySelector('input[aria-label="允许的后缀（可选）"]').getAttribute("value"), ".md, .txt");
-  assert.ok(root.querySelector('input[aria-label="要求文本内容"][checked]'));
+  assert.ok(root.querySelector('[role="switch"][aria-label="要求文本内容"][aria-checked="true"]'));
   assert.ok(root.querySelector('[aria-label="校验说明"][aria-expanded="false"] [data-icon="Info"]'));
   assert.ok(!root.textContent.includes("检查工作区里的实际文件"));
-  assert.ok(root.querySelector('input[aria-label="人工验收"]:not([checked])'));
+  assert.ok(root.querySelector('[role="switch"][aria-label="人工验收"][aria-checked="false"]'));
 });
 
 test("校验说明随校验方式出现，网址不显示本地文件的文本开关", () => {
