@@ -1,4 +1,4 @@
-// A Paseo agent profile carries an icon key and an identity color name. These are the values Paseo 0.20 shows for them.
+// A Paseo agent profile carries an icon key and an identity color name. These are the values Paseo 0.22.0 shows for them.
 const identity = {
   light:{violet:"#6d49b5", sky:"#3d6985", emerald:"#3e6e5d", orange:"#845838", pink:"#974168",
     indigo:"#5251c2", teal:"#3e6d6c", red:"#9c4243", amber:"#716239", blue:"#39649e"},
@@ -6,6 +6,7 @@ const identity = {
     indigo:"#9299d5", teal:"#6cacab", red:"#d88381", amber:"#b29d64", blue:"#7ba1d5"},
 } as const;
 type IdentityColor = keyof typeof identity.light;
+export const agentColors=(Object.keys(identity.light) as IdentityColor[]).filter(name=>name!=="blue");
 
 /** The text color of a profile's identity color, or undefined for none or an unknown name. */
 export function identityColor(name: string | undefined, dark: boolean): string | undefined {

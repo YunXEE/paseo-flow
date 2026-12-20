@@ -23,7 +23,7 @@ export const SettingsRow=({label,error,children})=>h("div",null,label,error,chil
 export const SettingsSwitch=({label,value,disabled,onValueChange})=>h("button",{"aria-label":label,disabled,onClick:()=>onValueChange(!value)},String(value));
 export const SettingsAction=()=>null, SettingsSelect=()=>null;
 const c={surface0:"#fff",surface1:"#fafafa",surface2:"#eee",foreground:"#222",foregroundMuted:"#777",border:"#ddd",accent:"#20744a",statusSuccess:"#20744a"};
-let OverviewFields,RenameFlow,ProjectSettings,GuidanceFields;
+let OverviewFields,RenameFlow,ProjectSettings,GuidanceFields,RunChat;
 before(async()=>{
   const loader=registerHooks({resolve(specifier,context,next){
     if(specifier==="@getpaseo/plugin/client/ui" ||
@@ -36,6 +36,7 @@ before(async()=>{
     ({OverviewFields,RenameFlow}=await import("../client/flow-overview-fields.tsx"));
     ({ProjectSettings}=await import("../client/project-settings.tsx"));
     ({GuidanceFields}=await import("../client/flow-guidance-fields.tsx"));
+    ({RunChat}=await import("../client/flow-run-chat.tsx"));
   }finally{loader.deregister();}
 });
 function mount(t,component){
@@ -102,4 +103,49 @@ test("旧节点的鼓励开关默认关闭，已有的鼓励内容独立保留",
   const {field,doc}=mount(t,()=>h(GuidanceFields,{c,node,hostId:"local",only:"encouragements",edit:()=>{}}));
   const toggle=field("鼓励使用子代理");
   assert.ok(toggle);assert.equal(toggle.checked||false,false);assert.match(doc.body.textContent,/解释缺口/);
+});
+
+test("复核分钟保存尚未完成时关掉复核，不丢开关也不覆盖并行设置",async t=>{
+  let release;const writes=[];
+  settings={status:"ready",values:{...defaultFlowOptions},revision:"v1",saving:false,
+    async save(values,revision){
+      writes.push({values,revision});
+      if(writes.length===1)await new Promise(r=>{release=r;});
+      settings.values=values;settings.revision="v"+(writes.length+1);return true;
+    }};
+  const {input,fire,field,render,click}=mount(t,()=>h(ProjectSettings,{theme:{colors:c}}));
+  const name="复核时间（分钟）";
+  input(name,"75");fire(name,"focusout");
+  assert.equal(writes.length,1);
+  settings.saving=true;render();
+  click("启用节点复核");
+  assert.equal(writes.length,1);
+  assert(field(name).disabled);
+  release();await new Promise(r=>setImmediate(r));
+  settings.values={...settings.values,lfs:true};settings.saving=false;render();
+  await new Promise(r=>setImmediate(r));render();
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1],{revision:"v2",values:{...defaultFlowOptions,reviewEnabled:false,reviewMinutes:75,lfs:true}});
+  assert.equal(field(name).value,"75");
+});
+
+test("群聊从完整历史检索内容或作者，定位自动展开，返回最新并保留原序号入口",t=>{
+  const messages=Array.from({length:83},(_,index)=>({seq:index+1,node:"a",by:"记录",
+    actor:"system",text:"第 "+index+" 条",at:"2026-12-10T00:00:00Z"}));
+  messages[0]={...messages[0],text:"旧消息\nAnimator 修复记录"};
+  messages[1]={...messages[1],actor:"agent",by:"移动端",text:"窄屏复验通过"};
+  const {input,doc,click,field}=mount(t,()=>{
+    const [finding,toggle]=useState(true);
+    return h(RunChat,{c,nodes:[],messages,finding,all:false,showAll:()=>{},closeSearch:()=>toggle(false),
+      header:h("button",{"aria-label":"检索",onClick:()=>toggle(true)})},()=>null);
+  });
+  assert.doesNotMatch(doc.body.textContent,/Animator/);
+  input("搜索群聊","无匹配");assert.match(doc.body.textContent,/没有匹配/);
+  input("搜索群聊","animator");click("定位到消息 #1");assert.equal(field("搜索群聊"),null);
+  assert.match(doc.body.textContent,/Animator 修复记录/);
+  click("返回最新");assert.doesNotMatch(doc.body.textContent,/Animator/);
+  click("检索");input("搜索群聊","移动端");click("定位到消息 #2");
+  assert.match(doc.body.textContent,/窄屏复验通过/);
+  click("检索");input("搜索群聊","#79");click("定位到消息 #79");
+  assert.match(doc.body.textContent,/第 78 条/);assert.doesNotMatch(doc.body.textContent,/窄屏复验通过/);
 });

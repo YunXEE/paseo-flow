@@ -1,5 +1,12 @@
 // English for Flow's interface. Each key is the Chinese text in the code; see client/i18n.ts.
 export const en: Readonly<Record<string, string>> = {
+  "尚无决策。节点可按需查阅你记录的决策。": "No decisions yet. Nodes can look up recorded decisions when needed.",
+  "删除这条决策？": "Delete this decision?",
+  "关键词或消息序号 #123": "Keyword or message number #123",
+  "搜索群聊": "Search group chat",
+  "返回群聊": "Back to chat",
+  "定位到消息 #{seq}": "Go to message #{seq}",
+  "没有匹配的消息": "No matching messages",
   "旧版远端任务不支持修改交付要求": "Delivery requirements cannot be changed for a legacy remote task",
   "请保留已绑定到下游监听的 PR 链接交付项": "Keep the pull request link used by the downstream listener",
   "确认退回": "Return for changes",

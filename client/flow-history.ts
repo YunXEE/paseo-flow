@@ -1,4 +1,5 @@
 import { attentionLabels, type Execution, type Message } from "../shared/flow";
+import { agentColors, identityColor } from "./profile-identity";
 import { tr, trText } from "./i18n";
 
 // Keep the daemon prefix out of the body. In particular, never infer delivery status from session housekeeping.
@@ -44,12 +45,10 @@ export function chatAuthorColors(messages: readonly Message[], dark: boolean) {
     const key = message.node ?? message.by;
     if (agents.has(key)) continue;
     // Assign in first-speaking order across the full history. Reserve blue for the user.
-    const position = (150 + agents.size * 122.23) % 320;
-    const hue = Math.round(position < 195 ? position : position + 40);
-    agents.set(key, `hsl(${hue}, 65%, ${dark ? 74 : 29}%)`);
+    agents.set(key,identityColor(agentColors[agents.size%agentColors.length],dark)!);
   }
   return (message: Message) => {
-    if (message.actor === "user") return dark ? "#8dbef6" : "#245ea1";
+    if (message.actor === "user") return identityColor("blue",dark);
     if (message.actor === "agent") return agents.get(message.node ?? message.by);
     return undefined;
   };
