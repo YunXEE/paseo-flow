@@ -278,7 +278,7 @@ test("自选附件不能放行没有作者校验的交付；人工只确认最�
   assert.equal(f.run().states.B.visit,1);
   assert.equal(f.run().messages.filter(m=>m.text.startsWith("已交付清单") && m.node==="A").length,1);
 });
-test("人工验收直接确认当前候选，缺项、重复项、重放和并发重复不能放行",async t=>{
+test("人工验收一次确认完整候选，缺证、过期候选和并发重放不能放行",async t=>{
   const a=agentNode("A",["B"]);
   a.deliverables=["plan","proof"].map(id=>({id,name:id,des:"",criteria:["完成范围","数据来源"],manualReview:true,check:{type:"url"}}));
   const f=await fixture(t,[a,agentNode("B")]);
@@ -293,14 +293,15 @@ test("人工验收直接确认当前候选，缺项、重复项、重放和并�
   items[0].evidence=original;
   assert.equal(await report(),"pending");
   const first=f.run().states.A.pendingSubmission!.id!;
-  const accept=(id:string,checked=["plan","proof"])=>{
-    const i=humanAction.input.parse({run:f.seed,node:"A",visit:1,action:"accept",submissionId:id,reviewed:checked});
-    return f.runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId,i.reviewed);
+  const accept=(id?:string)=>{
+    const i=humanAction.input.parse({run:f.seed,node:"A",visit:1,action:"accept",submissionId:id});
+    return f.runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId);
   };
-  await assert.rejects(accept(first,[]),/逐项/);
-  await assert.rejects(accept(first,["plan"]),/逐项/);
-  await assert.rejects(accept(first,["plan","plan"]),/逐项/);
-  await assert.rejects(accept(first,["plan","unknown"]),/逐项/);
+  await assert.rejects(accept(),/变化/);
+  const complete=structuredClone(f.run().states.A.pendingSubmission!);
+  f.runtime.store.update(f.seed,r=>{r.states.A.pendingSubmission!.receipts!.pop();});
+  await assert.rejects(accept(first),/不符/);
+  f.runtime.store.update(f.seed,r=>{r.states.A.pendingSubmission=complete;});
   assert.equal(f.run().states.B.visit,0);
   await f.runtime.respond(f.seed,"A",1,"return",first,"请修订");
   assert.equal(await report(),"pending");
@@ -308,6 +309,8 @@ test("人工验收直接确认当前候选，缺项、重复项、重放和并�
   await assert.rejects(accept(first),/变化/);
   assert.equal((await Promise.allSettled([accept(second),accept(second)])).filter(x=>x.status==="fulfilled").length,1);
   assert.equal(f.run().states.A.approvals?.length,1);
+  assert.equal(f.run().states.A.approvals?.[0].id,second);
+  assert.equal(f.run().states.A.approvals?.[0].items,undefined);
   assert.equal(f.run().states.A.returned?.[0].candidate.id,first);
   assert.equal(f.run().states.B.visit,1);
 });

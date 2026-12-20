@@ -316,3 +316,31 @@ test("旧轮次引用旧交付定义，应用新要求、修改同名文件和�
   await assert.rejects(selectFile(result,{startLine:1,jsonField:"a"}),/请选择/);
   await assert.rejects(selectFile(result,{startLine:3,endLine:1}),/结束行/);
 });
+
+test("共享预览沿用已有附件格式。CSV 即使被标为文本也不取回，图片经校验读取，撤销后拒绝缓存",async t=>{
+  const origin=await machine(t,"origin"),viewer=await machine(t,"viewer");
+  const r=makeRun(drawing(work("author",["next"]),work("next")),"example");
+  const content="a,b\n1,2\n";
+  const sha=await origin.snapshot(r,"author",content);
+  const state=r.states.author,bytes=Buffer.byteLength(content);
+  state.receipts[0].value="table.csv";
+  state.artifacts.push({path:"table.csv",name:"table.csv",visit:1,mime:"text/plain",sha,bytes});
+  const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+  const image=createHash("sha256").update(png).digest("hex");
+  await writeFile(join(origin.runtime.store.evidenceDirectory,image),png);
+  state.artifacts.push({path:"image.png",name:"image.png",visit:1,mime:"image/png",sha:image,bytes:png.length});
+  origin.add(r);
+  await connect(t,origin,viewer);
+  await origin.exchange.share(r.id,viewer.host,true);
+  await waitFor(async()=>(await viewer.exchange.catalog()).incoming.length===1);
+  const record=(await viewer.exchange.browse(origin.host,r.id)).records[0];
+  const csvRef=record.items[0].file!.fileRef, pngRef=record.attachments[0].fileRef;
+  await assert.rejects(viewer.exchange.preview(csvRef,0),/没有内置预览/);
+  assert.equal(origin.served.filter(e=>e.op.type==="chunk").length,0);
+  const part=await viewer.exchange.preview(pngRef,0);
+  assert.deepEqual(Buffer.from(part.chunk,"base64"),png);
+  assert.equal(part.total,png.length);
+  await origin.exchange.share(r.id,viewer.host,false);
+  await waitFor(async()=>(await viewer.exchange.catalog()).incoming.length===0);
+  await assert.rejects(viewer.exchange.preview(pngRef,0),/权限/);
+});

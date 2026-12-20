@@ -116,7 +116,7 @@ export function contributeFlow(server: PluginServerContext) {
   });
   server.handle(humanAction,async(i,{paseo})=>{
     const runtime=attach(paseo);
-    if(i.action==="accept") await runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId,i.reviewed);
+    if(i.action==="accept") await runtime.confirmSubmission(i.run,i.node,i.visit,i.submissionId);
     else if(i.action==="answer"||i.action==="return")await runtime.respond(i.run,i.node,i.visit,i.action,i.submissionId,i.suggestion);
     else await runtime.action(i.run,i.node,i.visit,i.action,i.suggestion,i.waitForDispatch);
     return true;

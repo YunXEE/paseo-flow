@@ -1,6 +1,6 @@
 import { lstat } from "node:fs/promises";
 import type { Run } from "../shared/flow";
-import { packageLabel, type Answer, type DeliveryQuery, type Envelope, type ExchangeResult, type Grant, type Material, type MaterialFile,
+import { inlinePreview, packageLabel, type Answer, type DeliveryQuery, type Envelope, type ExchangeResult, type Grant, type Material, type MaterialFile,
   type Publication, type ReadFileQuery, type SearchQuery, type SearchResult } from "../shared/flow-exchange";
 import { denied, ExchangeAccess, unavailable } from "./flow-exchange-access";
 import { ExchangeChannel, Offline } from "./flow-exchange-channel";
@@ -187,11 +187,12 @@ export class FlowExchange {
         ...(host!==self && {relayAvailable:this.channel.connected(host)})};
     })};
   }
-  private async fetch(scope:Run|undefined,fileRef:string) {
+  private async fetch(scope:Run|undefined,fileRef:string,preview=false) {
     const ref=decodeReference(fileRef);
     const [source]=await this.sources(scope,ref);
     const {records,cached}=await this.records(source,ref);
     const {record,itemId,file}=locateFile(records,fileRef);
+    if (preview && !inlinePreview(file)) throw Error("此格式没有内置预览");
     const verified=source.local ? {...await this.original(source.local,record,itemId,file),cached:false} :
       await this.transfer.file(source.grant!,file);
     return {verified,source:{host:record.host,run:record.run,node:record.node,visit:record.visit,round:record.round,itemId,
@@ -217,7 +218,7 @@ export class FlowExchange {
     return {...part,matches,unavailable,truncated};
   }
   async preview(fileRef:string,offset:number) {
-    const {verified,grant}=await this.fetch(undefined,fileRef);
+    const {verified,grant}=await this.fetch(undefined,fileRef,true);
     const part=await chunkOf(verified,offset);
     if (grant) this.access.require(grant);
     return {...part,cached:verified.cached};

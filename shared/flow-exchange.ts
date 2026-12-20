@@ -1,5 +1,6 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { canPreview, previewMime } from "./flow-media";
 import { receiptSchema } from "./flow";
 
 const host=z.string().min(1).max(160);
@@ -31,10 +32,16 @@ const materialFile=z.object({
   fileRef:materialRef,sha256:hash,bytes:offset,name:z.string(),mime:z.string().optional(),
 }).strict();
 export type MaterialFile=z.infer<typeof materialFile>;
+
+// Reuse the existing attachment formats only. Remote markup is shown as text.
+export function inlinePreview(file:MaterialFile) {
+  if (!file.bytes || !file.mime || !canPreview(file.name,file.bytes) || previewMime(file.name)!==file.mime) return;
+  return file.mime.startsWith("text/") ? "text/plain" : file.mime;
+}
 export const materialSchema=z.object({
-  ...identity,name:z.string(),summary:z.string(),at:z.string(),requirementsVersion:positive,
+  ...identity,name:z.string(),summary:z.string(),at:z.string(),requirementsVersion:positive,acceptedAt:z.string().optional(),
   items:z.array(z.object({itemId:id,name:z.string(),kind:z.string(),receipt:receiptSchema,
-    file:materialFile.optional(),unavailable:z.string().optional(),reviewed:z.boolean()}).strict()),
+    file:materialFile.optional(),unavailable:z.string().optional()}).strict()),
   attachments:z.array(materialFile.extend({itemId:z.string()})),commits:z.array(z.string()),
 }).strict();
 export type Material=z.infer<typeof materialSchema>;

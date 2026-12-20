@@ -1,7 +1,7 @@
-import {useState} from "react";
+import {useRef,useState} from "react";
 import {Text,View} from "react-native";
 import {attentionLabels,humanAction,reviseDelivery,type Run,type WorkNode} from "../shared/flow";
-import {Button,Field,Group,Label,ToggleRow,phaseTones,useFailure,type Colors} from "./flow-ui";
+import {Button,Field,Group,Label,phaseTones,useFailure,type Colors} from "./flow-ui";
 import {Deliverables} from "./flow-deliverables";
 import {SubmissionEvidence} from "./flow-node-history";
 import {nodeHost,useHostRpc} from "./owner-rpc";
@@ -9,11 +9,12 @@ import {tr} from "./i18n";
 
 type Props={c:Colors;run:Run;node:WorkNode;refresh:()=>Promise<unknown>};
 function useSubmit(refresh:Props["refresh"]){
-  const failure=useFailure(),[busy,setBusy]=useState(false);
+  const failure=useFailure(),lock=useRef(false),[busy,setBusy]=useState(false);
   async function submit(task:()=>Promise<unknown>){
-    if(busy)return;
+    if(lock.current)return;
+    lock.current=true;
     setBusy(true);
-    try{await task();await refresh();}catch(error){failure(error);}finally{setBusy(false);}
+    try{await task();await refresh();}catch(error){failure(error);}finally{lock.current=false;setBusy(false);}
   }
   return {busy,submit};
 }
@@ -22,15 +23,12 @@ export function Review({c,run,node,refresh}:Props){
   const {busy,submit}=useSubmit(refresh);
   const act=useHostRpc(humanAction,nodeHost(run,node.id));
   const state=run.states[node.id],pending=state.pendingSubmission!;
-  const [items,setItems]=useState<string[]>([]),[note,setNote]=useState<string|null>(null);
-  const required=(node.deliverables??[]).filter(i=>i.manualReview);
+  const [note,setNote]=useState<string|null>(null);
   const base={run:run.id,node:node.id,visit:state.visit,submissionId:pending.id};
   return <>
-    {required.map(i=><ToggleRow key={i.id} c={c} title={tr("验收 · {name}",{name:i.name})} value={items.includes(i.id)}
-      onChange={on=>setItems(on?[...items,i.id]:items.filter(id=>id!==i.id))}/>)}
     {note===null?<Group>
-      <Button c={c} title={tr("确认交付")} tone="primary" icon="Check" grow disabled={busy||required.length!==items.length}
-        onPress={()=>void submit(()=>act({...base,action:"accept",reviewed:items}))}/>
+      <Button c={c} title={tr("确认交付")} tone="primary" icon="Check" grow disabled={busy}
+        onPress={()=>void submit(()=>act({...base,action:"accept"}))}/>
       <Button c={c} title={tr("要求修改")} icon="Reply" grow disabled={busy} onPress={()=>setNote("")}/>
     </Group>:<>
       <Field c={c} title={tr("退回原因")} multi value={note} maxLength={4000} onChange={setNote}/>

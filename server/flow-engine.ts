@@ -27,6 +27,7 @@ export function flowIndex(db: Database, project?: string, version:1|2=2) {
     pendingArchive:r.graph.nodes.filter(n => deliveryReview(r,n.id)?.archive === "manual").length,
     decisions:r.graph.nodes.filter(n => n.kind === "human" && r.states[n.id]?.phase === "blocked" && !isWaitingForJoin(r.states[n.id])).length,
     round:runRound(r), ...runAttention(r), progress:runProgress(r),
+    shareable:!r.replica && !r.remoteSource && !r.graph.nodes.some(n=>n.kind==="agent" && n.remote),
     ...(r.replica && {replica:{home:r.replica.home, hosts:r.replica.hosts}}),
   }));
   return {drawings, runs};

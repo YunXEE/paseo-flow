@@ -57,7 +57,7 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
     const state=run.states[node.id],list=node.deliverables??[];
     items+=list.length;
     if(state.phase==="done")delivered+=state.receipts.filter(r=>r.visit===state.visit).length;
-    if(state.pendingSubmission)reviews+=list.filter(i=>i.manualReview).length||list.length;
+    if(!["closing","closed"].includes(run.status)&&state.pendingSubmission)reviews++;
   }
 
   return <View style={{paddingHorizontal:16, paddingVertical:10, gap:8}}>
@@ -66,7 +66,7 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
       <RunProgressBar c={c} counts={counts} total={total}/>
       <Text style={{color:c.foregroundMuted, fontSize:12, lineHeight:17}}>{counts.done}/{total}</Text>
     </View>
-    {items>0&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{tr("已交付 {done}/{total} 项 · 待验收 {pending} 项",{done:delivered,total:items,pending:reviews})}</Text>}
+    {items>0&&<Text style={{color:c.foregroundMuted,fontSize:12}}>{tr("已交付 {done}/{total} 项 · 待验收 {pending} 个节点",{done:delivered,total:items,pending:reviews})}</Text>}
     {attention.blocked.length + attention.waiting.length > 0 && <View style={{flexDirection:"row", gap:6}}>
       {attention.blocked.length > 0 && <DropdownTrigger c={c} anchor={blocked} title={tr("阻断") + " · " + attention.blocked.length}
         leading={<StatusMark c={c} tone="failed"/>} center open={open === "blocked"} onPress={() => toggle("blocked")} style={{flex:1, minWidth:0}}/>}

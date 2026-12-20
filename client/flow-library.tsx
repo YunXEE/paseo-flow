@@ -6,6 +6,8 @@ import type { PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/cl
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { closeRun, deleteFlow, type Drawing, type listFlows, type RunSummary } from "../shared/flow";
 import { useFlowLibraryHosts } from "./flow-library-hosts";
+import { DeliveryBrowser, ReceivedPackages, ShareDialog, type DeliveryTarget } from "./flow-shared";
+import { hostRpcSources } from "./host-rpc";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { openLibraryEntry } from "./flow-task-navigation";
 import { Button, Confirm, Disclosure, DropdownTrigger, Label, ListCard, ListRow, MenuItem, SectionHeader, runStatus, runStatusLabel, shortTime, useFailure, type Colors } from "./flow-ui";
@@ -41,11 +43,13 @@ function sharedOnce(entries: Entry[]): Entry[] {
   return entries.filter(entry => !entry.run.replica || best.get(entry.run.id) === entry);
 }
 
-// The menu of a running row: the run's graph, and ending the run.
-function RunMenuItems({ c, touch, onOpen, onEnd }: { c: Colors; touch: boolean; onOpen: () => void; onEnd: () => void }) {
+function RunMenuItems({c,touch,onOpen,onEnd,onBrowse,onShare}:{c:Colors;touch:boolean;onOpen:()=>void;
+  onEnd?:()=>void;onBrowse?:()=>void;onShare?:()=>void}) {
   return <>
     <MenuItem c={c} leading="Route" title={tr("打开运行图")} touch={touch} onPress={onOpen}/>
-    <MenuItem c={c} leading="Square" title={tr("结束运行")} detail={tr("先确认；所有会话和工作区会一起归档")} touch={touch} onPress={onEnd}/>
+    {onBrowse&&<MenuItem c={c} leading="Package" title={tr("交付记录")} touch={touch} onPress={onBrowse}/>}
+    {onShare&&<MenuItem c={c} leading="Share2" title={tr("共享交付物")} touch={touch} onPress={onShare}/>}
+    {onEnd&&<MenuItem c={c} leading="Square" title={tr("结束运行")} detail={tr("先确认；所有会话和工作区会一起归档")} touch={touch} onPress={onEnd}/>}
   </>;
 }
 
@@ -81,6 +85,7 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
   const [discarding, setDiscarding] = useState<FlowDraft | null>(null);
   // The running row whose menu is open, and the run waiting for the user to confirm its end.
   const [menu, setMenu] = useState<string | null>(null);
+  const [deliveries, showDeliveries] = useState<DeliveryTarget | null>(null);
   const [ending, setEnding] = useState<Entry | null>(null);
   const [closing, setClosing] = useState(false), [closeError, setCloseError] = useState("");
   // The open row's ⋯, which its menu hangs from on a wide screen.
@@ -96,7 +101,18 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
     const source = sources.find(s => s.id === draft.host);
     return source?.owner && source.index && !source.index.drawings.some(d => d.id === draft.flow) ? [{ source, draft }] : [];
   });
-  const opened = live.find(entry => entryKey(entry) === menu);
+  const opened = runs.find(entry => entryKey(entry) === menu);
+  function chooseDeliveries(entry:Entry,sharing=false) {
+    setMenu(null);
+    showDeliveries({viewer:entry.source.id,host:entry.source.id,run:entry.run.id,name:entry.run.name,sharing});
+  }
+  function menuTrigger({source,run}:Entry) {
+    const key=entryKey({source,run});
+    return <View ref={menu===key?menuAnchor:undefined} collapsable={false}>
+      <Button c={c} tone="ghost" iconOnly icon="EllipsisVertical" title={tr("运行菜单 {name}",{name:run.name})} held={menu===key}
+        disabled={!source.owner} onPress={()=>setMenu(menu===key?null:key)}/>
+    </View>;
+  }
 
   function open(source: LibraryHost, parameters: Record<string, string>) {
     openLibraryEntry(host.id, client, source.id, parameters);
@@ -151,10 +167,7 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
       label={[run.name, source.label, runProgress(run)].join(" · ")}
       detail={detail(source, [tr("第 {v} 轮",{v:(run.round ?? 1)}), run.completed + "/" + run.total, runProgress(run), run.replica && tr("{v} 台主机",{v:run.replica.hosts.length})])}
       onPress={() => open(source, { run: run.id })}
-      trailing={<View ref={menu === key ? menuAnchor : undefined} collapsable={false}>
-        <Button c={c} tone="ghost" iconOnly icon="EllipsisVertical" title={tr("运行菜单 {name}",{name:run.name})} held={menu === key}
-          disabled={!source.owner} onPress={() => setMenu(menu === key ? null : key)}/>
-      </View>}/>;
+      trailing={menuTrigger(entry)}/>;
   }
   // A closed run is read back on its run page.
   function historyRow({ source, run }: Entry) {
@@ -163,7 +176,7 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
       label={[run.name, source.label, state].join(" · ")}
       leading={lead(<StatusMark c={c} tone={runStatus(run.status, run.decisions, run.pendingArchive)}/>)}
       detail={detail(source, [state, tr("{completed}/{total} 节点已完成",{completed:run.completed,total:run.total}), run.replica && tr("{v} 台主机",{v:run.replica.hosts.length}), shortTime(run.started)])}
-      onPress={() => open(source, { run: run.id })}/>;
+      onPress={() => open(source, { run: run.id })} trailing={run.shareable?menuTrigger({source,run}):undefined}/>;
   }
   const removing = target && sources.find(s => s.id === target.hostId);
   return <ScrollView ref={ref} testID="flow-library" style={{ flex: 1, backgroundColor: c.surface0 }}
@@ -186,7 +199,10 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
     {/* A phone opens the same menu as a bottom sheet, as the sidebar's display menu does. */}
     <Popover c={c} open={!!opened} onClose={() => setMenu(null)} anchor={menuAnchor} align="end" width={240} sheet={compact} dim={compact}
       label={opened ? tr("运行菜单 {name}",{name:opened.run.name}) : undefined} testID="flow-run-menu">
-      {!!opened && <RunMenuItems c={c} touch={compact} onOpen={() => { setMenu(null); open(opened.source, { run: opened.run.id }); }} onEnd={() => chooseEnd(opened)}/>}
+      {!!opened && <RunMenuItems c={c} touch={compact} onOpen={() => { setMenu(null); open(opened.source, { run: opened.run.id }); }}
+        onEnd={opened.run.status!=="closed"?()=>chooseEnd(opened):undefined}
+        onBrowse={opened.run.shareable?()=>chooseDeliveries(opened):undefined}
+        onShare={opened.run.shareable&&hostRpcSources.getCommands(opened.source.id)?.exchange?()=>chooseDeliveries(opened,true):undefined}/>}
     </Popover>
     <View style={{ gap: 8 }}>
       <SectionHeader c={c} title={tr("Flow 库")} trailing={<Button c={c} title={tr("新建 Flow")} tone="primary" icon="Plus" disabled={!selected.owner}
@@ -209,10 +225,13 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
         trailing={<Button c={c} tone="ghost" icon="Trash2" iconOnly title={tr("丢弃草稿 {name}",{name:draft.name})} onPress={() => setDiscarding(draft)}/>}/>)}
       </ListCard>
     </View>}
+    <ReceivedPackages c={c} visible={visible} sources={sources} open={showDeliveries}/>
     {previous.length > 0 && <ListCard c={c}>
       <Disclosure c={c} title={tr("运行历史")} detail={String(previous.length)} open={history} onToggle={() => expandHistory(!history)}/>
       {history && previous.map(historyRow)}
     </ListCard>}
+    {deliveries&&(deliveries.sharing?<ShareDialog c={c} sources={sources} target={deliveries} close={()=>showDeliveries(null)}/>:
+      <DeliveryBrowser c={c} sources={sources} target={deliveries} close={()=>showDeliveries(null)}/>)}
     {ending && <Confirm c={c} title={tr("结束运行「{name}」？",{name:ending.run.name})} action={closing ? tr("正在结束…") : tr("结束运行")} busy={closing}
       error={closeError} message={tr("结束后，这次运行所有节点的会话和工作区会一起归档，不管有没有交付、看没看过，也不再检查没提交的改动。运行图、群聊和交付物都能在 Flow 库「运行历史」里回看。")}
       onConfirm={() => void end(ending)} onCancel={() => setEnding(null)}/>}

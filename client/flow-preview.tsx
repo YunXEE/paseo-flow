@@ -26,12 +26,16 @@ export function Preview({run,a,c,remote,owner}:{run:string;a:Artifact;c:Colors;r
     const peer=remote?hostRpcSources.get(remote.hostId):undefined;
     if(remote&&!peer)throw Error(tr("请连接执行主机后查看预览"));
     const part=remote?await peer!(remoteArtifactRpc,{run:remote.workerRun,sha:a.sha,offset}):await rpc({run,sha:a.sha,offset});
-    if(part.next<=offset||part.total!==a.bytes)throw Error(tr("预览内容不完整"));
+    if((a.bytes>0&&part.next<=offset)||part.total!==a.bytes)throw Error(tr("预览内容不完整"));
     return part;
   };
   const queryKey=["flow-preview",run,a.sha,remote,owner];
+  return <PreviewContent c={c} a={a} read={read} queryKey={queryKey}/>;
+}
+
+export function PreviewContent({a,c,read,queryKey}:PartProps) {
   const paged=a.mime.startsWith("text/")&&a.mime!=="text/html";
-  return <View style={{padding:8,gap:5,backgroundColor:c.surface1}}>
+  return <View style={{padding:8,gap:6,backgroundColor:c.surface1}}>
     <Label c={c}>{tr("{name}　·　第 {visit} 次交付",{name:a.name,visit:a.visit})}</Label>
     {paged?<TextPreview key={a.sha} a={a} c={c} read={read} queryKey={queryKey}/>:<FilePreview key={a.sha} a={a} c={c} read={read} queryKey={queryKey}/>}
   </View>;
@@ -39,7 +43,7 @@ export function Preview({run,a,c,remote,owner}:{run:string;a:Artifact;c:Colors;r
 
 // Plain text and Markdown show the first piece at once, then more on request.
 function TextPreview({a,c,read,queryKey}:PartProps) {
-  const q=useInfiniteQuery({queryKey:[...queryKey,"pages"],staleTime:Infinity,retry:false,
+  const q=useInfiniteQuery({queryKey:[...queryKey,"pages"],staleTime:Infinity,retry:false,gcTime:queryKey[0]==="flow-shared-preview"?0:undefined,
     initialPageParam:{offset:0,cursor:emptyText} as {offset:number;cursor:TextCursor},
     queryFn:async({pageParam})=>{
       if(pageParam.offset>=a.bytes)return {text:"",next:a.bytes,cursor:pageParam.cursor};
@@ -68,7 +72,7 @@ function FilePreview({a,c,read,queryKey}:PartProps) {
     (a.mime.startsWith("video/")&&Platform.OS==="web");
   const [requested,request]=useState(()=>a.bytes<=autoPreviewBytes||cache.getQueryData(queryKey)!==undefined);
   const [loaded,setLoaded]=useState(0);
-  const q=useQuery({queryKey,enabled:viewable&&requested,staleTime:Infinity,retry:false,queryFn:async({signal})=>{
+  const q=useQuery({queryKey,enabled:viewable&&requested,staleTime:Infinity,retry:false,gcTime:queryKey[0]==="flow-shared-preview"?0:undefined,queryFn:async({signal})=>{
     const chunks:string[]=[];let offset=0;
     while(offset<a.bytes){
       // Closing the preview stops a long read.

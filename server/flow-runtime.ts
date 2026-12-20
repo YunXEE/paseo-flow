@@ -961,7 +961,7 @@ export class FlowRuntime {
     }));
   }
 
-  async confirmSubmission(id:string,nodeId:string,visit:number,submissionId?:string,reviewed:string[]=[]) {
+  async confirmSubmission(id:string,nodeId:string,visit:number,submissionId?:string) {
     await this.locked(id,async()=>{
       this.store.update(id,r=>{
         const state=r.states[nodeId], pending=state?.pendingSubmission;
@@ -969,13 +969,13 @@ export class FlowRuntime {
         if(r.status!=="active" || node?.kind!=="agent" || state.phase!=="waiting" || !pending || state.visit!==visit || pending.visit!==visit ||
           (pending.id && pending.id!==submissionId))throw Error("本次待验提交已经变化，请刷新");
         this.requireOwner(r,nodeId);
-        const required=reviewItems(node.deliverables);
-        if(required.length){
-          if(!pending.id || required.length!==reviewed.length || required.some(item=>!reviewed.includes(item)))
-            throw Error("请逐项勾选本次提交中需要人工验收的交付物");
+        if (reviewItems(node.deliverables).length) {
+          if (!pending.id) throw Error("本次待验提交已经变化，请刷新");
           checkCandidate(node,pending.receipts??[]);
-          (state.approvals??=[]).push({visit,id:pending.id,items:required,at:new Date().toISOString()});
         }
+        // A human confirms the complete candidate once. Old item-level audit records remain readable.
+        if (pending.id && !state.approvals?.some(a=>a.id===pending.id))
+          (state.approvals??=[]).push({visit,id:pending.id,version:state.requirementsVersion??1,at:new Date().toISOString()});
         if(node.remote && !r.replica){
           const binding=state.remoteVisits?.find(v=>v.visit===visit);
           if(!binding || !pending.id)throw Error("远端提交尚未同步，请刷新");
@@ -1027,7 +1027,7 @@ export class FlowRuntime {
       validateCurrent(run,a.node,visit,agent);
       if(!block){
         const state=run.states[a.node];
-        if(run.remoteSource && owner.deliverables?.some(i=>i.manualReview))throw Error("旧版远端任务不支持逐项人工验收，请在同版本的多主机副本中运行");
+        if(run.remoteSource && owner.deliverables?.some(i=>i.manualReview))throw Error("旧版远端任务不支持指定人工验收，请在同版本的多主机副本中运行");
         if(state.questions?.length)throw Error("请先处理 Paseo 原生提问");
         if((state.requirementsVersion??1)!==(version??1))throw Error("交付要求已更新，请读取 flow_read_node，按新版提交 requirementsVersion");
         inputsFor(run,a.node); // Check the actual handoff, never a reading cursor.

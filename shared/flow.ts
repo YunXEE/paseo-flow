@@ -281,7 +281,7 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   questions:z.array(z.object({id:z.string(),text:z.string(),visit:z.number().int()})).optional(),
   resolvedQuestions:z.array(z.string()).optional(),
   returned:z.array(z.object({candidate:pendingSubmissionSchema,note:z.string()})).optional(),
-  approvals:z.array(z.object({visit:z.number().int(),id:z.string(),items:z.array(id),at:z.string()})).optional(),
+  approvals:z.array(z.object({visit:z.number().int(),id:z.string(),items:z.array(id).optional(),version:z.number().int().positive().optional(),at:z.string()})).optional(),
   rounds:z.array(z.object({visit:z.number().int(),workspace:z.string(),round:z.number().int()})).optional(),
   inputReads:z.record(z.string(),z.string()).optional(),
   managedTitle:z.string().optional(),
@@ -506,7 +506,7 @@ const runSummarySchema = z.object({ id, flow:id, project:z.string().optional(), 
   started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int(), pendingArchive:z.number().int().optional(),
   round:z.number().int().optional(), waiting:z.number().int().optional(), blocked:z.number().int().optional(), urgent:z.string().optional(),
   progress:z.object({ done:z.number().int(), running:z.number().int(), waiting:z.number().int(), joining:z.number().int(), blocked:z.number().int() }).optional(),
-  replica:z.object({home:z.string(), hosts:z.array(z.string())}).optional() });
+  shareable:z.boolean().optional(),replica:z.object({home:z.string(), hosts:z.array(z.string())}).optional() });
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional(), version:z.literal(2).optional() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(runSummarySchema) }) });
@@ -528,7 +528,7 @@ export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSch
 export const applyRunGraph = defineRpc({ name:"flow.apply-graph", input:runGraphEditSchema.extend({run:id}), output:z.object({run:id}) });
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
 export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
-  action:z.enum(["yes","no","retry","accept","answer","return"]), reviewed:z.array(id).max(64).optional(), submissionId:id.optional(), suggestion:z.string().trim().max(4000).optional(),
+  action:z.enum(["yes","no","retry","accept","answer","return"]), submissionId:id.optional(), suggestion:z.string().trim().max(4000).optional(),
   waitForDispatch:z.boolean().optional() })
   .refine(i=>i.action!=="retry" || !!i.suggestion,{message:"请填写重试说明",path:["suggestion"]}), output:z.boolean() });
 export const reviseDelivery=defineRpc({name:"flow.revise-delivery",input:z.object({

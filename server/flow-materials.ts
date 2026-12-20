@@ -66,14 +66,13 @@ export function delivered(run:Run,self:string,filter:DeliveryQuery={}):Material[
       const definitions=itemsAt(run,node,visit);
       const requirementsVersion=s.revisions?.find(change=>change.visit>visit)?.version??s.requirementsVersion??1;
       entries.push({host:self,run:run.id,node:node.id,name:node.name,visit,round:s.rounds?.find(r=>r.visit===visit)?.round,
-        requirementsVersion,...metadata,commits:s.commits.filter(c=>c.visit===visit).map(c=>c.hash),
+        requirementsVersion,...metadata,acceptedAt:s.approvals?.find(a=>a.visit===visit)?.at,commits:s.commits.filter(c=>c.visit===visit).map(c=>c.hash),
         items:receipts.map(receipt=>{
           const item=definitions.find(i=>i.id===receipt.itemId);
           const artifact=artifacts.find(a=>a.sha===receipt.sha256 && a.path===receipt.value);
           const file=receiptFile(self,run.id,node.id,receipt,artifact?.mime);
           const kind=receipt.source?.kind??item?.check?.type??"text";
           return {itemId:receipt.itemId,name:item?.name??receipt.itemId,kind,receipt,file,
-            reviewed:!!s.approvals?.some(a=>a.visit===visit && a.items.includes(receipt.itemId)),
             unavailable:kind==="lfs"?"仅有 LFS 指针":!file && item?.check?.type==="file"?"缺少原件":undefined};
         }),
         attachments:artifacts.flatMap((a,index)=>{
