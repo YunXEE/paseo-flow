@@ -3,9 +3,9 @@ import { open, readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { basename } from "node:path";
 import { z } from "zod";
-import { runsHere, type Receipt, type Run, type WorkNode } from "../shared/flow";
+import { itemsAt, runsHere, type Receipt, type Run, type WorkNode } from "../shared/flow";
 import { materialFilter, materialRef, type DeliveryQuery, type FileSelection, type Material, type MaterialFile, type SearchResult } from "../shared/flow-exchange";
-import { itemsAt, materializeInput } from "./flow-inputs";
+import { materializeInput } from "./flow-inputs";
 import type { FlowRuntime } from "./flow-runtime";
 
 // This reference is a locator, never a capability. Compare against the source's delivered manifest on every request.

@@ -244,7 +244,7 @@ export const artifactSchema=z.object({sha:z.string().regex(/^[0-9a-f]{64}$/),nam
 export type Artifact=z.infer<typeof artifactSchema>;
 const recordedCommitSchema=z.object({hash:z.string(),cwd:z.string(),visit:z.number().int()});
 export const pendingSubmissionSchema=z.object({
-  id:id.optional(), summary:z.string(), visit:z.number().int().positive(),
+  id:id.optional(), summary:z.string(), visit:z.number().int().positive(), requirementsVersion:z.number().int().positive().optional(),
   receipts:z.array(receiptSchema).optional(), commits:z.array(recordedCommitSchema).optional(), artifacts:z.array(artifactSchema).optional(),
 });
 const deliveryReviewSchema = z.object({
@@ -286,6 +286,8 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   inputReads:z.record(z.string(),z.string()).optional(),
   managedTitle:z.string().optional(),
   requirementsVersion:z.number().int().positive().optional(),
+  // Only the host executing this node advances this counter. A delayed replica cannot restore a retired candidate.
+  ownerRevision:z.number().int().nonnegative().optional(),
   revisions:z.array(z.object({version:z.number(),visit:z.number(),reason:z.string(),before:z.array(deliveryItemSchema),after:z.array(deliveryItemSchema)})).optional(),
   turns: z.array(z.string()), nullTurnOpen: z.boolean(), launch: z.enum(["none", "needed", "sending"]), delivery: z.number().int(),
   reason: z.string(), requiredAction:maintainerRequestText.optional(), result: z.string(), retryNote:z.string().optional(), arrivals: z.record(z.string(), z.number().int()), queued: z.number().int(),
@@ -439,6 +441,14 @@ export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(l
   // The settings of the host that started the run, and its 声明占用 as that host arbitrates it.
   options:flowOptionsSchema.optional(), claims:z.array(claimSchema).max(maxFlowNodes * maxDeclaredPaths).optional() });
 export type Run = z.infer<typeof runSchema>;
+
+// The same visit may have returned submissions made before revisions. Completed visits
+// use their final definition. A returned candidate carries its own version when available.
+export function itemsAt(run:Run,node:WorkNode,visit:number,version?:number) {
+  const {revisions}=run.states[node.id];
+  const changed=revisions?.find(r=>version===undefined ? r.visit>visit : r.version===version);
+  return changed?.before ?? node.deliverables ?? [];
+}
 /** A remote session exists once its execution host has acknowledged its binding. */
 export function chatMembers(run:Run) {
   return run.graph.nodes.flatMap(node=>{

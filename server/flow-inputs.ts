@@ -4,7 +4,7 @@ import { chmod, link, lstat, mkdir, readFile, realpath, rm } from "node:fs/promi
 import { join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
-import { readNodeGuidance,receiptSchema,type DeliverySource,type Receipt,type Run } from "../shared/flow";
+import { itemsAt,readNodeGuidance,receiptSchema,type DeliverySource,type Receipt,type Run } from "../shared/flow";
 import { blobInfo, checkedPath, git, inGitWorkTree, pointer, repository } from "./git";
 
 export async function preserveFile(directory:string,base:string,r:Receipt):Promise<DeliverySource> {
@@ -39,10 +39,6 @@ export async function preserveFile(directory:string,base:string,r:Receipt):Promi
     catch(e){if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;}
   } finally {await rm(temporary,{force:true});}
   return {kind:"snapshot",sha};
-}
-
-export function itemsAt(run:Run,node:Extract<Run["graph"]["nodes"][number],{kind:"agent"}>,visit:number) {
-  return run.states[node.id].revisions?.find(change=>change.visit>visit)?.before ?? node.deliverables ?? [];
 }
 
 // Only actual incoming edges count. Older ancestors remain available in the journal.

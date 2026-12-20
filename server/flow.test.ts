@@ -1936,3 +1936,50 @@ test("新建工作树从所选项目的仓库分出，来源分支按项目读�
   assert.equal(await git(join(dir,"worktree"),["rev-parse","HEAD"]),await git(root,["rev-parse","dev"]));
   assert.deepEqual(titles(),["06 轻击与重击"]);
 });
+
+test("异地主机按当前提交改本次要求，重放旧副本、改图和连续点确认不会退回历史状态",async t=>{
+  const [a,b]=await twoHosts(t,"review-revision");
+  const initial={id:"paper",name:"说明",des:"",manualReview:true};
+  const saved=a.runtime.save(graph({...onB(task("X","Y")),deliverables:[initial]},task("Y")));
+  const id=await a.runtime.start(saved.id,saved.revision,"review-revision",undefined,["A","B"]);
+  const run=(h:Host)=>h.runtime.store.run(id);
+  await relay(a,b);
+  const x=run(b).states.X.agentId!;
+  const result=[{itemId:"paper",value:"带来源位置的文档"}];
+  assert.equal(await b.runtime.report(x,1,"首稿",false,[],[],result),"pending");
+  const old=structuredClone(b.runtime.replicaPull(["A"])[0].payload);
+  await relay(a,b);
+  const candidate=run(a).states.X.pendingSubmission!.id!;
+  const next=[{...initial,name:"修订后的说明",criteria:["覆盖 10 个示例"]}];
+  await assert.rejects(a.runtime.revise(id,"X",1,1,next,candidate),/那台主机/);
+  await b.runtime.revise(id,"X",1,1,next,candidate);
+  const queued=structuredClone(b.runtime.replicaPull(["A"])[0].payload);
+  // The home host can update graph settings while the owner's requirements are in flight.
+  a.runtime.setBroadcastPermission(id,"X",true);
+  await relay(a,b);
+  const check=(host:Host)=>{
+    const n=run(host).graph.nodes.find(n=>n.id==="X") as WorkNode;
+    assert.deepEqual(n.deliverables,next);assert.equal(n.allowMentionAll,true);
+    assert.equal(run(host).states.X.requirementsVersion,2);
+    assert.equal(run(host).states.X.returned?.[0].candidate.id,candidate);
+  };
+  check(a);check(b);
+  await a.runtime.receiveReplica(old);await settled(a.runtime,id);check(a);
+  assert.equal(run(a).states.X.pendingSubmission,undefined);
+  await assert.rejects(b.runtime.confirmSubmission(id,"X",1,candidate),/变化/);
+  assert.equal(await b.runtime.report(x,1,"补交",false,[],[],[{...result[0],evidence:["附录 A 中的 10 份示例"]}],[],undefined,2),"pending");
+  await relay(a,b);
+  const last=run(a).states.X.pendingSubmission!.id!;
+  assert.notEqual(last,candidate);
+  await a.runtime.receiveReplica(queued);await settled(a.runtime,id);
+  assert.equal(run(a).states.X.pendingSubmission!.id,last);
+  const accept=()=>b.runtime.confirmSubmission(id,"X",1,last);
+  assert.equal((await Promise.allSettled([accept(),accept()])).filter(r=>r.status==="fulfilled").length,1);
+  await relay(a,b);
+  await a.runtime.receiveReplica(queued);await settled(a.runtime,id);
+  assert.equal(run(a).states.X.phase,"done");
+  assert.equal(run(a).states.X.approvals?.[0].version,2);
+  assert.equal(run(a).states.Y.visit,1);
+  assert.equal(a.mock.created.length,1);
+  assert.deepEqual((a.runtime.store.current.drawings[0].nodes[0] as WorkNode).deliverables,[initial]);
+});

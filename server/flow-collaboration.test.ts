@@ -299,6 +299,12 @@ test("人工验收一次确认完整候选，缺证、过期候选和并发重�
   };
   await assert.rejects(accept(),/变化/);
   const complete=structuredClone(f.run().states.A.pendingSubmission!);
+  assert.equal(complete.requirementsVersion,1);
+  f.runtime.store.update(f.seed,r=>{r.states.A.pendingSubmission!.requirementsVersion=2;});
+  await assert.rejects(accept(first),/变化/);
+  f.runtime.store.update(f.seed,r=>{r.states.A.pendingSubmission=structuredClone(complete);r.states.A.pendingSubmission.receipts![0].visit=2;});
+  await assert.rejects(accept(first),/不符/);
+  f.runtime.store.update(f.seed,r=>{r.states.A.pendingSubmission=structuredClone(complete);});
   f.runtime.store.update(f.seed,r=>{r.states.A.pendingSubmission!.receipts!.pop();});
   await assert.rejects(accept(first),/不符/);
   f.runtime.store.update(f.seed,r=>{r.states.A.pendingSubmission=complete;});
@@ -488,4 +494,19 @@ test("Flow 简介只保留有序的预设引用，节点鼓励与主执行预设
   assert.deepEqual(rt.readOverview(f.id("A")),{goal:raw.goal,suggestedSubagents:selected});
   assert(f.sent.every(m=>!/收集证据|子代理|missing/.test(m.text)));
   assert.equal(f.sent.length,2);
+});
+
+test("改本次要求不得移除监听中的 PR 绑定或注入新命令，失败不落盘",async t=>{
+  const a=agentNode("A",["pr"]);a.profileId="choco";
+  a.deliverables=[{id:"link",name:"PR",des:"",manualReview:false,check:{type:"github-pr"}}];
+  const f=await fixture(t,[a,{kind:"webhook",id:"pr",name:"监听",x:0,y:0,event:"either",pullRequest:{autoMerge:false},yes:null,no:null}]);
+  await f.runtime.tick();
+  const before=f.run();
+  await assert.rejects(f.runtime.revise(f.seed,"A",1,1,[{...a.deliverables[0],check:{type:"url"}}]),/已绑定/);
+  await assert.rejects(f.runtime.revise(f.seed,"A",1,1,[...a.deliverables,{id:"extra",name:"额外检查",des:"",
+    check:{type:"command",program:"echo",args:[]}}]),/不能新增/);
+  assert.equal(f.run(),before);
+  await f.runtime.revise(f.seed,"A",1,1,[{...a.deliverables[0],des:"给出链接和变更范围"}]);
+  assert.equal(f.run().states.A.requirementsVersion,2);
+  assert.equal(f.run().states.pr.visit,0);
 });

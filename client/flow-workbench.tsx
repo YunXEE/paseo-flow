@@ -47,7 +47,7 @@ export function WorkbenchScreen(p:Props) {
  * One run, opened from the Flow library: its graph in the middle, editable while the run is open, and its Flow task on
  * the right. A run that has ended opens here too, to read back. A phone shows the graph and opens the task from the bottom.
  */
-function RunPage({client,theme,host,layout,runId}:Props & {runId:string}) {
+function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:string}) {
   const c=theme.colors;
   const [task,showTask]=useState(false);
   const get=useRpc(getRun);
@@ -61,7 +61,7 @@ function RunPage({client,theme,host,layout,runId}:Props & {runId:string}) {
         <Text numberOfLines={1} style={{color:c.foregroundMuted,fontSize:12}}>{task?name??"":tr("Flow 库 · 运行图")}</Text>
       </View>
     </View>
-    {task?<RunRoom c={c} runId={runId} host={host.id} compact/>:<>
+    {task?<RunRoom openAgent={navigation?.openAgent} c={c} runId={runId} host={host.id} compact/>:<>
       <RunGraphPane c={c} host={host.id} runId={runId}/>
       <View style={{paddingTop:10,paddingHorizontal:16,paddingBottom:28,borderTopWidth:1,borderColor:c.border}}>
         <Group><Button c={c} tone="primary" icon="Route" title={tr("Flow 任务")} grow onPress={()=>showTask(true)}/></Group>
@@ -76,7 +76,7 @@ function RunPage({client,theme,host,layout,runId}:Props & {runId:string}) {
       <RunGraphPane c={c} host={host.id} runId={runId}/>
     </View>
     <View style={{width:500,minHeight:0,borderLeftWidth:1,borderColor:c.border}}>
-      <RunRoom c={c} runId={runId} host={host.id}/>
+      <RunRoom openAgent={navigation?.openAgent} c={c} runId={runId} host={host.id}/>
     </View>
   </View>;
 }

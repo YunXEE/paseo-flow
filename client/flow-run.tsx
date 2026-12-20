@@ -1,16 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
+import { useRpc, type PluginHostNavigationActions } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { getRun, humanAction, deliveryReview, isWaitingForJoin, profilesRpc, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
-import { Review, DeliveryDetails } from "./flow-review";
+import { DeliveryDetails } from "./flow-review";
 import { RunCrop } from "./flow-run-crop";
 import { RunOverview, actionText, runAttention, type Waiting } from "./flow-run-overview";
 import { NodeInspector } from "./flow-node-inspector";
 import { NodeChanges } from "./flow-node-changes";
 import { RunAppendForm } from "./flow-run-append";
-import { NodeHistory, SubmissionEvidence } from "./flow-node-history";
+import { NodeHistory } from "./flow-node-history";
 import { WebhookControls } from "./flow-webhook";
 import { RunChat, chatAvatar } from "./flow-run-chat";
 import { chatAuthorColors } from "./flow-history";
@@ -29,14 +29,18 @@ import { chinese, tr, trText } from "./i18n";
 
 // What a stopped or asking agent needs from the user. The action sits at the bottom of the card:
 // Replies carry the displayed request ID and go back to the same visit.
-function RequestCard({c,tone,asking,title,reason,busy,reply,retry}:{c:Colors;tone:string;asking:boolean;title:string;reason:string;busy:boolean;
+function RequestCard({c,tone,asking,title,reason,cause,busy,reply,retry}:{c:Colors;tone:string;asking:boolean;title:string;reason:string;cause?:string;busy:boolean;
   reply:(answer:string)=>void;retry:(note:string)=>void}) {
   const [note,setNote]=useState<string|null>(null);
   const suggestion=note?.trim()??"";
   return <ActionCard c={c} tone={tone} icon={asking?"MessageSquare":"CircleAlert"} title={title}
     actions={asking?<Button c={c} title={tr("回复并继续")} tone="primary" icon="Reply" grow disabled={busy||!suggestion} onPress={()=>reply(suggestion)}/>:
       note===null?<Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>setNote("")}/>:undefined}>
-    <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:22}}>{reason}</Text>
+    {!!cause&&cause!==reason&&<>
+      <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{cause}</Text>
+      <Label c={c} muted>{tr("需要你处理")}</Label>
+    </>}
+    <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{reason}</Text>
     {asking&&<Field c={c} title={tr("你的回复")} multi maxLength={4000} value={note??""} onChange={setNote}/>}
     {!asking&&note!==null&&<View style={{gap:8}}>
       <Field c={c} title={tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
@@ -71,7 +75,7 @@ function HumanDecision({c,run,node,visit,owner,refresh}:{c:Colors;run:string;nod
 }
 interface Props {
   c:Colors; runId:string; host:string; taskWorkspace?:string; initialAgent?:string; initialView?:TaskTarget["view"]; request?:TaskTarget;
-  compact?:boolean;
+  compact?:boolean; openAgent?:PluginHostNavigationActions["openAgent"];
 }
 export function RunRoom(props:Props) {
   const get=useRpc(getRun);
@@ -108,7 +112,7 @@ function ActionCard({c,tone,icon,title,actions,children}:{c:Colors;tone:string;i
 }
 type View_="records"|"inspector"|"changes"|"chat"|"decisions";
 
-function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,compact=false}:Props & {
+function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,compact=false}:Props & {
   run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>; refreshDecision:()=>Promise<unknown>;
 }) {
   const post=useRpc(sendChat),readProfiles=useRpc(profilesRpc);
@@ -190,17 +194,11 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     {/* The node follows the selection in the run graph; the records only name it. */}
     <Text accessibilityRole="header" numberOfLines={2} style={{color:c.foreground,fontSize:16,lineHeight:23,fontWeight:"500"}}>{n.name}</Text>
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
-    {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} c={c} run={r} node={n} refresh={refresh}/>}
+    {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} host={host} openAgent={openAgent} c={c} run={r} node={n} refresh={refresh}/>}
     {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit,s.questionId])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):palette.needs_input}
       asking={!!agentWaiting} title={nodeStatusLabel(s,n.kind)}
-      reason={actionText(n,s)} busy={busy} reply={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"answer",submissionId:s.questionId,suggestion}))}
+      cause={agentBlocked&&s.requiredAction?trText(s.reason):undefined} reason={actionText(n,s)} busy={busy} reply={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"answer",submissionId:s.questionId,suggestion}))}
       retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
-    {n.kind==="agent"&&s.phase==="waiting"&&s.pendingSubmission&&!closed&&<ActionCard c={c} tone={palette.needs_input} icon="ClipboardCheck" title={nodeStatusLabel(s,n.kind)}>
-      <Markdown>{s.pendingSubmission.summary}</Markdown>
-      <SubmissionEvidence key={s.pendingSubmission.id} c={c} run={r} node={n}
-        record={{visit:s.pendingSubmission.visit, receipts:s.pendingSubmission.receipts??[], artifacts:s.pendingSubmission.artifacts??[]}}/>
-      <Review key={s.pendingSubmission.id} c={c} run={r} node={n} refresh={refresh}/>
-    </ActionCard>}
     {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host} remote={owner}
       run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
     {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={palette.needs_input} icon="Scale" title={nodeStatusLabel(s,n.kind)}>

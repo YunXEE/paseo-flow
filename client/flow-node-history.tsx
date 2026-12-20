@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
-import { deliveryReview, type Artifact, type Execution, type FlowNode, type Message, type Run } from "../shared/flow";
+import { deliveryReview, itemsAt, type Artifact, type Execution, type FlowNode, type Message, type Run } from "../shared/flow";
 import { DeliveryRecord } from "./flow-delivery-record";
 import { DeliveryCard } from "./flow-delivery-card";
 import { nodeHistory, shownAuthor, shownText } from "./flow-history";
@@ -54,13 +54,13 @@ interface HistoryProps {
 }
 // The delivered items and files of one visit. Commits stay out of the card, as in the Flow design: 节点更改 shows them.
 export function SubmissionEvidence({c,run,node,record}:Pick<HistoryProps,"c"|"run"|"node"> & {
-  record:Pick<Visit,"visit"|"receipts"|"artifacts">;
+  record:Pick<Visit,"visit"|"receipts"|"artifacts">&{requirementsVersion?:number};
 }) {
   const [preview,show]=useState<Artifact|null>(null);
   const failure=useFailure();
   const remote=node.kind==="agent"?node.remote:undefined;
   const binding=run.states[node.id].remoteVisits?.find(value=>value.visit===record.visit);
-  const items=node.kind==="agent"?node.deliverables??[]:[];
+  const items=node.kind==="agent"?itemsAt(run,node,record.visit,record.requirementsVersion):[];
   const previewed=new Set<Artifact>();
   const showArtifact=(a:Artifact)=>show(preview?.sha===a.sha&&preview.path===a.path?null:a);
   return <>
@@ -70,13 +70,13 @@ export function SubmissionEvidence({c,run,node,record}:Pick<HistoryProps,"c"|"ru
         if(file)previewed.add(file);
         return <View key={r.itemId+"-"+i} style={{gap:4,alignItems:"flex-start"}}>
           <Text style={{color:c.foreground,fontSize:13,lineHeight:20,fontWeight:"600"}}>{item?.name??r.itemId}</Text>
-          {!!item?.des&&<Text style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{item.des}</Text>}
-          {r.evidence?.map((fact,j)=><View key={j} style={{gap:3}}>
-            <Text selectable style={{color:c.foregroundMuted,fontSize:12}}>{item?.criteria?.[j]}</Text>
-            <Text selectable style={{color:c.foreground,fontSize:13}}>{tr("已举证")} · {fact}</Text>
+          {!!item?.des&&<Text selectable style={{color:c.foregroundMuted,fontSize:12,lineHeight:18}}>{item.des}</Text>}
+          {r.evidence?.map((fact,j)=><View key={j} style={{alignSelf:"stretch",flexDirection:"row",flexWrap:"wrap",gap:8,alignItems:"baseline"}}>
+            {!!item?.criteria?.[j]&&<Text selectable style={{flexGrow:1,flexBasis:112,color:c.foregroundMuted,fontSize:12}}>{item.criteria[j]}</Text>}
+            <Text selectable accessibilityLabel={tr("已举证")+" · "+fact} style={{flexShrink:1,color:c.foreground,fontSize:14}}>{fact}</Text>
           </View>)}
           {r.ci&&<Text selectable style={{color:c.foregroundMuted,fontSize:12}}>CI · {r.ci.sha.slice(0,12)} · #{r.ci.attempt} · {r.ci.jobs.join(" / ")}</Text>}
-          {r.source&&<Text selectable style={{color:c.foregroundMuted,fontSize:12}}>{r.source.kind==="git"?"Git · "+r.source.commit.slice(0,12):
+          {r.source&&!(r.source.kind==="git"&&r.source.commit===r.ci?.sha)&&<Text selectable style={{color:c.foregroundMuted,fontSize:12}}>{r.source.kind==="git"?"Git · "+r.source.commit.slice(0,12):
             r.source.kind==="lfs"?"LFS · "+r.source.oid.slice(0,12):tr("本地快照")+" · "+r.source.sha.slice(0,12)}</Text>}
           {file?<Button c={c} size="sm" tone="outline" title={file.path} icon="FileText" active={preview?.sha===file.sha} onPress={()=>showArtifact(file)}/>:
             url?<Text accessibilityRole="link" selectable style={{color:statusPalette(c).running,fontSize:13,textDecorationLine:"underline"}}

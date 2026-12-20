@@ -1,7 +1,9 @@
 import {useRef,useState} from "react";
 import {Text,View} from "react-native";
-import {attentionLabels,humanAction,reviseDelivery,type Run,type WorkNode} from "../shared/flow";
-import {Button,Field,Group,Label,phaseTones,useFailure,type Colors} from "./flow-ui";
+import {Icon,Markdown} from "@getpaseo/plugin/client/ui";
+import type {PluginHostNavigationActions} from "@getpaseo/plugin/client";
+import {attentionLabels,humanAction,isWaitingForJoin,reviseDelivery,type Run,type WorkNode} from "../shared/flow";
+import {Button,Card,Field,Group,Label,phaseTones,useFailure,type Colors} from "./flow-ui";
 import {Deliverables} from "./flow-deliverables";
 import {SubmissionEvidence} from "./flow-node-history";
 import {nodeHost,useHostRpc} from "./owner-rpc";
@@ -32,43 +34,75 @@ export function Review({c,run,node,refresh}:Props){
       <Button c={c} title={tr("要求修改")} icon="Reply" grow disabled={busy} onPress={()=>setNote("")}/>
     </Group>:<>
       <Field c={c} title={tr("退回原因")} multi value={note} maxLength={4000} onChange={setNote}/>
-      <Group><Button c={c} title={tr("退回原执行者")} tone="primary" grow disabled={busy||!note.trim()}
+      <Group><Button c={c} title={tr("确认退回")} tone="primary" grow disabled={busy||!note.trim()}
         onPress={()=>void submit(()=>act({...base,action:"return",suggestion:note.trim()}))}/>
       <Button c={c} title={tr("取消")} grow onPress={()=>setNote(null)}/></Group>
     </>}
   </>;
 }
 
-export function DeliveryDetails({c,run,node,refresh}:Props) {
+type Navigation={host?:string;openAgent?:PluginHostNavigationActions["openAgent"]};
+
+function NativeQuestions({c,run,node,openAgent,host}:Omit<Props,"refresh">&Navigation) {
+  const s=run.states[node.id];
+  const questions=s.questions?.filter(q=>q.visit===s.visit);
+  if (!questions?.length || run.status!=="active" || s.archived || !["running","waiting"].includes(s.phase)) return null;
+  const destination=run.replica?.owners[node.id]??node.remote?.hostId??host;
+  const agentId=s.agentId;
+  return <Card c={c}>
+    <Group><Icon name="MessageSquare" size={16} color={phaseTones(c).waiting}/>
+      <Text accessibilityRole="header" style={{color:phaseTones(c).waiting,fontSize:14,fontWeight:"500"}}>{tr(attentionLabels.reply)}</Text></Group>
+    {questions.map(q=><Text key={q.id} selectable style={{fontSize:14,color:c.foreground}}>{q.text}</Text>)}
+    {openAgent&&agentId?<Button c={c} title={tr("在原会话回复")} icon="ArrowUpRight" tone="outline"
+      onPress={()=>openAgent({agentId,serverId:destination})}/>:<Label c={c} muted>{tr("请在 Paseo 原会话回复")}</Label>}
+  </Card>;
+}
+
+export function DeliveryDetails({c,run,node,refresh,host,openAgent}:Props&Navigation) {
   const s=run.states[node.id],version=s.requirementsVersion??1;
   const revise=useHostRpc(reviseDelivery,nodeHost(run,node.id));
   const {busy,submit}=useSubmit(refresh);
   const [items,change]=useState(node.deliverables??[]),[editing,edit]=useState(false);
   const round=s.rounds?.find(v=>v.visit===s.visit);
-  const possible=run.status==="active"&&!run.replica&&!node.remote&&s.visit>0&&["running","waiting","blocked"].includes(s.phase)&&!s.archived;
-  const next=node.next.map(id=>run.graph.nodes.find(n=>n.id===id)?.name).join(" · ");
-  return <View style={{gap:8}}>
-    {!!round&&<Label c={c} muted>{tr("工作区第 {n} 轮 · 交付要求 v{version}",{n:round.round,version})}</Label>}
-    {(s.phase==="running"||s.phase==="waiting")&&!!s.questions?.length&&<View style={{gap:4}}>
-      <Label c={c}><Text style={{color:phaseTones(c).waiting}}>{tr(attentionLabels.reply)}</Text> · {tr("请在 Paseo 原会话回复")}</Label>
-      {s.questions.map(q=><Text key={q.id} selectable style={{color:c.foreground}}>{q.text}</Text>)}
-    </View>}
-    {s.returned?.map(({candidate,note})=><Returned key={candidate.id} c={c} run={run} node={node} candidate={candidate} note={note}/>)}
-    {possible&&(!editing?<Button c={c} size="sm" tone="outline" title={tr("修改本次交付要求")} onPress={()=>edit(true)}/>:
-      <View style={{gap:10,padding:12,borderRadius:10,borderWidth:1,borderColor:c.border}}>
-        <Label c={c}>{tr("只影响本次运行，待验收的交付会退回。阻断节点仍需重试。")}</Label>
-        {!!next&&<Label c={c} muted>{tr("直接下游 · {next}",{next})}</Label>}
-        <Deliverables c={c} items={items} change={change}/>
-        <Group>
-          <Button c={c} title={tr("应用到本次运行")} tone="primary" grow
-            disabled={busy||!items.length||JSON.stringify(items)===JSON.stringify(node.deliverables??[])}
-            onPress={()=>void submit(()=>revise({
-              run:run.id,node:node.id,visit:s.visit,version,candidate:s.pendingSubmission?.id,items
-            }))}/>
-          <Button c={c} title={tr("取消")} disabled={busy} onPress={()=>{edit(false);change(node.deliverables??[]);}}/>
-        </Group>
-      </View>)}
+  const current=run.status==="active" && !s.archived && s.visit>0 && !isWaitingForJoin(s);
+  const possible=current&&(!node.remote||!!run.replica)&&!run.remoteSource&&["running","waiting","blocked"].includes(s.phase);
+  const candidate=current&&s.phase==="waiting"?s.pendingSubmission:undefined;
+  const next=node.next.map(id=>run.graph.nodes.find(n=>n.id===id)?.name).filter(Boolean).join(" · ");
+  const changeRequirements=possible&&<Button c={c} size="sm" tone="outline" label={tr("修改本次交付要求")}
+    title={tr("修改要求")} onPress={()=>{change(node.deliverables??[]);edit(true);}}/>;
+  const context=<View style={{flex:1,minWidth:0}}>
+    <Label c={c} muted>{round?tr("第 {n} 轮 · 交付要求 v{version}",{n:round.round,version}):tr("交付要求 v{version}",{version})}</Label>
   </View>;
+  return <>
+    <NativeQuestions c={c} run={run} node={node} host={host} openAgent={openAgent}/>
+    {possible&&editing?<Card c={c}>
+      <Group><Label c={c}>{tr("修改本次交付要求")}</Label>{context}</Group>
+      <Label c={c} muted>{tr("只影响本次运行，待验收的交付会退回。阻断节点仍需重试。")}</Label>
+      {!!next&&<Label c={c} muted>{tr("直接下游 · {next}",{next})}</Label>}
+      <Deliverables c={c} items={items} change={change}/>
+      <Group>
+        <Button c={c} title={tr("取消")} grow disabled={busy} onPress={()=>{edit(false);change(node.deliverables??[]);}}/>
+        <Button c={c} title={tr("应用到本次运行")} tone="primary" grow
+          disabled={busy||!items.length||JSON.stringify(items)===JSON.stringify(node.deliverables??[])}
+          onPress={()=>void submit(async()=>{
+            await revise({run:run.id,node:node.id,visit:s.visit,version,candidate:s.pendingSubmission?.id,items});
+            edit(false);
+          })}/>
+      </Group>
+    </Card>:candidate?<Card c={c}>
+      <Group>
+        <Icon name="ClipboardCheck" size={16} color={c.statusWarning}/>
+        <Text accessibilityRole="header" style={{fontSize:14,fontWeight:"500",color:c.statusWarning}}>{tr("待验收")}</Text>
+        {context}{changeRequirements}
+      </Group>
+      <Markdown>{candidate.summary}</Markdown>
+      <SubmissionEvidence key={"evidence-"+candidate.id} c={c} run={run} node={node} record={{
+        visit:candidate.visit,requirementsVersion:candidate.requirementsVersion,
+        receipts:candidate.receipts??[],artifacts:candidate.artifacts??[]}}/>
+      <Review key={"review-"+candidate.id} c={c} run={run} node={node} refresh={refresh}/>
+    </Card>:(possible||!!round)&&<Group>{context}{changeRequirements}</Group>}
+    {s.returned?.map(({candidate,note},i)=><Returned key={candidate.id??i} c={c} run={run} node={node} candidate={candidate} note={note}/>)}
+  </>;
 }
 function Returned({c,run,node,candidate,note}:Pick<Props,"c"|"run"|"node">&{
   candidate:NonNullable<Run["states"][string]["pendingSubmission"]>;note:string;
@@ -77,6 +111,6 @@ function Returned({c,run,node,candidate,note}:Pick<Props,"c"|"run"|"node">&{
   return <>
     <Button c={c} size="sm" tone="ghost" title={tr("退回稿 · {note}",{note})} icon={open?"ChevronUp":"ChevronDown"} onPress={()=>toggle(!open)}/>
     {open&&<><Text selectable style={{color:c.foregroundMuted}}>{candidate.summary}</Text>
-      <SubmissionEvidence c={c} run={run} node={node} record={{visit:candidate.visit,receipts:candidate.receipts??[],artifacts:candidate.artifacts??[]}}/></>}
+      <SubmissionEvidence c={c} run={run} node={node} record={{visit:candidate.visit,requirementsVersion:candidate.requirementsVersion,receipts:candidate.receipts??[],artifacts:candidate.artifacts??[]}}/></>}
   </>;
 }

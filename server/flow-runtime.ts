@@ -919,13 +919,21 @@ export class FlowRuntime {
           !["running","waiting","blocked"].includes(s.phase) || isWaitingForJoin(s) || (s.requirementsVersion??1)!==version ||
           s.pendingSubmission?.id!==candidate)throw Error("交付要求或本次提交已变化，请刷新");
         this.requireOwner(r,nodeId);
-        if(r.replica || r.remoteSource || node.remote)throw Error("跨主机运行暂不支持修改交付要求");
+        if(r.remoteSource || (node.remote&&!r.replica))throw Error("旧版远端任务不支持修改交付要求");
         const before=node.deliverables??[];
         if(!items.length || JSON.stringify(items)===JSON.stringify(before))throw Error("请修改交付要求");
         if(items.some(i=>i.check?.type==="command" && !before.some(old=>old.id===i.id && JSON.stringify(old.check)===JSON.stringify(i.check))))
           throw Error("运行中不能新增或替换可执行命令");
+        const downstream=r.graph.nodes.filter(g=>g.kind==="webhook" && g.pullRequest && node.next.includes(g.id));
+        const bindings=downstream.map(g=>g.kind==="webhook" ? pullRequestInput(r.graph.nodes,g) : undefined);
         node.deliverables=items;
         validateNodeSettings(node,true,node);
+        downstream.forEach((gate,i)=>{
+          if (gate.kind!=="webhook") return;
+          const before=bindings[i], now=pullRequestInput(r.graph.nodes,gate);
+          if (before && (!now || now.item!==before.item || now.node!==before.node))
+            throw Error("请保留已绑定到下游监听的 PR 链接交付项");
+        });
         const reason="交付要求已更新至 v"+(version+1);
         (s.revisions??=[]).push({version,visit,reason,before,after:items});
         s.requirementsVersion=version+1;
@@ -966,11 +974,13 @@ export class FlowRuntime {
       this.store.update(id,r=>{
         const state=r.states[nodeId], pending=state?.pendingSubmission;
         const node=r.graph.nodes.find(n=>n.id===nodeId);
-        if(r.status!=="active" || node?.kind!=="agent" || state.phase!=="waiting" || !pending || state.visit!==visit || pending.visit!==visit ||
+        if(r.status!=="active" || node?.kind!=="agent" || state.phase!=="waiting" || state.archived || !pending || state.visit!==visit || pending.visit!==visit ||
+          (pending.requirementsVersion!==undefined && pending.requirementsVersion!==(state.requirementsVersion??1)) ||
           (pending.id && pending.id!==submissionId))throw Error("本次待验提交已经变化，请刷新");
         this.requireOwner(r,nodeId);
-        if (reviewItems(node.deliverables).length) {
-          if (!pending.id) throw Error("本次待验提交已经变化，请刷新");
+        if (reviewItems(node.deliverables).length && !pending.id) throw Error("本次待验提交已经变化，请刷新");
+        if (pending.id) {
+          if (pending.receipts?.some(receipt=>receipt.visit!==visit)) throw Error("交付清单与本轮任务不符");
           checkCandidate(node,pending.receipts??[]);
         }
         // A human confirms the complete candidate once. Old item-level audit records remain readable.
@@ -1091,7 +1101,7 @@ export class FlowRuntime {
         if(!block && s.questions?.length)throw Error("请先处理 Paseo 原生提问");
         if(!block && needsReview(r,node)){
           s.phase="waiting";s.reason="待用户验收";
-          s.pendingSubmission={id:randomUUID(),visit,summary:result,receipts,commits,artifacts:previews};
+          s.pendingSubmission={id:randomUUID(),visit,requirementsVersion:s.requirementsVersion??1,summary:result,receipts,commits,artifacts:previews};
           append(r,"system",node.name,"提交待验 · "+result,a.node);
           return "pending" as const;
         }

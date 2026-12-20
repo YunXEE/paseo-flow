@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { dbSchema, isWaitingForJoin, type Database, type Run } from "../shared/flow";
@@ -64,6 +65,15 @@ export class FlowStore {
     for (const current of next.runs) {
       if (run && run!==current.id) continue;
       const previous=this.db.runs.find(item=>item.id===current.id);
+      if (current.replica) {
+        // Replicate changes to our own states only. Importing a peer or updating an
+        // acknowledgement must not advance the mirror and trigger a feedback loop.
+        for (const [id,state] of Object.entries(current.states)) {
+          if (current.replica.owners[id]!==current.replica.self) continue;
+          const old=previous?.states[id];
+          if (!isDeepStrictEqual(old,state)) state.ownerRevision=(old?.ownerRevision??0)+1;
+        }
+      }
       if (!previous || current.decisionRevision===previous.decisionRevision) continue;
       const changes=new Map(previous.decisionChanges?.map(change=>[change.id,change]));
       const before=new Map(previous.decisions?.map(item=>[item.id,item]));

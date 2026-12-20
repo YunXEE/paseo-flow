@@ -1,5 +1,11 @@
 // English for Flow's interface. Each key is the Chinese text in the code; see client/i18n.ts.
 export const en: Readonly<Record<string, string>> = {
+  "旧版远端任务不支持修改交付要求": "Delivery requirements cannot be changed for a legacy remote task",
+  "请保留已绑定到下游监听的 PR 链接交付项": "Keep the pull request link used by the downstream listener",
+  "确认退回": "Return for changes",
+  "修改要求": "Edit requirements",
+  "第 {n} 轮 · 交付要求 v{version}": "Round {n} · Requirements v{version}",
+  "在原会话回复": "Reply in the session",
   "完成": "Done",
   "关闭": "Close",
   "搜索": "Search",
