@@ -41,6 +41,10 @@ export async function preserveFile(directory:string,base:string,r:Receipt):Promi
   return {kind:"snapshot",sha};
 }
 
+export function itemsAt(run:Run,node:Extract<Run["graph"]["nodes"][number],{kind:"agent"}>,visit:number) {
+  return run.states[node.id].revisions?.find(change=>change.visit>visit)?.before ?? node.deliverables ?? [];
+}
+
 // Only actual incoming edges count. Older ancestors remain available in the journal.
 export function inputsFor(run:Run,node:string){
   const state=run.states[node];
@@ -48,8 +52,9 @@ export function inputsFor(run:Run,node:string){
     const source=run.graph.nodes.find(n=>n.id===id);
     if(source?.kind!=="agent")throw Error("找不到上游交付节点");
     const receipts=run.states[id].receipts.filter(r=>r.visit===visit);
-    if(receipts.length!==(source.deliverables?.length??0))throw Error("缺少上游交付，请恢复来源");
-    const expected=new Map(source.deliverables?.map(i=>[i.id,i]));
+    const items=itemsAt(run,source,visit);
+    if(receipts.length!==items.length)throw Error("缺少上游交付，请恢复来源");
+    const expected=new Map(items.map(i=>[i.id,i]));
     return receipts.map(receipt=>{
       const item=expected.get(receipt.itemId);
       if(!item)throw Error("上游交付清单与本轮任务不符");
@@ -71,7 +76,7 @@ export function inputGuidance(node:Parameters<typeof readNodeGuidance>[0]) {
   return {constraints:constraints.map(convert),encouragements:encouragements.map(convert)};
 }
 
-async function verifyCopy(path:string,sha:string,bytes:number) {
+export async function verifyCopy(path:string,sha:string,bytes:number) {
   const info=await lstat(path);
   if(!info.isFile()||info.size!==bytes)throw Error("上游原件长度与回执不符");
   const hash=createHash("sha256");
@@ -95,11 +100,11 @@ async function exportBlob(base:string,ref:Extract<DeliverySource,{kind:"git"}>,p
 export async function materializeInput(directory:string,base:string,r:Receipt) {
   const {source:ref,sha256,bytes}=r;
   if(!ref||ref.kind==="lfs")throw Error("没有可供读取的交付原件");
-  if(!sha256||!/^[a-f0-9]{64}$/.test(sha256)||!bytes||!Number.isSafeInteger(bytes)||
+  if(!sha256||!/^[a-f0-9]{64}$/.test(sha256)||bytes===undefined||bytes<0||!Number.isSafeInteger(bytes)||
     (ref.kind==="snapshot"&&ref.sha!==sha256))throw Error("上游文件回执无效");
   const folder=join(directory,"inputs"),path=join(folder,sha256);
   const result={path,sha256,bytes,name:r.value};
-  try {await verifyCopy(path,sha256,bytes);return result;}
+  try {await verifyCopy(path,sha256,bytes);await chmod(path,0o400);return result;}
   catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
   await mkdir(folder,{recursive:true,mode:0o700});
   const temp=join(folder,randomUUID()+".tmp");
@@ -107,6 +112,7 @@ export async function materializeInput(directory:string,base:string,r:Receipt) {
     if(ref.kind==="git")await exportBlob(base,ref,temp);
     else await pipeline(createReadStream(join(directory,ref.sha)),createWriteStream(temp,{flags:"wx",mode:0o600}));
     await verifyCopy(temp,sha256,bytes);
+    await chmod(temp,0o400);
     try {await link(temp,path);}
     catch(e){
       if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;

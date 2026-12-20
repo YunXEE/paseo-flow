@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View, type TextInputProps } from "react-native";
 import { guidanceValueLimits, maxGuidanceItems, readNodeGuidance, type NodeGuidance, type WorkNode } from "../shared/flow";
 import { useWorkspaceSkills } from "./flow-skill-catalog";
-import { AddRow, Button, Input, Row, Segmented, mono, type Colors } from "./flow-ui";
+import { AddRow, Button, Input, Row, Segmented, ToggleRow, mono, type Colors } from "./flow-ui";
 import { tr } from "./i18n";
 
 const groups = { constraints:"约束", encouragements:"鼓励" } as const;
@@ -101,11 +101,15 @@ export function GuidanceFields({c,node,hostId,cwd,provider,edit,only}:Props) {
       event.preventDefault();chooseSkill(matches[selected].name);
     }
   };
-  if (!edit && !items.constraints.length && !items.encouragements.length) return null;
+  if (!edit && !items.constraints.length && !items.encouragements.length && !node.encourageSubagents) return null;
   const notice=error || (item && duplicateMessage(item));
   return <View testID="flow-node-guidance" style={{gap:8,minWidth:0}}>
     {!only&&<Segmented<Group> c={c} size="sm" value={group} onChange={key=>{if(group!==key){setGroup(key);openItem(null);}}}
       items={(Object.keys(groups) as Group[]).map(key=>({key,title:tr(groups[key])}))}/>}
+    {group==="encouragements"&&<View style={{paddingVertical:6}}>
+      <ToggleRow c={c} title={tr("鼓励使用子代理")} value={!!node.encourageSubagents} disabled={!edit}
+        onChange={on=>edit?.({encourageSubagents:on||undefined})}/>
+    </View>}
     {entries.map((entry,i)=>i===editing?<View key={i} style={{gap:6}}>
       <Input c={c} autoFocus accessibilityLabel={tr("编辑第 {v} 条{label}",{v:(i+1),label})} value={display(entry)}
         placeholder={tr("填写{label}，或输入 / 选择 Skill",{label})} multiline

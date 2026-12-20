@@ -144,7 +144,7 @@ test("声明、排队、交付检查与释放走完整个运行时", async t => 
   store.change(db => db.runs.push(run));
   const runtime = new FlowRuntime(store, 0);
   t.after(async () => { runtime.dispose(); await rm(dir, { recursive: true, force: true }); });
-  runtime.useOptions(() => ({ claims: true, holdMinutes: 60, lfs: false }));
+  runtime.useOptions(() => ({ claims: true, holdMinutes: 60, lfs: false, reviewEnabled: true, reviewMinutes: 30 }));
   runtime.attach(api);
   await runtime.tick();
   const a = run.states.a.agentId!, b = run.states.b.agentId!;

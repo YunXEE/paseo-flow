@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ScrollView, Text, View, type TextInput } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { drawingEntries, canEditPendingNode, maxFlowNodes, runNodeHosts, type Drawing, type FlowNode, type Run } from "../shared/flow";
 import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
 import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
-import { Button, Field, Input, Label, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodeStatusLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Button, Field, Label, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodeStatusLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { OverviewFields, RenameFlow } from "./flow-overview-fields";
 import { createDraftNode, WorkFields, type ProfileList } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
@@ -39,7 +40,8 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const [dragged,setDragged]=useState<number|null>(null);
   const [notice,setNotice]=useState("");
   const copied=useSyncExternalStore(subscribeClipboard,clipboardSnapshot,clipboardSnapshot);
-  const lastSize=useRef<number|null>(null),titleInput=useRef<TextInput>(null);
+  const lastSize=useRef<number|null>(null);
+  const [rename,setRename]=useState(false),[lastNode,setLastNode]=useState<string>();
   const wide=width>=800;
   const panelWidth=Math.max(280,Math.min(dragged??preferredWidth,width-340));
   function resize(w:number){const next=Math.round(Math.max(280,Math.min(w,width-340)));lastSize.current=next;setDragged(next);}
@@ -71,8 +73,10 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   function modify(id:string,fn:(v:FlowNode)=>FlowNode,group?:string){change({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)},group);}
   function edit(v:Partial<FlowNode>){if(n&&!settingsLocked)modify(n.id,old=>({...old,...v} as FlowNode),n.id+":"+Object.keys(v).sort().join(","));}
   function pick(s:Selection){
+    if (n && !s) setLastNode(n.id);
     select(s);
     setNotice("");
+    if(!wide && !runEdit && (!s || "node" in s))showDetails(true);
     if(s&&"node" in s&&typeof s.node==="string")runEdit?.onSelectNode?.(s.node);
   }
   const shared=runEdit?.selectedNode;
@@ -161,9 +165,9 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
       <Label c={c}>{nameOf(edge.source)} → {nameOf(edge.target)}</Label>
       <Label c={c} muted>{tr("出口 · {v}",{v:tr(outletName[edge.port])})}</Label></>:
       selectedNodes.length>1?<><SectionHeader c={c} title={tr("已选中 {v} 个节点",{v:selectedNodes.length})}/>
-        <Label c={c} muted>{tr("拖动其中任一节点移动整组。")}</Label></>:<><SectionHeader c={c} title={tr("Flow 属性")}/>
-        {!runEdit&&<Field c={c} title={tr("Flow 目标")} value={g.goal??""} autoGrow minHeight={78} maxLength={4000}
-          onChange={goal=>change({...g,goal:goal||undefined},"goal")}/>}
+        <Label c={c} muted>{tr("拖动其中任一节点移动整组。")}</Label></>:<>
+        {runEdit?<SectionHeader c={c} title={tr("运行图")}/>:<OverviewFields c={c} graph={g} profiles={profiles} change={change}
+          back={lastNode&&g.nodes.some(node=>node.id===lastNode)?()=>pick({node:lastNode}):undefined}/>}
         <Label c={c} muted>{tr("起点 · {v}",{v:(entries.map(nameOf).join("、")||tr("待添加"))})}</Label>
         <Label c={c} muted>{tr("{v} 个节点 · {v2} 条连线",{v:g.nodes.length,v2:allLinks.length})}</Label>
         <Label c={c} muted>{runEdit?(readOnly?tr("选择节点查看运行状态和出线。"):tr("从工具栏选择节点，在画布空白处点击放置。")):tr("选择节点，编辑任务、交付内容和 Agent Profile。")}</Label></>}
@@ -184,12 +188,16 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     {(!runEdit||actions)&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
       {!runEdit&&<View style={{flexDirection:"row",alignItems:"center",flexGrow:1,flexShrink:1,flexBasis:wide?260:170,maxWidth:wide?420:undefined,
         minWidth:140,gap:4}}>
-        <Input ref={titleInput} c={c} flush accessibilityLabel={tr("Flow 名称")} value={g.name} onChangeText={name=>change({...g,name},"name")} maxLength={100}
-          placeholder={tr("输入 Flow 名称")} style={{flex:1,minWidth:0}} inputStyle={{fontWeight:"500",fontSize:16,lineHeight:22,paddingHorizontal:8,paddingVertical:5}}/>
-        <Button c={c} size="sm" tone="ghost" iconOnly icon="Pencil" title={tr("重命名 Flow")} onPress={()=>titleInput.current?.focus()}/>
+        <Text accessibilityRole="header" numberOfLines={1} style={{flex:1,minWidth:0,color:c.foreground,fontWeight:"500",fontSize:16}}>{g.name||tr("新 Flow")}</Text>
+        <Button c={c} size="sm" tone="ghost" iconOnly icon="Pencil" title={tr("重命名 Flow")} onPress={()=>setRename(true)}/>
       </View>}
-      {!!actions&&<View style={{flexDirection:"row",alignItems:"center",gap:8,marginLeft:"auto"}}>{actions}</View>}
+      <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8,marginLeft:"auto",maxWidth:"100%"}}>
+        {!runEdit&&<Button c={c} testID="flow-open-general" size="sm" tone="ghost" icon="SlidersHorizontal" title={tr("通用设置")}
+          active={!selected&&(wide||details)} onPress={()=>{pick(null);showDetails(true);}}/>}
+        {actions}
+      </View>
     </View>}
+    {rename&&<RenameFlow c={c} name={g.name} close={()=>setRename(false)} save={name=>change({...g,name})}/>}
     <View pointerEvents={busy?"none":"auto"} style={{flex:1,minWidth:0,minHeight:0,flexDirection:wide?"row":"column",gap:wide?0:5}}>
       {(!runEdit||width>0)&&<FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit?.run.states} delivered={delivered} readOnly={readOnly}
         removableLinks={removableLinks} disconnect={disconnect}

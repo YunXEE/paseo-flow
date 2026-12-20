@@ -210,6 +210,7 @@ export function receiveReplica(run: Run, payload: ReplicaPayload): boolean {
     settleRun(run);
     changed = changed || status !== run.status || messages !== run.messages.length;
   }
+  if (changed) peer.syncedAt = new Date().toISOString();
   return changed;
 }
 

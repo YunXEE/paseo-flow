@@ -7,7 +7,7 @@ export function reviewItems(items:DeliveryItem[] = []) {
 export function needsReview(run:Run,node:WorkNode) {
   const items=node.deliverables??[];
   if(reviewItems(items).length)return true;
-  // Preserve pre-1.7.2 templates (including their downstream decision nodes).
+  // Preserve templates authored before explicit per-item review (including their downstream decision nodes).
   return !hasHumanGate(run,node) && (!items.length || items.some(i=>!i.check && i.manualReview===undefined));
 }
 

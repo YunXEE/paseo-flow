@@ -193,7 +193,7 @@ export function AddRow({c,title,onPress,disabled=false}:{c:Colors;title:string;o
     <Text style={{color:c.foregroundMuted,fontSize:14}}>{title}</Text>
   </Pressable>;
 }
-export interface DialogAction { title:string; tone?:ButtonTone; onPress:()=>void }
+export interface DialogAction { title:string; tone?:ButtonTone; disabled?:boolean; onPress:()=>void }
 /**
  * Paseo's dialog, centered on a desktop and a sheet on a phone: a message over a row of buttons that share its width.
  * Closing it any other way, by Escape, the backdrop, or its close button, is `onClose`.
@@ -203,7 +203,7 @@ export function Dialog({c,title,message,actions,busy=false,error,onClose}:{c:Col
   const body=<>
     {typeof message==="string"?<Text style={{color:c.foreground,fontSize:14,lineHeight:21}}>{message}</Text>:message}
     {!!error&&<Text accessibilityRole="alert" selectable style={{color:c.statusDanger,fontSize:12,lineHeight:17}}>{error}</Text>}
-    <Group>{actions.map(a=><Button key={a.title} c={c} title={a.title} tone={a.tone} grow disabled={busy} onPress={a.onPress}/>)}</Group>
+    <Group>{actions.map(a=><Button key={a.title} c={c} title={a.title} tone={a.tone} grow disabled={busy||a.disabled} onPress={a.onPress}/>)}</Group>
   </>;
   const Shell=Modal as ModalComponent|undefined;
   if(Shell)return <Shell title={title} open onOpenChange={open=>{if(!open&&!busy)onClose();}}><Shell.Content>{body}</Shell.Content></Shell>;

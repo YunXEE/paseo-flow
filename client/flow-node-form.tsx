@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 import { getPaseoClient, useHosts, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { catalogRpc, gitBranchesRpc, profilesRpc, projectWorktreesRpc, relaySource, upstreamAgents, type BranchChoice, type FlowNode, type ProfileChoice, type WorkNode, type WorktreeChoice } from "../shared/flow";
-import { Button, DropdownTrigger, Field, Label, MenuItem, SectionHeader, Segmented, ToggleRow, key, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Button, DropdownTrigger, Field, Label, MenuItem, Segmented, ToggleRow, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { MenuField, MenuLabel, Popover } from "./popover";
 import { Deliverables } from "./flow-deliverables";
 import { GuidanceFields, type GuidanceGroup } from "./flow-guidance-fields";
@@ -21,6 +21,30 @@ export function createDraftNode(kind:FlowNode["kind"],position:Point):FlowNode {
 
 export interface ProfileList {
   choices:ProfileChoice[]; loading:boolean; error?:string; refresh:()=>void;
+}
+/** Profiles always come from the host. A suggested profile is optional and never changes the node's own binding. */
+export function ProfileField({c,profiles,selected,multiple=false,choose}:{
+  c:Colors;profiles:ProfileList;selected:readonly string[];multiple?:boolean;choose:(id:string)=>void;
+}) {
+  const [open,setOpen]=useState(false);
+  const chosen=multiple?undefined:profiles.choices.find(p=>p.id===selected[0]);
+  const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
+  return <View style={{gap:8,minWidth:0}}>
+    <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+      <Text style={{color:c.foregroundMuted,fontSize:14,flex:1}}>Paseo Agent Profile</Text>
+      <Button c={c} size="sm" tone="ghost" icon="RotateCw" title={profiles.loading?tr("读取中…"):tr("刷新")}
+        label={tr("刷新 Agent Profiles")} disabled={profiles.loading} onPress={profiles.refresh}/>
+    </View>
+    {!!profiles.choices.length&&<Select c={c} label={multiple?tr("选择建议子代理"):tr("选择 Agent Profile")} value={chosen?.name??tr("选择 Paseo Agent Profile")} open={open} setOpen={setOpen}>
+      {profiles.choices.map(p=><MenuItem key={p.id} c={c} title={p.name} detail={describe(p)} selected={selected.includes(p.id)}
+        onPress={()=>{choose(p.id);setOpen(false);}}/>)}
+    </Select>}
+    {chosen&&<Label c={c} muted>{describe(chosen)}</Label>}
+    {!multiple&&!profiles.loading&&!profiles.error&&!!selected[0]&&!chosen&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("原 Profile 在此主机已不可用，请重新选择。")}</Text>}
+    {profiles.error?<Text style={{color:c.statusDanger,fontSize:12}}>{profiles.error}</Text>:
+      !profiles.choices.length?<Label c={c} muted>{profiles.loading?tr("正在读取主机配置…"):tr("此主机暂无 Agent Profile。在 Paseo 设置的 Agent Profiles 中新建后，点刷新。")}</Label>:
+      multiple?<Label c={c} muted>{tr("可多选，点击铅笔编辑用途。")}</Label>:null}
+  </View>;
 }
 /** A form field's select: the shared dropdown trigger across the field, and its choices in a menu as wide as the field. */
 function Select({c,label,value,open,setOpen,disabled=false,children}:{c:Colors;label:string;value:string;open:boolean;setOpen:(open:boolean)=>void;
@@ -197,7 +221,6 @@ function NodeWorkTabs({c,node,hostId,edit,cwd,provider}:{c:Colors;node:WorkNode;
  */
 export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;nodes:readonly FlowNode[];node:WorkNode;hostId:string;
   hosts?:readonly string[];edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
-  const [showProfiles,setShowProfiles]=useState(false);
   const [showHosts,setShowHosts]=useState(false);
   const [,updateHosts]=useReducer((value:number)=>value+1,0);
   useEffect(()=>hostRpcSources.subscribe(()=>updateHosts()),[]);
@@ -252,7 +275,6 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
   function chooseHost(value?:string) {
     setShowHosts(false);
     if (value===remote?.hostId) return;
-    setShowProfiles(false);
     edit({remote:value?{hostId:value,mode:"new"}:undefined,workspaceId:"",profileId:"",provider:undefined,worktree:undefined,reuse:undefined,relay:undefined,checkout:undefined});
   }
   const relaying=node.relay!==undefined;
@@ -284,7 +306,6 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
   const workspaceField=(label:string)=><WorkspaceField c={c} label={label} workspaces={workspaces} workspaceId={node.workspaceId}
     select={workspaceId=>{if(workspaceId!==node.workspaceId)edit({workspaceId});}}/>;
   const chosen=profiles.choices.find(p=>p.id===node.profileId);
-  const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
   return <>
     <NodeWorkTabs c={c} node={node} edit={edit} hostId={remote?.hostId??hostId}
       cwd={node.checkout?.path??workspaces.find(w=>w.id===node.workspaceId)?.cwd??projectChoices?.find(project=>project.projectId===node.worktree?.projectId)?.root}
@@ -316,17 +337,9 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
         chooseWorktree={path=>{if(pickedProject)chooseCheckout({projectId:pickedProject,path});}}/>}
       </>}
     </View>
-    <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
-      <SectionHeader c={c} title="Agent Profile" trailing={<Button c={c} size="sm" tone="ghost" icon="RotateCw" title={profiles.loading?tr("读取中…"):tr("刷新")}
-        label={tr("刷新 Agent Profiles")} disabled={profiles.loading} onPress={profiles.refresh}/>}/>
-      {!!profiles.choices.length&&<Select c={c} label={tr("选择 Agent Profile")} value={chosen?.name??tr("选择 Paseo Agent Profile")} open={showProfiles} setOpen={setShowProfiles}>
-        {profiles.choices.map(p=><MenuItem key={p.id} c={c} title={p.name} detail={describe(p)} selected={p.id===node.profileId}
-          onPress={()=>{edit({profileId:p.id,provider:undefined});setShowProfiles(false);}}/>)}
-      </Select>}
-      {chosen&&<Label c={c} muted>{describe(chosen)}</Label>}
-      {!profiles.loading&&!profiles.error&&node.profileId&&!chosen&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("原 Profile 在此主机已不可用，请重新选择。")}</Text>}
-      {profiles.error?<Text style={{color:c.statusDanger,fontSize:12}}>{profiles.error}</Text>:
-        !profiles.choices.length&&<Label c={c} muted>{profiles.loading?tr("正在读取主机配置…"):tr("此主机暂无 Agent Profile。在 Paseo 设置的 Agent Profiles 中新建后，点刷新。")}</Label>}
+    <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:12}}>
+      <ProfileField key={remote?.hostId??hostId} c={c} profiles={profiles} selected={node.profileId?[node.profileId]:[]}
+        choose={profileId=>edit({profileId,provider:undefined})}/>
     </View>
   </>;
 }

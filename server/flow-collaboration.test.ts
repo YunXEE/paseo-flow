@@ -9,6 +9,8 @@ import { append, enter, makeRun } from "./flow-engine";
 import { flowChatPage } from "./flow-plugin";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
+import { defaultFlowOptions, flowOptionsSchema, reviewMinutesValue } from "../shared/flow-settings";
+import { drawingSchema, runNodeSettings, replaceRunNodeSettings } from "../shared/flow";
 
 const agentNode=(id:string,next:string[]=[]):WorkNode=>({
   id,name:id,x:0,y:0,kind:"agent",join:"any",workspaceId:"ws",prompt:"执行 "+id,skill:"",next,
@@ -47,7 +49,7 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
   return {runtime,run,id,seed:seed.id,sent,attempts,failing,reopen,archived,directory};
 }
 
-test("Flow 回合总带当前决策与相邻图，普通群聊不推送，旧存档可定向点名及答问",async t=>{
+test("Flow 启动只提示按需查询，不灌入决策和相邻图，旧存档仍可点名及答问",async t=>{
   const a=agentNode("A",["B"]), b=agentNode("B"), c=agentNode("C");
   a.deliverables=[{id:"proof",name:"交接说明",des:"说明下一步",check:{type:"url"}}];
   const f=await fixture(t,[a,b,c],["A","C"]);
@@ -56,8 +58,11 @@ test("Flow 回合总带当前决策与相邻图，普通群聊不推送，旧存
   const rt=f.reopen();
   const aId=f.id("A"), cId=f.id("C");
   const brief=f.sent.find(m=>m.agent===aId)!.text;
-  assert.match(brief,/起点 → 【A】 → B/);
-  assert.match(brief,/SG 是唯一播放入口/);
+  assert.doesNotMatch(brief,/起点 → 【A】 → B|相邻节点|SG 是唯一播放入口|"check"|说明下一步/);
+  assert.match(brief,/flow_read_node/);
+  assert.match(brief,/flow_read_decisions/);
+  assert.match(brief,/flow_read_graph/);
+  assert.doesNotMatch(brief,/子代理|flow_read_overview/);
   assert.doesNotMatch(brief,/测试聊天频道旧消息/);
   const count=f.sent.length;
   await rt.chat(f.seed,"用户","user","普通发言",null);
@@ -236,7 +241,8 @@ test("旧在途运行取得新的复核起点，静默 30 分钟仅提示节点�
   const stale=new Date(Date.now()-31*60*1000).toISOString();
   rt.store.update(f.seed,r=>{r.states.A.lastInteractionAt=stale;});
   await rt.tick();
-  assert.match(f.sent.at(-1)!.text,/流程触发 · 30 分钟复核/);
+  assert.equal(f.sent.length,before+1);
+  assert.equal(f.sent.at(-1)!.text,"执行 A");
   const reminded=f.sent.length;
   rt=f.reopen();
   await rt.tick();assert.equal(f.sent.length,reminded);
@@ -417,4 +423,66 @@ test("原生问题并存、重复和乱序不会放行，取消转为就地答�
   assert.equal(await rt.report(agent,1,"带答复提交",false),"pending");
   await rt.confirmSubmission(f.seed,"A",1,f.run().states.A.pendingSubmission!.id);
   assert.equal(f.run().states.B.rounds?.[0].round,2);
+});
+
+test("项目复核仅接受安全的正整数分钟，已有设置保留原值",()=>{
+  assert.deepEqual(flowOptionsSchema.parse({claims:true,holdMinutes:120,lfs:true}),
+    {claims:true,holdMinutes:120,lfs:true,reviewEnabled:true,reviewMinutes:30});
+  for (const text of ["", " ", "0", "000", "+2", "-1", "4.5", "1e3", "30 分钟", "9007199254740992"])
+    assert.equal(reviewMinutesValue(text),undefined,text);
+  assert.equal(reviewMinutesValue("2"),2);
+  assert.equal(reviewMinutesValue("003"),3);
+  for (const invalid of ["30", 0, -1, 0.01, Number.POSITIVE_INFINITY, 2**53])
+    assert.equal(flowOptionsSchema.safeParse({reviewMinutes:invalid}).success,false);
+});
+
+test("复核可关闭和调时，原样发送任务描述，交互后重新计时，原生问题未答不追发",async t=>{
+  const task=agentNode("A");
+  task.prompt="  分析源码。\n\n  保留空格和换行。  ";
+  task.encourageSubagents=true;
+  task.constraints=[{kind:"text",value:"保留反例"}];
+  const f=await fixture(t,[task]);
+  let options={...defaultFlowOptions,reviewMinutes:2,reviewEnabled:false};
+  f.runtime.useOptions(()=>options);
+  f.runtime.editDecision(f.seed,"add",undefined,"别写进复核");
+  await f.runtime.tick();
+  const id=f.id("A"), rt=f.runtime;
+  assert.match(f.sent[0].text,/鼓励（可按需采纳）\n- 鼓励将繁杂的只读调查与分析委派给子代理。用 flow_read_overview/);
+  assert.equal(f.run().graph.nodes[0].kind,"agent");
+  const age=(minutes:number)=>rt.store.update(f.seed,r=>{r.states.A.lastInteractionAt=new Date(Date.now()-minutes*60000).toISOString();});
+  age(40);await rt.tick();assert.equal(f.sent.length,1);
+  options={...options,reviewEnabled:true};
+  age(1);await rt.tick();assert.equal(f.sent.length,1);
+  age(3);await rt.tick();await rt.tick();
+  assert.deepEqual(f.sent.slice(1).map(s=>s.text),[task.prompt]);
+  const prevId=f.sent.at(-1)!.messageId;
+  await rt.chat(f.seed,"用户","user","@A 请继续",null);
+  await rt.tick();assert.equal(f.sent.length,3);
+  age(4);rt.nativeQuestion(id,"question","选哪条路线？");await rt.tick();
+  assert.equal(f.sent.length,3);
+  rt.nativeQuestion(id,"question");await rt.tick();assert.equal(f.sent.length,3);
+  age(7);await rt.tick();await rt.tick();
+  assert.equal(f.sent.length,4);
+  assert.equal(f.sent.at(-1)!.text,task.prompt);
+  assert.notEqual(f.sent.at(-1)!.messageId,prevId);
+});
+
+test("Flow 简介只保留有序的预设引用，节点鼓励与主执行预设独立",async t=>{
+  const a=agentNode("A"),b=agentNode("B");a.profileId="main";
+  const selected=[{profileId:"missing",purpose:"收集证据"},{profileId:"tea"}];
+  const raw={id:"flow",name:"flow",entry:"A",revision:0,nodes:[a,b],goal:"目标",suggestedSubagents:selected};
+  const graph=drawingSchema.parse(raw);
+  assert.deepEqual(graph.suggestedSubagents,selected);
+  assert(!drawingSchema.safeParse({...raw,suggestedSubagents:[selected[1],selected[1]]}).success);
+  assert(!drawingSchema.safeParse({...raw,suggestedSubagents:[{...selected[0],systemPrompt:"not exported"}]}).success);
+  const settings=runNodeSettings(a);
+  assert(settings.kind==="agent"&&!settings.encourageSubagents);
+  const patched=replaceRunNodeSettings(a,{...settings,encourageSubagents:true});
+  assert(patched.kind==="agent"&&patched.encourageSubagents&&patched.profileId==="main");
+  const f=await fixture(t,[a,b],["A","B"]);
+  f.runtime.store.update(f.seed,r=>{r.graph.goal=raw.goal;r.graph.suggestedSubagents=selected;});
+  const rt=f.reopen();await rt.tick();
+  assert.deepEqual(rt.readOverview(f.id("A")),{goal:raw.goal,suggestedSubagents:selected});
+  assert(f.sent.every(m=>!/收集证据|子代理|missing/.test(m.text)));
+  assert.equal(f.sent.length,2);
 });

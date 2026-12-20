@@ -69,6 +69,7 @@ export class RemoteFlowWorker {
     const old=this.flow.store.current.drawings.find(graph=>graph.id===key);
     const graph=this.flow.save({
       id:key,name:job.name,revision:old?.revision??0,entry:job.node,
+      goal:job.goal, suggestedSubagents:job.suggestedSubagents,
       nodes:[{...job.task,remote:undefined,workspaceId,next:[]}],
     });
     return this.flow.start(graph.id,graph.revision,key,{agent:job.agent,job,

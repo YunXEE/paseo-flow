@@ -745,7 +745,8 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
     constraints:[{kind:"text",value:"在所选工作区验证"}],encouragements:[{kind:"skill",value:"/review"}]};
   const create:WorkNode={...work("create","review"),name:"create 发布记录  \r\n核对远端结果",
     remote:{hostId:"mac",mode:"new",projectId:"remote-project"},workspaceId:"",deliverables:[]};
-  const saved=origin.save(graph(reuse,create,human("review",null,null)));
+  const saved=origin.save({...graph(reuse,create,human("review",null,null)),goal:"只读查询目标",
+    suggestedSubagents:[{profileId:"unavailable",purpose:"提取证据"}]});
   const id=await startLegacy(origin,root.api,saved,"start");
   origin.editDecision(id,"add",undefined,"用户指定在原工作区检查");
   assert.deepEqual(root.created,[]);
@@ -763,7 +764,9 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.deepEqual(parallel[1],parallel[0]);
   assert.deepEqual(target.createdIn,["remote-existing"]);
   assert.deepEqual(createdWorkspaces,[]);
-  assert(target.sent.some(message=>message.text.includes("用户指定在原工作区检查") && message.text.includes("create")));
+  assert(target.sent.every(message=>!/用户指定在原工作区检查|相邻节点|只读查询目标|提取证据/.test(message.text)));
+  assert.deepEqual(worker.flow.readOverview(first.agent),{goal:"只读查询目标",suggestedSubagents:saved.suggestedSubagents});
+  assert(worker.flow.store.run(parallel[0].binding!.workerRun).decisions?.some(d=>d.text==="用户指定在原工作区检查"));
   assert(target.sent.every(message=>!message.text.includes("开工前请对齐范围")));
   assert.equal(await origin.receiveRemoteResult(first,"wrong-host",parallel[0]),false);
   assert.equal(await origin.receiveRemoteResult(first,"mac",parallel[0]),true);
@@ -1616,7 +1619,9 @@ test("逐项核对文档、视频、Commit，缺项和错类不会推进；交�
   const drawing=runtime.save(graph(node)),id=await runtime.start(drawing.id,drawing.revision,"report");
   const state=()=>runtime.store.run(id).states.art,agent=state().agentId!;
   assert.deepEqual(mock.configs[0],{provider:"omp/vendor/test",modeId:"code",thinkingOptionId:"max",options:{format:"native",keep:true}});
-  assert(mock.sent[0].text.includes("请给我 Markdown 文档链接"));assert(mock.sent[0].text.includes('"id":"demo"'));
+  assert.match(mock.sent[0].text,/设计文档、跑动演示、实现版本/);
+  assert.doesNotMatch(mock.sent[0].text,/请给我 Markdown 文档链接|"id":"demo"|"check"/);
+  assert.deepEqual(flowChatPage(runtime.store.run(id),"art",0,true).deliverables,node.deliverables);
   const files=[{itemId:"spec",value:"[设计说明](design.md#section)"},{itemId:"code",value:hash.slice(0,12)}];
   const report=(video:string)=>runtime.report(agent,1,"交付",false,[],[],[...files,{itemId:"demo",value:video}]);
   await assert.rejects(runtime.report(agent,1,"口头完成",false,[],[],files),/跑动演示/);

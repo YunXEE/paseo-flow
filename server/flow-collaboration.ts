@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { broadcastTarget, outputs, type DecisionClaim, type Message, type Run, type WorkNode } from "../shared/flow";
+import { broadcastTarget, type DecisionClaim, type Message, type Run, type WorkNode } from "../shared/flow";
 
 export function decisionLine(text:string) {
   const line=text.trim();
@@ -29,21 +29,6 @@ export function appendDecisions(run:Run, node:string, agent:string, visit:number
     run.decisionClaimKeys=[...claims];
     run.decisionRevision=(run.decisionRevision??0)+1;
   }
-}
-
-export function flowContext(run:Run,node:WorkNode) {
-  const remote=run.remoteSource?.neighborhood;
-  const previous=remote?.previous ?? run.graph.nodes.filter(n=>outputs(n).includes(node.id)).map(n=>n.name);
-  const next=remote?.next ?? run.graph.nodes.filter(n=>outputs(node).includes(n.id)).map(n=>n.name);
-  const from=remote?.from ?? run.graph.nodes.find(n=>n.id===run.states[node.id].from)?.name;
-  const graph="相邻节点："+(previous.join("、")||"起点")+" → 【"+node.name+"】 → "+(next.join("、")||"终点")+(from?"；本次来自「"+from+"」":"");
-  const decisions=run.decisions??[];
-  const members=run.remoteSource?.members ?? run.graph.nodes;
-  const lines=decisions.map(item=>{
-    const author=item.node ? (members.find(n=>n.id===item.node)?.name ?? item.node)+" · 第 "+item.visit+" 次" : "用户";
-    return "- "+item.text+"　—— "+author+(item.updatedAt?"（用户已修改）":"");
-  });
-  return [graph,"用户决策（当前全部）",...(lines.length?lines:["（暂无）"])].join("\n");
 }
 
 export function chatAddress(run:Run,text:string,explicit?:string) {

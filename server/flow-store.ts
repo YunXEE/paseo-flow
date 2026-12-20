@@ -59,6 +59,23 @@ export class FlowStore {
   change<T>(fn: (db: Database)=>T, run?:string, quiet=false): T {
     const next=structuredClone(this.db);
     const result=fn(next);
+    // A revision is local to this copy, whether the change came from a user, a submission or a peer.
+    // Keep only each decision's last change. Deleting it must not preserve its old text.
+    for (const current of next.runs) {
+      if (run && run!==current.id) continue;
+      const previous=this.db.runs.find(item=>item.id===current.id);
+      if (!previous || current.decisionRevision===previous.decisionRevision) continue;
+      const changes=new Map(previous.decisionChanges?.map(change=>[change.id,change]));
+      const before=new Map(previous.decisions?.map(item=>[item.id,item]));
+      const revision=current.decisionRevision??0;
+      for (const item of current.decisions??[]) {
+        if (JSON.stringify(item)!==JSON.stringify(before.get(item.id)))
+          changes.set(item.id,{id:item.id,node:item.node,revision,removed:false});
+        before.delete(item.id);
+      }
+      for (const item of before.values()) changes.set(item.id,{id:item.id,node:item.node,revision,removed:true});
+      current.decisionChanges=[...changes.values()];
+    }
     this.write(next,run,quiet);
     return result;
   }

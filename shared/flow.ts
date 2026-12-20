@@ -72,6 +72,12 @@ export type Receipt = z.infer<typeof receiptSchema>;
 const profileChoiceSchema = z.object({ id:z.string(), name:z.string(), provider:z.string(), model:z.string().optional(),
   modeId:z.string().optional(), thinkingOptionId:z.string().optional(), icon:z.string().max(64).optional(), color:z.string().max(32).optional() });
 export type ProfileChoice = z.infer<typeof profileChoiceSchema>;
+// Only the reference and the author's note belong to a template. Resolve the profile on the execution host.
+export const suggestedSubagentsSchema = z.array(z.object({
+  profileId: z.string().min(1).max(256), purpose: z.string().max(2000).optional(),
+}).strict()).refine(items => new Set(items.map(item => item.profileId)).size === items.length,
+  "同一项建议子代理不能重复添加");
+export type SuggestedSubagent = z.infer<typeof suggestedSubagentsSchema>[number];
 const publicLaunchProfileSchema = profileChoiceSchema.extend({ workspaceId:z.string().optional(), model:z.string(), options:z.record(z.string(),z.unknown()).optional() });
 const launchProfileSchema = publicLaunchProfileSchema.extend({ systemPrompt:z.string().optional() });
 export type LaunchProfile = z.infer<typeof launchProfileSchema>;
@@ -126,6 +132,7 @@ const workFields = { name:common.name, kind: z.literal("agent"), workspaceId: z.
   // 新建工作区 › 选择工作树: Flow creates the node's workspace in this checkout of a project on the node's host.
   checkout:z.object({projectId:z.string().min(1).max(160), path:z.string().min(1).max(1024)}).strict().optional(),
   profileId:z.string().optional(), deliverables:z.array(deliveryItemSchema).max(64).optional(), allowMentionAll:z.boolean().optional(),
+  encourageSubagents:z.boolean().optional(),
   prompt: z.string().max(14000), skill: z.string().max(guidanceValueLimits.skill).default(""), join: joinSchema,
 };
 const guidanceFields = {constraints:guidanceList, encouragements:guidanceList};
@@ -214,6 +221,7 @@ export const runGraphEditSchema = z.object({
 export type RunGraphEdit = z.infer<typeof runGraphEditSchema>;
 export const drawingSchema = z.object({ id, project: id.optional(), name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),
   goal:z.string().max(4000).optional(),
+  suggestedSubagents:suggestedSubagentsSchema.optional(),
   entry: id.nullable(), entries:id.array().max(maxFlowNodes).optional(), nodes: z.array(nodeSchema.transform(normalizeNodeGuidance)).max(maxFlowNodes) });
 export type Drawing = z.infer<typeof drawingSchema>;
 export const messageActorSchema = z.enum(["user", "agent", "system"]);
@@ -295,7 +303,7 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
     dispatched:z.array(z.string()).optional(), watcher:z.string().optional(), cleanup:z.string().optional()}).optional(),
   arriving:z.record(z.string(),z.array(handoffSchema.nullable())).optional(), queuedHandoffs:z.array(handoffSchema.nullable()).optional(),
   remoteStartSeq:z.number().int().nonnegative().optional(),
-  remoteVisits:z.array(z.object({ visit:z.number().int().positive(), workerRun:id, workspaceId:z.string().min(1),
+  remoteVisits:z.array(z.object({ visit:z.number().int().positive(), workerRun:id, workspaceId:z.string().min(1), syncedAt:z.string().optional(),
     chatSeq:z.number().int().nonnegative().optional(), contextSeq:z.number().int().nonnegative().optional(),
     resultSeq:z.number().int().nonnegative().optional(), decisionIds:z.array(id).optional(), approveSubmission:id.optional() })).optional(),
   // 声明占用: the repository paths this node's agent declared for its visit, each with when it declared it. `repo` names
@@ -363,7 +371,7 @@ const replicaSchema = z.object({
   crossings:z.array(crossingSchema), applied:z.array(z.string()),
   deletedDecisions:z.array(z.string()).optional(),
   // Per peer: how much of this copy's own journal it has, what this copy last delivered to it, and the crossings it applied.
-  peers:z.record(z.string(),z.object({journal:z.number().int().nonnegative(), sent:z.string().optional(), applied:z.array(z.string()).optional()}).strict()),
+  peers:z.record(z.string(),z.object({journal:z.number().int().nonnegative(), sent:z.string().optional(), applied:z.array(z.string()).optional(), syncedAt:z.string().optional()}).strict()),
 }).strict();
 export type Replica = z.infer<typeof replicaSchema>;
 /** Whether this copy runs the node. A run on a single host runs every node. */
@@ -413,6 +421,9 @@ export function drawingHosts(nodes: readonly FlowNode[]): string[] {
 }
 export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(launchProfileSchema).optional(), workspaceId: z.string().optional(), cwd: z.string().optional(), started: z.string(),
   decisions:z.array(decisionSchema).optional(), decisionRevision:z.number().int().nonnegative().optional(),
+  // Local revisions and parent relationships never travel with a peer's replica.
+  decisionChanges:z.array(z.object({id,node:id.nullable(),revision:z.number().int().nonnegative(),removed:z.boolean()})).optional(),
+  childBindings:z.array(z.object({agent:z.string(),parent:z.string(),root:z.string(),node:id,visit:z.number().int().positive(),workspace:z.string().optional()})).optional(),
   decisionClaimKeys:z.array(z.string()).optional(),
   extensions:z.array(attachmentSchema.extend({node:id})).optional(),
   graphEdits:z.array(z.object({request:id, signature:z.string(), nodes:z.array(id), links:z.array(linkSchema)})).optional(),
@@ -510,7 +521,8 @@ export const startFlow = defineRpc({ name:"flow.start", input:z.object({ flow:id
 const publicProfilesSchema = z.array(publicLaunchProfileSchema).optional();
 export const getRun = defineRpc({ name:"flow.run", input:z.object({ run:id }), output:runSchema.extend({ profiles:publicProfilesSchema }) });
 export function publicRun(run: Run) {
-  return { ...run, profiles:publicProfilesSchema.parse(run.profiles) };
+  const {childBindings,decisionChanges,...visible}=run;
+  return { ...visible, profiles:publicProfilesSchema.parse(run.profiles) };
 }
 export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSchema.extend({run:id,node:nodeSchema}).strict(), output:z.object({node:id}) });
 export const applyRunGraph = defineRpc({ name:"flow.apply-graph", input:runGraphEditSchema.extend({run:id}), output:z.object({run:id}) });
