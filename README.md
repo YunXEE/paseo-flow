@@ -28,7 +28,7 @@ Paseo 0.22 workspaces without a project can open in the sidebar. Flow only offer
 
 ### Sync development builds
 
-On a test host without Flow, run `paseo plugin install git:YunXEE/paseo-flow --ref dev/1.8.0`. Each host needs Git, npm and the Paseo CLI. Back up run data and plugin settings before switching from npm. Never run two copies of Flow against the same data directory.
+Once the development branch is available on GitHub, use a test host without Flow and run `paseo plugin install git:YunXEE/paseo-flow --ref dev/1.8.0`. Each host needs Git, npm and the Paseo CLI. Back up run data and plugin settings before switching from npm. Never run two copies of Flow against the same data directory.
 
 Open Settings → Plugins → Flow → Developer. Select connected Git installations and choose **Update selected**. Flow picks the highest versioned `dev/X.Y.Z` branch in the upstream repository and reloads each selected installation at the same commit. This can briefly interrupt active runs. Compare the displayed revisions and retry hosts that were offline or failed. For CLI updates, specify `--ref` each time or Paseo will check the default branch.
 
@@ -37,16 +37,22 @@ Installations from this Git URL can exchange runs across versions using the same
 ## Features
 
 - **Canvas editor**: drag agent nodes and decision nodes onto the grid and connect them. Each agent node has a task description, a list of named deliverables, constraints, suggestions, an Agent Profile, an execution host and an execution workspace. Select areas, copy and paste, and undo and redo. Unsaved changes stay on the device as a draft.
+- Open **General settings** from the canvas background or toolbar. Describe the goal and optionally rank suggested Paseo Agent Profiles by purpose. Agents can look up these suggestions. Missing suggestions do not block the run. Each node can encourage delegation in its Suggestions tab.
+- In **Settings → Plugins → Flow → Project settings**, adjust node review. It starts enabled with a 30-minute delay. A reminder repeats only the node task. Turning review off preserves the delay.
 - **Workspaces and worktrees**: a node can create a workspace in a chosen worktree, create a Git worktree from a source branch, reuse an existing workspace, or relay the workspace of an earlier node. One graph can hand out tasks across projects.
 - Under **New worktree**, type a fixed **Source branch A** such as `dev/0.4.12`. You can save it before the remote branch exists. At launch Flow checks `origin` and fetches that branch. Only a confirmed absence triggers a fallback to `origin/master`, recorded in the run. Connection errors and a missing fallback stop worktree creation. Connections between nodes do not affect the source. Give each parallel node its own **New branch B**. To use a local branch, choose it from **Pick a branch**.
 - **Cross-host runs**: a node can run on another connected Paseo host. Each participating host keeps a full copy of the run, advances its own nodes and hands off to the next host.
-- **Deliverable checks and review**: Flow checks each deliverable as a file, a Git commit, a command or a pull request link. When a delivery can't be checked automatically, you confirm it or request changes. Images, HTML, documents and videos keep a preview as delivered, so you can compare candidates across rounds.
-- **Group chat and decisions**: nodes talk in the Flow chat, and `@node name` or `@Everyone` sends a message into the matching sessions. The decisions you record go to every node with each brief and review reminder.
+- **Deliveries** include evidence for each criterion and any configured checks. If any item requires manual review, confirm the whole submission once or request changes with a reason. Revising requirements affects the current run. Previous submissions retain their original requirements.
+- Search **Delivery history** by keyword. For an independent run, use **Share deliveries** in the library menu to grant a chosen host read access to that run’s delivered materials. You can revoke the grant. Supported attachments open in Flow’s existing preview. Other files show their paths and receipt details.
+- Search **Group chat** by keyword, author or `#sequence`. Use `@node name` or `@Everyone` to send a message to matching sessions. Agents can query saved decisions and their original sources with `flow_read_decisions`.
 - **Human and webhook decisions**: a decision node waits for your Yes or No, or for a GitHub pull request, an Actions check, a PR comment or a signed delivery from a custom source. Pull requests can auto-merge when GitHub allows it.
 - **Edit a running graph**: add nodes or change nodes that haven't started on the run graph, then press Apply to this run. Existing records are kept.
 - **Sidebar view**: with the Flow sidebar selected, workspaces are grouped by run. Each group shows a segmented progress bar and each node's status: Awaiting reply, Awaiting review, Awaiting decision, Blocked, Running or Done. The run overview groups the first three under **Needs action** and counts blocked nodes separately.
+- If relay nodes share a worktree created by Flow, its workspace stays in the active run’s group even after all deliveries have been viewed. It leaves the group upon archival.
 - **Flow library**: running flows, templates, drafts and run history from every connected host in one place.
 - **English and Chinese**: the interface follows the Paseo app language, in English or Simplified Chinese. The briefs and reminders Flow sends to agents are in Chinese for now.
+
+[Tools and access](OVERVIEW.md)
 
 ## Experimental
 

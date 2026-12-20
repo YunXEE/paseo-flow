@@ -1,9 +1,11 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { selectSource, verifyManifest } from "./release-source.mjs";
 
 const repo = {full_name:"YunXEE/paseo-flow"};
-const version = "1.7.2", sha = "a".repeat(40);
+const {version} = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const sha = "a".repeat(40);
 function fixture() {
   const env = {GITHUB_REPOSITORY:repo.full_name, GITHUB_SHA:sha, GITHUB_EVENT_NAME:"workflow_run", GITHUB_REF:"refs/heads/main"};
   const pr = {number:13, merged_at:"2026-01-01T00:00:00Z", merged_by:{login:"YunXEE"}, merge_commit_sha:sha,
@@ -30,24 +32,24 @@ function fixture() {
 test("tag approval rechecks exactly the CI run selected on main", () => {
   const {env,select,refs} = fixture();
   const chosen = select();
-  assert.deepEqual(chosen,{version,tag:"v1.7.2",commit:sha,pr:13,run_id:42,artifact_id:23});
+  assert.deepEqual(chosen,{version,tag:"v"+version,commit:sha,pr:13,run_id:42,artifact_id:23});
   env.GITHUB_EVENT_NAME = "workflow_dispatch";
   assert.throws(select);
-  env.GITHUB_REF = "refs/tags/v1.7.2";
+  env.GITHUB_REF = "refs/tags/v"+version;
   assert.deepEqual(select(),chosen);
   refs.object.sha = "b".repeat(40);
   assert.throws(select);
 });
 test("unmerged, unrelated, old, fork and wrong-version pushes cannot start a release", () => {
   for (const mutate of [f=>f.pr.merged_at=null, f=>f.pr.merge_commit_sha="old", f=>f.pr.head.repo=null,
-    f=>f.pr.head.ref="dev/1.7.3", f=>f.pr.head.ref="fix/1.7.2", f=>f.pr.base.ref="dev",
+    f=>f.pr.head.ref="dev/1.7.3", f=>f.pr.head.ref="fix/"+version, f=>f.pr.base.ref="dev",
     f=>f.event.workflow_run.head_sha="old", f=>f.refs.object.sha="new"]) {
     const f=fixture(); mutate(f); assert.equal(f.select(),undefined);
   }
 });
 test("untrusted source, missing checks, stale or swapped packages fail closed", () => {
   for (const mutate of [f=>f.run.path="ci.yml", f=>f.run.head_sha="wrong", f=>f.run.event="pull_request",
-    f=>f.run.head_repository={full_name:"other/repo"}, f=>f.run.head_branch="dev/1.7.2",
+    f=>f.run.head_repository={full_name:"other/repo"}, f=>f.run.head_branch="dev/"+version,
     f=>f.run.conclusion="failure", f=>f.jobs.pop(), f=>f.jobs.push(f.jobs[0]),
     f=>f.jobs[1].conclusion="skipped", f=>f.jobs[0].conclusion="cancelled", f=>f.artifact.expired=true,
     f=>f.artifact.name="paseo-flow-1.7.1", f=>f.pr.merged_by.login="someone-else"]) {
@@ -55,7 +57,7 @@ test("untrusted source, missing checks, stale or swapped packages fail closed", 
   }
 });
 test("manifest must bind the tarball to the approved version, bytes, commit and main run", () => {
-  const m={schema:1,package:"paseo-flow",version,file:"paseo-flow-1.7.2.tgz",channel:"release-source",
+  const m={schema:1,package:"paseo-flow",version,file:"paseo-flow-"+version+".tgz",channel:"release-source",
     source:{repository:repo.full_name,event:"push",ref:"refs/heads/main",commit:sha},
     run:{id:42,workflow:repo.full_name+"/.github/workflows/ci.yml@refs/heads/main"},
     size:100,sha256:"sha",integrity:"integrity"};

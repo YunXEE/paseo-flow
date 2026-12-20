@@ -8,18 +8,26 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 - The Flow library lists running flows, templates, drafts and run history from every connected host.
 - In the editor, drag task nodes and decision nodes onto the grid and connect them. Each task node has a prompt, named deliverables, constraints, an Agent Profile, an execution host and a workspace. The workspace can be a new one in a chosen worktree, a new Git worktree from a source branch, an existing workspace, or the workspace of an earlier node.
 - Type a fixed branch name under **New worktree → Source branch A**. Flow fetches it from `origin` at launch. Only a confirmed missing branch triggers a fallback to `origin/master`. Set a different **New branch B** for each parallel node.
-- When a run reaches a node, Flow creates the node's workspace and agent and sends it a brief. The agent reports deliverables, commits and artifacts with the tools Flow adds (`flow_finish`, `flow_wait`, `flow_block`, `flow_read_chat`, and `flow_declare` when path claims are on).
+- Open **General settings** from the toolbar or the canvas background to save a goal and an ordered list of suggested profiles with optional descriptions. The run keeps its starting configuration. **Encourage subagents** is off by default. It only affects the opening brief. A missing suggested profile does not prevent startup.
+- The main agent can use `flow_message` for group chat, `flow_wait` to request a reply, `flow_block` to explain a blocker and the action needed, and `flow_finish` to submit work or answer a mention. With path claims enabled it can use `flow_declare`.
 - Add one criterion per line to a deliverable. Agents supply an ordered list of evidence. Flow checks completeness. Verifying these claims may require review. Optional checks cover files, commits, commands and links. GitHub Actions checks match the configured repository, workflow path and required jobs to a single attempt on the current workspace HEAD.
 - For manual review, check the evidence and confirm the submission once, or request changes with a reason. Answer native questions in Paseo and Flow questions directly on the task card. Group messages do not advance local tasks.
-- On a single host, edit the deliverables on the task card and select **Apply to this run** to save. Flow returns any pending submission so the agent can resubmit against the updated requirements.
-- The next agent calls `flow_read_inputs` until `more=false` for direct predecessor items. Flow records Git commits and paths, preserves LFS pointers and stores other files by digest on the executing host. A missing source on another host prevents completion.
+- Select **Edit requirements** and then **Apply to this run** on the task card. Pending submissions return for revision. Older drafts keep their original requirements and evidence. For multi-host runs, connect to the node’s execution host.
+- One call to `flow_read_inputs` lists all direct inputs for the current visit. Supply an item’s `key` to fetch its receipt. Git files stay tied to a commit and path. Flow saves other ordinary files by digest. An LFS pointer alone is marked as missing its original. Reading changes no progress markers.
 - A run can span several connected hosts. Each participating host keeps a full copy, advances its own nodes and hands off to the next host.
 - You can edit a running graph. Add nodes, change nodes that haven't started, then apply the change to the run.
+
+## Queries and sharing
+
+- Use `flow_status` for run state, `flow_read_node` for the task and deliverables, `flow_read_graph` for connections, and `flow_read_overview` for goals and suggested profiles. Use `flow_read_chat` and `flow_read_decisions` for messages, decisions and their sources. The chat view also supports lookup by author, keyword or `#sequence`.
+- Use `flow_read_delivery` for completed submissions and `flow_read_search` to find matching text. Pass an authorized `fileRef` to `flow_read_file` for a verified read-only copy, lines or a JSON field. The task card and delivery history use the same attachment previews.
+- For an independent run, select **Share deliveries** in its library menu to grant or revoke read access for a specific host. New transfers require one Paseo client connected to both hosts. Uncached files are unavailable offline. Revocation cannot retrieve copies a recipient has made separately.
+- Verified child sessions can query materials within their parent’s scope. Flow rejects their calls to its action tools. The host and provider govern write access through terminals, file tools and third-party services.
 
 ## Setup
 
 - Paseo 0.22.0 is supported. The minimum host version is 0.21.0. Enable plugins on each host.
-- Every host in a run needs the same Flow version. One Paseo client must stay connected to all participating hosts for their copies to sync.
+- Use matching Flow versions on all hosts for stable releases. Development installations can attempt to sync across versions using the same protocol. One Paseo client must stay connected to all participating hosts for their copies to sync.
 - Task nodes use Agent Profiles. Create them in Paseo's settings first.
 - Worktree features need projects managed by Git.
 - GitHub pull request and check decisions need the GitHub CLI (`gh`) signed in on the host that runs the decision node.
@@ -27,7 +35,8 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 
 ## Capabilities and settings
 
-- Project settings under Settings → Plugins → Flow hold three experimental options for each host: path claims, the longest hold while other nodes queue, and Git LFS support. With path claims on, agents declare the paths they will change, first come first served, and release them on delivery. Node changes lists a node's declared paths, the uncommitted changes in them, and the commits each delivery declared.
+- **Settings → Plugins → Flow → Project settings** apply per host. Node review starts enabled with a 30-minute interval. Enter a positive whole number of minutes. Eligible running nodes receive only their own task description. Turning review off retains the interval. Multi-host runs use the starting host’s settings.
+- Experimental options include path claims, the longest hold while other nodes queue, and Git LFS support. With path claims on, agents declare the paths they will change, first come first served, and release them on delivery. Node changes lists a node's declared paths, the uncommitted changes in them, and the commits each delivery declared.
 - With Git LFS support on, Flow counts the files Git LFS manages apart from other Git changes. Paseo's diff pill stays as it is, and an LFS pill beside it shows the changed LFS files and their net size. The pill opens Flow changes in the Explorer, which lists the workspace's changes since its upstream branch, or since HEAD without one, on a Git page with text diffs and an LFS page with sizes. A binary file that Git LFS doesn't manage counts as an ordinary Git file.
 - Sidebar display options and sidebar style are saved on the device.
 - Unsaved editor changes stay on the device as drafts until you save.
@@ -49,5 +58,5 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 
 - Only the host that started a run can edit its graph, and new nodes must run on one of the run's hosts.
 - Hosts sync only while a client is connected to them. They catch up after reconnecting.
-- Hosts on different Flow versions can't start or sync a run together.
-- The briefs, reminders and tool descriptions Flow sends to agents are written in Chinese.
+- Older remote execution modes and mixed development versions may lack new operations. Upgrade participating hosts before using cross-host revisions and sharing.
+- Flow sends opening briefs and reminders in Chinese. Most tool descriptions are in English.

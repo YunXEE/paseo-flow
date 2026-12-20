@@ -5,6 +5,7 @@ import { createHostClient } from "@getpaseo/client/node";
 import { smokeHost } from "../scripts/smoke-host";
 import { applyRunGraph,badgesRpc,catalogRpc,flowChanged,getRun,humanAction,listFlows,mergeFlowPullRequest,profilesRpc,setBroadcastPermission,updateDecision } from "../shared/flow";
 import { nodeChangesRpc } from "../shared/changes";
+import { browseDeliveries, deliveryPreview, sharedDeliveries, shareDelivery } from "../shared/flow-exchange";
 
 const {host,auth}=await smokeHost();
 const client=createHostClient(host,{clientId:"flow-smoke",clientType:"cli",...auth,reconnect:{enabled:false},connectTimeoutMs:10000});
@@ -41,7 +42,12 @@ try{
   assert(bundle&&bundle.length>100);
   assert(bundle.includes("sidebar-style") && !bundle.includes("sidebar-preview.html"), "侧栏调样应从设置打开");
   assert(bundle.includes("flow-workspace-status") && !bundle.includes("sidebar-workspace-row-") && !bundle.includes('"flow-workspaces"'));
-  assert(bundle.includes("flow-library") && bundle.includes("agent-flow-task") && bundle.includes("workspace-deck-entry-"));
+  // The workspace deck is rendered by Paseo. Check the current plugin panels and their RPCs.
+  for(const marker of ["flow-library","coco-flow-task","flow-task-column","flow-review-minutes","flow-general-settings",
+    shareDelivery.name,sharedDeliveries.name,browseDeliveries.name,deliveryPreview.name]) {
+    assert(bundle.includes(marker),"插件客户端缺少 "+marker);
+  }
+  sharedDeliveries.output.parse(await rpc(sharedDeliveries.name,{}));
   // The run graph opens as a tab from the header button, and the sidebar groups node workspaces by run.
   assert(bundle.includes("run-graph-button") && bundle.includes("coco-run-group") && !bundle.includes("flow-run-fullscreen"));
   assert(bundle.includes(updateDecision.name) && bundle.includes(setBroadcastPermission.name));

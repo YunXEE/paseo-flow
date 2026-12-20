@@ -6,6 +6,7 @@ import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { flowVersion } from "../shared/flow-replica.ts";
 import { hostRpcSources } from "../client/host-rpc.ts";
 import { devLatestRpc, devStatusRpc, devUpdateRpc } from "../shared/flow-developer.ts";
 
@@ -28,12 +29,12 @@ test("the developer action waits for both hosts and reports the installed revisi
   const doc=window.document,root=createRoot(doc.querySelector("main")),cache=new QueryClient();
   t.after(()=>{root.unmount();cache.clear();if(before)globalThis.window=before;else delete globalThis.window;});
   const {promise,resolve}=Promise.withResolvers();
-  const target={branch:"dev/1.7.2",revision:"c".repeat(40)},sent=[];
+  const target={branch:"dev/"+flowVersion,revision:"c".repeat(40)},sent=[];
   let upgraded=false;
   const rpc=host=>async(method,input)=>{
     if(method.name===devStatusRpc.name){
       if(host==="b")await promise;
-      return {host,version:"1.7.2",revision:upgraded?target.revision:host.repeat(40)};
+      return {host,version:flowVersion,revision:upgraded?target.revision:host.repeat(40)};
     }
     if(method.name===devLatestRpc.name)return target;
     assert.equal(method.name,devUpdateRpc.name);
