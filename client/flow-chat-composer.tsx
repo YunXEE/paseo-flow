@@ -58,7 +58,7 @@ export function ChatComposer({c,draft,write,target,select,recipients,avatar,clos
           onLayout={event=>{seen.current.height=event.nativeEvent.layout.height;}} scrollEventThrottle={16}
           onScroll={event=>{seen.current.top=event.nativeEvent.contentOffset.y;}}>
           {options.map((id,index)=><View key={id} onLayout={event=>{rows.current[index]=event.nativeEvent.layout;}}>{id===broadcastTarget?
-            <MenuItem c={c} leading={<ProfileAvatar c={c} source="all"/>} title={tr("@全员")} note={tr("所有会话")} active={index===active}
+            <MenuItem c={c} leading={<ProfileAvatar c={c} source="all"/>} title={tr("全员")} note={tr("所有会话")} active={index===active}
               disabled={busy} onHover={()=>setActive(index)} onPress={()=>choose(id)}/>:
             <MenuItem c={c} leading={avatar(id)} title={recipientLabel(id,recipients).slice(1)} active={index===active}
               disabled={busy} onHover={()=>setActive(index)} onPress={()=>choose(id)}/>}</View>)}

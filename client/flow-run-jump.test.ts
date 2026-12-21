@@ -67,9 +67,9 @@ function fakeLayout(id: string, opts: { task?: boolean } = {}) {
 test("跳到节点工作区：打开那里的运行图并选中节点，Flow 任务跟随；已归档或主机未连接时只提示", async () => {
   const source = fakeLayout("w-a", { task: true }), target = fakeLayout("w-b");
   const client = { workspaceLayout: (id: string) => id === "w-a" ? source.layout : id === "w-b" ? target.layout : assert.fail(id) };
-  const routes: unknown[] = [], notes: string[] = [];
+  const routes: unknown[] = [], notes: string[] = [], pointed: string[] = [];
   const jump = { client, navigation: { openWorkspace: (input: unknown) => { routes.push(input); } }, notify: (m: string) => { notes.push(m); }, here,
-    known: [{ hostId: "mac", id: "w-a" }, { hostId: "mac", id: "w-b" }] };
+    known: [{ hostId: "mac", id: "w-a" }, { hostId: "mac", id: "w-b" }], point: (agent: string) => { pointed.push(agent); } };
   const run = runOf({ a: { agentId: "s-a", workspaceId: "w-a" }, b: { agentId: "s-b", workspaceId: "w-b" }, c: { agentId: "s-c", workspaceId: "w-c" } });
 
   assert.equal(await jumpToNode(jump, run, "b"), true);
@@ -86,17 +86,14 @@ test("跳到节点工作区：打开那里的运行图并选中节点，Flow 任
   assert.match(notes.at(-1)!, /已归档/);
   assert.equal(routes.length, 2);
 
-  // A node relaying in this workspace: its conversation tab comes to the front, or opens, without leaving the workspace.
-  const focused: string[] = [];
+  // A node relaying in this workspace keeps the graph on screen. 返回对话 then goes to its conversation.
   const relay = fakeLayout("w-a");
-  (relay.layout.get().tabs as unknown as object[]).push({ id: "chat-a", paneId: "m", panelId: "paseo/agent", params: { agentId: "s-a" } });
-  Object.assign(relay.layout, { focus: (id: string) => { focused.push(id); } });
   const local = { ...jump, client: { workspaceLayout: () => relay.layout } };
-  assert.equal(await jumpToNode(local, run, "a"), true);
-  assert.deepEqual(focused, ["chat-a"]);
   const together = runOf({ a: { agentId: "s-a", workspaceId: "w-a" }, x: { agentId: "s-x", workspaceId: "w-a" } });
-  assert.equal(await jumpToNode(local, together, "x"), true);
-  assert.deepEqual(relay.opened.at(-1), { panelId: "paseo/agent", params: { agentId: "s-x" }, placement: { type: "focused" } });
+  assert.equal(await jumpToNode(local, together, "x"), false);
+  assert.equal(await jumpToNode(local, together, "a"), false);
+  assert.deepEqual(pointed, ["s-x", "s-a"]);
+  assert.deepEqual(relay.opened, []);
   assert.equal(routes.length, 2);
 
   const shared = runOf({ b: { agentId: "s-b", workspaceId: "w-b" } }, undefined, { replica: { self: "mac", home: "mac", owners: { b: "laptop" } } } as never);

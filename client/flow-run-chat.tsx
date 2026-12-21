@@ -13,7 +13,9 @@ import { identityColor } from "./profile-identity";
 import { hasTextSelection } from "./web";
 import { tr } from "./i18n";
 
-const rowGap = 12;
+const rowGap = 8;
+// Flow records that follow one another sit as a tight list.
+const recordGap = 2;
 
 interface Props {
   c: Colors;
@@ -193,7 +195,7 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
   function hoverProps(m: Message) {
     return {onHoverIn:() => setHover(m.seq), onHoverOut:() => setHover(seq => seq === m.seq ? null : seq)};
   }
-  function row(m: Message) {
+  function row(m: Message, index: number, list: readonly Message[]) {
     const selected = reference?.seq === m.seq;
     const time = formatChatTime(m.at, today);
     if (m.actor === "system") {
@@ -204,9 +206,10 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
         tr("系统自动复核 · 第 {n} 次",{n:request.review}) : shownText(m);
       return <Pressable key={m.seq} accessibilityRole="button" accessibilityLabel={tr("流程记录 #{seq} · {by}",{seq:m.seq,by:m.by})} aria-expanded={expanded}
         onPress={() => {if (!hasTextSelection(Platform.OS)) toggleRecord(m.seq);}} {...hoverProps(m)}
-        style={{gap:4, paddingTop:4, paddingBottom:expanded ? 8 : 4, paddingHorizontal:12, borderRadius:8, backgroundColor:selected ? c.surface2 : c.surface0,
+        style={{gap:2, paddingTop:2, paddingBottom:expanded ? 6 : 2, paddingHorizontal:12, borderRadius:8, backgroundColor:selected ? c.surface2 : c.surface0,
+          ...(list[index - 1]?.actor === "system" ? {marginTop:recordGap - rowGap} : {}),
           ...(selected ? {borderLeftWidth:2, borderLeftColor:c.accent} : {})}}>
-        <View style={{flexDirection:"row", alignItems:"center", gap:8, paddingVertical:4}}>
+        <View style={{flexDirection:"row", alignItems:"center", gap:8, paddingVertical:2}}>
           <Text style={{color:selected ? c.accent : c.foregroundMuted, fontSize:12, lineHeight:17}}>#{m.seq}</Text>
           {lead(m, <ProfileAvatar c={c} source="flow"/>, expanded)}
           <Text testID="flow-chat-author" numberOfLines={1} style={{color:c.foregroundMuted, fontSize:12, lineHeight:17, flexShrink:1}}>{tr("流程 · {by}",{by:shownAuthor(m.by)})}</Text>
@@ -223,9 +226,9 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
       const ink = c.foreground;
       return <View key={m.seq} style={{flexDirection:"row"}}>
         <View style={{width:32, flexShrink:0}}/>
-        <View style={{flex:1, minWidth:0, gap:8, padding:16, borderRadius:16, borderTopRightRadius:2, backgroundColor:c.surface2,
+        <View style={{flex:1, minWidth:0, gap:6, paddingVertical:10, paddingHorizontal:14, borderRadius:16, borderTopRightRadius:2, backgroundColor:c.surface2,
           ...(selected ? {borderWidth:1, borderColor:c.accent} : {})}}>
-          <View style={{flexDirection:"row", alignItems:"center", gap:8, paddingVertical:4}}>
+          <View style={{flexDirection:"row", alignItems:"center", gap:8}}>
             <Text selectable style={{color:c.foregroundMuted, fontSize:12, lineHeight:17}}>#{m.seq}</Text>
             <Text testID="flow-chat-author" numberOfLines={1} style={{flexShrink:1, color:colorFor(m), fontSize:12, lineHeight:17}}>{shownAuthor(m.by)}</Text>
             <Text testID="flow-chat-time" style={{marginLeft:"auto", color:c.foregroundMuted, fontSize:12, lineHeight:17}}>{time}</Text>

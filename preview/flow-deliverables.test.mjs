@@ -247,7 +247,7 @@ test("运行页进度把逻辑不可达的节点计为完成，总数不变", ()
   assert.match(text, /3\/4/);
 });
 
-test("接力组的节点带橙红色边条并写明接力，其他节点不带", () => {
+test("接力组的节点用橙红色写明接力，不加边条，其他节点不带", () => {
   const node = (id, x, extra = {}) => ({ id, name: id, x, y: 0, kind: "agent", next: [], ...extra });
   const nodes = [node("source", 0), node("first", 300, { relay: "source" }), node("second", 600, { relay: "first" }), node("alone", 900)];
   const markup = renderToStaticMarkup(h(FlowSurface, { c, size: { width: 1400, height: 400 }, camera: { x: 20, y: 100, zoom: 1 }, nodes, routes: [],
@@ -258,9 +258,26 @@ test("接力组的节点带橙红色边条并写明接力，其他节点不带",
     assert.ok(mark, id);
     assert.equal(relayTone, "#F44920");
     assert.match(mark.getAttribute("style"), /rgba\(244,73,32/);
+    // The mark is the label itself, with no edge bar.
+    assert.match(mark.textContent, /^接力/);
   }
   assert.equal(doc.querySelector('[data-testid="flow-relay-alone"]'), null);
   assert.equal(doc.body.textContent.match(/接力/g)?.length, 3);
+});
+
+test("选中统一用节点外的虚线框表示，远近一致，节点自身边框不变", () => {
+  const nodes = [{ id: "a", name: "a", x: 0, y: 0, kind: "agent", next: [] }, { id: "b", name: "b", x: 300, y: 0, kind: "human", yes: null, no: null }];
+  const draw = (zoom, selection) => parseHTML("<!doctype html><html><body>" + renderToStaticMarkup(h(FlowSurface, { c, size: { width: 900, height: 400 },
+    camera: { x: 40, y: 120, zoom }, nodes, routes: [], selection, entry: ["a"], preview: null, target: null })) + "</body></html>").document;
+  for (const zoom of [1, .4]) {
+    const doc = draw(zoom, { nodes: ["a", "b"] });
+    for (const id of ["a", "b"]) assert.match(doc.querySelector('[data-testid="flow-selected-' + id + '"]').getAttribute("style"), /border-(top-)?style:dashed/);
+  }
+  const plain = draw(1, null).body.innerHTML, picked = draw(1, { node: "a" });
+  assert.equal(draw(1, null).querySelector('[data-testid^="flow-selected-"]'), null);
+  // The node's own border is the same whether or not it is selected.
+  const border = doc => [...doc.querySelectorAll("div")].map(el => el.getAttribute("style") ?? "").find(style => /radius:8px/.test(style) && !/dashed/.test(style));
+  assert.equal(border(picked), border(parseHTML("<!doctype html><html><body>" + plain + "</body></html>").document));
 });
 
 test("本地文件使用独立后缀输入与文本开关，校验说明只在请求时显示", () => {

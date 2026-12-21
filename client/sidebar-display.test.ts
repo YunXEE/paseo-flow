@@ -61,6 +61,8 @@ test("independent client installations keep their own route per host; reloads re
 test("saved display preferences are independent of style and time describes the status transition", () => {
   // Preferences saved before the Flow view grouped by run keep their other choices.
   assert.deepEqual(displaySchema.parse({ grouping: "status", sort: "manual", trailing: "timestamp" }), { ...defaultDisplay, trailing: "timestamp" });
+  // 「显示待归档工作区」 is its own switch, off by default; a saved 「显示后台工作区」 no longer turns it on.
+  assert.deepEqual(displaySchema.parse({ background: true }), { ...defaultDisplay, background: true, archive: false });
   const now = Date.parse(day(10));
   assert.equal(formatRowTime(new Date(now - 3600000).toISOString(), now), "1h");
   assert.equal(formatRowTime(day(1), now), "Nov 1");

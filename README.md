@@ -48,6 +48,7 @@ Installations from this Git URL can exchange runs across versions using the same
 - **Human and webhook decisions**: a decision node waits for your Yes or No, or for a GitHub pull request, an Actions check, a PR comment or a signed delivery from a custom source. Pull requests can auto-merge when GitHub allows it.
 - **Edit a running graph**: add nodes or change nodes that haven't started on the run graph, then press Apply to this run. Existing records are kept.
 - **Sidebar view**: with the Flow sidebar selected, workspaces are grouped by run. Each group shows a segmented progress bar and each node's status: Awaiting reply, Awaiting review, Awaiting decision, Blocked, Running or Done. The run overview groups the first three under **Needs action** and counts blocked nodes separately.
+- In the sidebar’s display preferences, **Show workspaces to archive** is off by default. Nodes whose delivery you have viewed and that wait to be archived stay hidden until you turn it on, then return to their run’s group as To archive. **Show background workspaces** only covers Paseo’s background workspaces.
 - If relay nodes share a worktree created by Flow, its workspace stays in the active run’s group even after all deliveries have been viewed. It leaves the group upon archival.
 - **Flow library**: running flows, templates, drafts and run history from every connected host in one place.
 - **English and Chinese**: the interface follows the Paseo app language, in English or Simplified Chinese. The briefs and reminders Flow sends to agents are in Chinese for now.

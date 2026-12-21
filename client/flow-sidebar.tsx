@@ -165,7 +165,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
   const groups = useMemo(() => sidebarRunGroups(entries,
     owners.map((o, i) => ({ host: o.id, badges: badges[i]?.data ?? emptyBadges })),
     owners.map((o, i) => ({ host: o.id, runs: indexes[i]?.data?.runs ?? emptyRuns })),
-    { titleOnly: !projectFilter.length, background: display.background }), [entries, owners, badges, indexes, projectFilter.length, display.background]);
+    { titleOnly: !projectFilter.length, archive: display.archive }), [entries, owners, badges, indexes, projectFilter.length, display.archive]);
   const unavailable = owners.filter((_, i) => badges[i]?.error).map(o => hostInfo.get(o.id)?.label || o.id);
 
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => foldsByClient.get(p.client) ?? new Map());

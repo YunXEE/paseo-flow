@@ -66,24 +66,23 @@ interface Jump {
   client: Pick<PluginClientContext, "workspaceLayout">; navigation: Pick<Navigation, "openWorkspace">;
   // The workspaces Paseo lists on this client. Empty when the client lists none, which checks nothing.
   known: readonly {hostId: string; id: string}[];
+  // Points 返回对话 of this workspace at a session that works here.
+  point: (agent: string) => void;
   notify: (message: string) => void; here: {host: string; workspace: string};
 }
 let jumping: AbortController | undefined;
 /**
  * A click on a node in a workspace's graph goes to the node's workspace, to its graph tab there with the same node and view.
- * Flow 任务 follows when it is open here. A node that works in this workspace, as relay nodes do, opens its conversation.
- * A node with no workspace to show only changes Flow 任务 beside the graph.
+ * Flow 任务 follows when it is open here. A node that works in this workspace, as relay nodes do, keeps the graph on screen
+ * and 返回对话 then opens its conversation. A node with no workspace to show only changes Flow 任务 beside the graph.
  */
-export async function jumpToNode({client, navigation, known, notify, here}: Jump, run: Run, node: string) {
+export async function jumpToNode({client, navigation, known, notify, here, point}: Jump, run: Run, node: string) {
   const place = nodePlace(run, node, here);
   if (!place) return false;
   if (place.host === here.host && place.workspace === here.workspace) {
     jumping?.abort();
-    const layout = client.workspaceLayout(here.workspace);
-    const tab = layout.get().tabs.find(tab => tab.panelId === "paseo/agent" && tab.params.agentId === place.agent);
-    if (tab) layout.focus(tab.id);
-    else layout.open({panelId:"paseo/agent", params:{agentId:place.agent}}, {placement:{type:"focused"}});
-    return true;
+    point(place.agent);
+    return false;
   }
   const owner = place.host === here.host ? client : hostRpcSources.getCommands(place.host);
   if (!owner?.workspaceLayout) { notify(tr("连接节点所在主机上的 Flow 插件后，才能跳到它的工作区。")); return false; }

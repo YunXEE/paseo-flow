@@ -64,6 +64,7 @@ export function DisplayMenu({ colors: c, Icon, display: d, onDisplay, hosts, pro
     {filtered.projectFilters && sub("projectFilters", { indicator: d.projectFilters.length > 0 })}
     <MenuSeparator c={c}/>
     {option(tr("显示后台工作区"), () => select({ background: !d.background }, false), { checked: d.background })}
+    {option(tr("显示待归档工作区"), () => select({ archive: !d.archive }, false), { checked: d.archive, id: "coco-display-archive" })}
   </>;
   function body(page: Page): ReactNode {
     switch (page) {

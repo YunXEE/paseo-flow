@@ -28,13 +28,13 @@ test("viewed nodes waiting to be archived leave the sidebar and a run left witho
     [{ host: "h", runs: [run("r1", { status: "ready", completed: 4, progress: { done: 4, running: 0, waiting: 0, joining: 0, blocked: 0 } })] }]);
   assert.deepEqual(groups.map(g => [g.title, g.rows.map(r => r.key), g.finished]), [["Run r1", [], true], ["其他工作区", ["h:shared"], false]]);
   assert.equal(runGroupDetail(groups[0].run!), "4/4");
-  // Unviewed, it stays; with background workspaces shown, a viewed one comes back as 待归档.
+  // Unviewed, it stays; with 「显示待归档工作区」 on, a viewed one comes back as 待归档.
   const unviewed = sidebarRunGroups([w("n1", 0)], [{ host: "h", badges: [badge("n1", "r1", { phase: "done", pendingArchive: true, unviewed: true })] }],
     [{ host: "h", runs: [run("r1")] }]);
   assert.deepEqual(unviewed[0].rows.map(r => [r.key, r.flowState?.state]), [["h:n1", "待查看"]]);
-  const background = sidebarRunGroups([w("n1", 0)], [{ host: "h", badges: [badge("n1", "r1", { phase: "done", pendingArchive: true })] }],
-    [{ host: "h", runs: [run("r1")] }], { background: true });
-  assert.deepEqual(background[0].rows.map(r => [r.key, r.flowState?.state]), [["h:n1", "待归档"]]);
+  const archive = sidebarRunGroups([w("n1", 0)], [{ host: "h", badges: [badge("n1", "r1", { phase: "done", pendingArchive: true })] }],
+    [{ host: "h", runs: [run("r1")] }], { archive: true });
+  assert.deepEqual(archive[0].rows.map(r => [r.key, r.flowState?.state]), [["h:n1", "待归档"]]);
   assert.equal(runGroupDetail(run("r2", { waiting: 1, blocked: 1, progress: { done: 2, running: 1, waiting: 1, joining: 0, blocked: 1 } })), "2/4");
 });
 
@@ -52,11 +52,11 @@ test("a viewed relay in a Flow-created worktree stays with its active run until 
   }));
   const here = [w("tree", 1), w("own", 2), w("chosen", 3)];
   const active = run("r", { completed: 3, pendingArchive: 3, waiting: 1 });
-  const render = (list: Badge[], summary?: RunSummary, background = false) => sidebarRunGroups(here, [
+  const render = (list: Badge[], summary?: RunSummary, archive = false) => sidebarRunGroups(here, [
     { host: "h", badges: [...list,
       badge("own", "r", { phase: "done", pendingArchive: true, createdFor: "single" }),
       badge("chosen", "r", { phase: "done", pendingArchive: true, ownWorkspace: undefined })] }
-  ], [{ host: "h", runs: summary ? [summary] : [] }], { background });
+  ], [{ host: "h", runs: summary ? [summary] : [] }], { archive });
   const groups = render(sessions, active);
   assert.deepEqual(groups.map(g => [g.title, g.rows.map(row => row.key)]),
     [["Run r", ["h:tree"]], ["其他工作区", ["h:chosen"]]]);
@@ -70,8 +70,8 @@ test("a viewed relay in a Flow-created worktree stays with its active run until 
   const unread = [{ ...sessions[0], unviewed: true }, ...sessions.slice(1)];
   assert.equal(render(unread, active)[0].rows[0].badge?.agent, "agent-2");
   assert.equal(render(sessions, active, true)[0].rows.length, 3);
-  for (const background of [true, false]) {
-    const closed = render(sessions, { ...active, status: "closed" }, background);
+  for (const archive of [true, false]) {
+    const closed = render(sessions, { ...active, status: "closed" }, archive);
     assert.deepEqual(closed.flatMap(g => g.rows.map(r => r.key)), ["h:chosen"]);
   }
   assert.equal(sidebarRunGroups([], [{host:"h", badges:sessions}], [{host:"h",runs:[active]}])[0].rows.length, 0);

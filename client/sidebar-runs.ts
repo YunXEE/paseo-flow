@@ -38,14 +38,13 @@ const latest = (group: RunGroup) => Math.min(Infinity, ...group.rows.map(r => r.
 
 /**
  * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node. A node waiting to be
- * archived whose delivery was viewed is a background workspace: it leaves the sidebar, with the workspace it owns, unless
- * 「显示后台工作区」 is on. A Flow-created worktree remains grouped while the run is active, even when its last
+ * archived whose delivery was viewed leaves the sidebar, with the workspace it owns, unless 「显示待归档工作区」 is on. A Flow-created worktree remains grouped while the run is active, even when its last
  * conversation is waiting for archive. A run left with no rows keeps only its title.
  */
 export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   badges: readonly { host: string; badges: readonly Badge[] }[],
   indexes: readonly { host: string; runs: readonly RunSummary[] }[],
-  options: { titleOnly?: boolean; background?: boolean } = {}): RunGroup[] {
+  options: { titleOnly?: boolean; archive?: boolean } = {}): RunGroup[] {
   // A run shared by several hosts is one group under the host that started it, opened from that host's copy when it's here.
   const summaries = new Map<string, { host: string; run: RunSummary }>();
   const shared = new Map<string, string>();
@@ -65,7 +64,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     // ownWorkspace belongs to one session. createdFor also covers worktrees and is present on every relay badge.
     if (badge.ownWorkspace || badge.createdFor !== undefined) hidden.add(workspace);
     if (status === "closed") continue;
-    if (badge.pendingArchive && !badge.unviewed && !options.background) {
+    if (badge.pendingArchive && !badge.unviewed && !options.archive) {
       if (badge.createdFor !== undefined && !badge.ownWorkspace && (status === "active" || status === undefined)) {
         const previous = worktrees.get(workspace);
         if (!previous || (badge.relay?.position ?? 0) > (previous.badge.relay?.position ?? 0)) {

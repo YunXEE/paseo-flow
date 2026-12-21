@@ -60,6 +60,12 @@ function press(client: PluginClientContext, workspaceId: string) {
   else if (tabs[0]) layout.focus(tabs[0].id);
 }
 
+/** 返回对话 in this workspace goes to this session: the node picked last in the graph. */
+export function pointRunGraphButton(workspaceId: string, agent: string) {
+  const claim = claims.get(workspaceId);
+  if (claim) claim.agent = agent;
+}
+
 export function claimRunGraphButton(client: PluginClientContext, workspaceId: string, run: string, agent?: string) {
   let claim = claims.get(workspaceId);
   if (claim?.release) { clearTimeout(claim.release); claim.release = undefined; }
@@ -112,7 +118,7 @@ export function RunGraphPanel({client, workspaceId, params, host, theme, tab, na
   // A phone shows one workspace at a time and keeps its own way into a node's conversation.
   const open = useMemo(() => navigation && !layout.compact ? (run: Run, node: string) => {
     void jumpToNode({client, navigation, known:known.current, notify:message => toast.show(message, {variant:"info"}),
-      here:{host:host.id, workspace:workspaceId}}, run, node)
+      here:{host:host.id, workspace:workspaceId}, point:agent => pointRunGraphButton(workspaceId, agent)}, run, node)
       .catch(error => toast.error(trText(error instanceof Error ? error.message : String(error))));
   } : undefined, [client, navigation, layout.compact, toast, host.id, workspaceId]);
   return <RunGraphPane c={theme.colors} host={host.id} runId={params.run} open={open}/>;

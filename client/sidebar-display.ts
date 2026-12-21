@@ -12,7 +12,7 @@ export const displaySchema = z.object({
   changeRequest: z.boolean().default(true), services: z.boolean().default(true),
   checks: z.enum(["iconAndText", "icon", "none"]).default("iconAndText"),
   trailing: z.enum(["diff", "timestamp", "none"]).default("diff"),
-  background: z.boolean().default(false),
+  background: z.boolean().default(false), archive: z.boolean().default(false),
   hostFilters: z.array(z.string()).default([]), projectFilters: z.array(z.string()).default([]),
 });
 export type SidebarDisplay = z.infer<typeof displaySchema>;

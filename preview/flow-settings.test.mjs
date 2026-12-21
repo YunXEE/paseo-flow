@@ -23,7 +23,7 @@ export const SettingsRow=({label,error,children})=>h("div",null,label,error,chil
 export const SettingsSwitch=({label,value,disabled,onValueChange})=>h("button",{"aria-label":label,disabled,onClick:()=>onValueChange(!value)},String(value));
 export const SettingsAction=()=>null, SettingsSelect=()=>null;
 const c={surface0:"#fff",surface1:"#fafafa",surface2:"#eee",foreground:"#222",foregroundMuted:"#777",border:"#ddd",accent:"#20744a",statusSuccess:"#20744a"};
-let OverviewFields,RenameFlow,ProjectSettings,GuidanceFields,RunChat,theme,ui;
+let OverviewFields,RenameFlow,ProjectSettings,GuidanceFields,RunChat,ChatComposer,theme,ui;
 before(async()=>{
   const loader=registerHooks({resolve(specifier,context,next){
     if(specifier==="@getpaseo/plugin/client/ui" ||
@@ -38,6 +38,7 @@ before(async()=>{
     ({ProjectSettings}=await import("../client/project-settings.tsx"));
     ({GuidanceFields}=await import("../client/flow-guidance-fields.tsx"));
     ({RunChat}=await import("../client/flow-run-chat.tsx"));
+    ({ChatComposer}=await import("../client/flow-chat-composer.tsx"));
   }finally{loader.deregister();}
 });
 function mount(t,component){
@@ -177,6 +178,27 @@ test("群聊从完整历史检索内容或作者，定位自动展开，返回�
   assert.match(doc.body.textContent,/窄屏复验通过/);
   click("检索");input("搜索群聊","#79");click("定位到消息 #79");
   assert.match(doc.body.textContent,/第 78 条/);assert.doesNotMatch(doc.body.textContent,/窄屏复验通过/);
+});
+
+test("@ 名单首行写「全员」不带 @，和下面按名字列出的会话一致",t=>{
+  const {doc}=mount(t,()=>h(ChatComposer,{c,draft:"@",write:()=>{},select:()=>{},recipients:[{id:"a",name:"审查"}],
+    avatar:()=>null,closed:false,busy:false,send:()=>{}}));
+  const items=[...doc.querySelectorAll('[aria-label="@ 名单"] [role="menuitem"]')].map(n=>n.getAttribute("aria-label"));
+  assert.deepEqual(items,["全员","审查"]);
+  assert.match(doc.querySelector('[aria-label="@ 名单"]').textContent,/^全员所有会话/);
+});
+
+test("群聊消息间距收紧，相连的流程记录排成紧凑列表",t=>{
+  const at="2026-12-10T00:00:00Z";
+  const record=seq=>({seq,node:"a",by:"0.4.12 发布候选",actor:"system",text:"工作树来源",at});
+  const messages=[{seq:1,node:"a",by:"A",actor:"agent",text:"开始",at},record(2),record(3),record(4)];
+  const {doc}=mount(t,()=>h(RunChat,{c,nodes:[],messages,finding:false,all:false,showAll:()=>{},closeSearch:()=>{},header:null},()=>null));
+  assert.match(doc.querySelector('[data-testid="flow-chat-scroll"] > div').getAttribute("style"),/gap:8px/);
+  const rows=[2,3,4].map(seq=>doc.querySelector('[aria-label="流程记录 #'+seq+' · 0.4.12 发布候选"]').style);
+  // The first record keeps the room's gap from the message above; each that follows another record sits 2px below it.
+  assert.ok(!rows[0].marginTop);
+  assert.deepEqual(rows.slice(1).map(r=>r.marginTop),["-6px","-6px"]);
+  assert.deepEqual(rows.map(r=>[r.paddingTop,r.paddingBottom]),[["2px","2px"],["2px","2px"],["2px","2px"]]);
 });
 
 test("自动复核在群聊里标明由系统发起，汇报成卡片，未汇报的复核单独标出",t=>{

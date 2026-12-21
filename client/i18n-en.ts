@@ -606,6 +606,7 @@ export const en: Readonly<Record<string, string>> = {
   "显示": "Show",
   "显示偏好": "Display options",
   "显示后台工作区": "Show background workspaces",
+  "显示待归档工作区": "Show workspaces to archive",
   "显示更多": "Show more",
   "显示最近 {shown} 个版本，共 {total} 个。": "Showing the latest {shown} of {total} versions.",
   "暂无可选工作区。": "No workspaces to choose.",

@@ -93,7 +93,7 @@ function App() {
     && (!display.hostFilters.length || display.hostFilters.includes(w.host || "Laptop"))
     && (!display.projectFilters.length || display.projectFilters.includes(projectKey(w) ?? "")));
   const groups = sidebarRunGroups(shown.map((w, order) => ({ key: w.name, hostId: w.host || "Laptop", id: w.name, status: w.status, order })),
-    [{ host: "Laptop", badges }], [{ host: "Laptop", runs }], { titleOnly: !display.projectFilters.length });
+    [{ host: "Laptop", badges }], [{ host: "Laptop", runs }], { titleOnly: !display.projectFilters.length, archive: display.archive });
   return <>
     <header className="appbar"><div className="bar-inner"><span className="brand-mark" aria-hidden="true"><i/><i/></span>
       <b>Flow</b><span className="bar-divider"/><span>侧栏预览</span></div></header>

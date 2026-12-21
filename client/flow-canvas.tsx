@@ -8,7 +8,7 @@ import { Popover } from "./popover";
 import { InfoHint } from "./info-hint";
 import { contains, distance, fitCamera, linkSelectionAt, middle, movePositions, nodeHeight, nodeSelection, nodesInBox, nodeWidth, outletAt, place, portAt,
   reverseLinkAt, route, routedLinks, routeSignature, sameLink, selectedIds, selectionBox, setLink, toWorld, zoomAt, type Camera, type Link, type Outlet, type Point, type Selection, type Size, type Tool } from "./flow-geometry";
-import { FlowSurface, kindName, outletColor } from "./flow-surface";
+import { FlowSurface, kindName, outletColor, selectionFrame } from "./flow-surface";
 import { canvasDesktopInput, canvasPaletteDrag, type CanvasInput } from "./web";
 import { tr } from "./i18n";
 import { fitHandoff, noteRunCamera, runCameraHandoff, subscribeRunCamera } from "./flow-run-jump";
@@ -299,7 +299,7 @@ export function FlowCanvas(props:Props) {
       <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={marquee?boxSelection(marquee.start,marquee.end):pending??selection}
         entry={drawingEntries(g)} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}/>
       {marquee&&<View pointerEvents="none" testID="flow-selection-box"
-        style={{position:"absolute",borderWidth:1,borderColor:c.accent,...selectionBox(marquee.start,marquee.end)}}/>}
+        style={{position:"absolute",...selectionFrame(c),...selectionBox(marquee.start,marquee.end)}}/>}
       {!!hint&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,bottom:8,alignItems:"center"}}>
         <View style={{maxWidth:"100%",paddingHorizontal:12,paddingVertical:4,borderRadius:9999,borderWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
           <Text numberOfLines={2} style={{fontSize:12,lineHeight:17,color:c.foreground,textAlign:"center"}}>{hint}</Text></View>
