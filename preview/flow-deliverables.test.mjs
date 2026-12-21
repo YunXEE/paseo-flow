@@ -21,7 +21,7 @@ export const useHosts=()=>[],useRpc=()=>async()=>({git:true,local:[],remote:[]})
 export const getPaseoClient=()=>({projects:{list:async()=>({projects:[]})}});
 // Keep the form's menus in the test document without a native modal or positioning surface.
 export const Popover=({open,children})=>open?children:null, MenuLabel=({children})=>children, MenuField=()=>null;
-let Deliverables, nodeStatusLabel, actionText, RunOverview, runAttention, FlowCanvas, FlowSurface, relayTone, WorkFields;
+let Deliverables, nodeStatusLabel, actionText, RunOverview, runAttention, FlowCanvas, FlowSurface, relayTone, nodeText, WorkFields;
 before(async () => {
   const loader = registerHooks({
     resolve(specifier, context, next) {
@@ -35,7 +35,7 @@ before(async () => {
     ({ Deliverables } = await import("../client/flow-deliverables.tsx"));
     ({ WorkFields } = await import("../client/flow-node-form.tsx"));
     ({ FlowCanvas } = await import("../client/flow-canvas.tsx"));
-    ({ FlowSurface, relayTone } = await import("../client/flow-surface.tsx"));
+    ({ FlowSurface, relayTone, nodeText } = await import("../client/flow-surface.tsx"));
     ({ nodeStatusLabel } = await import("../client/flow-ui.tsx"));
     ({ actionText, RunOverview, runAttention } = await import("../client/flow-run-overview.tsx"));
   } finally { loader.deregister(); }
@@ -278,6 +278,78 @@ test("选中统一用节点外的虚线框表示，远近一致，节点自身�
   // The node's own border is the same whether or not it is selected.
   const border = doc => [...doc.querySelectorAll("div")].map(el => el.getAttribute("style") ?? "").find(style => /radius:8px/.test(style) && !/dashed/.test(style));
   assert.equal(border(picked), border(parseHTML("<!doctype html><html><body>" + plain + "</body></html>").document));
+});
+
+test("节点文字缩小到可读字号后不再变小，放不下三个字才隐藏，两种画布同一规则", () => {
+  const sizes = { base: 14, sm: 12 };
+  assert.deepEqual(nodeText("agent", 1, sizes), { name: 14, caption: 12, nameLine: 19, captionLine: 16, withCaption: true, lines: 2 });
+  // Half size: the name stops at 11px, the status line still fits above one line of name.
+  assert.deepEqual(nodeText("agent", .5, sizes), { name: 11, caption: 10, nameLine: 15, captionLine: 13, withCaption: true, lines: 1 });
+  // Without a status line the name takes the height the caption would have used.
+  assert.equal(nodeText("agent", .55, sizes, false).lines, 2);
+  assert.equal(nodeText("agent", .55, sizes).lines, 1);
+  const small = nodeText("agent", .24, sizes);
+  assert.equal(small.name, 11);
+  assert.equal(small.withCaption, false);
+  assert.equal(nodeText("agent", .2, sizes), null);
+  assert.ok(nodeText("human", .27, sizes));
+  assert.equal(nodeText("human", .25, sizes), null);
+
+  const nodes = [{ id: "a", name: "需求分析", x: 0, y: 0, kind: "agent", next: [] }, { id: "b", name: "是否通过", x: 300, y: 0, kind: "human", yes: null, no: null }];
+  const states = { a: { phase: "running", visit: 1, queued: 0, arrivals: {} }, b: { phase: "pending", visit: 0, queued: 0, arrivals: {} } };
+  const draw = (zoom, extra = {}) => parseHTML("<!doctype html><html><body>" + renderToStaticMarkup(h(FlowSurface, { c, size: { width: 900, height: 400 },
+    camera: { x: 40, y: 120, zoom }, nodes, routes: [], selection: null, entry: ["a"], preview: null, target: null, states, ...extra })) + "</body></html>").document;
+  const half = draw(.5);
+  assert.match(half.querySelector('[data-testid="flow-node-text-a"]').textContent, /需求分析/);
+  assert.match(half.querySelector('[data-testid="flow-node-text-a"]').textContent, new RegExp(nodeStatusLabel(states.a, "agent")));
+  assert.match(half.querySelector('[data-testid="flow-node-text-a"] div[dir="auto"]:last-child').getAttribute("style"), /font-size:11px/);
+  const far = draw(.24);
+  assert.match(far.querySelector('[data-testid="flow-node-text-a"]').textContent, /^需求分析$/);
+  assert.equal(far.querySelector('[data-testid="flow-node-text-b"]'), null);
+  const tiny = draw(.2);
+  assert.equal(tiny.querySelector('[data-testid^="flow-node-text-"]'), null);
+  assert.equal(tiny.querySelector('[data-testid="flow-node-peek"]'), null);
+  // The node under the pointer shows its name and status beside it once the tile holds no text.
+  const peek = draw(.2, { peek: "a" }).querySelector('[data-testid="flow-node-peek"]');
+  assert.match(peek.textContent, /需求分析/);
+  assert.match(peek.textContent, new RegExp(nodeStatusLabel(states.a, "agent")));
+  assert.equal(draw(1, { peek: "a" }).querySelector('[data-testid="flow-node-peek"]'), null);
+});
+
+test("缩得太小时悬停节点显示名称，移开或离开画布即收起", t => {
+  const { window } = parseHTML("<html><body><main></main></body></html>");
+  const previous = globalThis.window;
+  globalThis.window = window;
+  const root = createRoot(window.document.querySelector("main"));
+  t.after(() => {
+    root.unmount();
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const drawing = { id: "g", entry: "A", nodes: [{ id: "A", name: "整理需求", x: 0, y: 120, kind: "agent", next: [] }] };
+  flushSync(() => root.render(h(FlowCanvas, { c, selection: null, select: () => {}, drawing, removableLinks: [] })));
+  const stage = window.document.querySelector('[data-testid="flow-drawing-surface"]');
+  stage.setPointerCapture = () => {};
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0 });
+  const send = (type, init) => flushSync(() => stage.dispatchEvent(Object.assign(new window.Event(type), { pointerId: 1, button: 0, ...init })));
+  const card = () => stage.querySelector('[data-testid="flow-node-peek"]');
+  // Hovering a readable node adds nothing.
+  send("pointermove", { clientX: 40, clientY: 150 });
+  assert.equal(card(), null);
+  // Zoom out around the corner until the tile is a few pixels wide.
+  for (let i = 0; i < 2; i++) send("wheel", { clientX: 0, clientY: 0, deltaY: 800, deltaMode: 0 });
+  send("pointermove", { clientX: 5, clientY: 9 });
+  assert.match(card().textContent, /整理需求/);
+  send("pointermove", { clientX: 400, clientY: 300 });
+  assert.equal(card(), null);
+  send("pointermove", { clientX: 5, clientY: 9 });
+  assert.ok(card());
+  send("pointerleave", { clientX: -1, clientY: -1 });
+  assert.equal(card(), null);
+  // A press hides it so it does not cover a drag.
+  send("pointermove", { clientX: 5, clientY: 9 });
+  send("pointerdown", { clientX: 5, clientY: 9 });
+  assert.equal(card(), null);
 });
 
 test("本地文件使用独立后缀输入与文本开关，校验说明只在请求时显示", () => {

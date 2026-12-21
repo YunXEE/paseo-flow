@@ -30,6 +30,8 @@ export interface CanvasInput {
   down(id:number,p:Point,pan:boolean,box?:boolean):void; move(id:number,p:Point):void; up(id:number,p:Point):void;
   cancel():void; wheel(p:Point,delta:number):void; key(key:string,command:boolean,shift:boolean):boolean;
   drop(kind:FlowNode["kind"],p:Point):void;
+  /** The pointer left the canvas with no button held. */
+  leave?():void;
 }
 const shapeFormat = "application/x-paseo-flow-shape";
 // Focus taken with the pointer shows no ring. Blur clears this, so focus reached with Tab keeps the browser's ring.
@@ -78,6 +80,7 @@ export function canvasDesktopInput(platform:string, view:unknown, current:()=>Ca
     pointerup(e) {if (active.delete(e.pointerId)) current().up(e.pointerId,local(e));},
     lostpointercapture(e) {if (active.has(e.pointerId)) handlers.pointercancel(e);},
     pointercancel() {active.clear();current().cancel();},
+    pointerleave() {if (!active.size) current().leave?.();},
     blur() {space=false;active.clear();current().cancel();el.style.removeProperty("outline");},
     wheel(e) {consume(e);current().wheel(local(e),e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?400:1));},
     keydown(e) {

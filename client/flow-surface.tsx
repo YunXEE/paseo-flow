@@ -23,6 +23,26 @@ export function runOutletColor(c:Colors, ready:OutputPort|undefined, port:Output
 }
 const absolute = "absolute" as const;
 
+// Node text grows and shrinks with the drawing down to a floor, then holds that size. It is left out only once the tile
+// cannot hold three characters or a single line; the pointer then shows it beside the node. The editor and a run's
+// graph follow the same rule.
+const textFloor = {name:11, caption:10}, lineScale = 1.3;
+export function nodeText(kind:FlowNode["kind"], zoom:number, sizes:{base:number; sm:number}, captioned = true) {
+  const width = (nodeWidth - (kind === "agent" ? 26 : 42)) * zoom, height = nodeHeight({kind}) * zoom;
+  const name = Math.max(sizes.base * zoom, textFloor.name), caption = Math.max(sizes.sm * zoom, textFloor.caption);
+  const nameLine = Math.ceil(name * lineScale), captionLine = Math.ceil(caption * lineScale);
+  if (width < name * 3 || height < nameLine) return null;
+  // The line above the name (its kind, status or 接力) shows whenever it fits with one line of the name.
+  const withCaption = captioned && height >= captionLine + nameLine;
+  const lines = Math.min(2, Math.floor((height - (withCaption ? captionLine : 0)) / nameLine));
+  return {name, caption, nameLine, captionLine, withCaption, lines};
+}
+/** The line above a node's name: what kind of decision it is, and in a run how far it got. */
+export function nodeCaption(n:FlowNode, state?:Execution) {
+  const kind = n.kind === "webhook" ? n.pullRequest ? "GitHub PR" : n.source ? tr(webhookSourceNames[n.source.kind]) : "Webhook" : tr(kindName[n.kind]);
+  return [n.kind === "agent" ? null : kind, state ? nodeStatusLabel(state, n.kind) : null].filter(Boolean).join(" · ");
+}
+
 // The surface redraws on every edit. Memoized parts redraw only when their own props change,
 // so typing into one node repaints that node alone.
 const Grid=memo(function Grid({camera,size,c}:{camera:Camera;size:Size;c:Colors}) {
@@ -98,7 +118,7 @@ const Wire=memo(function Wire({route,camera,tone,weight,arrow,hops,preview=false
   </Faded>;
 });
 // In a run the fill says how far a node got: tinted while it holds the run, faintly green when done, outlined before it starts.
-// Text that would be too small to read is left out. Selection is a dashed frame around the node at every zoom, the same
+// Text keeps a readable size and is left out only when it no longer fits (see nodeText). Selection is a dashed frame around the node at every zoom, the same
 // frame as the box being dragged out to select, so the node's own border keeps showing its state.
 // In a run the input port carries the node's Paseo status mark, the idle mark before it starts; zoomed out too far
 // to read, a dot in the status color stands in for it.
@@ -117,11 +137,9 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
   const tone=session??(n.kind==="webhook"&&key==="waiting"?tones.running:tones[key]);
   const fill=idle?c.surface0:c.surface1, borderStyle=idle?"dashed" as const:"solid" as const;
   const wash=run&&!idle&&<View style={{position:absolute,left:0,right:0,top:0,bottom:0,backgroundColor:tone,opacity:live?.18:.07}}/>;
-  const readable=z>=(run?.5:.28);
-  const kind = n.kind === "webhook" ? n.pullRequest ? "GitHub PR" : n.source ? tr(webhookSourceNames[n.source.kind]) : "Webhook" : tr(kindName[n.kind]);
-  const caption=[n.kind==="agent" ? null : kind, state ? nodeStatusLabel(state,n.kind) : null].filter(Boolean).join(" · ");
+  const caption=nodeCaption(n,state), text=nodeText(n.kind,z,fontSize,!!caption||relay), marked=z>=.5;
   const line=hover?2:1, diamond=h/Math.SQRT2, gap=5;
-  const showCaption=(!!caption||relay)&&(!run||z>=.7);
+  const showCaption=!!text?.withCaption;
   return <Faded dim={dim}>
     {selected&&<View testID={"flow-selected-"+n.id} style={{position:absolute,left:x-gap,top:y-gap,width:w+gap*2,height:h+gap*2,
       borderRadius:(n.kind==="agent"?8*z:2)+gap,...selectionFrame(c)}}/>}
@@ -131,16 +149,18 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
       <View style={{position:absolute,left:x+(w-diamond)/2,top:y+(h-diamond)/2,width:diamond,height:diamond,transform:[{scaleX:w/h}]}}>
         <View style={{width:diamond,height:diamond,backgroundColor:fill,borderColor:color,borderWidth:line,borderStyle,transform:[{rotate:"45deg"}],overflow:"hidden"}}>
           {wash}</View></View>}
-    {entry&&readable&&<Text numberOfLines={1} style={{position:absolute,left:x+9*z,top:y-17*z,color:c.accent,fontSize:fontSize.sm*z,fontWeight:"500"}}>{tr("起点")}</Text>}
-    {readable&&<View style={{position:absolute,left:x+(n.kind==="agent"?14:21)*z,top:y,
+    {entry&&text&&<Text numberOfLines={1} style={{position:absolute,left:x+9*z,top:y-text.captionLine-1,color:c.accent,fontSize:text.caption,
+      lineHeight:text.captionLine,fontWeight:"500"}}>{tr("起点")}</Text>}
+    {text&&<View testID={"flow-node-text-"+n.id} style={{position:absolute,left:x+(n.kind==="agent"?14:21)*z,top:y,
       width:w-(n.kind==="agent"?26:42)*z,height:h,justifyContent:"center",alignItems:n.kind==="agent"?"flex-start":"center"}}>
-      {showCaption&&<Text numberOfLines={1} style={{color:run?c.foregroundMuted:tone,fontSize:fontSize.sm*z,fontWeight:"500",maxWidth:"100%"}}>
+      {showCaption&&<Text numberOfLines={1} style={{color:run?c.foregroundMuted:tone,fontSize:text.caption,lineHeight:text.captionLine,fontWeight:"500",maxWidth:"100%"}}>
         {relay&&<Text testID={"flow-relay-"+n.id} style={{color:relayTone}}>{tr("接力")}{caption?" · ":""}</Text>}{caption}</Text>}
-      <Text numberOfLines={2} style={{color:idle?c.foregroundMuted:c.foreground,fontSize:fontSize.base*z,fontWeight:"500",textAlign:n.kind==="agent"?"left":"center"}}>{n.name}</Text>
+      <Text numberOfLines={text.lines} style={{color:idle?c.foregroundMuted:c.foreground,fontSize:text.name,lineHeight:text.nameLine,fontWeight:"500",
+        textAlign:n.kind==="agent"?"left":"center",maxWidth:"100%"}}>{n.name}</Text>
     </View>}
     {(["in",...outputPorts(n)] as const).map(port=>{
       const p=toScreen(portAt(n,port),v),radius=Math.max(run?1.5:3,5*z);
-      if(run&&port==="in")return readable?<View key={port} testID={"flow-port-"+n.id+"-in"} style={{position:absolute,left:p.x-7,top:p.y-7,width:14,height:14,
+      if(run&&port==="in")return marked?<View key={port} testID={"flow-port-"+n.id+"-in"} style={{position:absolute,left:p.x-7,top:p.y-7,width:14,height:14,
           borderRadius:9999,backgroundColor:c.surface0,alignItems:"center",justifyContent:"center"}}><StatusMark c={c} tone={nodeStatus(state,n.kind)}/></View>:
         <View key={port} testID={"flow-port-"+n.id+"-in"} style={{position:absolute,left:p.x-radius,top:p.y-radius,width:radius*2,height:radius*2,borderRadius:radius,
           backgroundColor:key==="pending"?c.surface0:tone,borderWidth:key==="pending"?1:0,borderColor:c.foregroundMuted}}/>;
@@ -154,12 +174,30 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
     })}
   </Faded>;
 });
+// Zoomed out past where a node's text fits, the node under the pointer shows its name and status in a small card below it,
+// or above it near the bottom edge.
+function NodePeek({n,c,v,size,state,relay}:{n:FlowNode;c:Colors;v:Camera;size:Size;state?:Execution;relay:boolean}) {
+  useLocale();
+  const {fontSize}=useFlowTheme();
+  if(nodeText(n.kind,v.zoom,fontSize))return null;
+  const {x,y}=toScreen(n,v), h=nodeHeight(n)*v.zoom, caption=nodeCaption(n,state);
+  const width=Math.max(120,Math.min(240,size.width-16)), left=Math.max(8,Math.min(x,size.width-width-8));
+  const below=y+h+64<=size.height;
+  return <View testID="flow-node-peek" pointerEvents="none" style={{position:absolute,left,maxWidth:width,...(below?{top:y+h+6}:{bottom:size.height-y+6}),
+    paddingHorizontal:8,paddingVertical:6,gap:2,borderRadius:6,borderWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
+    {(!!caption||relay)&&<Text numberOfLines={1} style={{color:c.foregroundMuted,fontSize:fontSize.sm,lineHeight:16,fontWeight:"500"}}>
+      {relay&&<Text style={{color:relayTone}}>{tr("接力")}{caption?" · ":""}</Text>}{caption}</Text>}
+    <Text numberOfLines={3} style={{color:c.foreground,fontSize:fontSize.base,lineHeight:19,fontWeight:"500"}}>{n.name}</Text>
+  </View>;
+}
 // Lines thicken with the drawing, so they keep their weight against the nodes when zoomed in and stay fine when zoomed out.
 export const wireWeight=(zoom:number)=>Math.max(1.2,Math.min(2.8,1.7*zoom));
 const wireKey=(e:Link)=>JSON.stringify([e.source,e.port,e.target]);
-export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,delivered,canAppend=false,focus}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
+export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,target,states,delivered,canAppend=false,focus,peek}:{c:Colors;size:Size;camera:Camera;nodes:FlowNode[];
   routes:RoutedLink[];selection:Selection;entry:readonly string[];preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean;
-  focus?:string}) {
+  focus?:string;
+  /** The node under the pointer, which shows its text beside it when the drawing is too small to hold it. */
+  peek?:string|null}) {
   const tones=useMemo(()=>phaseTones(c),[c]);
   const relays=useMemo(()=>relayMembers(nodes),[nodes]);
   const marks=useMemo(()=>({keys:new Map(routes.map(e=>[e,wireKey(e)])),arrows:placeArrows(routes),hops:routeHops(routes),joins:routeJunctions(routes)}),[routes]);
@@ -192,5 +230,7 @@ export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,
       if(p.x+nodeWidth*camera.zoom < -20||p.y+nodeHeight(n)*camera.zoom < -20||p.x>size.width+20||p.y>size.height+20)return null;
       return <Tile key={n.id} n={n} c={c} v={camera} selected={selected.has(n.id)}
         entry={entry.includes(n.id)} hover={target===n.id} state={states?.[n.id]} tones={tones} canAppend={canAppend} delivered={delivered} run={!!states} dim={!!focus&&n.id!==focus} relay={relays.has(n.id)}/>;})}
+    {(()=>{const n=peek?nodes.find(node=>node.id===peek):undefined;
+      return n&&<NodePeek n={n} c={c} v={camera} size={size} state={states?.[n.id]} relay={relays.has(n.id)}/>;})()}
   </View>;
 }

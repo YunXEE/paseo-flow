@@ -82,6 +82,9 @@ export function FlowCanvas(props:Props) {
   const [marquee,setMarquee]=useState<{start:Point;end:Point}|null>(null);
   const [wire,setWire]=useState<Wire|null>(null),wireRef=useRef<Wire|null>(null);
   const [cursor,setCursor]=useState<Point|null>(null);
+  // The node under a resting pointer, which shows its text in a card when the drawing is too small for it.
+  const [peek,setPeek]=useState<string|null>(null),peekRef=useRef<string|null>(null);
+  function hover(id:string|null){if(peekRef.current!==id){peekRef.current=id;setPeek(id);}}
   const graphId=useRef<string|null>(null);
   const nodes=useMemo(()=>ghost?g.nodes.map(n=>ghost.has(n.id)?{...n,...ghost.get(n.id)!}:n):g.nodes,[g.nodes,ghost]);
   const lookup=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
@@ -95,7 +98,7 @@ export function FlowCanvas(props:Props) {
   const routeKey=routeSignature(routeNodes);
   const edges=useMemo(()=>routedLinks(routeNodes),[routeKey]);
   function wiring(w:Wire|null){wireRef.current=w;setWire(w);if(!w)setCursor(null);}
-  function reset(){gesture.current=null;points.current.clear();setGhost(null);setMarquee(null);wiring(null);}
+  function reset(){gesture.current=null;points.current.clear();setGhost(null);setMarquee(null);wiring(null);hover(null);}
   function choose(t:Tool){reset();setTool(t);}
   function frame(){view(fitCamera(g.nodes,sizeRef.current,50,ghost?undefined:edges));}
   function resize(s:Size){
@@ -112,7 +115,7 @@ export function FlowCanvas(props:Props) {
     reset();setTool("select");props.add(kind,place({x:world.x-nodeWidth/2,y:world.y-nodeHeight({kind})/2},snap,kind,g.nodes));
   }
   function begin(id:number,p:Point,pan:boolean,box=false){
-    points.current.set(id,p);
+    points.current.set(id,p);hover(null);
     if(points.current.size>1){
       const [a,b]=points.current.values();
       gesture.current={kind:"pinch",start:middle(a,b),span:Math.max(1,distance(a,b)),camera:cameraRef.current};
@@ -169,7 +172,11 @@ export function FlowCanvas(props:Props) {
   function motion(id:number,p:Point){
     if(points.current.has(id))points.current.set(id,p);
     const active=gesture.current;
-    if(!active){if(wireRef.current)setCursor(toWorld(p,cameraRef.current));return;}
+    if(!active){
+      if(wireRef.current)setCursor(toWorld(p,cameraRef.current));
+      else if(!points.current.size)hover(nodeAt(toWorld(p,cameraRef.current))?.id??null);
+      return;
+    }
     if(active.kind==="pinch"){
       if(points.current.size>=2){const [a,b]=points.current.values();
         view(zoomAt(active.camera,active.start,active.camera.zoom*distance(a,b)/active.span,middle(a,b)));}
@@ -228,7 +235,7 @@ export function FlowCanvas(props:Props) {
     props.paste(toWorld({x:size.width/2,y:size.height/2},cameraRef.current));
   }
   const input=useRef<CanvasInput>(null!);
-  input.current={down:begin,move:motion,up:end,cancel:reset,drop,wheel:(p,delta)=>zoom(Math.exp(-Math.max(-800,Math.min(800,delta))*.0017),p),
+  input.current={down:begin,move:motion,up:end,cancel:reset,leave:()=>hover(null),drop,wheel:(p,delta)=>zoom(Math.exp(-Math.max(-800,Math.min(800,delta))*.0017),p),
     key(k,cmd,shift){
       if(!props.readOnly && cmd && (k==="z"||k==="y")){reset();if(k==="y"||shift)props.redo();else props.undo();return true;}
       if(!props.readOnly && cmd && k==="c" && canCopy){props.copy();return true;}
@@ -297,7 +304,8 @@ export function FlowCanvas(props:Props) {
     <View ref={stage} testID="flow-drawing-surface" accessibilityLabel={tr("Flow 绘图画布")} {...native}
       onLayout={e=>resize(e.nativeEvent.layout)} style={{flex:1,minHeight:140,overflow:"hidden",backgroundColor:c.surface0}}>
       <FlowSurface c={c} size={size} camera={camera} nodes={nodes} routes={edges} selection={marquee?boxSelection(marquee.start,marquee.end):pending??selection}
-        entry={drawingEntries(g)} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}/>
+        entry={drawingEntries(g)} preview={preview} target={candidate?.id??null} states={props.states} delivered={props.delivered}
+        peek={peek}/>
       {marquee&&<View pointerEvents="none" testID="flow-selection-box"
         style={{position:"absolute",...selectionFrame(c),...selectionBox(marquee.start,marquee.end)}}/>}
       {!!hint&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,bottom:8,alignItems:"center"}}>
