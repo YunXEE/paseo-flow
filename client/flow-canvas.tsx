@@ -11,6 +11,7 @@ import { contains, distance, fitCamera, linkSelectionAt, middle, movePositions, 
 import { FlowSurface, kindName, outletColor } from "./flow-surface";
 import { canvasDesktopInput, canvasPaletteDrag, type CanvasInput } from "./web";
 import { tr } from "./i18n";
+import { fitHandoff, noteRunCamera, runCameraHandoff, subscribeRunCamera } from "./flow-run-jump";
 
 type Kind = FlowNode["kind"];
 const portHitRadius = 10;
@@ -32,6 +33,10 @@ interface Props {
   // Shown at the end of the zoom bar. The note is available even on narrow canvases.
   trailing?:ReactNode;
   note?:string;
+  // A run's graph tabs share their view under this key, so a jump to another workspace's tab keeps the zoom and position.
+  viewKey?:string;
+  // A click on one node that neither dragged it nor started a link.
+  open?:(id:string)=>void;
 }
 // The two judge nodes share one toolbar pill. Its menu picks which one the pill places.
 const judges={human:"由你选「是」或「否」",webhook:"等外部事件，比如 PR 合并"} as const;
@@ -60,7 +65,15 @@ export function FlowCanvas(props:Props) {
   const [size,setSize]=useState(sizeRef.current);
   const cameraRef=useRef<Camera>({x:0,y:0,zoom:1});
   const [camera,drawCamera]=useState(cameraRef.current);
-  function view(v:Camera){cameraRef.current=v;drawCamera(v);}
+  const {viewKey}=props, handed=useRef(0);
+  function view(v:Camera){cameraRef.current=v;drawCamera(v);if(viewKey)noteRunCamera(viewKey,v,sizeRef.current);}
+  // The view a jump hands over. A tab already open in the destination takes it as well as one that opens there.
+  function adopt(){
+    const h=viewKey?runCameraHandoff(viewKey):undefined;
+    if(!h||h.seq===handed.current||!sizeRef.current.width)return false;
+    handed.current=h.seq;view(fitHandoff(h,sizeRef.current));return true;
+  }
+  useEffect(()=>viewKey?subscribeRunCamera(()=>{adopt();}):undefined,[viewKey]);
   const [tool,setTool]=useState<Tool>("select"),[snap,snapping]=useState(true);
   const [judge,setJudge]=useState<Judge>("human"),[judging,openJudges]=useState(false);
   const judgeAnchor=useRef<View>(null);
@@ -89,8 +102,8 @@ export function FlowCanvas(props:Props) {
     const old=sizeRef.current;
     if(!s.width||!s.height||(s.width===old.width&&s.height===old.height))return;
     sizeRef.current=s;setSize(s);
-    if(graphId.current!==g.id){graphId.current=g.id;view(fitCamera(g.nodes,s,50,ghost?undefined:edges));}
-    else view({...cameraRef.current,x:cameraRef.current.x+(s.width-old.width)/2,y:cameraRef.current.y+(s.height-old.height)/2});
+    if(graphId.current!==g.id){graphId.current=g.id;if(!adopt())view(fitCamera(g.nodes,s,50,ghost?undefined:edges));}
+    else if(!adopt())view({...cameraRef.current,x:cameraRef.current.x+(s.width-old.width)/2,y:cameraRef.current.y+(s.height-old.height)/2});
   }
   function nodeAt(p:Point){return nodes.slice().reverse().find(n=>contains(n,p)||distance(portAt(n,"in"),p)<=portHitRadius/cameraRef.current.zoom);}
   function drop(kind:Kind,p:Point){
@@ -135,7 +148,8 @@ export function FlowCanvas(props:Props) {
       const ids=selectedIds(selection);
       const group=ids.includes(n.id)?g.nodes.filter(node=>ids.includes(node.id)):[n];
       if(group.length===1)select({node:n.id});
-      if(!props.readOnly)gesture.current={kind:"move",id,node:n,nodes:group,start:p};
+      // A read-only graph moves nothing, but a click on a node still opens it.
+      gesture.current={kind:"move",id,node:n,nodes:group,start:p};
       return;
     }
     if(selectingBox){gesture.current={kind:"box",id,start:p};return;}
@@ -164,7 +178,7 @@ export function FlowCanvas(props:Props) {
     if(active.id!==id)return;
     if(active.kind==="pan")view({...active.camera,x:active.camera.x+p.x-active.start.x,y:active.camera.y+p.y-active.start.y});
     if(active.kind==="wire")setCursor(toWorld(p,cameraRef.current));
-    if(active.kind==="move"&&!active.framePending){
+    if(active.kind==="move"&&!active.framePending&&!props.readOnly){
       // Coalesce pointer events instead of changing routers during a drag. Release always uses the final pointer.
       const paint=()=>{
         active.framePending=false;
@@ -184,7 +198,9 @@ export function FlowCanvas(props:Props) {
     if(active.id!==id)return;
     gesture.current=null;
     if(active.kind==="move"){
-      if(distance(p,active.start)>=3)props.move(nodePositions(active,p));
+      const moved=distance(p,active.start)>=3;
+      if(moved&&!props.readOnly)props.move(nodePositions(active,p));
+      else if(!moved&&active.nodes.length===1)props.open?.(active.node.id);
       setGhost(null);
     }else if(active.kind==="box"){
       select(distance(p,active.start)>=3?boxSelection(active.start,p):null);

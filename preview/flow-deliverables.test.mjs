@@ -178,11 +178,12 @@ test("画布共用段同时高亮，反拖只断开指定连线，接线和大�
   const nodes = [node("A", 0, 120, ["B","C"]), node("B", 432, 0), node("C", 432, 240),
     ...Array.from({length:22}, (_,i) => node("extra"+i, 900, i*120))];
   let drawing;
+  const opened = [];
   function Canvas() {
     const [g, update] = useState({id:"g", nodes, entry:"A"});
     const [selection, select] = useState(null);
     drawing = g;
-    return h(FlowCanvas, { c, selection, select, drawing:g, removableLinks:links(g.nodes),
+    return h(FlowCanvas, { c, selection, select, drawing:g, removableLinks:links(g.nodes), open:id => opened.push(id),
       move:positions => update({...g, nodes:g.nodes.map(n => ({...n, ...positions.get(n.id)}))}),
       connect:edge => { update(setLink(g,edge)); select(edge); },
       disconnect:edge => { update(setLink(g,edge,true)); select(null); } });
@@ -227,6 +228,11 @@ test("画布共用段同时高亮，反拖只断开指定连线，接线和大�
   pointer("down",494,318); pointer("move",568,318); pointer("cancel",568,318);
   flushSync(frames.shift());
   assert.deepEqual(wires(),moved);
+  // Only a click on one node opens it. Links, drags and a cancelled press do not.
+  assert.deepEqual(opened,[]);
+  pointer("down",494,318); pointer("move",495,319); pointer("up",495,319);
+  assert.deepEqual(opened,["C"]);
+  assert.equal(drawing.nodes[2].x,456);
 });
 
 test("本地文件使用独立后缀输入与文本开关，校验说明只在请求时显示", () => {

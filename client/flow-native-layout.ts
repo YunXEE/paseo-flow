@@ -26,6 +26,10 @@ function explorerTabs(state: PluginWorkspaceLayoutState) {
 }
 
 function isTask(panel?: string) { return panel === taskPanel || panel === oldTaskPanel; }
+/** Whether the workspace shows Flow 任务 in its Explorer. */
+export function showsNativeTask(state: PluginWorkspaceLayoutState) {
+  return state.explorer.visible && isTask(explorerTabs(state).selected?.panelId);
+}
 
 export function captureNativeWorkspace(state: PluginWorkspaceLayoutState): WorkspaceBookmark {
   const { selected } = explorerTabs(state);

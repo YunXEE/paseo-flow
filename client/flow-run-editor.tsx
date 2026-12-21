@@ -157,13 +157,16 @@ interface Props {
   host: string;
   run: Run;
   onApplied: () => Promise<unknown>;
+  /** A workspace's graph tab: its view key and what a click on a node opens. */
+  viewKey?: string;
+  onOpenNode?: (id: string) => void;
 }
 
 /**
  * The run's graph in the middle of the window: one canvas card with the toolbar, the canvas and the zoom bar, whose end
  * holds 「应用到本次运行」. A node picked here is the one the Flow task beside it shows, and the other way round.
  */
-export function RunGraphEditor({c, host, run, onApplied}: Props) {
+export function RunGraphEditor({c, host, run, onApplied, viewKey, onOpenNode}: Props) {
   const edit = useRunGraphDraft(host, run, onApplied);
   const {dirty, saving} = edit;
   const selected = useRunSelection(host, run.id, () => undefined);
@@ -171,7 +174,7 @@ export function RunGraphEditor({c, host, run, onApplied}: Props) {
     <FlowEditor c={c} host={host} drawing={edit.graph} update={edit.update} profiles={edit.profiles} workspaces={edit.workspaces}
       dirty={dirty} saving={saving} onSave={() => void edit.save()}
       runEdit={{base:edit.base, run, initialNode:selected, readOnly:edit.readOnly, summary:edit.summary, historyVersion:(edit.draft?.version ?? edit.version)+"-"+edit.epoch,
-        graphOnly:true, selectedNode:selected, onSelectNode:id => selectRunNode(host, run.id, id)}}>
+        graphOnly:true, selectedNode:selected, onSelectNode:id => selectRunNode(host, run.id, id), viewKey, onOpenNode}}>
       {edit.stale && <DraftConflict c={c} edit={edit}/>}
       {!!edit.error && <Text selectable style={{color:c.statusDanger}}>{edit.error}</Text>}
     </FlowEditor>

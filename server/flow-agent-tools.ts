@@ -97,7 +97,7 @@ export function flowAgentTools(withAgent:WithAgent) {
     }});
   const report=z.object({visit:z.number().int().positive(),summary:z.string().trim().min(1).max(8000),deliveries:z.array(submittedItemSchema).max(64).default([]),commits:z.array(z.string().regex(/^[0-9a-f]{7,64}$/i)).max(32).default([]),artifacts:z.array(z.string().min(1).max(512)).max(8).default([])});
   const wait=defineAgentTool({name:"flow_wait",title:"等待用户答复",
-    description:"Prefer native questions while independent tasks can continue. If native questions are unavailable, pause for a maintainer decision. Write one direct question the maintainer can answer, then end the turn.",
+    description:"Prefer native questions while independent tasks can continue. If native questions are unavailable, pause for a maintainer decision. Write one direct question the maintainer can answer, then end the turn. The maintainer answers in this conversation, and that message resumes the node.",
     input:z.object({visit:z.number().int().positive(),question:maintainerRequestText.describe("The one-line question displayed to the maintainer.")}),
     async execute({visit,question},{agent,paseo}){await writing(agent,paseo).wait(agent.id,visit,question);return {text:"等待用户答复，请结束本轮。"};}});
   const block=defineAgentTool({name:"flow_block",title:"报告节点阻断",description:"Report an objective blocker. Explain the cause in summary and tell the maintainer what to do before retrying in requiredAction.",

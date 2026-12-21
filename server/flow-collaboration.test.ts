@@ -7,7 +7,7 @@ import type { PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
 import { humanAction, reviseDelivery, sessionActivity, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { append, enter, makeRun } from "./flow-engine";
 import { flowChatPage } from "./flow-plugin";
-import { FlowRuntime } from "./flow-runtime";
+import { FlowRuntime, nativeQuestionText } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { defaultFlowOptions, flowOptionsSchema, reviewMinutesValue } from "../shared/flow-settings";
 import { drawingSchema, runNodeSettings, replaceRunNodeSettings } from "../shared/flow";
@@ -132,9 +132,11 @@ test("@全员逐个发送原文给当时未归档的会话，重启只补送失�
   f.failing.add(retry);
   const body="@全员 请复核  A → B\n保留第二行和  空格";
   await rt.chat(f.seed,"同名成员","agent",body,"writer");
-  const named=["done","waiting","blocked"].map(f.id);
+  const named=["done","blocked"].map(f.id), asking=f.id("waiting");
   const first=f.sent.filter(message=>message.text===body);
   assert.deepEqual(first.map(m=>m.agent).sort(),named.sort());
+  // A node that asks the user gets no chat until the user answers in its session.
+  assert(!f.attempts.some(m=>m.text===body && m.agent===asking));
   assert(first.every(m=>m.sourceAgentId===writer && m.activeTurnBehavior==="steer" && !!m.messageId));
   const failed=f.attempts.find(m=>m.text===body && m.agent===retry)!;
   assert(failed.messageId);
@@ -150,17 +152,19 @@ test("@全员逐个发送原文给当时未归档的会话，重启只补送失�
   });
   f.failing.clear();
   const reopened=f.reopen();
+  reopened.onTurn(asking,"answered",true);
+  assert.equal(f.run().states.waiting.phase,"running");
   await reopened.tick();
   await reopened.tick();
   assert(f.id("later"));
   const final=f.sent.filter(m=>m.text===body);
-  assert.deepEqual(final.map(m=>m.agent).sort(),[...named,retry].sort());
+  assert.deepEqual(final.map(m=>m.agent).sort(),[...named,asking,retry].sort());
   assert.equal(final.find(m=>m.agent===retry)?.messageId,failed.messageId);
 
   const instruction="由用户广播的一句原话";
   await reopened.chat(f.seed,"用户","user",instruction,null,"@all");
   const userSends=f.sent.filter(m=>m.text===instruction);
-  assert.deepEqual(userSends.map(m=>m.agent).sort(),[...named,retry,writer,f.id("replaced"),f.id("later")].sort());
+  assert.deepEqual(userSends.map(m=>m.agent).sort(),[...named,asking,retry,writer,f.id("replaced"),f.id("later")].sort());
   assert(userSends.every(m=>m.sourceAgentId===undefined && m.sourceAgentServerId===undefined));
 });
 
@@ -183,6 +187,8 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(f.run().states.A.phase,"waiting");
   await rt.chat(id,"用户","user","保留数据库",null,"A");
   assert.equal(f.run().states.A.phase,"waiting");
+  // Flow chat waits too: only the node's own session answers the question.
+  assert(!f.attempts.some(m=>m.agent===a && m.text==="保留数据库"));
   const question=f.run().states.A.questionId!;
   await assert.rejects(rt.respond(id,"A",1,"answer","other","无关回复"));
   await rt.respond(id,"A",1,"answer",question,"保留数据库");
@@ -459,7 +465,7 @@ test("直接上游一次列清单，原件按需取回，重试、旧游标和�
   assert.equal(f.run().states.D.phase,"done");
 });
 
-test("原生问题并存、重复和乱序不会放行，取消转为就地答复，答复保留工作区轮次",async t=>{
+test("原生问题并存、重复和乱序不会放行，取消只移出列表，不会转成 Flow 等待",async t=>{
   const f=await fixture(t,[agentNode("A",["B"]),agentNode("B")]);
   const rt=f.runtime,agent=f.id("A");await rt.tick();
   rt.nativeQuestion(agent,"late");
@@ -470,15 +476,57 @@ test("原生问题并存、重复和乱序不会放行，取消转为就地答�
   assert.equal(f.run().states.A.questions?.length,2);
   rt.nativeQuestion(agent,"1");
   await assert.rejects(rt.report(agent,1,"试图通过",false),/原生提问/);
-  rt.nativeQuestion(agent,"2",undefined,true);
+  rt.nativeQuestion(agent,"2");
   const s=f.run().states.A;
-  assert.equal(s.phase,"waiting");assert.equal(s.reason,"什么颜色？");
-  await rt.respond(f.seed,"A",1,"answer",s.questionId,"蓝色");
+  assert.equal(s.phase,"running");assert.equal(s.reason,"");
+  assert.equal(s.questionId,undefined);assert.deepEqual(s.questions,[]);
+  rt.nativeQuestion(agent,"2","迟到的重放");
+  assert.deepEqual(f.run().states.A.questions,[]);
   assert.equal(f.run().states.A.rounds?.length,1);
   assert.equal(f.run().states.B.visit,0);
-  assert.equal(await rt.report(agent,1,"带答复提交",false),"pending");
+  assert.equal(await rt.report(agent,1,"会话里答完后提交",false),"pending");
   await rt.confirmSubmission(f.seed,"A",1,f.run().states.A.pendingSubmission!.id);
   assert.equal(f.run().states.B.rounds?.[0].round,2);
+});
+
+test("Flow 提问在节点原会话答复：新一轮恢复运行，原轮次、待验收和旧版远端任务不受影响",async t=>{
+  const f=await fixture(t,[agentNode("A",["B"]),agentNode("B")]);
+  const rt=f.runtime,id=f.seed,a=f.id("A");
+  await rt.tick();
+  rt.onTurn(a,"asking",true);
+  await rt.wait(a,1,"要保留旧接口吗？");
+  rt.onTurn(a,"asking",true);
+  rt.onTurn(a,"asking",false);
+  assert.equal(f.run().states.A.phase,"waiting");
+  await assert.rejects(rt.report(a,1,"自行结束",false),/交付权/);
+
+  rt.onTurn(a,"answer",true);
+  const s=f.run().states.A;
+  assert.equal(s.phase,"running");assert.equal(s.reason,"");assert.equal(s.questionId,undefined);
+  assert.equal(f.run().messages.at(-1)!.text,"已在原会话答复 · 要保留旧接口吗？");
+  rt.onTurn(a,"answer",false);
+  await rt.chat(id,"A","agent","保留旧接口，继续实现","A");
+  assert.equal(await rt.report(a,1,"已按答复实现",false),"pending");
+
+  // A delivery waiting for acceptance stays there: a turn in the session neither accepts nor returns it.
+  rt.onTurn(a,"later",true);
+  assert.equal(f.run().states.A.phase,"waiting");
+  assert(f.run().states.A.pendingSubmission);
+
+  rt.store.update(id,run=>{
+    run.remoteSource={host:"origin",runId:"r"} as never;
+    const x=run.states.A;delete x.pendingSubmission;x.questionId="q";x.reason="旧问题";
+  });
+  rt.onTurn(a,"remote",true);
+  assert.equal(f.run().states.A.phase,"waiting");
+});
+
+test("原生问题文本取问题原文，标题只作兜底",()=>{
+  assert.equal(nativeQuestionText({name:"AskUserQuestion",title:"Question",input:{questions:[{question:"  选哪个方案？ "},{question:"第二问"}]}}),"选哪个方案？");
+  assert.equal(nativeQuestionText({name:"AskUserQuestion",title:"Question",input:{question:"要继续吗？"}}),"要继续吗？");
+  assert.equal(nativeQuestionText({name:"AskUserQuestion",title:"Question",description:" 说明 ",input:{questions:[{question:" "}]}}),"说明");
+  assert.equal(nativeQuestionText({name:"AskUserQuestion",title:"Question"}),"Question");
+  assert.equal(nativeQuestionText({name:"AskUserQuestion"}),"AskUserQuestion");
 });
 
 test("项目复核仅接受安全的正整数分钟，已有设置保留原值",()=>{

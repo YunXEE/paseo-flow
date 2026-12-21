@@ -6,7 +6,7 @@ import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, gitBranchesRpc, pr
 import { registerAgentTools } from "./flow-agent-tools";
 import { registerExchange } from "./flow-exchange-rpc";
 export { flowChatPage } from "./flow-queries";
-import { FlowRuntime } from "./flow-runtime";
+import { FlowRuntime, nativeQuestionText } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { contributeDeveloper } from "./flow-developer-entry";
 import { flowIndex } from "./flow-engine";
@@ -142,13 +142,13 @@ export function contributeFlow(server: PluginServerContext) {
   const stopExchange=registerExchange(server,attach,flow);
   server.addHook("agent.permission.before",async ({agent,request},{paseo})=>{
     const owner=withAgent(agent.id,paseo);
-    if(request.kind==="question")owner.nativeQuestion(agent.id,request.id,request.title||request.description||request.name);
+    if(request.kind==="question")owner.nativeQuestion(agent.id,request.id,nativeQuestionText(request));
     else owner.nativePermission(agent.id,request.id,true);
   });
-  server.addHook("agent.permission.after",async ({agent,requestId,resolution},{paseo})=>{
+  server.addHook("agent.permission.after",async ({agent,requestId},{paseo})=>{
     const owner=withAgent(agent.id,paseo);
     owner.nativePermission(agent.id,requestId,false);
-    owner.nativeQuestion(agent.id,requestId,undefined,resolution.behavior==="deny");
+    owner.nativeQuestion(agent.id,requestId);
   });
   server.addHook("agent.turn.before",async ({agent,turnId},{paseo})=>withAgent(agent.id,paseo).onTurn(agent.id,turnId,true));
   server.addHook("agent.turn.after",async ({agent,turnId,outcome},{paseo})=>

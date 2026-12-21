@@ -183,26 +183,17 @@ test("节点记录复用会话交付卡，历史轮次与当前交付都不显�
   assert.equal(seen.length,1);
 });
 
-test("原生问题按工作区轮次过滤，回到节点执行主机的原会话，不用 Flow 回复代答",async t=>{
-  const {root,doc,window,DeliveryDetails}=await mount(t,"../client/flow-review.tsx");
+test("原生问题只在 Paseo 原会话答复，右侧任务页不出现问题卡或回复入口",async t=>{
+  const {root,doc,DeliveryDetails}=await mount(t,"../client/flow-review.tsx");
   const node={id:"a",kind:"agent",name:"核对",next:[]};
   const state={agentId:"same-id",phase:"running",visit:2,questions:[
     {id:"old",visit:1,text:"上一轮问题"},{id:"now",visit:2,text:"选择哪个版本？"}]};
   const run={id:"r",status:"active",states:{a:state},graph:{nodes:[node]},replica:{self:"Mac",owners:{a:"Laptop"}}};
-  const opened=[];
-  const render=openAgent=>root.render(h(DeliveryDetails,{
-    c:{surface0:"#fff",surface1:"#fff",accent:"#20744a"},run,node,host:"Mac",openAgent,refresh:async()=>{}}));
-  const button=()=>doc.querySelector('[aria-label="在原会话回复"]');
-  render(input=>opened.push(input));
-  for(let i=0;i<100&&!button();i++)await wait(10);
-  assert.match(doc.body.textContent,/选择哪个版本/);
-  assert.doesNotMatch(doc.body.textContent,/上一轮问题|回复并继续/);
-  button().dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
-  assert.deepEqual(opened,[{serverId:"Laptop",agentId:"same-id"}]);
-  render(undefined);
-  for(let i=0;i<100&&button();i++)await wait(10);
-  assert.match(doc.body.textContent,/请在 Paseo 原会话回复/);
-  assert.equal(button(),null);
+  root.render(h(DeliveryDetails,{c:{surface0:"#fff",surface1:"#fff",accent:"#20744a"},run,node,refresh:async()=>{}}));
+  await t.waitFor(()=>assert.match(doc.body.textContent,/交付要求 v1/));
+  assert.doesNotMatch(doc.body.textContent,/选择哪个版本|上一轮问题|待回复|原会话回复|回复并继续/);
+  assert.equal(doc.querySelector('[aria-label="在原会话回复"]'),null);
+  assert.equal(doc.querySelector("textarea"),null);
 });
 test("退回稿展示提交时的标题与标准，后续改要求不重写同轮旧证据",async t=>{
   const {root,doc,window,DeliveryDetails}=await mount(t,"../client/flow-review.tsx");

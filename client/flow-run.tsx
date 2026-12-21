@@ -29,22 +29,20 @@ import { nodeHost, useHostRpc } from "./owner-rpc";
 import { RunHosts } from "./flow-run-hosts";
 import { tr, trText } from "./i18n";
 
-// What a stopped or asking agent needs from the user. The action sits at the bottom of the card:
-// Replies carry the displayed request ID and go back to the same visit.
-function RequestCard({c,tone,asking,title,reason,cause,busy,reply,retry}:{c:Colors;tone:string;asking:boolean;title:string;reason:string;cause?:string;busy:boolean;
-  reply:(answer:string)=>void;retry:(note:string)=>void}) {
+// What a stopped agent needs from the user, with the retry at the bottom of the card. The retry note goes back to the
+// same visit. A question is answered in the node's own conversation, never from this panel.
+function BlockedCard({c,tone,title,reason,cause,busy,retry}:{c:Colors;tone:string;title:string;reason:string;cause?:string;busy:boolean;
+  retry:(note:string)=>void}) {
   const [note,setNote]=useState<string|null>(null);
   const suggestion=note?.trim()??"";
-  return <ActionCard c={c} tone={tone} icon={asking?"MessageSquare":"CircleAlert"} title={title}
-    actions={asking?<Button c={c} title={tr("回复并继续")} tone="primary" icon="Reply" grow disabled={busy||!suggestion} onPress={()=>reply(suggestion)}/>:
-      note===null?<Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>setNote("")}/>:undefined}>
+  return <ActionCard c={c} tone={tone} icon="CircleAlert" title={title}
+    actions={note===null?<Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>setNote("")}/>:undefined}>
     {!!cause&&cause!==reason&&<>
       <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{cause}</Text>
       <Label c={c} muted>{tr("需要你处理")}</Label>
     </>}
     <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{reason}</Text>
-    {asking&&<Field c={c} title={tr("你的回复")} multi maxLength={4000} value={note??""} onChange={setNote}/>}
-    {!asking&&note!==null&&<View style={{gap:8}}>
+    {note!==null&&<View style={{gap:8}}>
       <Field c={c} title={tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
       <Group><Button c={c} title={tr("确认重试")} tone="primary" grow disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
         <Button c={c} title={tr("取消")} grow disabled={busy} onPress={()=>setNote(null)}/></Group>
@@ -118,7 +116,7 @@ type View_="records"|"inspector"|"changes"|"chat"|"decisions";
 const nodePages:readonly View_[]=["records","inspector","changes"];
 const firstLine=(text:string)=>text.split(/\r?\n/).find(line=>line.trim())?.trim()??text;
 
-function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,graphBeside=false}:Props & {
+function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,graphBeside=false}:Props & {
   run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>; refreshDecision:()=>Promise<unknown>;
 }) {
   const post=useRpc(sendChat),readProfiles=useRpc(profilesRpc);
@@ -169,8 +167,7 @@ function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,
   const waitingForAction=s?.phase==="blocked"&&!isWaitingForJoin(s);
   const closed=r.status==="closed"||r.status==="closing";
   const agentBlocked=n?.kind==="agent"&&s&&waitingForAction&&s.visit>0;
-  const agentWaiting=n?.kind==="agent"&&s?.phase==="waiting"&&!s.pendingSubmission;
-  const showRequest=!closed&&(agentBlocked||agentWaiting);
+  const showRequest=!closed&&!!agentBlocked;
   const recipients=chatRecipients(r);
   const attention=runAttention(r);
   // The chat draws each agent with its profile's icon and color. The live profile wins over the run's snapshot.
@@ -196,10 +193,9 @@ function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,
   // The node follows the selection in the run graph. Its pages share the bar above that names it, so the records start with what happened.
   const records=n&&s?<>
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
-    {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} host={host} openAgent={openAgent} c={c} run={r} node={n} refresh={refresh}/>}
-    {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit,s.questionId])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):c.statusWarning}
-      asking={!!agentWaiting} title={nodeStatusLabel(s,n.kind)}
-      cause={agentBlocked&&s.requiredAction?trText(s.reason):undefined} reason={actionText(n,s)} busy={busy} reply={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"answer",submissionId:s.questionId,suggestion}))}
+    {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} c={c} run={r} node={n} refresh={refresh}/>}
+    {showRequest&&<BlockedCard key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} tone={phaseTone(c,s,n.kind)} title={nodeStatusLabel(s,n.kind)}
+      cause={s.requiredAction?trText(s.reason):undefined} reason={actionText(n,s)} busy={busy}
       retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
     {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host} remote={owner}
       run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}

@@ -134,6 +134,17 @@ function workspaceCreators(run: Run) {
   }
   return creators;
 }
+/**
+ * What a native question asks, for the sidebar and the 待处理 list. Providers put the question itself in the request's
+ * input; the title is often a generic word such as "Question".
+ */
+export function nativeQuestionText(request:{name:string;title?:string;description?:string;input?:unknown}) {
+  const input=request.input as {questions?:unknown;question?:unknown}|undefined;
+  const listed=Array.isArray(input?.questions)?input.questions.map(q=>(q as {question?:unknown}|null)?.question):[];
+  const asked=[...listed,input?.question].find((value):value is string=>typeof value==="string"&&!!value.trim());
+  return asked?.trim()||request.description?.trim()||request.title?.trim()||request.name;
+}
+
 export class FlowRuntime {
   readonly exchange:FlowExchange;
   private locks=new Map<string,Promise<unknown>>();
@@ -803,9 +814,10 @@ export class FlowRuntime {
     });
   }
 
-  // Native questions stay in Paseo. A permission outcome is never a delivery or a signature.
+  // Native questions stay in Paseo and are answered there. A permission outcome is never a delivery or a signature, and a
+  // question the user dismisses only leaves the list: the user carries on in the same conversation.
   private readonly questionScans=new Map<string,number>();
-  nativeQuestion(agent:string,key:string,text?:string,denied=false) {
+  nativeQuestion(agent:string,key:string,text?:string) {
     const a=this.find(agent);if(!a)return;
     const state=this.store.run(a.run).states[a.node];
     if((state.phase!=="running"&&!state.questionId) || state.resolvedQuestions?.includes(key))return;
@@ -818,11 +830,6 @@ export class FlowRuntime {
         const pending=s.questions?.find(q=>q.id===key);
         s.questions=s.questions?.filter(q=>q.id!==key);
         if (pending) s.lastInteractionAt=new Date().toISOString();
-        if(denied && pending){
-          s.phase="waiting";s.questionId=randomUUID();
-          s.reason=state.questionId?[state.reason,pending.text].join("\n"):pending.text;
-          append(r,"system","Flow","原生问题未获答复 · "+pending.text,a.node);
-        }
       }
       pauseOrResume(s,new Date().toISOString());
     });
@@ -1704,7 +1711,9 @@ export class FlowRuntime {
     const expired=waiting.filter(obsolete);
     if(expired.length)skip(expired);
     if(!s.agentId || s.archived || s.launch!=="none")return;
-    const messages=waiting.filter(m=>!obsolete(m));
+    // A node that asks the user gets its chat once the user answers in its session: a turn Flow started would read as the answer.
+    const asking=s.phase==="waiting" && !s.pendingSubmission && !r.remoteSource && runsHere(r,n);
+    const messages=asking ? [] : waiting.filter(m=>!obsolete(m));
     const working=runsHere(r,n) && r.status==="active" && s.phase==="running";
     if(working && !s.lastInteractionAt)this.store.update(id,v=>{v.states[n.id].lastInteractionAt=new Date().toISOString();});
     const scan=working && Date.now()-(this.questionScans.get(s.agentId)??0)>60_000;
@@ -1718,7 +1727,7 @@ export class FlowRuntime {
       if(scan && current){
         this.questionScans.set(s.agentId,Date.now());
         for(const q of current.agent.pendingPermissions??[])if(q.kind==="question")
-          this.nativeQuestion(s.agentId,q.id,q.title||q.description||q.name);
+          this.nativeQuestion(s.agentId,q.id,nativeQuestionText(q));
         this.reconcileSession(id,n.id,s.agentId,current.agent);
         const live=this.store.run(id);
         if(!messages.length && !reviewDue(live,n,live.states[n.id],this.runOptions(live),runsHere(live,n)))return;
@@ -1777,6 +1786,13 @@ export class FlowRuntime {
       const x=r.states[a.node],now=new Date().toISOString();
       if(start){
         if(!known){x.turns.push(turn||"unidentified-"+(x.turns.length+1));x.nullTurnOpen=!turn;}
+        // The user answers a Flow question in the node's own conversation: the next turn there resumes the node.
+        if(!known && x.phase==="waiting" && !x.pendingSubmission && !r.remoteSource && r.status==="active" && !x.archived){
+          const asked=x.reason;
+          x.phase="running";x.reason="";delete x.questionId;
+          x.lastInteractionAt=now;
+          append(r,"system","Flow","已在原会话答复 · "+asked,a.node);
+        }
         turnStarted(x,now);
       } else {
         x.nullTurnOpen=false;
@@ -1900,7 +1916,7 @@ export class FlowRuntime {
         rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
           ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(createdFor!==undefined&&{createdFor}),
           ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
-          action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"&&s.questions?.length?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
+          action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
           ...(action&&action!=="blocked"&&{waitingFor:action}),
           ...((activity==="idle"||activity==="input"||activity==="error")&&{activity})});
       }

@@ -33,7 +33,9 @@ interface Props {
   runEdit?:{base:Drawing; run:Run; initialNode?:string; readOnly:boolean; summary:string; historyVersion:string;
     // The run's graph view: only the canvas, with the apply button at the end of its zoom bar. The selected node's
     // settings are edited in the Flow task beside it, which shares the selection through these two.
-    graphOnly?:boolean; selectedNode?:string; onSelectNode?:(id:string)=>void};
+    graphOnly?:boolean; selectedNode?:string; onSelectNode?:(id:string)=>void;
+    // A workspace's graph tab: the view it shares with the run's other graph tabs, and what a click on a node opens.
+    viewKey?:string; onOpenNode?:(id:string)=>void};
 }
 export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children,runEdit}:Props) {
   const [selection,select]=useState<Selection>(()=>runEdit?.initialNode?{node:runEdit.initialNode}:null);
@@ -176,7 +178,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   if(runEdit?.graphOnly)return <View style={{flex:1,minHeight:0,minWidth:0,gap:8}}>
     <View pointerEvents={busy?"none":"auto"} style={{flex:1,minWidth:0,minHeight:0}}>
       <FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit.run.states} delivered={delivered} readOnly={readOnly}
-        removableLinks={removableLinks} disconnect={disconnect}
+        removableLinks={removableLinks} disconnect={disconnect} viewKey={runEdit.viewKey} open={runEdit.onOpenNode}
         move={move} copy={copy} paste={paste} canPaste={copied?.host===host}
         undo={undo} redo={redo} canUndo={history.canUndo} canRedo={history.canRedo}
         note={notice||runEdit.summary} trailing={!readOnly&&<>

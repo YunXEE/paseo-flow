@@ -3,8 +3,7 @@ import { Icon } from "./flow-icon";
 import {useRef,useState} from "react";
 import { View } from "react-native";
 import { Markdown } from "@getpaseo/plugin/client/ui";
-import type {PluginHostNavigationActions} from "@getpaseo/plugin/client";
-import {attentionLabels,humanAction,isWaitingForJoin,reviseDelivery,type Run,type WorkNode} from "../shared/flow";
+import {humanAction,isWaitingForJoin,reviseDelivery,type Run,type WorkNode} from "../shared/flow";
 import {Button,Card,Field,Group,Label,useFailure,type Colors} from "./flow-ui";
 import {Deliverables} from "./flow-deliverables";
 import {SubmissionEvidence} from "./flow-node-history";
@@ -43,24 +42,7 @@ export function Review({c,run,node,refresh}:Props){
   </>;
 }
 
-type Navigation={host?:string;openAgent?:PluginHostNavigationActions["openAgent"]};
-
-function NativeQuestions({c,run,node,openAgent,host}:Omit<Props,"refresh">&Navigation) {
-  const s=run.states[node.id];
-  const questions=s.questions?.filter(q=>q.visit===s.visit);
-  if (!questions?.length || run.status!=="active" || s.archived || !["running","waiting"].includes(s.phase)) return null;
-  const destination=run.replica?.owners[node.id]??node.remote?.hostId??host;
-  const agentId=s.agentId;
-  return <Card c={c}>
-    <Group><Icon name="MessageSquare" size={16} color={c.statusWarning}/>
-      <Text accessibilityRole="header" style={{color:c.statusWarning,fontSize:14,fontWeight:"500"}}>{tr(attentionLabels.reply)}</Text></Group>
-    {questions.map(q=><Text key={q.id} selectable style={{fontSize:14,color:c.foreground}}>{q.text}</Text>)}
-    {openAgent&&agentId?<Button c={c} title={tr("在原会话回复")} icon="ArrowUpRight" tone="outline"
-      onPress={()=>openAgent({agentId,serverId:destination})}/>:<Label c={c} muted>{tr("请在 Paseo 原会话回复")}</Label>}
-  </Card>;
-}
-
-export function DeliveryDetails({c,run,node,refresh,host,openAgent}:Props&Navigation) {
+export function DeliveryDetails({c,run,node,refresh}:Props) {
   const s=run.states[node.id],version=s.requirementsVersion??1;
   const revise=useHostRpc(reviseDelivery,nodeHost(run,node.id));
   const {busy,submit}=useSubmit(refresh);
@@ -74,7 +56,6 @@ export function DeliveryDetails({c,run,node,refresh,host,openAgent}:Props&Naviga
     title={tr("修改要求")} onPress={()=>{change(node.deliverables??[]);edit(true);}}/>;
   const context=<Label c={c} muted>{round?tr("第 {n} 轮 · 交付要求 v{version}",{n:round.round,version}):tr("交付要求 v{version}",{version})}</Label>;
   return <>
-    <NativeQuestions c={c} run={run} node={node} host={host} openAgent={openAgent}/>
     {possible&&editing?<Card c={c}>
       <Group><Label c={c}>{tr("修改本次交付要求")}</Label>{context}</Group>
       <Label c={c} muted>{tr("只影响本次运行，待验收的交付会退回。阻断节点仍需重试。")}</Label>
