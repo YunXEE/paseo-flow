@@ -21,7 +21,7 @@ export const useHosts=()=>[],useRpc=()=>async()=>({git:true,local:[],remote:[]})
 export const getPaseoClient=()=>({projects:{list:async()=>({projects:[]})}});
 // Keep the form's menus in the test document without a native modal or positioning surface.
 export const Popover=({open,children})=>open?children:null, MenuLabel=({children})=>children, MenuField=()=>null;
-let Deliverables, nodeStatusLabel, actionText, RunOverview, runAttention, FlowCanvas, WorkFields;
+let Deliverables, nodeStatusLabel, actionText, RunOverview, runAttention, FlowCanvas, FlowSurface, relayTone, WorkFields;
 before(async () => {
   const loader = registerHooks({
     resolve(specifier, context, next) {
@@ -35,6 +35,7 @@ before(async () => {
     ({ Deliverables } = await import("../client/flow-deliverables.tsx"));
     ({ WorkFields } = await import("../client/flow-node-form.tsx"));
     ({ FlowCanvas } = await import("../client/flow-canvas.tsx"));
+    ({ FlowSurface, relayTone } = await import("../client/flow-surface.tsx"));
     ({ nodeStatusLabel } = await import("../client/flow-ui.tsx"));
     ({ actionText, RunOverview, runAttention } = await import("../client/flow-run-overview.tsx"));
   } finally { loader.deregister(); }
@@ -52,15 +53,15 @@ test("节点状态区分回复、验收、判断与阻断，汇合和 Webhook �
 });
 
 test("待处理菜单与记录卡片共用本轮的状态和内容，阻断不会显示遗留提问", () => {
-  const agent = { id: "a", kind: "agent", name: "图标修复" };
-  const decision = { id: "b", kind: "human", name: "试玩范围\n是否包含引导关卡？" };
-  const state = { phase: "blocked", visit: 1, reason: "无权限", requiredAction: "调整交付要求", questions: [{ text: "旧问题" }] };
+  const agent = { id: "a", kind: "agent", name: "图标修复", next: [] };
+  const decision = { id: "b", kind: "human", name: "试玩范围\n是否包含引导关卡？", yes: null, no: null };
+  const state = { phase: "blocked", visit: 1, reason: "无权限", requiredAction: "调整交付要求", questions: [{ text: "旧问题" }], queued: 0, arrivals: {} };
   assert.equal(actionText(agent, state), "调整交付要求");
   assert.equal(actionText(agent, { ...state, requiredAction: undefined }), "无权限");
   assert.equal(actionText(agent, { ...state, phase: "running" }), "旧问题");
   assert.equal(actionText(agent, { ...state, phase: "waiting", reason: "新的问题" }), "新的问题");
   assert.equal(actionText(agent, { ...state, phase: "waiting", pendingSubmission: { summary: "验收这份报告" } }), "验收这份报告");
-  const gate = { phase: "blocked", visit: 1, reason: "等你判断" };
+  const gate = { phase: "blocked", visit: 1, reason: "等你判断", queued: 0, arrivals: {} };
   assert.equal(actionText(decision, gate), "是否包含引导关卡？");
   assert.equal(actionText(decision, { ...gate, joinWaiting: true }), "");
 
@@ -233,6 +234,33 @@ test("画布共用段同时高亮，反拖只断开指定连线，接线和大�
   pointer("down",494,318); pointer("move",495,319); pointer("up",495,319);
   assert.deepEqual(opened,["C"]);
   assert.equal(drawing.nodes[2].x,456);
+});
+
+test("运行页进度把逻辑不可达的节点计为完成，总数不变", () => {
+  const fresh = { phase: "pending", visit: 0, queued: 0, arrivals: {}, receipts: [] };
+  const nodes = [{ id: "plan", kind: "agent", name: "方案", next: ["gate"] }, { id: "gate", kind: "human", name: "判断", yes: "ship", no: "fix" },
+    { id: "ship", kind: "agent", name: "发布", next: [] }, { id: "fix", kind: "agent", name: "修复", next: [] }];
+  const run = { status: "active", graph: { name: "测试", nodes }, messages: [], states: {
+    plan: { ...fresh, phase: "done", visit: 1 }, gate: { ...fresh, phase: "done", visit: 1 }, ship: { ...fresh, phase: "running", visit: 1 }, fix: fresh } };
+  const markup = renderToStaticMarkup(h(RunOverview, { c, run, attention: runAttention(run), open: null }));
+  const text = parseHTML("<!doctype html><html><body>" + markup + "</body></html>").document.body.textContent;
+  assert.match(text, /3\/4/);
+});
+
+test("接力组的节点带橙红色边条并写明接力，其他节点不带", () => {
+  const node = (id, x, extra = {}) => ({ id, name: id, x, y: 0, kind: "agent", next: [], ...extra });
+  const nodes = [node("source", 0), node("first", 300, { relay: "source" }), node("second", 600, { relay: "first" }), node("alone", 900)];
+  const markup = renderToStaticMarkup(h(FlowSurface, { c, size: { width: 1400, height: 400 }, camera: { x: 20, y: 100, zoom: 1 }, nodes, routes: [],
+    selection: null, entry: ["source"], preview: null, target: null }));
+  const doc = parseHTML("<!doctype html><html><body>" + markup + "</body></html>").document;
+  for (const id of ["source", "first", "second"]) {
+    const mark = doc.querySelector('[data-testid="flow-relay-' + id + '"]');
+    assert.ok(mark, id);
+    assert.equal(relayTone, "#F44920");
+    assert.match(mark.getAttribute("style"), /rgba\(244,73,32/);
+  }
+  assert.equal(doc.querySelector('[data-testid="flow-relay-alone"]'), null);
+  assert.equal(doc.body.textContent.match(/接力/g)?.length, 3);
 });
 
 test("本地文件使用独立后缀输入与文本开关，校验说明只在请求时显示", () => {

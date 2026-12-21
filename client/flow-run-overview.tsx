@@ -1,7 +1,7 @@
 import { Text } from "./flow-theme";
 import { useRef } from "react";
 import { View } from "react-native";
-import { attentionKind, type Execution, type FlowNode, type Run } from "../shared/flow";
+import { attentionKind, unreachableNodes, type Execution, type FlowNode, type Run } from "../shared/flow";
 import { DropdownTrigger, MenuItem, nodeStatusLabel, phaseKey, phaseTone, type Colors, type PhaseKey } from "./flow-ui";
 import { RunProgressBar } from "./run-progress";
 import { StatusMark } from "./status-mark";
@@ -50,7 +50,9 @@ export function RunOverview({c, run, attention, open, toggle, close, select, err
 }) {
   const blocked = useRef<View>(null), waiting = useRef<View>(null);
   const counts: Record<PhaseKey, number> = {pending:0, running:0, waiting:0, joining:0, blocked:0, done:0};
-  for (const node of run.graph.nodes) counts[phaseKey(run.states[node.id], node.kind)]++;
+  // A node the run can no longer reach, such as the other side of a decision already made, counts as finished.
+  const unreachable = unreachableNodes(run);
+  for (const node of run.graph.nodes) counts[unreachable.has(node.id) ? "done" : phaseKey(run.states[node.id], node.kind)]++;
   const total = run.graph.nodes.length;
   let items=0,delivered=0,reviews=0;
   for(const node of run.graph.nodes){

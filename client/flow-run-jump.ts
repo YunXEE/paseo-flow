@@ -13,18 +13,17 @@ export const runGraphPanelId = "run-graph";
 export interface NodePlace { host: string; workspace: string; agent: string }
 
 /**
- * The workspace a click on a node in a workspace's run graph goes to. Nothing when the node has no workspace to show (not
- * started, a judgment or webhook node, an archived visit, a run that ended and archived its own workspaces), when it is
- * the workspace already on screen, or when an older remote node keeps its visits in another host's own run.
+ * Where a click on a node in a workspace's run graph goes: the node's workspace and session, which may be the workspace on
+ * screen for nodes that relay in it. Nothing when the node has no workspace to show (not started, a judgment or webhook
+ * node, an archived visit, a run that ended and archived its own workspaces), or when an older remote node keeps its
+ * visits in another host's own run.
  */
 export function nodePlace(run: Run, nodeId: string, here: { host: string; workspace: string }): NodePlace | undefined {
   const node = run.graph.nodes.find(n => n.id === nodeId), state = run.states[nodeId];
   if (node?.kind !== "agent" || !state?.workspaceId || !state.agentId || !state.visit || state.archived) return;
   if (node.remote && !run.replica) return;
   if ((run.status === "closed" || run.status === "closing") && state.ownWorkspace) return;
-  const host = nodeHost(run, nodeId) ?? here.host;
-  if (host === here.host && state.workspaceId === here.workspace) return;
-  return { host, workspace: state.workspaceId, agent: state.agentId };
+  return { host: nodeHost(run, nodeId) ?? here.host, workspace: state.workspaceId, agent: state.agentId };
 }
 
 // The graph's zoom and position travel with a jump to another workspace's graph tab. Each host's Flow runs its own copy of
@@ -72,11 +71,20 @@ interface Jump {
 let jumping: AbortController | undefined;
 /**
  * A click on a node in a workspace's graph goes to the node's workspace, to its graph tab there with the same node and view.
- * Flow 任务 follows when it is open here. A node with no workspace to show only changes Flow 任务 beside the graph.
+ * Flow 任务 follows when it is open here. A node that works in this workspace, as relay nodes do, opens its conversation.
+ * A node with no workspace to show only changes Flow 任务 beside the graph.
  */
 export async function jumpToNode({client, navigation, known, notify, here}: Jump, run: Run, node: string) {
   const place = nodePlace(run, node, here);
   if (!place) return false;
+  if (place.host === here.host && place.workspace === here.workspace) {
+    jumping?.abort();
+    const layout = client.workspaceLayout(here.workspace);
+    const tab = layout.get().tabs.find(tab => tab.panelId === "paseo/agent" && tab.params.agentId === place.agent);
+    if (tab) layout.focus(tab.id);
+    else layout.open({panelId:"paseo/agent", params:{agentId:place.agent}}, {placement:{type:"focused"}});
+    return true;
+  }
   const owner = place.host === here.host ? client : hostRpcSources.getCommands(place.host);
   if (!owner?.workspaceLayout) { notify(tr("连接节点所在主机上的 Flow 插件后，才能跳到它的工作区。")); return false; }
   // Paseo lists the workspaces this client can open. An archived one is gone from the list.

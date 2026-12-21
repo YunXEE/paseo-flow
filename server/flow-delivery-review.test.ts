@@ -4,8 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaseoApi } from "./paseo-types";
-import { deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
-import { append, applyRunIncrement, finish, makeRun, reachableNodes } from "./flow-engine";
+import { deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, unreachableNodes, type Database, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
+import { append, applyRunIncrement, finish, flowIndex, makeRun, reachableNodes } from "./flow-engine";
 import { restoreDeliveryReviews } from "./flow-delivery-review";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
@@ -138,6 +138,26 @@ test("主机已归档的会话从待归档列表移除并保留未读事实", as
   assert.deepEqual(host.archives,[agent]);
   assert.deepEqual(host.read().states.task.review,{visit:1,viewed:false,archive:"archived"});
   assert(!host.runtime.badges().some(row=>row.agent===agent));
+});
+
+test("逻辑不可达的节点计为完成：判断后没走的分支直接算进已完成，新连线回来就恢复", () => {
+  const run=start(work("plan","gate"),human("gate","release","fix"),work("release"),work("fix","refix"),work("refix"));
+  const row=()=>flowIndex({drawings:[],runs:[run]} as unknown as Database).runs[0];
+  assert.deepEqual([row().progress?.done,row().completed,row().total],[0,0,5]);
+  finish(run,"plan",1,"方案");
+  // Until the decision is made, either branch may run.
+  assert.deepEqual([row().progress?.done,row().total],[1,5]);
+  finish(run,"gate",1,"通过",true);
+  assert.deepEqual([...unreachableNodes(run)].sort(),["fix","refix"]);
+  assert.deepEqual([row().progress?.done,row().progress?.running,row().completed,row().total],[4,1,4,5]);
+  // A new link from the working release brings the fix back, and with it the node after it.
+  applyRunIncrement(run,{request:"back",nodes:[],links:[{source:"release",port:"next",target:"fix"}],moves:[]});
+  assert.deepEqual([...unreachableNodes(run)],[]);
+  assert.equal(row().progress?.done,2);
+  finish(run,"release",1,"发布");
+  finish(run,"fix",1,"修复");finish(run,"refix",1,"复修");
+  assert.equal(run.status,"ready");
+  assert.deepEqual([row().progress?.done,row().total],[5,5]);
 });
 
 test("待归档是不可达：没有未完成节点能把工作送回的已交付任务才待归档，新连线回来就复活", () => {

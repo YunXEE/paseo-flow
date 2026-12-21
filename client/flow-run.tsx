@@ -22,8 +22,7 @@ import { RunDecisions } from "./flow-run-decisions";
 import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
-import { Button, Card, Field, Group, Heading, Label, PaneBar, PaneScroll, Tabs, nodeStatus, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
-import { StatusMark } from "./status-mark";
+import { Button, Card, Field, Group, Heading, Label, PaneBar, PaneScroll, Tabs, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { nodeHost, useHostRpc } from "./owner-rpc";
 import { RunHosts } from "./flow-run-hosts";
@@ -245,7 +244,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
       {r.replica&&<RunHosts c={c} run={r} node={n?.id}/>}
       <Tabs c={c} items={tabs} active={attachment?null:view} onSelect={key=>pickView(key as View_)}/>
       {nodePage&&n&&s&&<>
-        <PaneBar c={c} testID="flow-node-bar" leading={<StatusMark c={c} tone={nodeStatus(s,n.kind)}/>} title={firstLine(n.name)} detail={nodeStatusLabel(s,n.kind)}
+        {/* The thumbnail and the cards below already show the node's state, so the bar names the node only. */}
+        <PaneBar c={c} testID="flow-node-bar" title={firstLine(n.name)}
           toggle={{label:tr("缩略流程图"),open:showCrop,onPress:()=>setShowCrop(value=>!value)}}/>
         {showCrop&&<RunCrop c={c} run={r} nodeId={n.id} select={selectNode}/>}
       </>}

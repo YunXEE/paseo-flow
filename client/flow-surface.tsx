@@ -1,7 +1,7 @@
 import { useFlowTheme } from "./flow-theme";
 import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import {freeOutputs, sessionActivity, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
+import {freeOutputs, relayMembers, sessionActivity, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { activityTone, nodeStatus, nodeStatusLabel, phaseKey, phaseTones, webhookSourceNames, type Colors, type PhaseKey } from "./flow-ui";
 import { StatusMark } from "./status-mark";
 import { nodeHeight, nodeWidth, outputPorts, portAt, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
@@ -11,6 +11,8 @@ import { tr, useLocale } from "./i18n";
 export const kindName = {agent:"Agent",human:"人工判断",webhook:"Webhook"} as const;
 export const nodeKinds = Object.keys(kindName) as FlowNode["kind"][];
 export const outletName = {next:"后继",yes:"是",no:"否"} as const;
+// Flow's brand orange-red marks the nodes that share one workspace through relay.
+export const relayTone = "#F44920";
 export const outletColor = (c:Colors,port:Link["port"]) => port==="yes"?c.statusSuccess:port==="no"?c.statusWarning:c.accent;
 export function runOutletColor(c:Colors, ready:OutputPort|undefined, port:OutputPort) {
   return ready === port ? c.statusSuccess : c.foregroundMuted;
@@ -95,8 +97,9 @@ const Wire=memo(function Wire({route,camera,tone,weight,arrow,hops,preview=false
 // Text that would be too small to read is left out, and the selected node gets a ring that shows at any zoom.
 // In a run the input port carries the node's Paseo status mark, the idle mark before it starts; zoomed out too far
 // to read, a dot in the status color stands in for it.
-const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,delivered,run,dim=false}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
-  state?:Execution;tones:Record<PhaseKey,string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>;run:boolean;dim?:boolean}){
+// A node of a relay group, which works in the same workspace as the others, has an orange-red edge and says 接力.
+const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,delivered,run,dim=false,relay=false}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
+  state?:Execution;tones:Record<PhaseKey,string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>;run:boolean;dim?:boolean;relay?:boolean}){
   useLocale();
   const {fontSize}=useFlowTheme();
   const phase=state?.phase, key=phaseKey(state,n.kind);
@@ -112,19 +115,21 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
   const kind = n.kind === "webhook" ? n.pullRequest ? "GitHub PR" : n.source ? tr(webhookSourceNames[n.source.kind]) : "Webhook" : tr(kindName[n.kind]);
   const caption=[n.kind==="agent" ? null : kind, state ? nodeStatusLabel(state,n.kind) : null].filter(Boolean).join(" · ");
   const line=selected||hover?2:1, diamond=h/Math.SQRT2;
-  const showCaption=!!caption&&(!run||z>=.7);
+  const showCaption=(!!caption||relay)&&(!run||z>=.7);
   return <Faded dim={dim}>
     {run&&selected&&z<.6&&<View style={{position:absolute,left:x-5,top:y-5,width:w+10,height:h+10,borderRadius:8*z+5,borderWidth:2,borderColor:c.foreground,opacity:.5}}/>}
     {n.kind==="agent"?<View style={{position:absolute,left:x,top:y,width:w,height:h,backgroundColor:fill,
       borderColor:color,borderWidth:line,borderStyle,borderRadius:8*z,overflow:"hidden"}}>
-      {wash}</View>:
+      {wash}
+      {relay&&<View testID={"flow-relay-"+n.id} style={{position:absolute,left:0,top:0,bottom:0,width:Math.max(3,4*z),backgroundColor:relayTone}}/>}</View>:
       <View style={{position:absolute,left:x+(w-diamond)/2,top:y+(h-diamond)/2,width:diamond,height:diamond,transform:[{scaleX:w/h}]}}>
         <View style={{width:diamond,height:diamond,backgroundColor:fill,borderColor:color,borderWidth:line,borderStyle,transform:[{rotate:"45deg"}],overflow:"hidden"}}>
           {wash}</View></View>}
     {entry&&readable&&<Text numberOfLines={1} style={{position:absolute,left:x+9*z,top:y-17*z,color:c.accent,fontSize:fontSize.sm*z,fontWeight:"500"}}>{tr("起点")}</Text>}
     {readable&&<View style={{position:absolute,left:x+(n.kind==="agent"?14:21)*z,top:y,
       width:w-(n.kind==="agent"?26:42)*z,height:h,justifyContent:"center",alignItems:n.kind==="agent"?"flex-start":"center"}}>
-      {showCaption&&<Text numberOfLines={1} style={{color:run?c.foregroundMuted:tone,fontSize:fontSize.sm*z,fontWeight:"500",maxWidth:"100%"}}>{caption}</Text>}
+      {showCaption&&<Text numberOfLines={1} style={{color:run?c.foregroundMuted:tone,fontSize:fontSize.sm*z,fontWeight:"500",maxWidth:"100%"}}>
+        {relay&&<Text style={{color:relayTone}}>{tr("接力")}{caption?" · ":""}</Text>}{caption}</Text>}
       <Text numberOfLines={2} style={{color:idle?c.foregroundMuted:c.foreground,fontSize:fontSize.base*z,fontWeight:"500",textAlign:n.kind==="agent"?"left":"center"}}>{n.name}</Text>
     </View>}
     {(["in",...outputPorts(n)] as const).map(port=>{
@@ -150,6 +155,7 @@ export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,
   routes:RoutedLink[];selection:Selection;entry:readonly string[];preview:{points:Point[];tone:string}|null;target:string|null;states?:Run["states"];delivered?:ReadonlyMap<string,OutputPort>;canAppend?:boolean;
   focus?:string}) {
   const tones=useMemo(()=>phaseTones(c),[c]);
+  const relays=useMemo(()=>relayMembers(nodes),[nodes]);
   const marks=useMemo(()=>({keys:new Map(routes.map(e=>[e,wireKey(e)])),arrows:placeArrows(routes),hops:routeHops(routes),joins:routeJunctions(routes)}),[routes]);
   const selected=new Set(selectedIds(selection));
   const activeKeys=new Set(selection&&"links" in selection?selection.links.map(wireKey)
@@ -179,6 +185,6 @@ export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,
     {nodes.map(n=>{const p=toScreen(n,camera);
       if(p.x+nodeWidth*camera.zoom < -20||p.y+nodeHeight(n)*camera.zoom < -20||p.x>size.width+20||p.y>size.height+20)return null;
       return <Tile key={n.id} n={n} c={c} v={camera} selected={selected.has(n.id)}
-        entry={entry.includes(n.id)} hover={target===n.id} state={states?.[n.id]} tones={tones} canAppend={canAppend} delivered={delivered} run={!!states} dim={!!focus&&n.id!==focus}/>;})}
+        entry={entry.includes(n.id)} hover={target===n.id} state={states?.[n.id]} tones={tones} canAppend={canAppend} delivered={delivered} run={!!states} dim={!!focus&&n.id!==focus} relay={relays.has(n.id)}/>;})}
   </View>;
 }

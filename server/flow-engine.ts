@@ -5,10 +5,12 @@ import { mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordC
 import {
   drawingEntries, progressKey, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
   canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
-  assignOwners, attentionKind, attentionLabels, isHomeCopy, ownsNode,
+  assignOwners, attentionKind, attentionLabels, crossingsInFlight, isHomeCopy, ownsNode, reachableNodes, unreachableNodes,
   type Attachment, type Crossing, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type MessageRef, type OutputPort,
   type Replica, type Run, type RunGraphEdit, type RunSummary,
 } from "../shared/flow";
+// The run page counts its progress with these too, so they live with the shared model.
+export { crossingsInFlight, reachableNodes };
 
 export function append(run: Run, actor: Message["actor"], by: string, text: string, node: string | null = null, originSeq?: number) {
   const visit = node ? run.states[node]?.visit : undefined;
@@ -23,7 +25,7 @@ export function flowIndex(db: Database, project?: string, version:1|2=2) {
     .map(d=>d.project===undefined && legacyProject ? {...d,project:legacyProject} : d);
   const runs = db.runs.filter(r => project === undefined || r.graph.project === project).slice().reverse().map((r): RunSummary => ({
     id:r.id, flow:r.graph.id, name:r.graph.name, project:r.graph.project??legacyProject, workspaceId:r.workspaceId??legacyWorkspace, status:r.status, started:r.started,
-    completed:r.graph.nodes.filter(n => r.states[n.id]?.phase === "done").length, total:r.graph.nodes.length,
+    completed:runProgress(r).done, total:r.graph.nodes.length,
     pendingArchive:r.graph.nodes.filter(n => deliveryReview(r,n.id)?.archive === "manual").length,
     decisions:r.graph.nodes.filter(n => n.kind === "human" && r.states[n.id]?.phase === "blocked" && !isWaitingForJoin(r.states[n.id])).length,
     round:runRound(r), ...runAttention(r), progress:runProgress(r),
@@ -32,11 +34,15 @@ export function flowIndex(db: Database, project?: string, version:1|2=2) {
   }));
   return {drawings, runs};
 }
-/** How many nodes stand at each step of the progress bar. Nodes that have not started fill the rest. */
+/**
+ * How many nodes stand at each step of the progress bar. A node the run can no longer reach counts as finished. Nodes
+ * that have not started fill the rest.
+ */
 export function runProgress(r: Run) {
   const counts = {done:0, running:0, waiting:0, joining:0, blocked:0};
+  const unreachable = unreachableNodes(r);
   for (const n of r.graph.nodes) {
-    const key = progressKey(r.states[n.id], n.kind);
+    const key = unreachable.has(n.id) ? "done" : progressKey(r.states[n.id], n.kind);
     if (key !== "pending") counts[key]++;
   }
   return counts;
@@ -129,36 +135,6 @@ export function applyCrossing(run: Run, crossing: Crossing): boolean {
   }
   replica.applied.push(crossing.id);
   return true;
-}
-
-/**
- * The nodes that work, wait, collect a join, or that some path of the graph leads to from them, including the targets
- * of crossings still on their way. A delivered task outside this set is unreachable: no unfinished node can send work
- * back to it.
- */
-export function reachableNodes(run: Run): Set<string> {
-  const nodes = new Map(run.graph.nodes.map(node => [node.id, node]));
-  const live = new Set(run.graph.nodes.filter(node => {
-    const state = run.states[node.id];
-    return state && (state.phase === "running" || state.phase === "waiting" || state.phase === "blocked" || state.queued > 0 ||
-      Object.values(state.arrivals).some(Boolean));
-  }).map(node => node.id));
-  if (run.replica && crossingsInFlight(run)) for (const crossing of run.replica.crossings) for (const target of crossing.targets) live.add(target);
-  for (const work = [...live]; work.length;) {
-    const node = nodes.get(work.pop()!);
-    for (const target of node ? outputs(node) : []) if (!live.has(target)) { live.add(target); work.push(target); }
-  }
-  return live;
-}
-
-/** Whether a crossing still waits for the host of one of its targets. */
-export function crossingsInFlight(run: Run): boolean {
-  const replica = run.replica;
-  if (!replica) return false;
-  return replica.crossings.some(crossing => crossing.targets.some(target => {
-    const owner = replica.owners[target];
-    return owner === replica.self ? !replica.applied.includes(crossing.id) : !replica.peers[owner]?.applied?.includes(crossing.id);
-  }));
 }
 
 function takeJoinedHandoff(run: Run, id: string, required: Set<string>, trigger: string) {

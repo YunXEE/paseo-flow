@@ -654,6 +654,48 @@ export function outputs(node: FlowNode): string[] {
   return node.kind === "agent" ? node.next : [...outputTargets(node,"yes"), ...outputTargets(node,"no")];
 }
 
+/**
+ * The nodes that work, wait, collect a join, or that some path of the graph leads to from them, including the targets
+ * of crossings still on their way. A delivered task outside this set is unreachable: no unfinished node can send work
+ * back to it.
+ */
+export function reachableNodes(run: Run): Set<string> {
+  const nodes = new Map(run.graph.nodes.map(node => [node.id, node]));
+  const live = new Set(run.graph.nodes.filter(node => {
+    const state = run.states[node.id];
+    return state && (state.phase === "running" || state.phase === "waiting" || state.phase === "blocked" || state.queued > 0 ||
+      Object.values(state.arrivals).some(Boolean));
+  }).map(node => node.id));
+  if (run.replica && crossingsInFlight(run)) for (const crossing of run.replica.crossings) for (const target of crossing.targets) live.add(target);
+  for (const work = [...live]; work.length;) {
+    const node = nodes.get(work.pop()!);
+    for (const target of node ? outputs(node) : []) if (!live.has(target)) { live.add(target); work.push(target); }
+  }
+  return live;
+}
+
+/** Whether a crossing still waits for the host of one of its targets. */
+export function crossingsInFlight(run: Run): boolean {
+  const replica = run.replica;
+  if (!replica) return false;
+  return replica.crossings.some(crossing => crossing.targets.some(target => {
+    const owner = replica.owners[target];
+    return owner === replica.self ? !replica.applied.includes(crossing.id) : !replica.peers[owner]?.applied?.includes(crossing.id);
+  }));
+}
+
+/**
+ * The nodes a run will never reach: they have not started, and no unfinished work leads to them, such as the other side
+ * of a decision already made. The run's progress counts them as finished. A new link to one makes it reachable again.
+ */
+export function unreachableNodes(run: Run): Set<string> {
+  const reachable = reachableNodes(run);
+  return new Set(run.graph.nodes.filter(node => {
+    const state = run.states[node.id];
+    return !reachable.has(node.id) && (!state || (state.visit === 0 && state.phase === "pending"));
+  }).map(node => node.id));
+}
+
 /** The agent nodes some path of the graph leads from to this node, in graph order. */
 export function upstreamAgents(nodes: readonly FlowNode[], id: string): WorkNode[] {
   const seen = new Set<string>(), queue = [id];
@@ -675,6 +717,16 @@ export function relaySource(nodes: readonly FlowNode[], node: WorkNode): WorkNod
     current = next;
   }
   return current === node ? undefined : current;
+}
+
+/** The agent nodes that share a workspace through relay: every relaying node and the node whose workspace it continues in. */
+export function relayMembers(nodes: readonly FlowNode[]): Set<string> {
+  const members = new Set<string>();
+  for (const node of nodes) {
+    const source = node.kind === "agent" ? relaySource(nodes, node) : undefined;
+    if (source) { members.add(node.id); members.add(source.id); }
+  }
+  return members;
 }
 
 /** A relay node takes its source's configured workspace, which resolves its Agent Profile. It runs in the workspace the source got. */
