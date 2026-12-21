@@ -58,8 +58,9 @@ export const changesSummarySchema = z.object({
 });
 export type ChangesSummary = z.infer<typeof changesSummarySchema>;
 /**
- * What a workspace changed since its upstream, or since HEAD without one, untracked files included: Git and LFS
- * apart, for the sidebar, the LFS pill and Flow 更改. `enabled` follows 「Git LFS 支持」 on its host.
+ * What a workspace changed since the base Paseo counts its lines from, untracked files included: Git and LFS
+ * apart, for the sidebar, the LFS pill and Flow 更改. `upstream` names the ref compared with. A node's 更改 tab counts
+ * its own deliveries instead. `enabled` follows 「Git LFS 支持」 on its host.
  */
 export const changesSummaryRpc = defineRpc({ name: "flow.changes-summary", input: z.object(workspaceRef).strict(),
   output: changesSummarySchema.extend({ enabled: z.boolean() }) });

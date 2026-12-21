@@ -64,7 +64,7 @@ These settings are in the Experimental section of Settings → Plugins → Flow 
 
 - **Path claims**: once a node starts, its agent declares the folders or files it will change with `flow_declare`. The first node to declare holds them and releases them on delivery. When a path is held, the node queues, and Flow notifies its agent when its turn comes. With path claims on, delivered commits may only change the paths the node holds.
 - **Longest hold while others queue**: 1 hour by default. Once a node is queuing, the holder keeps its claim at most this long. If it hasn't delivered by then, the claim passes to the queued node.
-- **Git LFS support**: counts changes separately by whether Git LFS manages the file. An LFS pill appears above the composer; press it to open Flow changes, with separate Git and LFS pages. With path claims also on, Flow locks the LFS files under claimed paths with `git lfs lock` and unlocks them on release.
+- **Git LFS support**: counts changes separately by whether Git LFS manages the file. An LFS pill appears above the composer; press it to open Flow changes, with separate Git and LFS pages. Changes are counted against the same base as Paseo's, so the sidebar's line counts match Paseo's, without the LFS files. A node's Changes tab still counts only that node's deliveries. With path claims also on, Flow locks the LFS files under claimed paths with `git lfs lock` and unlocks them on release.
 
 ## Roadmap
 

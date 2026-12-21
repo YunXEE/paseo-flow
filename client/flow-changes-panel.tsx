@@ -26,7 +26,7 @@ function gitLabel(git: GitCounts) {
 }
 
 /**
- * Flow 更改: what the workspace changed since its upstream, or since HEAD without one, untracked files included, split
+ * Flow 更改: what the workspace changed since the base Paseo counts from (see workspaceBase), untracked files included, split
  * by whether Git LFS manages each file. Git lists the rest, binaries Git LFS doesn't manage among them, with their text
  * diffs; LFS lists the files it manages, with their sizes.
  */

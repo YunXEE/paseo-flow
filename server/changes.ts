@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { inCommitScope, type Claim, type Declaration } from "../shared/flow";
 import type { ChangedFile, ChangesSummary, DeclaredPath, NodeChanges } from "../shared/changes";
 import { gitSnapshotCacheMs } from "../shared/changes";
@@ -201,17 +202,55 @@ export async function readNodeChanges(directory: string | null, input: {
   return result;
 }
 
+const hasRef = (root: string, ref: string) => git(root, ["rev-parse", "--verify", "--quiet", ref + "^{commit}"]).then(() => true, () => false);
+const shortRef = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//, "");
+/** The base Paseo recorded for a worktree it created, in the worktree's own Git directory. */
+async function recordedBase(root: string): Promise<string | null> {
+  try {
+    const dir = (await git(root, ["rev-parse", "--absolute-git-dir"])).trim();
+    const meta = JSON.parse(await readFile(join(dir, "paseo", "worktree.json"), "utf8")) as { baseRef?: unknown; baseRefName?: unknown };
+    const ref = typeof meta.baseRef === "string" && meta.baseRef ? meta.baseRef : meta.baseRefName;
+    return typeof ref === "string" && ref ? ref : null;
+  } catch { return null; }
+}
+/** The branch origin's HEAD names, else main or master. */
+async function defaultBranch(root: string): Promise<string | null> {
+  const head = (await git(root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).catch(() => "")).trim();
+  if (head.startsWith("refs/remotes/origin/")) return head.slice("refs/remotes/origin/".length);
+  for (const name of ["main", "master"])
+    if (await hasRef(root, "refs/remotes/origin/" + name) || await hasRef(root, "refs/heads/" + name)) return name;
+  return null;
+}
+/** A branch name as the ref to compare with: what its local branch tracks under the same name, origin's copy, then the local branch. */
+async function comparisonRef(root: string, base: string): Promise<string | null> {
+  if (base.startsWith("refs/")) return await hasRef(root, base) ? base : null;
+  const tracked = (await git(root, ["for-each-ref", "--format=%(upstream)%00%(upstream:remoteref)", "refs/heads/" + base]).catch(() => "")).trim().split("\0");
+  if (tracked[0]?.startsWith("refs/remotes/") && tracked[1] === "refs/heads/" + base && await hasRef(root, tracked[0])) return tracked[0];
+  for (const ref of ["refs/remotes/origin/" + base, "refs/remotes/" + base, "refs/heads/" + base]) if (await hasRef(root, ref)) return ref;
+  return null;
+}
+
 /**
- * What a workspace's changes are measured against: where it left its upstream, so commits not yet pushed count, or
- * HEAD without an upstream. A repository with no commit yet compares with the empty tree.
+ * What a workspace's changes are measured against, the base Paseo counts its lines from: where the branch left its base
+ * branch, the one Paseo recorded for a worktree it created or else the repository's default branch, compared through the
+ * remote's copy when there is one. On the base branch itself, where it left origin's copy of that branch. Without
+ * either, HEAD, so only uncommitted changes count. A repository with no commit yet compares with the empty tree.
+ * `upstream` names the ref compared with. A node's own changes are counted apart from this, from its deliveries.
  */
 export async function workspaceBase(root: string): Promise<{ base: string; upstream: string | null }> {
   let head: string;
   try { head = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim(); } catch { return { base: await emptyTree(root), upstream: null }; }
-  try {
-    const upstream = (await git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])).trim();
-    if (upstream) return { base: (await git(root, ["merge-base", head, upstream])).trim(), upstream };
-  } catch { /* No upstream: uncommitted changes only. */ }
+  const branch = (await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim();
+  const base = branch ? await recordedBase(root) ?? await defaultBranch(root) : null;
+  if (base) {
+    const onBase = base.replace(/^refs\/heads\//, "").replace(/^refs\/remotes\/[^/]+\//, "") === branch;
+    const ref = !onBase ? await comparisonRef(root, base)
+      : await hasRef(root, "refs/remotes/origin/" + branch) ? "refs/remotes/origin/" + branch : null;
+    if (ref) {
+      try { return { base: (await git(root, ["merge-base", head, ref])).trim(), upstream: shortRef(ref) }; }
+      catch { /* Unrelated histories: uncommitted changes only. */ }
+    }
+  }
   return { base: head, upstream: null };
 }
 
