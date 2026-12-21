@@ -21,7 +21,8 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 
 - Use `flow_status` for run state, `flow_read_node` for the task and deliverables, `flow_read_graph` for connections, and `flow_read_overview` for goals and suggested profiles. Use `flow_read_chat` and `flow_read_decisions` for messages, decisions and their sources. The chat view also supports lookup by author, keyword or `#sequence`.
 - Use `flow_read_delivery` for completed submissions and `flow_read_search` to find matching text. Pass an authorized `fileRef` to `flow_read_file` for a verified read-only copy, lines or a JSON field. The task card and delivery history use the same attachment previews.
-- For an independent run, select **Share deliveries** in its library menu to grant or revoke read access for a specific host. New transfers require one Paseo client connected to both hosts. Uncached files are unavailable offline. Revocation cannot retrieve copies a recipient has made separately.
+- In the Flow library, choose **Share deliveries** from an independent run’s menu to give a host read-only access to that run’s completed deliveries. Main agents in other Flow runs on the receiving host and their authorized child sessions can query the shared materials.
+- New transfers require one Paseo client connected to both hosts. Uncached files are unavailable offline. You can revoke access from the same menu, but recipients keep any copies they saved separately.
 - Verified child sessions can query materials within their parent’s scope. Flow rejects their calls to its action tools. The host and provider govern write access through terminals, file tools and third-party services.
 
 ## Setup
@@ -48,7 +49,8 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 
 - Templates, runs, group chat, decisions and delivery records are stored in the `flow-workbench` folder of each host's Paseo home.
 - In a multi-host run, run state, chat and decisions are copied to the other participating hosts over Paseo's host connections.
-- Node briefs, decisions, chat messages and deliverable requirements go to agents through Paseo, which sends them to the agent's provider.
+- Paseo sends node briefs, decisions, chat messages and deliverable requirements to the agent’s provider.
+- When an agent or an authorized child session queries deliveries, including those shared from another host, Paseo may send the tool results to that session’s provider as context. Results can include delivery records, selected lines from files, JSON field values and search snippets.
 - Flow creates and archives Paseo workspaces and agents for its nodes. It creates Git worktrees and branches, fetches remote source branches, and reads Git status, diffs and commits in node workspaces, and with Git LFS support on, in the workspaces whose composer or sidebar row is on screen. With path claims and Git LFS support both on, it runs `git lfs lock` and `git lfs unlock` on the LFS files a node holds. Ending a run archives every session of the run and the workspaces Flow created, without checking for uncommitted changes.
 - With Clean up the local worktree after the PR merges turned on, Flow removes that worktree and deletes its task branch once the merged commit matches the workspace.
 - GitHub decisions run `gh` on the host to read pull requests, checks and comments. They merge a pull request only when auto-merge is on or you press Merge PR.
