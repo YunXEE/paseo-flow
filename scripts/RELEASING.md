@@ -2,7 +2,7 @@
 
 ## One approval after merge
 
-1. Prepare a version branch named `dev/X.Y.Z`. Align package.json, both root version fields in package-lock.json, shared/flow-replica.ts and the Git install tags in both READMEs. Push the branch and review its Windows, macOS and package jobs. Dev and PR runs produce review artifacts only.
+1. Prepare a version branch named `dev/X.Y.Z`. Align package.json, both root version fields in package-lock.json, shared/flow-replica.ts and the version in `paseo plugin install npm:paseo-flow@X.Y.Z` in both READMEs. Push the branch and review its Windows, macOS and package jobs. Dev and PR runs produce review artifacts only.
 2. Obtain the maintainer’s acceptance before opening the PR. Merge the same-repository version PR into main using the maintainer account. CI retests the resulting main commit and produces a tarball and manifest with channel `release-source`.
 3. After successful main CI, **Publish** verifies the exact run and the merged PR, creates a lightweight tag on that commit, then dispatches the same workflow on that tag. The tag is visible at this point. No public GitHub Release or npm upload has happened.
 4. Open [Publish runs](https://github.com/YunXEE/paseo-flow/actions/workflows/publish.yml), choose the **Publish · vX.Y.Z** run and check its summary. Use **Review deployments** to approve **npm-production** once. Rejecting or withholding approval leaves the package unpublished.
