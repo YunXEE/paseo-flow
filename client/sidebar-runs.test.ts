@@ -96,6 +96,17 @@ test("a group shows seven rows with every unfinished one, and a folded group kee
   assert.deepEqual(visibleGroupRows(rows.slice(0, 5), { collapsed: false, more: false }).overflow, false);
 });
 
+test("a Flow node whose session went idle without delivering stays among the open rows", () => {
+  const groups = sidebarRunGroups([w("idle", 0, "done"), w("live", 1, "running")],
+    [{ host: "h", badges: [badge("idle", "r1", { activity: "idle" }), badge("live", "r1")] }], [{ host: "h", runs: [run("r1")] }]);
+  assert.deepEqual(groups[0].rows.map(r => [r.key, r.status, r.flowState?.state]), [["h:live", "running", "运行中"], ["h:idle", "idle", "空闲"]]);
+  // Behind eight finished rows it still shows; a plain idle workspace there waits behind 「显示更多」.
+  const idle = groups[0].rows[1];
+  const rows: RunGroupRow[] = [...Array.from({ length: 8 }, (_, i) => ({ key: "d" + i, status: "done" as const, order: i })), idle];
+  assert.ok(visibleGroupRows(rows, { collapsed: false, more: false }).rows.includes(idle));
+  assert.ok(!visibleGroupRows([...rows.slice(0, 8), { ...idle, badge: undefined }], { collapsed: false, more: false }).rows.some(r => r.key === "h:idle"));
+});
+
 test("a run shared by two hosts is one group under the host that started it, with each host's workspaces in it", () => {
   const at = (host: string, id: string, order: number): RunGroupWorkspace => ({ key: host + ":" + id, hostId: host, id, status: "running", order });
   const shared = { replica: { home: "a", hosts: ["a", "b"] } };

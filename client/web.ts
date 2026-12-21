@@ -349,24 +349,10 @@ export function observeVisibleDelivery(platform: string, view: unknown, seen: ()
   };
 }
 
-// Paseo's UI kit has no image of an SVG, slider, color picker or video player. On the web Flow uses the browser's own.
+// Paseo's UI kit has no image of an SVG or video player. On the web Flow uses the browser's own.
 /** Artwork the browser draws from a data URL. Native draws it with Icon instead. */
 export function webImage(platform: string, src: string, style: CSSProperties): ReactElement | null {
   return platform === "web" ? createElement("img", { src, alt: "", draggable: false, style }) : null;
-}
-/** The browser's range slider. Native shows minus and plus buttons instead. */
-export function webRange(platform: string, p: { label: string; value: number; min: number; max: number; accent: string; onChange(value: number): void }): ReactElement | null {
-  if (platform !== "web") return null;
-  return createElement("input", { type: "range", "aria-label": p.label, value: p.value, min: p.min, max: p.max, step: 1,
-    style: { width: "100%", margin: 0, accentColor: p.accent },
-    onChange: (e: unknown) => p.onChange((e as { currentTarget: { valueAsNumber: number } }).currentTarget.valueAsNumber) });
-}
-/** The browser's color picker. Native types a hex value instead. */
-export function webColorInput(platform: string, p: { label: string; value: string; onChange(value: string): void }): ReactElement | null {
-  if (platform !== "web") return null;
-  return createElement("input", { type: "color", "aria-label": p.label, value: p.value,
-    style: { cursor: "pointer", width: 48, height: 32, border: 0, backgroundColor: "transparent" },
-    onChange: (e: unknown) => p.onChange((e as { currentTarget: { value: string } }).currentTarget.value) });
 }
 /** The browser's video player for a video file. Native lists the file without a player. */
 export function webVideo(platform: string, src: string, maxHeight: number): ReactElement | null {

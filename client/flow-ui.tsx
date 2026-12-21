@@ -4,7 +4,7 @@ import { Children, forwardRef, isValidElement, useCallback, useLayoutEffect, use
 import { Platform, Pressable, TextInput, View, type PressableStateCallbackType, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Modal, TextInput as PaseoInput, useToast, type ModalComponent } from "@getpaseo/plugin/client/ui";
-import { attentionKind, attentionLabels, progressKey, type Execution, type FlowNode, type ProgressKey, type Run } from "../shared/flow";
+import { attentionKind, attentionLabels, progressKey, sessionActivity, sessionLabels, type Execution, type FlowNode, type ProgressKey, type Run, type SessionActivity } from "../shared/flow";
 import { fitDescriptionInput, showsFocusRing } from "./web";
 import { statusPalette } from "./status-colors";
 import { phaseTones } from "./run-progress";
@@ -280,7 +280,15 @@ export function Tabs({c,items,active,onSelect,trailing,compact=false}:{c:Colors;
 export type PhaseKey=ProgressKey;
 export const phaseKey=progressKey;
 export { phaseTones };
+/** The color of what a node's session is doing while the node is at work, where it differs from 运行中. */
+export function activityTone(c:Colors,activity:SessionActivity|undefined) {
+  if(activity==="idle")return c.foregroundMuted;
+  if(activity==="reply"||activity==="input")return c.statusWarning;
+  if(activity==="error")return c.statusDanger;
+}
 export function phaseTone(c:Colors,state?:Execution,kind?:FlowNode["kind"]) {
+  const session=activityTone(c,sessionActivity(state,kind));
+  if(session)return session;
   const key=phaseKey(state,kind);
   if(key==="done")return c.statusSuccess;
   if(key==="blocked")return c.statusDanger;
@@ -291,7 +299,13 @@ export function phaseTone(c:Colors,state?:Execution,kind?:FlowNode["kind"]) {
 export function phaseStatus(key:PhaseKey):StatusTone {
   return key==="running"?"running":key==="waiting"?"needs_input":key==="blocked"?"failed":key==="done"?"success":"idle";
 }
-export const nodeStatus=(state?:Execution,kind?:FlowNode["kind"])=>kind==="webhook"&&phaseKey(state,kind)==="waiting"?"running":phaseStatus(phaseKey(state,kind));
+const activityStatus={running:"running",idle:"idle",reply:"needs_input",input:"needs_input",error:"failed"} as const satisfies Record<SessionActivity,StatusTone>;
+/** The Paseo mark for a node. A node at work takes its session's mark, as Paseo shows the same session. */
+export function nodeStatus(state?:Execution,kind?:FlowNode["kind"]):StatusTone {
+  const activity=sessionActivity(state,kind);
+  if(activity)return activityStatus[activity];
+  return kind==="webhook"&&phaseKey(state,kind)==="waiting"?"running":phaseStatus(phaseKey(state,kind));
+}
 /** A run turns while it works, asks for you while a node waits on a decision, and settles once its path is done. */
 export function runStatus(status:Run["status"],decisions=0,pendingArchive=0):StatusTone {
   if(status==="active")return decisions>0?"needs_input":"running";
@@ -365,6 +379,8 @@ export function nodeStatusLabel(state: Execution, kind: FlowNode["kind"]="agent"
   if (phase==="joining") return tr("等待汇合");
   if (phase==="waiting" && kind==="webhook") return tr("等待事件");
   if (phase==="running" && state.launch!=="none") return tr("正在启动");
+  const activity=sessionActivity(state,kind);
+  if (activity) return tr(sessionLabels[activity]);
   return tr(phaseLabels[phase]);
 }
 export const webhookSourceNames = { github: "GitHub 事件", custom: "自定义" } as const;

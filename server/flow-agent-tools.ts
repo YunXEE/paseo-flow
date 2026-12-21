@@ -1,6 +1,6 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type PluginHookAgent, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { chatTargetSchema, decisionClaimSchema, maintainerRequestText, maxDeclaredPaths, submittedItemSchema, type Run } from "../shared/flow";
+import { autoReviewReportSchema, chatTargetSchema, decisionClaimSchema, maintainerRequestText, maxDeclaredPaths, submittedItemSchema, type Run } from "../shared/flow";
 import { deliveryQuery, readFileQuery, searchQuery } from "../shared/flow-exchange";
 import { chatLog, decisionLog, overview, readGraph, readTask, statusOf } from "./flow-queries";
 import type { FlowRuntime } from "./flow-runtime";
@@ -123,7 +123,14 @@ export function flowAgentTools(withAgent:WithAgent) {
     description:"When the run turns on 声明占用, declare the repository paths (folders or files relative to the repository root) this visit will change, before changing them. The earliest declaration of a path holds it; later ones queue and are told when their turn comes. Delivered commits may change held paths only, and delivery releases them. Call again to add paths.",
     input:z.object({visit:z.number().int().positive(),paths:z.array(z.string().trim().min(1).max(512)).min(1).max(maxDeclaredPaths)}),
     async execute({visit,paths},{agent,paseo}){return {text:await writing(agent,paseo).declare(agent.id,visit,paths)};}});
-  const actions=[chat,declare,wait,block,finish];
+  const review=defineAgentTool({name:"flow_review",title:"提交自动复核汇报",
+    description:"Answer a Flow automatic review. Restate the goal as you understand it now, what is done, what comes next, and any drift from the task, delivery requirements or user decisions. Pass visit and review from the review message. This only records a review card. It does not end the node or wait for the user. Keep working afterwards.",
+    input:z.object({...autoReviewReportSchema.shape,visit:positive,review:positive.describe("The review number from the review message.")}),
+    async execute({visit,review,goal,done,next,drift},{agent,paseo}){
+      await writing(agent,paseo).reviewReport(agent.id,visit,review,{goal,done,next,...(drift?.trim()&&{drift})});
+      return {text:"复核汇报已记录。按核对后的理解继续任务。"};
+    }});
+  const actions=[chat,declare,wait,block,finish,review];
   return {readonly,actions,all:[...readonly,...actions]};
 }
 

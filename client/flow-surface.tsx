@@ -1,8 +1,8 @@
 import { useFlowTheme } from "./flow-theme";
 import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import {freeOutputs, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
-import { nodeStatusLabel, phaseKey, phaseStatus, phaseTones, webhookSourceNames, type Colors, type PhaseKey } from "./flow-ui";
+import {freeOutputs, sessionActivity, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
+import { activityTone, nodeStatus, nodeStatusLabel, phaseKey, phaseTones, webhookSourceNames, type Colors, type PhaseKey } from "./flow-ui";
 import { StatusMark } from "./status-mark";
 import { nodeHeight, nodeWidth, outputPorts, portAt, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
 import { placeArrows, routeHops, routeJunctions, type Arrow } from "./flow-route";
@@ -102,8 +102,10 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
   const phase=state?.phase, key=phaseKey(state,n.kind);
   const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
   const live=run&&key!=="pending"&&key!=="done", idle=run&&key==="pending";
-  const color=hover||selected?c.accent:live?tones[key]:c.border;
-  const tone=n.kind==="webhook"&&key==="waiting"?tones.running:tones[key];
+  // A node at work takes the color of what its session does: idle, waiting on the user, or failed.
+  const session=run?activityTone(c,sessionActivity(state,n.kind)):undefined;
+  const color=hover||selected?c.accent:live?session??tones[key]:c.border;
+  const tone=session??(n.kind==="webhook"&&key==="waiting"?tones.running:tones[key]);
   const fill=idle?c.surface0:c.surface1, borderStyle=idle?"dashed" as const:"solid" as const;
   const wash=run&&!idle&&<View style={{position:absolute,left:0,right:0,top:0,bottom:0,backgroundColor:tone,opacity:live?.18:.07}}/>;
   const readable=z>=(run?.5:.28);
@@ -128,7 +130,7 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
     {(["in",...outputPorts(n)] as const).map(port=>{
       const p=toScreen(portAt(n,port),v),radius=Math.max(run?1.5:3,5*z);
       if(run&&port==="in")return readable?<View key={port} testID={"flow-port-"+n.id+"-in"} style={{position:absolute,left:p.x-7,top:p.y-7,width:14,height:14,
-          borderRadius:9999,backgroundColor:c.surface0,alignItems:"center",justifyContent:"center"}}><StatusMark c={c} tone={n.kind==="webhook"&&key==="waiting"?"running":phaseStatus(key)}/></View>:
+          borderRadius:9999,backgroundColor:c.surface0,alignItems:"center",justifyContent:"center"}}><StatusMark c={c} tone={nodeStatus(state,n.kind)}/></View>:
         <View key={port} testID={"flow-port-"+n.id+"-in"} style={{position:absolute,left:p.x-radius,top:p.y-radius,width:radius*2,height:radius*2,borderRadius:radius,
           backgroundColor:key==="pending"?c.surface0:tone,borderWidth:key==="pending"?1:0,borderColor:c.foregroundMuted}}/>;
       const tint=port==="in"?c.foregroundMuted:delivered?runOutletColor(c,delivered.get(n.id),port):outletColor(c,port);

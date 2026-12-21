@@ -95,13 +95,13 @@ export function trText(text: string | null | undefined): string {
 }
 
 const labels = typeof defineTranslations === "function" ? defineTranslations({ resources: {
-  en: { developer:"Developer", library: "Flow library", sidebarStyle: "Sidebar style", projectSettings: "Project settings", flowData: "Flow data",
+  en: { developer:"Developer", library: "Flow library", projectSettings: "Project settings", flowData: "Flow data",
     task: "Flow task", runGraph: "Run graph", relay:"Relay", openLibrary: "Open Flow library", changes: "Flow changes" },
-  "zh-CN": { developer:"开发者", library: "Flow 库", sidebarStyle: "侧栏样式", projectSettings: "项目设置", flowData: "Flow 数据",
+  "zh-CN": { developer:"开发者", library: "Flow 库", projectSettings: "项目设置", flowData: "Flow 数据",
     task: "Flow 任务", runGraph: "运行图", relay:"接力", openLibrary: "打开 Flow 库", changes: "Flow 更改" },
 } }) : undefined;
-type Label = "developer" | "library" | "sidebarStyle" | "projectSettings" | "flowData" | "task" | "runGraph" | "relay" | "openLibrary" | "changes";
-const chineseLabels: Record<Label, string> = { developer:"开发者", library: "Flow 库", sidebarStyle: "侧栏样式", projectSettings: "项目设置", flowData: "Flow 数据",
+type Label = "developer" | "library" | "projectSettings" | "flowData" | "task" | "runGraph" | "relay" | "openLibrary" | "changes";
+const chineseLabels: Record<Label, string> = { developer:"开发者", library: "Flow 库", projectSettings: "项目设置", flowData: "Flow 数据",
   task: "Flow 任务", runGraph: "运行图", relay:"接力", openLibrary: "打开 Flow 库", changes: "Flow 更改" };
 /** A label Paseo shows, such as a screen title, resolved by Paseo in the app language. */
 export function label(name: Label): PluginText {

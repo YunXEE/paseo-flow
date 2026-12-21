@@ -91,12 +91,12 @@ test("项目复核拒绝零和小数，离开输入框提交新值，停用保�
     async save(values,revision){assert.equal(revision,settings.revision);writes.push(values);settings.values=values;settings.revision++;return true;}};
   const {doc,input,fire,field,render,click}=mount(t,()=>h(ProjectSettings,{theme:{colors:c}}));
   const name="复核时间（分钟）";
-  assert.equal(field(name).value,"30");
+  assert.equal(field(name).value,"45");
   for(const v of ["","0","1.1"]){input(name,v);fire(name,"focusout");assert.match(doc.body.textContent,/正整数/);assert.deepEqual(writes,[]);}
-  input(name,"45");fire(name,"focusout");await new Promise(r=>setImmediate(r));render();
-  assert.equal(writes[0].reviewMinutes,45);assert(writes[0].claims);
+  input(name,"60");fire(name,"focusout");await new Promise(r=>setImmediate(r));render();
+  assert.equal(writes[0].reviewMinutes,60);assert(writes[0].claims);
   click("启用节点复核");await new Promise(r=>setImmediate(r));render();
-  assert.equal(writes[1].reviewEnabled,false);assert.equal(writes[1].reviewMinutes,45);
+  assert.equal(writes[1].reviewEnabled,false);assert.equal(writes[1].reviewMinutes,60);
   assert(field(name).disabled);
 });
 test("旧节点的鼓励开关默认关闭，已有的鼓励内容独立保留",t=>{
@@ -177,6 +177,25 @@ test("群聊从完整历史检索内容或作者，定位自动展开，返回�
   assert.match(doc.body.textContent,/窄屏复验通过/);
   click("检索");input("搜索群聊","#79");click("定位到消息 #79");
   assert.match(doc.body.textContent,/第 78 条/);assert.doesNotMatch(doc.body.textContent,/窄屏复验通过/);
+});
+
+test("自动复核在群聊里标明由系统发起，汇报成卡片，未汇报的复核单独标出",t=>{
+  const at="2026-12-10T00:00:00Z";
+  const request=(seq,review)=>({seq,node:"a",by:"Flow",actor:"system",visit:1,at,
+    text:"系统自动复核 · 第 "+review+" 次 · Agent 已连续运行 45 分钟未汇报",autoReview:{visit:1,review,minutes:45}});
+  const messages=[request(1,1),{seq:2,node:"a",by:"A",actor:"agent",visit:1,at,text:"系统自动复核汇报 · 第 1 次",
+    autoReview:{visit:1,review:1,report:{goal:"读懂源码结构",done:"列出了模块",next:"补反例",drift:"任务没说要不要改测试"}}},
+    request(3,2),request(4,3)];
+  let states={a:{visit:1,phase:"running"}};
+  const {doc,render}=mount(t,()=>h(RunChat,{c,nodes:[],messages,states,finding:false,all:false,showAll:()=>{},closeSearch:()=>{},header:null},()=>null));
+  const marks=()=>[...doc.querySelectorAll("[data-testid^='flow-review-']")].map(node=>node.getAttribute("data-testid"));
+  assert.deepEqual(marks(),["flow-review-reported","flow-review-drift","flow-review-missed","flow-review-waiting"]);
+  assert.match(doc.body.textContent,/系统自动复核 · 第 3 次 · Agent 已连续运行 45 分钟未汇报等待汇报/);
+  for(const text of ["系统自动复核 · 第 1 次","理解的目标","读懂源码结构","已完成","列出了模块","下一步","补反例","偏离与疑问","任务没说要不要改测试"])
+    assert.ok(doc.body.textContent.includes(text),text);
+  // Once the node delivers, a review still without a report stays marked as missed.
+  states={a:{visit:1,phase:"done"}};render();
+  assert.deepEqual(marks(),["flow-review-reported","flow-review-drift","flow-review-missed","flow-review-missed"]);
 });
 
 test("Paseo 主题分别控制界面、正文、代码和触屏密度，窄面板不强制切换",t=>{

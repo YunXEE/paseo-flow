@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifyManifest } from "./release-source.mjs";
+import { developerPaths } from "./release-developer.mjs";
 
 export function verifyFiles(dir, version, sha, id) {
   const stem = "paseo-flow-" + version;
@@ -21,6 +22,8 @@ export function verifyFiles(dir, version, sha, id) {
   assert.equal(pkg.name, "paseo-flow");
   assert.equal(pkg.version, version);
   for (const key of ["private", "scripts", "devDependencies"]) assert(!(key in pkg), key + " in tarball");
+  const listing = execFileSync("tar", ["-tzf", tarball], { encoding:"utf8", maxBuffer:32 * 1024 * 1024 }).split(/\r?\n/).filter(Boolean);
+  assert.deepEqual(developerPaths(listing), [], "Developer channel in tarball");
   return {file, sha256:hash, integrity, manifest_hash:createHash("sha256").update(raw).digest("hex")};
 }
 

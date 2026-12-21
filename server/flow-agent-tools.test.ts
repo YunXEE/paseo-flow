@@ -14,7 +14,7 @@ import type { PaseoApi } from "./paseo-types";
 
 const readNames=["flow_status","flow_read_chat","flow_read_decisions","flow_read_node","flow_read_overview","flow_read_graph",
   "flow_read_inputs","flow_read_delivery","flow_read_search","flow_read_file"];
-const writeNames=["flow_message","flow_declare","flow_wait","flow_block","flow_finish"];
+const writeNames=["flow_message","flow_declare","flow_wait","flow_block","flow_finish","flow_review"];
 async function setup(t:TestContext) {
   const dir=await mkdtemp(join(tmpdir(),"flow-tools-")),file=join(dir,"store.json");
   const node:WorkNode={id:"write",kind:"agent",name:"编写",prompt:"任务原文",workspaceId:"ws",skill:"",x:0,y:0,join:"any",next:["gate"],
@@ -67,7 +67,7 @@ async function setup(t:TestContext) {
   return {tools,owner,child,open,reopen,call,run,root,seq,links,fire};
 }
 
-test("Paseo 主会话 15 项，子孙会话仅 10 项，服务端逐项拒绝越权调用",async t=>{
+test("Paseo 主会话 16 项，子孙会话仅 10 项，服务端逐项拒绝越权调用",async t=>{
   const f=await setup(t);
   assert.deepEqual((await f.open(f.root))?.tools.map(t=>t.name),[...readNames,...writeNames]);
   assert.equal(await f.open("unbound"),undefined);
@@ -84,7 +84,7 @@ test("Paseo 主会话 15 项，子孙会话仅 10 项，服务端逐项拒绝越
     const status=await f.call("flow_status",{},who);
     assert.equal(status.readOnly,true);assert.equal(status.canSubmit,false);
     for (const name of writeNames) {
-      await assert.rejects(f.call(name,{visit:1,summary:"试图交付",text:"聊天",paths:["a"],question:"回答？",requiredAction:"处理"},who),/主 Agent/);
+      await assert.rejects(f.call(name,{visit:1,summary:"试图交付",text:"聊天",paths:["a"],question:"回答？",requiredAction:"处理",review:1,goal:"目标",done:"进展",next:"下一步"},who),/主 Agent/);
     }
   }
   assert.equal(f.owner().store.current,before);

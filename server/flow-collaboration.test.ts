@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
-import { humanAction, reviseDelivery, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
+import { humanAction, reviseDelivery, sessionActivity, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { append, enter, makeRun } from "./flow-engine";
 import { flowChatPage } from "./flow-plugin";
 import { FlowRuntime } from "./flow-runtime";
@@ -28,9 +28,11 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
   const sent:Send[]=[], attempts:Send[]=[];
   const failing=new Set<string>();
   const archived=new Set<string>();
+  // What Paseo reports for each session. Unlisted sessions are idle.
+  const statuses=new Map<string,string>();
   const api={hosts:{list:async()=>({self:{serverId:"local"},hosts:[]})},
     workspaces:{ref:()=>({directory,refresh:async()=>({directory})})},agents:{ref:(agent:string)=>({
-    refresh:async()=>({agent:{id:agent,status:"idle",archivedAt:archived.has(agent)?"2026-01-01":null}}),
+    refresh:async()=>({agent:{id:agent,status:statuses.get(agent)??"idle",archivedAt:archived.has(agent)?"2026-01-01":null}}),
     send:async(text:string,options:PaseoAgentSendOptions)=>{
       const message={...options,agent,text};
       attempts.push(message);
@@ -46,7 +48,7 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
   function reopen(){
     runtime.dispose();runtime=new FlowRuntime(new FlowStore(path),0);runtime.attach(api);return runtime;
   }
-  return {runtime,run,id,seed:seed.id,sent,attempts,failing,reopen,archived,directory};
+  return {runtime,run,id,seed:seed.id,sent,attempts,failing,reopen,archived,directory,statuses};
 }
 
 test("Flow 启动只提示按需查询，不灌入决策和相邻图，旧存档仍可点名及答问",async t=>{
@@ -229,26 +231,71 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(f.run().status,"closed");
 });
 
-test("旧在途运行取得新的复核起点，静默 30 分钟仅提示节点一次，等待自动暂停计时",async t=>{
+test("复核只看 Agent 回合：连续运行满时长且没有 Flow 调用才发，回合结束清零，重启按 Paseo 状态补齐",async t=>{
   const f=await fixture(t,[agentNode("A")]);
   await f.runtime.tick();
   const a=f.id("A"), before=f.sent.length;
-  f.runtime.store.update(f.seed,r=>{delete r.states.A.lastInteractionAt;});
-  let rt=f.reopen();
-  await rt.tick();
+  let rt=f.runtime;
+  const state=()=>f.run().states.A;
+  const age=(minutes:number)=>rt.store.update(f.seed,r=>{
+    r.states.A.reviewClock={from:new Date(Date.now()-minutes*60000).toISOString()};
+  });
+  const reviews=()=>f.run().messages.filter(m=>m.autoReview && !m.autoReview.report);
+  // Paseo says the session is idle: the node is 空闲 and nothing is reviewed, however long ago it last called Flow.
+  assert.equal(state().session?.status,"idle");
+  assert.equal(sessionActivity(state()),"idle");
+  assert.equal(rt.badges()[0].activity,"idle");
+  rt.store.update(f.seed,r=>{r.states.A.lastInteractionAt=new Date(Date.now()-90*60000).toISOString();});
+  await rt.tick();assert.equal(f.sent.length,before);
+
+  f.statuses.set(a,"running");
+  rt.onTurn(a,"t1",true);
+  assert.equal(state().session?.status,"running");
+  assert.equal(sessionActivity(state()),"running");
+  assert.equal(rt.badges()[0].activity,undefined);
+  age(44);await rt.tick();assert.equal(f.sent.length,before);
+  // A turn whose end this host missed: Paseo's idle status wins, and the review is not sent.
+  f.statuses.set(a,"idle");
+  age(46);await rt.tick();
   assert.equal(f.sent.length,before);
-  assert.ok(f.run().states.A.lastInteractionAt);
-  const stale=new Date(Date.now()-31*60*1000).toISOString();
-  rt.store.update(f.seed,r=>{r.states.A.lastInteractionAt=stale;});
-  await rt.tick();
+  assert.equal(state().session?.status,"idle");
+  assert.equal(state().reviewClock,undefined);
+
+  f.statuses.set(a,"running");
+  rt.onTurn(a,"t2",true);
+  age(46);await rt.tick();
   assert.equal(f.sent.length,before+1);
-  assert.equal(f.sent.at(-1)!.text,"执行 A");
-  const reminded=f.sent.length;
+  const prompt=f.sent.at(-1)!;
+  assert.match(prompt.text,/^Flow 系统自动复核 · Flow「协作」 \/ A \/ 第 1 次进入 · 第 1 次复核\n你已连续运行 45 分钟，期间没有向 Flow 汇报。/);
+  assert.match(prompt.text,/不是新任务，也不是用户的意见。不要重新开始/);
+  assert.match(prompt.text,/flow_review\(visit=1, review=1\)/);
+  assert.match(prompt.text,/本节点任务原文（仅供对照，不是新任务）：\n执行 A$/);
+  assert.equal(prompt.activeTurnBehavior,"steer");
+  assert.deepEqual(reviews().map(m=>[m.actor,m.node,m.autoReview]),[["system","A",{visit:1,review:1,minutes:45}]]);
+  assert.equal(state().reviews,1);
+  await rt.tick();assert.equal(f.sent.length,before+1);
+  // Still running without a Flow call: one more review after another stretch, under its own message ID.
+  age(46);await rt.tick();
+  assert.equal(f.sent.length,before+2);
+  assert.match(f.sent.at(-1)!.text,/第 2 次复核/);
+  assert.notEqual(f.sent.at(-1)!.messageId,prompt.messageId);
+  // Any Flow call restarts the stretch.
+  age(46);await rt.chat(f.seed,"A","agent","正在跑测试","A");
+  await rt.tick();assert.equal(f.sent.length,before+2);
+  rt.onTurn(a,"t2",false);
+  assert.equal(state().session?.status,"idle");
+  assert.equal(state().reviewClock,undefined);
+  rt.onTurn(a,"t3",true);rt.onTurn(a,"t3",false,true);
+  assert.equal(sessionActivity(state()),"error");
+  assert.equal(rt.badges()[0].activity,"error");
+
+  // An older state without a session: after a restart Paseo's status gives it one and a fresh stretch.
+  rt.store.update(f.seed,r=>{delete r.states.A.session;delete r.states.A.reviewClock;});
   rt=f.reopen();
-  await rt.tick();assert.equal(f.sent.length,reminded);
-  await rt.wait(a,1,"哪条路线？");
-  rt.store.update(f.seed,r=>{r.states.A.lastInteractionAt=stale;});
-  await rt.tick();assert.equal(f.sent.length,reminded);
+  await rt.tick();
+  assert.equal(state().session?.status,"running");
+  assert.ok(state().reviewClock);
+  assert.equal(f.sent.length,before+2);
 });
 
 test("自选附件不能放行没有作者校验的交付；人工只确认最后一批候选",async t=>{
@@ -436,7 +483,7 @@ test("原生问题并存、重复和乱序不会放行，取消转为就地答�
 
 test("项目复核仅接受安全的正整数分钟，已有设置保留原值",()=>{
   assert.deepEqual(flowOptionsSchema.parse({claims:true,holdMinutes:120,lfs:true}),
-    {claims:true,holdMinutes:120,lfs:true,reviewEnabled:true,reviewMinutes:30});
+    {claims:true,holdMinutes:120,lfs:true,reviewEnabled:true,reviewMinutes:45});
   for (const text of ["", " ", "0", "000", "+2", "-1", "4.5", "1e3", "30 分钟", "9007199254740992"])
     assert.equal(reviewMinutesValue(text),undefined,text);
   assert.equal(reviewMinutesValue("2"),2);
@@ -445,7 +492,7 @@ test("项目复核仅接受安全的正整数分钟，已有设置保留原值",
     assert.equal(flowOptionsSchema.safeParse({reviewMinutes:invalid}).success,false);
 });
 
-test("复核可关闭和调时，原样发送任务描述，交互后重新计时，原生问题未答不追发",async t=>{
+test("复核可关闭和调时，等授权和原生提问时暂停计时，汇报留下卡片并重新计时",async t=>{
   const task=agentNode("A");
   task.prompt="  分析源码。\n\n  保留空格和换行。  ";
   task.encourageSubagents=true;
@@ -457,23 +504,53 @@ test("复核可关闭和调时，原样发送任务描述，交互后重新计�
   await f.runtime.tick();
   const id=f.id("A"), rt=f.runtime;
   assert.match(f.sent[0].text,/鼓励（可按需采纳）\n- 鼓励将繁杂的只读调查与分析委派给子代理。用 flow_read_overview/);
-  assert.equal(f.run().graph.nodes[0].kind,"agent");
-  const age=(minutes:number)=>rt.store.update(f.seed,r=>{r.states.A.lastInteractionAt=new Date(Date.now()-minutes*60000).toISOString();});
+  f.statuses.set(id,"running");
+  rt.onTurn(id,"t1",true);
+  const state=()=>f.run().states.A;
+  const age=(minutes:number,paused?:number)=>rt.store.update(f.seed,r=>{
+    const at=(m:number)=>new Date(Date.now()-m*60000).toISOString();
+    r.states.A.reviewClock={from:at(minutes),...(paused!==undefined&&{paused:at(paused)})};
+  });
   age(40);await rt.tick();assert.equal(f.sent.length,1);
   options={...options,reviewEnabled:true};
   age(1);await rt.tick();assert.equal(f.sent.length,1);
   age(3);await rt.tick();await rt.tick();
-  assert.deepEqual(f.sent.slice(1).map(s=>s.text),[task.prompt]);
-  const prevId=f.sent.at(-1)!.messageId;
-  await rt.chat(f.seed,"用户","user","@A 请继续",null);
-  await rt.tick();assert.equal(f.sent.length,3);
-  age(4);rt.nativeQuestion(id,"question","选哪条路线？");await rt.tick();
+  assert.equal(f.sent.length,2);
+  const prompt=f.sent[1].text;
+  assert.match(prompt,/你已连续运行 2 分钟/);
+  assert.match(prompt,/交付要求 v1/);
+  assert.ok(prompt.endsWith("本节点任务原文（仅供对照，不是新任务）：\n分析源码。\n\n  保留空格和换行。"));
+  assert.doesNotMatch(prompt,/别写进复核|保留反例|子代理/);
+
+  // The report is a card in the chat and a Flow call. It is recorded once, and only for a review Flow sent this visit.
+  assert.equal(await rt.reviewReport(id,1,1,{goal:"读懂源码结构",done:"列出了模块",next:"补反例",drift:"  "}),true);
+  const card=f.run().messages.at(-1)!;
+  assert.equal(card.actor,"agent");assert.equal(card.sourceAgentId,id);
+  assert.deepEqual(card.autoReview,{visit:1,review:1,report:{goal:"读懂源码结构",done:"列出了模块",next:"补反例"}});
+  assert.equal(card.text,"系统自动复核汇报 · 第 1 次\n理解的目标：读懂源码结构\n已完成：列出了模块\n下一步：补反例");
+  assert.equal(await rt.reviewReport(id,1,1,{goal:"重复",done:"重复",next:"重复"}),false);
+  await assert.rejects(rt.reviewReport(id,1,2,{goal:"g",done:"d",next:"n"}),/没有第 2 次/);
+  await assert.rejects(rt.reviewReport(id,2,1,{goal:"g",done:"d",next:"n"}),/交付权/);
+  assert.ok(Date.now()-Date.parse(state().reviewClock!.from)<60000);
+  await rt.tick();assert.equal(f.sent.length,2);
+
+  // Waiting on a tool permission pauses the clock. Thirty paused minutes do not count once it is answered.
+  rt.nativePermission(id,"perm-1",true);
+  assert.equal(sessionActivity(state()),"input");
+  assert.equal(rt.badges()[0].activity,"input");
+  age(31,30);await rt.tick();assert.equal(f.sent.length,2);
+  rt.nativePermission(id,"perm-1",false);
+  assert.equal(state().permissions,undefined);
+  assert.equal(state().reviewClock!.paused,undefined);
+  assert.ok(Date.now()-Date.parse(state().reviewClock!.from)<2*60000);
+  await rt.tick();assert.equal(f.sent.length,2);
+  // So does a native question.
+  rt.nativeQuestion(id,"question","选哪条路线？");
+  assert.equal(sessionActivity(state()),"reply");
+  age(10);await rt.tick();assert.equal(f.sent.length,2);
+  rt.nativeQuestion(id,"question");await rt.tick();
   assert.equal(f.sent.length,3);
-  rt.nativeQuestion(id,"question");await rt.tick();assert.equal(f.sent.length,3);
-  age(7);await rt.tick();await rt.tick();
-  assert.equal(f.sent.length,4);
-  assert.equal(f.sent.at(-1)!.text,task.prompt);
-  assert.notEqual(f.sent.at(-1)!.messageId,prevId);
+  assert.match(f.sent.at(-1)!.text,/第 2 次复核/);
 });
 
 test("Flow 简介只保留有序的预设引用，节点鼓励与主执行预设独立",async t=>{

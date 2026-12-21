@@ -7,8 +7,7 @@ import { Platform } from "react-native";
 import { setNavigationPlatform, taskTargetSchema, type TaskTarget } from "./client/flow-task-navigation";
 import { taskPanelId } from "./client/flow-native-layout";
 import { FlowSidebar } from "./client/flow-sidebar";
-import { SidebarSettings } from "./client/sidebar-settings";
-import { DeveloperSettings } from "./client/flow-developer";
+import { contributeDeveloper } from "./client/flow-developer-entry";
 import { ProjectSettings } from "./client/project-settings";
 import { FlowDataSettings } from "./client/flow-data-settings";
 import { contributeHostRpc } from "./client/host-rpc";
@@ -33,9 +32,8 @@ export default function contribute(client: PluginClientContext) {
   client.addScreen({ id:"flow",title:label("library"),Component:p=><FlowTheme theme={p.theme}><WorkbenchScreen {...p} client={client}/></FlowTheme> });
   client.addSidebarHeaderItem({id:"flow-library",title:label("library"),Component:LibraryItem});
   client.addSidebarView({id:"flow-workspace-status",title:name,Component:p=><FlowTheme theme={p.theme}><FlowSidebar {...p} client={client}/></FlowTheme>});
-  client.addSettingsScreen({id:"sidebar-style",title:label("sidebarStyle"),icon:"SlidersHorizontal",Component:p=><FlowTheme theme={p.theme}><SidebarSettings {...p}/></FlowTheme>});
   client.addSettingsScreen({id:"project-settings",title:label("projectSettings"),icon:"FolderCog",Component:p=><FlowTheme theme={p.theme}><ProjectSettings key={p.host.id} {...p}/></FlowTheme>});
-  client.addSettingsScreen({id:"developer",title:label("developer"),icon:"Code",Component:p=><FlowTheme theme={p.theme}><DeveloperSettings key={p.host.id} {...p} client={client}/></FlowTheme>});
+  contributeDeveloper(client);
   client.addSettingsScreen({id:"flow-data",title:label("flowData"),icon:"Database",Component:p=><FlowTheme theme={p.theme}><FlowDataSettings key={p.host.id} {...p}/></FlowTheme>});
   // Leave both Explorer panels at Paseo's native, user-resizable width.
   client.addWorkspacePanel({id:taskPanelId,title:label("task"),icon:"Route",locations:["explorer"],

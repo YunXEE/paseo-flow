@@ -10,7 +10,8 @@ export const holdChoices = [15, 30, 60, 120, 240, 480, 1440] as const;
  */
 export const flowOptionsSchema = z.object({
   reviewEnabled: z.boolean().default(true),
-  reviewMinutes: z.number().int().positive().default(30),
+  /** 节点复核: minutes an agent may run a turn without a Flow call before Flow asks it to report. */
+  reviewMinutes: z.number().int().positive().default(45),
   /** Agents declare the paths they will change, first come first served, and release them on delivery. */
   claims: z.boolean().default(false),
   holdMinutes: z.number().int().min(1).max(10080).default(60),

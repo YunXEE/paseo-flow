@@ -75,7 +75,7 @@ export function ProjectSettings({ theme }: PluginSurfaceProps) {
     <SettingsSection title={tr("节点复核")}>
       <SettingsCard>
         <SettingsSwitch label={tr("启用节点复核")} value={values.reviewEnabled}
-          hint={tr("达到设定时间后，只向 Agent 重发当前节点的任务描述。")}
+          hint={tr("Agent 连续运行达到设定时间仍没有向 Flow 汇报时，Flow 自动请它复述目标和进度，并在群聊留下复核卡片。")}
           onValueChange={reviewEnabled => {setDraft(null);save({reviewEnabled,...(value!==undefined&&{reviewMinutes:value})});}}/>
         <SettingsRow label={tr("复核时间")} error={value===undefined ? tr("请输入正整数分钟。") : null}>
           <View style={{flexDirection:"row",alignItems:"center",gap:8,opacity:values.reviewEnabled?1:0.5}}>

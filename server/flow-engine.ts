@@ -256,7 +256,7 @@ function activate(s: Execution, n: FlowNode, from: string | null, delivery:numbe
   delete s.retryNote;
   delete s.requiredAction;
   s.delivery=delivery;
-  delete s.pendingSubmission;delete s.replyTo;delete s.lastInteractionAt;delete s.remindedAt;
+  delete s.pendingSubmission;delete s.replyTo;delete s.lastInteractionAt;delete s.reviewClock;delete s.reviews;
   if (handoff) s.handoff = handoff;
   else delete s.handoff;
   if (n.kind === "agent") nextAgentSession(s);
@@ -518,7 +518,7 @@ export function retry(r: Run, n: FlowNode, visit: number, note?: string) {
   delete s.inputReads;delete s.questionId;delete s.questions;
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";
   delete s.requiredAction;delete s.declaration;delete s.claimNotice;
-  s.delivery=r.messages.length;delete s.replyTo;delete s.remindedAt;delete s.lastInteractionAt;
+  s.delivery=r.messages.length;delete s.replyTo;delete s.lastInteractionAt;delete s.reviewClock;delete s.reviews;
   s.retryNote=retryNote;
   append(r,"system","用户","重试说明 · "+retryNote,n.id);
 }

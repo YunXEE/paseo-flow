@@ -1,11 +1,11 @@
 import type { PaseoAgentListOptions, PaseoAgentListResult } from "./paseo-types";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import { attentionLabels, type Badge } from "../shared/flow";
+import { attentionLabels, sessionLabels, type Badge } from "../shared/flow";
 import { workspaceConversations } from "../shared/workspace-agents";
 import type { RowState } from "./sidebar-status";
 import { tr } from "./i18n";
 
-type DeliveryState = Pick<Badge, "phase" | "unviewed" | "pendingArchive" | "waitingFor">;
+type DeliveryState = Pick<Badge, "phase" | "unviewed" | "pendingArchive" | "waitingFor" | "activity">;
 
 export function showAgentInSidebar(agent: Pick<PluginAgentSnapshot, "background" | "parentAgent" | "parentAgentId" | "labels">) {
   return !agent.background && !agent.parentAgent && !agent.parentAgentId && !agent.labels["paseo.parent-agent-id"]?.trim();
@@ -19,6 +19,7 @@ const flowRowStates = {
   done: { status: "done", state: "已完成" },
 } as const satisfies Record<Badge["phase"], RowState>;
 
+const sessionRowStatus = { idle: "idle", input: "needs_input", error: "failed" } as const satisfies Record<NonNullable<Badge["activity"]>, RowState["status"]>;
 const localized = (row: RowState): RowState => ({ ...row, state: tr(row.state) });
 /** A node's Flow state as its sidebar row names it. A node waiting to be archived is done. */
 export function sidebarFlowState(badge: DeliveryState): RowState {
@@ -27,6 +28,8 @@ export function sidebarFlowState(badge: DeliveryState): RowState {
   if (badge.waitingFor) return { status: "needs_input", state: tr(attentionLabels[badge.waitingFor]) };
   if (badge.phase === "blocked") return localized(flowRowStates.blocked);
   if (badge.unviewed) return { status: "attention", state: tr("待查看") };
+  // A node at work shows what its session does, as Paseo shows the same session.
+  if (badge.phase === "running" && badge.activity) return { status: sessionRowStatus[badge.activity], state: tr(sessionLabels[badge.activity]) };
   return localized(flowRowStates[badge.phase]);
 }
 

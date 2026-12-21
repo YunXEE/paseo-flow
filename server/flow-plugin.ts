@@ -8,8 +8,7 @@ import { registerExchange } from "./flow-exchange-rpc";
 export { flowChatPage } from "./flow-queries";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
-import { DevUpdates } from "./flow-developer";
-import { devLatestRpc, devStatusRpc, devUpdateRpc } from "../shared/flow-developer";
+import { contributeDeveloper } from "./flow-developer-entry";
 import { flowIndex } from "./flow-engine";
 import { workspaceSkillsRpc } from "../shared/flow-skills";
 import { workspaceSkills } from "./flow-skills";
@@ -84,11 +83,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(remoteArtifactRpc,({run,sha,offset})=>worker.artifact(run,sha,offset));
   server.handle(remoteArchiveRpc,(remote,{paseo})=>worker.archive(remote,paseo));
   server.handle(remoteArchiveResultRpc,(remote,{paseo})=>attach(paseo).receiveRemoteArchive(remote));
-  const dev=new DevUpdates();
-  flow.useDevelopment(async()=>!!(await dev.revision().catch(()=>undefined)));
-  server.handle(devStatusRpc,async(_,{paseo})=>({...await attach(paseo).peerInfo(),...await dev.status()}));
-  server.handle(devLatestRpc,()=>dev.latest());
-  server.handle(devUpdateRpc,input=>dev.queue(input));
+  contributeDeveloper(server,flow,attach);
   server.handle(peerInfoRpc,(_,{paseo})=>attach(paseo).peerInfo());
   server.handle(replicaPullRpc,({peers},{paseo})=>attach(paseo).replicaPull(peers));
   server.handle(replicaPushRpc,(payload,{paseo})=>attach(paseo).receiveReplica(payload));
@@ -146,13 +141,18 @@ export function contributeFlow(server: PluginServerContext) {
   registerAgentTools(server,withAgent);
   const stopExchange=registerExchange(server,attach,flow);
   server.addHook("agent.permission.before",async ({agent,request},{paseo})=>{
-    if(request.kind==="question")withAgent(agent.id,paseo).nativeQuestion(agent.id,request.id,request.title||request.description||request.name);
+    const owner=withAgent(agent.id,paseo);
+    if(request.kind==="question")owner.nativeQuestion(agent.id,request.id,request.title||request.description||request.name);
+    else owner.nativePermission(agent.id,request.id,true);
   });
   server.addHook("agent.permission.after",async ({agent,requestId,resolution},{paseo})=>{
-    withAgent(agent.id,paseo).nativeQuestion(agent.id,requestId,undefined,resolution.behavior==="deny");
+    const owner=withAgent(agent.id,paseo);
+    owner.nativePermission(agent.id,requestId,false);
+    owner.nativeQuestion(agent.id,requestId,undefined,resolution.behavior==="deny");
   });
   server.addHook("agent.turn.before",async ({agent,turnId},{paseo})=>withAgent(agent.id,paseo).onTurn(agent.id,turnId,true));
-  server.addHook("agent.turn.after",async ({agent,turnId},{paseo})=>withAgent(agent.id,paseo).onTurn(agent.id,turnId,false));
+  server.addHook("agent.turn.after",async ({agent,turnId,outcome},{paseo})=>
+    withAgent(agent.id,paseo).onTurn(agent.id,turnId,false,outcome?.kind==="failed"));
   return {
     dispose: () => { stopSettings(); stopExchange(); flow.dispose(); worker.flow.dispose(); },
   };

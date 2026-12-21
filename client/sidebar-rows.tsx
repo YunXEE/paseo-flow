@@ -26,8 +26,8 @@ export function useSidebarLook() { return useContext(appearance)!; }
 
 const headerButtonStyle = { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 6 } as const;
 
-export function SidebarFrame({ colors, style, Icon, onSettings, children, compact = false, ...control }: DisplayControl & {
-  colors: Colors; style: SidebarStyle; compact?: boolean; Icon: SidebarIcon; onSettings: () => void; children: ReactNode;
+export function SidebarFrame({ colors, style, Icon, children, compact = false, ...control }: DisplayControl & {
+  colors: Colors; style: SidebarStyle; compact?: boolean; Icon: SidebarIcon; children: ReactNode;
 }) {
   const c = useMemo(() => style.accent ? { ...colors, accent: style.accent } : colors, [colors, style.accent]);
   const [menu, setMenu] = useState(false);
@@ -51,7 +51,7 @@ export function SidebarFrame({ colors, style, Icon, onSettings, children, compac
         </View>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingLeft: 8, paddingRight: 13.33, paddingTop: 4, paddingBottom: 18 }}>{children}</ScrollView>
-      <DisplayMenu {...control} colors={c} Icon={Icon} open={menu} trigger={trigger} close={close} compact={compact} touch={touch} onSettings={onSettings}/>
+      <DisplayMenu {...control} colors={c} Icon={Icon} open={menu} trigger={trigger} close={close} compact={compact} touch={touch}/>
     </View>
   </appearance.Provider>;
 }

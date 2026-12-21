@@ -36,9 +36,9 @@ export function importState(run: Run, wire: WireState): Execution {
 }
 
 function exportMessage(run: Run, message: Message): WireMessage {
-  const {seq, at, by, actor, text, node, visit, suggestion, target, sourceAgentId, sourceAgentServerId, nativeRecipients, replyTo} = message;
+  const {seq, at, by, actor, text, node, visit, suggestion, target, sourceAgentId, sourceAgentServerId, nativeRecipients, replyTo, autoReview} = message;
   return {seq, at, by, actor, text, node,
-    ...(visit && {visit}), ...(suggestion !== undefined && {suggestion}), ...(target && {target}),
+    ...(visit && {visit}), ...(suggestion !== undefined && {suggestion}), ...(target && {target}), ...(autoReview && {autoReview}),
     ...(sourceAgentId && {sourceAgentId}), ...(sourceAgentServerId && {sourceAgentServerId}), ...(nativeRecipients && {nativeRecipients}),
     ...(replyTo && {replyTo:messageRef(run, replyTo)})};
 }

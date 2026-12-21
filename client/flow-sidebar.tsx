@@ -19,7 +19,8 @@ import { rememberedKeys } from "./web";
 import { hasPendingSidebarTarget, openSidebarConversation, openSidebarWorkspace, pendingSidebarTarget, subscribeTaskSelection } from "./flow-task-navigation";
 import { SidebarFrame, SidebarRunSection, SidebarWorkspace } from "./sidebar-rows";
 import type { DiffCounts } from "./pill-model";
-import { useDisplayPreferences, useSidebarStyle } from "./sidebar-settings";
+import { useDisplayPreferences } from "./sidebar-settings";
+import { defaultSidebarStyle } from "./sidebar-style";
 import type { RowState, SidebarIcon } from "./sidebar-status";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { useWorkspaceGitRefresh } from "./git-refresh";
@@ -115,7 +116,6 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     void p.client.paseo.hosts.list().then(({ self }) => { if (mounted) setHost(self.serverId); }, () => { if (mounted) setHost(""); });
     return () => { mounted = false; };
   }, [p.client]);
-  const { style, settings: styleSettings } = useSidebarStyle();
   const projectGroups = useProjects({ groupBy: project => ({ key: project.ref.key, title: project.displayName }) });
   const refs = useMemo(() => new Map(projectGroups.flatMap(g => g.items.map(ref => [ref.key, ref] as const))), [projectGroups]);
   const projects = useMemo(() => projectCatalog(projectGroups.flatMap(g => g.items.map(ref => {
@@ -199,12 +199,11 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
       badge={row.badge} flowState={row.flowState} agent={agent} relay={row.relay}
       hostBadge={hostInfo.get(w.hostId)} raw={directories[w.hostId]?.rows[w.id]}/>;
   };
-  return <SidebarFrame colors={c} Icon={SidebarGlyph} style={style} compact={p.layout.compact}
+  return <SidebarFrame colors={c} Icon={SidebarGlyph} style={defaultSidebarStyle} compact={p.layout.compact}
     {...preferences}
-    projects={projects} hosts={hosts.map(h => ({ key: h.serverId, name: h.label, online: h.status === "online" }))} renderProjectIcon={renderIcon}
-    onSettings={() => { p.client.openSettings("sidebar-style"); p.dismiss(); }}>
+    projects={projects} hosts={hosts.map(h => ({ key: h.serverId, name: h.label, online: h.status === "online" }))} renderProjectIcon={renderIcon}>
     {!p.layout.compact && <ActiveExplorer active={active} host={host} client={p.client}/>}
-    {(preferences.busy && !preferences.error) || styleSettings.status === "loading" ? <Text style={{ padding: 12, color: c.foregroundMuted }}>{tr("正在读取侧栏偏好…")}</Text> : <>
+    {preferences.busy && !preferences.error ? <Text style={{ padding: 12, color: c.foregroundMuted }}>{tr("正在读取侧栏偏好…")}</Text> : <>
       {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 12, color: c.statusWarning }}>{tr("Flow 状态暂不可用：{v}",{v:unavailable.join("、")})}</Text>}
       {groups.map(group => <RunGroupSection key={group.key} group={group} active={active}
         collapsed={folds.get(group.key) ?? group.finished} more={more.has(group.key)} fold={fold} showMore={showMore} renderRow={renderRow}/>)}

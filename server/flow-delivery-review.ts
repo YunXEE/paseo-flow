@@ -238,4 +238,7 @@ export function nextAgentSession(state: Execution) {
   state.archived = false;
   state.nullTurnOpen = false;
   delete state.review;
+  delete state.session;
+  delete state.permissions;
+  delete state.reviewClock;
 }

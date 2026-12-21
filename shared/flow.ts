@@ -225,11 +225,23 @@ export const drawingSchema = z.object({ id, project: id.optional(), name: z.stri
   entry: id.nullable(), entries:id.array().max(maxFlowNodes).optional(), nodes: z.array(nodeSchema.transform(normalizeNodeGuidance)).max(maxFlowNodes) });
 export type Drawing = z.infer<typeof drawingSchema>;
 export const messageActorSchema = z.enum(["user", "agent", "system"]);
+export const autoReviewReportSchema = z.object({
+  goal:z.string().trim().min(1).max(2000), done:z.string().trim().min(1).max(4000), next:z.string().trim().min(1).max(2000),
+  drift:z.string().trim().max(2000).optional(),
+}).strict();
+export type AutoReviewReport = z.infer<typeof autoReviewReportSchema>;
+const autoReviewSchema = z.object({
+  visit:z.number().int().positive(), review:z.number().int().positive(), minutes:z.number().int().positive().optional(),
+  report:autoReviewReportSchema.optional(),
+}).strict();
+export type AutoReview = z.infer<typeof autoReviewSchema>;
 const messageSchema = z.object({ seq: z.number().int(), originSeq: z.number().int().positive().optional(), at: z.string(), by: z.string(), actor: messageActorSchema, text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional(), suggestion:z.string().optional(),
   target:chatTargetSchema.optional(), replyTo:z.number().int().positive().optional(), deliveredTo:z.record(z.string(),z.number().int().positive()).optional(),
   sourceAgentId:z.string().optional(), sourceAgentServerId:z.string().optional(), originRoutesMention:z.literal(true).optional(),
   nativeRecipients:z.record(z.string(),z.string()).optional(), skippedRecipients:z.array(z.string()).optional(),
   pendingTimelineAgent:z.string().optional(),
+  // 节点复核: Flow's request to a node's session, or the session's report on it (with `report`).
+  autoReview:autoReviewSchema.optional(),
   // A message another host wrote into a replicated run: that host and the message's number there.
   author:z.object({host:z.string().min(1).max(160), seq:z.number().int().positive()}).strict().optional() });
 export type Message = z.infer<typeof messageSchema>;
@@ -274,7 +286,16 @@ export function pathsOverlap(a: string, b: string) {
 const handoffSchema = z.object({direct:z.record(z.string(),z.number().int().positive()).optional(),agents:z.record(z.string(),z.number().int().positive()), suggestions:z.array(z.number().int().positive())});
 export type Handoff = z.infer<typeof handoffSchema>;
 const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "waiting", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
-  lastInteractionAt:z.string().optional(), remindedAt:z.string().optional(), replyTo:z.number().int().positive().optional(),
+  lastInteractionAt:z.string().optional(), replyTo:z.number().int().positive().optional(),
+  // The node's session as the host running it last saw it: in a turn, idle after one, or failed in its last turn.
+  session:z.object({status:z.enum(["running","idle","error"]), since:z.string()}).optional(),
+  // Tool permissions the session waits on. Native questions are in `questions`.
+  permissions:z.array(z.string().max(200)).max(64).optional(),
+  // 节点复核: when the session's current running stretch without a Flow call began, and since when a permission or
+  // question pauses it. Only an agent running without reacting this long is reviewed.
+  reviewClock:z.object({from:z.string(), paused:z.string().optional()}).optional(),
+  // How many 节点复核 Flow sent this visit.
+  reviews:z.number().int().positive().optional(),
   closedThrough:z.number().int().nonnegative().optional(),
   pendingSubmission:pendingSubmissionSchema.optional(),
   questionId:id.optional(),
@@ -348,6 +369,20 @@ export function attentionKind(state: Execution, kind: FlowNode["kind"]): keyof t
     if (kind === "human" && state.visit > 0) return "decision";
   }
   if (phase === "blocked" && kind === "agent" && state.visit > 0) return "blocked";
+}
+/**
+ * What the session of an agent node still at work is doing, in Paseo's words: running a turn, idle after one without
+ * delivering, waiting on the user's answer or a tool permission, or failed in its last turn. A node that is not at
+ * work, or still starting, has none. States from older hosts carry no session and count as running.
+ */
+export type SessionActivity = "running" | "idle" | "reply" | "input" | "error";
+export const sessionLabels = {running:"运行中", idle:"空闲", reply:attentionLabels.reply, input:"需要输入", error:"出错"} as const;
+export function sessionActivity(state: Pick<Execution, "phase" | "launch" | "session" | "permissions" | "questions"> | undefined,
+    kind: FlowNode["kind"] = "agent"): SessionActivity | undefined {
+  if (!state || kind !== "agent" || state.phase !== "running" || state.launch !== "none") return;
+  if (state.questions?.length) return "reply";
+  if (state.permissions?.length) return "input";
+  return state.session?.status === "idle" ? "idle" : state.session?.status === "error" ? "error" : "running";
 }
 const hostId = z.string().min(1).max(160);
 export const messageRefSchema = z.object({host:hostId, seq:z.number().int().positive()}).strict();
@@ -569,7 +604,9 @@ export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), out
   // Reachable conversations in an explicit relay. A retry in the same conversation keeps its place.
   relay:z.object({source:id,position:z.number().int().positive(),summary:z.string()}).optional(),
   // What a waiting node waits for: the user's choice at the gate after it, its delivery's acceptance, or a reply.
-  waitingFor:z.enum(["decision","delivery","reply"]).optional() })) });
+  waitingFor:z.enum(["decision","delivery","reply"]).optional(),
+  // A node at work whose session is not running a turn: idle without delivering, waiting on a tool permission, or failed.
+  activity:z.enum(["idle","input","error"]).optional() })) });
 export type Badge = z.infer<typeof badgesRpc.output>[number];
 
 export function outputTargets(node: FlowNode, port: OutputPort): string[] {

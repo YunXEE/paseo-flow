@@ -1,7 +1,8 @@
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { selectSource, verifyManifest } from "./release-source.mjs";
+import { developerFiles, developerPaths, developerReference, developerStubs } from "./release-developer.mjs";
 
 const repo = {full_name:"YunXEE/paseo-flow"};
 const {version} = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -68,4 +69,19 @@ test("manifest must bind the tarball to the approved version, bytes, commit and 
     v=>v.sha256="changed",v=>v.integrity="changed",v=>v.run.workflow="other"]) {
     const copy=structuredClone(m); mutate(copy); assert.throws(()=>verifyManifest(copy,expected));
   }
+});
+
+test("release packages leave out the developer channel and nothing else still names it", () => {
+  const root = new URL("../", import.meta.url);
+  for (const file of [...developerFiles, ...Object.keys(developerStubs)]) assert(existsSync(new URL(file, root)), file);
+  const removed = new Set([...developerFiles, ...Object.keys(developerStubs)]);
+  const shipped = ["index.client.tsx", "index.server.ts", ...["client", "server", "shared"].flatMap(dir =>
+    readdirSync(new URL(dir, root)).filter(name => /\.tsx?$/.test(name) && !/\.test\./.test(name)).map(name => dir + "/" + name))]
+    .filter(file => !removed.has(file) && file !== "server/plugin-smoke.ts");
+  for (const file of shipped) assert(!developerReference.test(readFileSync(new URL(file, root), "utf8")), file);
+  for (const text of Object.values(developerStubs)) assert(!developerReference.test(text) && /export function contributeDeveloper/.test(text));
+  assert(developerReference.test('import { DevUpdates } from "./flow-developer";'));
+  assert(!developerReference.test('import { contributeDeveloper } from "./client/flow-developer-entry";'));
+  assert.deepEqual(developerPaths(["package/client/flow-developer.tsx", "package/client/flow-developer-entry.tsx", "package/shared/flow.ts"]),
+    ["client/flow-developer.tsx"]);
 });

@@ -9,7 +9,7 @@ import { PreviewProjectIcon } from "./project-icon";
 import { defaultDisplay, displaySchema, projectCatalog, type SidebarDisplay, type SidebarProject } from "../client/sidebar-display";
 import { sidebarRunGroups, type RunGroupRow } from "../client/sidebar-runs";
 import type { Badge, RunSummary } from "../shared/flow";
-import { defaultSidebarStyle, migrateSidebarStyle, sidebarStyleControls, sidebarStyleSchema, type SidebarStyle } from "../client/sidebar-style";
+import { defaultSidebarStyle } from "../client/sidebar-style";
 import type { SidebarIcon } from "../client/sidebar-status";
 
 import orbitIcon from "./orbit.png";
@@ -59,31 +59,18 @@ const PreviewIcon: SidebarIcon = ({name, size, color}) => {
   const Glyph = icons[name || "Circle"];
   return <Glyph size={size} color={color} aria-hidden="true"/>;
 };
-const styleKey = "coco.sidebar.preview.v4";
 const displayKey = "coco.sidebar.preview.display.v1";
 function readDisplay() {
   try { return displaySchema.parse(JSON.parse(localStorage.getItem(displayKey) ?? "{}")); } catch { return defaultDisplay; }
 }
 const sampleTime = Date.now();
-function readDraft(): SidebarStyle {
-  try {
-    const saved = localStorage.getItem(styleKey);
-    if (saved !== null) return sidebarStyleSchema.parse(JSON.parse(saved));
-    const legacy = localStorage.getItem("coco.sidebar.preview.v3");
-    if (legacy !== null) return migrateSidebarStyle(JSON.parse(legacy), 3);
-    const previous = localStorage.getItem("coco.sidebar.preview.v2");
-    if (previous !== null) return migrateSidebarStyle(JSON.parse(previous), 2);
-    return migrateSidebarStyle(JSON.parse(localStorage.getItem("coco.sidebar.preview.v1") ?? "{}"));
-  }
-  catch { return defaultSidebarStyle; }
-}
 function Slider({ name, value, min, max, change }: {name:string;value:number;min:number;max:number;change:(n:number)=>void}) {
   return <label className="slider"><span>{name}</span><output>{value} <small>px</small></output>
     <input type="range" aria-label={name} min={min} max={max} value={value} onChange={e => change(e.currentTarget.valueAsNumber)}/>
   </label>;
 }
 function App() {
-  const [style, setStyle] = useState(readDraft), [width, setWidth] = useState(402);
+  const [width, setWidth] = useState(402);
   const [theme, setTheme] = useState("dark"), [mode, setMode] = useState("aggregate");
   const [display, setDisplay] = useState(readDisplay);
   const changeDisplay = (patch: Partial<SidebarDisplay>) => setDisplay(prev => ({ ...prev, ...patch }));
@@ -92,13 +79,9 @@ function App() {
   const [selected, select] = useState<string>(samples[0].name);
   const [names, setNames] = useState<Record<string, string>>({}), [pinned, setPinned] = useState<string[]>([]), [archived, setArchived] = useState<string[]>([]);
   const projects = projectCatalog(placements);
-  const [message, setMessage] = useState(""), [feedback, setFeedback] = useState("");
-  const form = useRef<HTMLElement>(null), stage = useRef<HTMLElement>(null);
+  const [message, setMessage] = useState("");
+  const stage = useRef<HTMLElement>(null);
   const [actualWidth, setActualWidth] = useState(width);
-  useEffect(() => {
-    try { localStorage.setItem(styleKey, JSON.stringify(style)); } catch { /* Export also works for file URLs without storage. */ }
-    setFeedback("");
-  }, [style]);
   useEffect(() => {
     if (!stage.current) return;
     const observer = new ResizeObserver(([entry]) => setActualWidth(Math.round(entry.contentRect.width)));
@@ -111,32 +94,19 @@ function App() {
     && (!display.projectFilters.length || display.projectFilters.includes(projectKey(w) ?? "")));
   const groups = sidebarRunGroups(shown.map((w, order) => ({ key: w.name, hostId: w.host || "Laptop", id: w.name, status: w.status, order })),
     [{ host: "Laptop", badges }], [{ host: "Laptop", runs }], { titleOnly: !display.projectFilters.length });
-  const json = JSON.stringify(style, null, 2);
-  const set = <K extends keyof SidebarStyle>(key: K, value: SidebarStyle[K]) => setStyle(old => ({...old, [key]:value}));
-  const jsonField = useRef<HTMLTextAreaElement>(null);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(json); setFeedback("已复制样式 JSON");
-    } catch {
-      jsonField.current?.focus(); jsonField.current?.select();
-      let copied = false;
-      try { copied = document.execCommand("copy"); } catch { /* Sandboxed file panels can still select the JSON. */ }
-      setFeedback(copied ? "已复制样式 JSON" : "已选中 JSON，可按 Ctrl/Cmd+C 复制");
-    }
-  }
   return <>
     <header className="appbar"><div className="bar-inner"><span className="brand-mark" aria-hidden="true"><i/><i/></span>
-      <b>Flow</b><span className="bar-divider"/><span>侧栏调样</span></div></header>
+      <b>Flow</b><span className="bar-divider"/><span>侧栏预览</span></div></header>
     <main className="lab">
-      <div className="intro"><h1>侧栏样式</h1><p>按运行分组的 Flow 侧栏，拖动滑块对照字号与留白。</p></div>
+      <div className="intro"><h1>侧栏预览</h1><p>按运行分组的 Flow 侧栏，用示例数据查看分组、状态和显示偏好。</p></div>
       <div className="layout">
         <section className="preview-region" aria-label="侧栏预览">
           <div className="preview-toolbar"><h2>交互预览</h2><div className="theme-switch" aria-label="预览主题">{["light","dark"].map(key=>
             <button key={key} aria-pressed={theme===key} onClick={()=>setTheme(key)}>{key==="light"?"浅色":"深色"}</button>)}</div></div>
           <div className="stage">
             <article ref={stage} className="live-sidebar" style={{width,background:c.surface0}}>
-              <SidebarFrame colors={c} Icon={PreviewIcon} style={style} display={display} onDisplay={changeDisplay} hosts={hosts} projects={projects} renderProjectIcon={renderProjectIcon} compact={actualWidth < 300}
-                onSettings={()=>{form.current?.scrollIntoView({block:"nearest"}); form.current?.focus();}}>
+              <SidebarFrame colors={c} Icon={PreviewIcon} style={defaultSidebarStyle} display={display} onDisplay={changeDisplay} hosts={hosts} projects={projects}
+                renderProjectIcon={renderProjectIcon} compact={actualWidth < 300}>
                 {groups.map(group => <SidebarRunSection key={group.key} group={group} active={selected}
                   collapsed={folds[group.key] ?? group.finished} more={more.includes(group.key)}
                   onFold={value => setFolds(old => ({ ...old, [group.key]: value }))}
@@ -161,20 +131,11 @@ function App() {
           </div>
           <div className="stage-caption"><span role="status">{message || "示例数据"}</span><span>{actualWidth} px</span></div>
         </section>
-        <aside className="inspector" ref={form} tabIndex={-1} aria-label="样式参数">
-          <div className="inspector-title"><h2>样式参数</h2><button className="reset" onClick={()=>setStyle({...defaultSidebarStyle})}>重置样式</button></div>
-          <div className="control-grid">{sidebarStyleControls.map(v=><Slider key={v.key} name={v.name} min={v.min} max={v.max} value={style[v.key]} change={n=>set(v.key,n)}/>)}</div>
-          <div className="accent-row"><label htmlFor="accent">强调色</label><input id="accent" type="color" value={style.accent??c.accent} onChange={e=>set("accent",e.currentTarget.value)}/>
-            <button className="tone-reset" aria-pressed={!style.accent} onClick={()=>set("accent",null)}>跟随主题</button></div>
+        <aside className="inspector" aria-label="预览条件">
           <div className="scenario"><h3>预览条件</h3>
             <label className="mode-select">仓库配置<select value={mode} onChange={e=>{setMode(e.currentTarget.value);setMessage("");}}>
               <option value="aggregate">COCO.json · 聚合 Commit</option><option value="native">无配置 · Paseo 原生 diff</option></select></label>
             <Slider name="预览宽度" min={250} max={480} value={width} change={setWidth}/>
-          </div>
-          <div className="export"><h3>应用到 Flow</h3><p>在工作台侧栏的「显示偏好 → 侧栏样式」中可直接调节，也可导入下方 JSON。</p>
-            <textarea aria-label="样式 JSON" ref={jsonField} value={json} readOnly spellCheck={false}/>
-            <button className="copy" onClick={()=>void copy()}>复制样式 JSON <span aria-hidden="true">↗</span></button>
-            {feedback&&<small role="status">{feedback}</small>}
           </div>
         </aside>
       </div>

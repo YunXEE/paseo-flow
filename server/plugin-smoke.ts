@@ -40,7 +40,7 @@ try{
   }
   const bundle=(await client.getPluginCatalog()).find(p=>p.id===pluginId)?.clientBundle;
   assert(bundle&&bundle.length>100);
-  assert(bundle.includes("sidebar-style") && !bundle.includes("sidebar-preview.html"), "侧栏调样应从设置打开");
+  assert(!bundle.includes("sidebar-preview.html"), "插件不应带上侧栏预览页");
   assert(bundle.includes("flow-workspace-status") && !bundle.includes("sidebar-workspace-row-") && !bundle.includes('"flow-workspaces"'));
   // The workspace deck is rendered by Paseo. Check the current plugin panels and their RPCs.
   for(const marker of ["flow-library","coco-flow-task","flow-task-column","flow-review-minutes","flow-general-settings",

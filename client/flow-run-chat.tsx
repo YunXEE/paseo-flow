@@ -2,7 +2,7 @@ import { Text } from "./flow-theme";
 import { Icon } from "./flow-icon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
-import { broadcastTarget, type FlowNode, type Message, type ProfileChoice } from "../shared/flow";
+import { broadcastTarget, type AutoReviewReport, type FlowNode, type Message, type ProfileChoice, type Run } from "../shared/flow";
 import { ChatScrollPosition, findChatReference, recentChatLimit } from "./flow-chat-scroll";
 import { recipientLabel } from "./flow-chat-target";
 import { chatAuthorColors, formatChatTime, shownAuthor, shownText } from "./flow-history";
@@ -27,6 +27,47 @@ interface Props {
   closeSearch: () => void;
   header: ReactNode;
   children: (afterSend: () => void) => ReactNode;
+  // The node states tell whether a 节点复核 is still waiting for its report.
+  states?: Run["states"];
+}
+
+type ReviewStatus = "reported" | "waiting" | "missed";
+const reviewKey = (node: string | null, visit: number, review?: number) => JSON.stringify([node, visit, review ?? null]);
+/** Where each 节点复核 Flow sent stands: reported, still waiting while its node works, or left without a report. */
+function reviewStatuses(messages: readonly Message[], states: Run["states"] | undefined) {
+  const reported = new Set<string>(), latest = new Map<string, number>();
+  for (const m of messages) {
+    const a = m.autoReview;
+    if (!a) continue;
+    if (a.report) reported.add(reviewKey(m.node, a.visit, a.review));
+    else latest.set(reviewKey(m.node, a.visit), Math.max(latest.get(reviewKey(m.node, a.visit)) ?? 0, a.review));
+  }
+  return (m: Message): ReviewStatus => {
+    const a = m.autoReview!;
+    if (reported.has(reviewKey(m.node, a.visit, a.review))) return "reported";
+    const state = m.node ? states?.[m.node] : undefined;
+    const working = !states || (state?.visit === a.visit && state.phase === "running");
+    return working && latest.get(reviewKey(m.node, a.visit)) === a.review ? "waiting" : "missed";
+  };
+}
+
+/** An agent's report on a 节点复核: what it takes the goal to be, what is done, what comes next, and any drift. */
+function ReviewReportCard({c, review, report}: {c: Colors; review: number; report: AutoReviewReport}) {
+  const fields = [[tr("理解的目标"), report.goal], [tr("已完成"), report.done], [tr("下一步"), report.next]] as const;
+  return <View style={{gap:10}}>
+    <View style={{flexDirection:"row", alignItems:"center", gap:6}}>
+      <Icon name="Clock" size={14} color={c.foregroundMuted}/>
+      <Text style={{color:c.foregroundMuted, fontSize:12, lineHeight:16}}>{tr("系统自动复核 · 第 {n} 次",{n:review})}</Text>
+    </View>
+    {fields.map(([label, value]) => <View key={label} style={{gap:2}}>
+      <Text style={{color:c.foregroundMuted, fontSize:12, lineHeight:16}}>{label}</Text>
+      <Text selectable style={{color:c.foreground, fontSize:15, lineHeight:21}}>{value}</Text>
+    </View>)}
+    {!!report.drift && <View testID="flow-review-drift" style={{gap:2, paddingLeft:10, borderLeftWidth:2, borderLeftColor:c.statusWarning}}>
+      <Text style={{color:c.statusWarning, fontSize:12, lineHeight:16}}>{tr("偏离与疑问")}</Text>
+      <Text selectable style={{color:c.foreground, fontSize:15, lineHeight:21}}>{report.drift}</Text>
+    </View>}
+  </View>;
 }
 
 /** A node's chat avatar: its Agent profile's icon in the profile's color, else in the color its messages use. */
@@ -52,7 +93,8 @@ function ReceiptMark({c, color, message}: {c: Colors; color: string; message: Me
   </View>;
 }
 
-export function RunChat({c, messages, nodes, profiles, all, showAll, finding, closeSearch, header, children}: Props) {
+export function RunChat({c, messages, nodes, profiles, all, showAll, finding, closeSearch, header, children, states}: Props) {
+  const reviewStatus = useMemo(() => reviewStatuses(messages, states), [messages, states]);
   const agents = useMemo(() => nodes.filter(node => node.kind === "agent").map(({id, name}) => ({id, name})), [nodes]);
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   const scroll = useRef<ScrollView>(null);
@@ -156,6 +198,10 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
     const time = formatChatTime(m.at, today);
     if (m.actor === "system") {
       const expanded = expandedRecords.has(m.seq);
+      const request = m.autoReview && !m.autoReview.report ? m.autoReview : undefined;
+      const status = request && reviewStatus(m);
+      const text = request ? request.minutes ? tr("系统自动复核 · 第 {n} 次 · Agent 已连续运行 {minutes} 分钟未汇报",{n:request.review,minutes:request.minutes}) :
+        tr("系统自动复核 · 第 {n} 次",{n:request.review}) : shownText(m);
       return <Pressable key={m.seq} accessibilityRole="button" accessibilityLabel={tr("流程记录 #{seq} · {by}",{seq:m.seq,by:m.by})} aria-expanded={expanded}
         onPress={() => {if (!hasTextSelection(Platform.OS)) toggleRecord(m.seq);}} {...hoverProps(m)}
         style={{gap:4, paddingTop:4, paddingBottom:expanded ? 8 : 4, paddingHorizontal:12, borderRadius:8, backgroundColor:selected ? c.surface2 : c.surface0,
@@ -164,10 +210,13 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
           <Text style={{color:selected ? c.accent : c.foregroundMuted, fontSize:12, lineHeight:17}}>#{m.seq}</Text>
           {lead(m, <ProfileAvatar c={c} source="flow"/>, expanded)}
           <Text testID="flow-chat-author" numberOfLines={1} style={{color:c.foregroundMuted, fontSize:12, lineHeight:17, flexShrink:1}}>{tr("流程 · {by}",{by:shownAuthor(m.by)})}</Text>
-          <Text numberOfLines={1} style={{color:c.foreground, fontSize:12, lineHeight:17, flexShrink:2}}>{firstLine(shownText(m))}</Text>
+          <Text numberOfLines={1} style={{color:c.foreground, fontSize:12, lineHeight:17, flexShrink:2}}>{request ? text : firstLine(text)}</Text>
+          {status && <Text testID={"flow-review-" + status} numberOfLines={1} style={{flexShrink:0, fontSize:12, lineHeight:17,
+            color:status === "missed" ? c.statusWarning : status === "waiting" ? blue : c.foregroundMuted}}>
+            {status === "reported" ? tr("已汇报") : status === "waiting" ? tr("等待汇报") : tr("未汇报")}</Text>}
           <Text testID="flow-chat-time" style={{marginLeft:"auto", paddingLeft:8, color:c.foregroundMuted, fontSize:12, lineHeight:17}}>{time}</Text>
         </View>
-        {expanded && <Text selectable style={{color:c.foregroundMuted, fontSize:12, lineHeight:20}}>{shownText(m)}</Text>}
+        {expanded && <Text selectable style={{color:c.foregroundMuted, fontSize:12, lineHeight:20}}>{text}</Text>}
       </Pressable>;
     }
     if (m.actor === "user") {
@@ -188,6 +237,8 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
     }
     const author = colorFor(m) ?? c.foregroundMuted;
     const folded = collapsed.has(m.seq);
+    const report = m.autoReview?.report ? m.autoReview : undefined;
+    const summary = report ? tr("系统自动复核汇报 · 第 {n} 次",{n:report.review}) : firstLine(shownText(m));
     return <Pressable key={m.seq} accessibilityRole="button" accessibilityLabel={(folded ? tr("展开") : tr("收起")) + ` #${m.seq} · ${m.by}`} aria-expanded={!folded}
       onPress={() => {if (!hasTextSelection(Platform.OS)) toggleCard(m.seq);}} {...hoverProps(m)}
       style={{gap:4, paddingTop:4, paddingBottom:folded ? 4 : 8, paddingHorizontal:12, borderRadius:8, backgroundColor:selected ? c.surface2 : c.surface1,
@@ -198,11 +249,12 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
         {lead(m, nodeAvatar(m.node, author), !folded)}
         <Text testID="flow-chat-author" numberOfLines={1} style={{flexShrink:folded ? 0 : 1, maxWidth:folded ? "45%" : undefined, color:author,
           fontSize:12, lineHeight:17}}>{m.by}</Text>
-        {folded && <Text numberOfLines={1} style={{flex:1, minWidth:0, color:c.foregroundMuted, fontSize:12, lineHeight:17}}>{firstLine(shownText(m))}</Text>}
+        {folded && <Text numberOfLines={1} style={{flex:1, minWidth:0, color:c.foregroundMuted, fontSize:12, lineHeight:17}}>{summary}</Text>}
         <Text testID="flow-chat-time" style={{marginLeft:"auto", paddingLeft:8, color:c.foregroundMuted, fontSize:12, lineHeight:17}}>{time}</Text>
       </View>
       {!folded && recipients(m, blue)}
-      {!folded && <Text selectable style={{color:c.foreground, fontSize:15, lineHeight:21}}>{shownText(m)}</Text>}
+      {!folded && (report?.report ? <ReviewReportCard c={c} review={report.review} report={report.report}/> :
+        <Text selectable style={{color:c.foreground, fontSize:15, lineHeight:21}}>{shownText(m)}</Text>)}
     </Pressable>;
   }
   return <View style={{flex:1, minHeight:0}}>

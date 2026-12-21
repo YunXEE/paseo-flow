@@ -22,15 +22,17 @@ export const otherGroupKey = "other";
 export const maxGroupRows = 7;
 const rank: Record<RowStatus, number> = { needs_input: 0, failed: 1, attention: 2, running: 3, waiting: 3, pending: 4, idle: 5, done: 5 };
 const finishedRank = rank.done;
+// A Flow node at work whose session went idle has not delivered. It ranks with work not yet started, never as finished.
+const rowRank = (r: Pick<RunGroupRow, "status" | "badge">) => r.status === "idle" && r.badge?.phase === "running" ? rank.pending : rank[r.status];
 const time = (date?: string | null) => date ? Date.parse(date) || 0 : 0;
 const place = (host: string, id: string) => JSON.stringify([host, id]);
-const byUrgency = (a: RunGroupRow, b: RunGroupRow) => rank[a.status] - rank[b.status] || a.order - b.order || a.key.localeCompare(b.key);
+const byUrgency = (a: RunGroupRow, b: RunGroupRow) => rowRank(a) - rowRank(b) || a.order - b.order || a.key.localeCompare(b.key);
 const urgency = (group: RunGroup) => {
   // A PR listener has no session row. A remaining worktree must not make its active run look finished.
   const active = group.run?.status === "active";
   if (!group.rows.length) return active ? rank.running : finishedRank;
   const watching = active && group.rows.some(row => row.badge?.pendingArchive && row.badge.createdFor !== undefined);
-  return Math.min(watching ? rank.running : finishedRank, ...group.rows.map(r => rank[r.status]));
+  return Math.min(watching ? rank.running : finishedRank, ...group.rows.map(rowRank));
 };
 const latest = (group: RunGroup) => Math.min(Infinity, ...group.rows.map(r => r.order));
 
@@ -73,7 +75,8 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
       continue;
     }
     const current = flows.get(workspace);
-    if (!current || rank[state.status] < rank[current.state.status]) flows.set(workspace, { badge, state, run, host: origin, list });
+    if (!current || rowRank({ status: state.status, badge }) < rowRank({ status: current.state.status, badge: current.badge }))
+      flows.set(workspace, { badge, state, run, host: origin, list });
   }
   const groups = new Map<string, RunGroup>();
   const other: RunGroupRow[] = [];
@@ -122,11 +125,11 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
  */
 export function visibleGroupRows(rows: readonly RunGroupRow[], { collapsed, more, active }: { collapsed: boolean; more: boolean; active?: string }) {
   if (collapsed) return { rows: [], overflow: false };
-  const open = rows.filter(r => rank[r.status] < finishedRank).length;
+  const open = rows.filter(r => rowRank(r) < finishedRank).length;
   const room = Math.max(0, maxGroupRows - open);
   const done = rows.length - open;
   if (done <= room) return { rows: [...rows], overflow: false };
   if (more) return { rows: [...rows], overflow: true };
   let left = room;
-  return { rows: rows.filter(r => rank[r.status] < finishedRank || r.key === active || left-- > 0), overflow: true };
+  return { rows: rows.filter(r => rowRank(r) < finishedRank || r.key === active || left-- > 0), overflow: true };
 }

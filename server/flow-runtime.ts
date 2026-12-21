@@ -37,7 +37,8 @@ import { workspaceTitle } from "../shared/flow-title";
 import { activeDeclaration, arbitrate, checkDeclaredPaths, claimNotice, heldPaths, lfsFilesUnder, lfsLock, lfsUnlock, repositoryKey, uncommittedPaths } from "./flow-claims";
 import { changesSummary, commitFiles, fileDetail, readNodeChanges, workspaceChangeList, workspaceFileDetail } from "./changes";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
-import { broadcastTarget, canMentionAll, chatMembers, nodeCommitScope, outputs } from "../shared/flow";
+import { autoReviewReportSchema, broadcastTarget, canMentionAll, chatMembers, nodeCommitScope, outputs, sessionActivity, type AutoReviewReport } from "../shared/flow";
+import { pauseOrResume, reacted, recordReviewReport, recordReviewRequest, reviewDue, reviewPrompt, turnEnded, turnStarted } from "./flow-auto-review";
 import { appendWorkerContext, hasUnrecordedNativeDelivery } from "./flow-worker-context";
 import { evaluatePullRequest, githubPullRequests, type PullRequestService } from "./flow-pr";
 import { addressedTo, appendDecisions, chatAddress, decisionLine, hasHumanGate, pendingMention } from "./flow-collaboration";
@@ -91,12 +92,6 @@ function eventSince(at: string, since: string) {
 function guidanceSection(heading: string, items: NodeGuidance[]) {
   if (!items.length) return "";
   return [heading, ...items.map(item => "- " + (item.kind === "skill" ? "使用 Skill " : "") + item.value)].join("\n");
-}
-function reviewDue(run: Run, node: WorkNode, options: FlowOptions) {
-  const s=run.states[node.id];
-  return !!(s && options.reviewEnabled && node.prompt.trim() && run.status==="active" && runsHere(run,node) &&
-    s.phase==="running" && !s.archived && !s.questions?.length && s.lastInteractionAt && !s.remindedAt &&
-    (Date.now()-Date.parse(s.lastInteractionAt))/60_000>=options.reviewMinutes);
 }
 function appendDeliveryManifest(run: Run, node: WorkNode, workspaceId: string, visit: number, receipts: Receipt[]) {
   if (!receipts.length) return;
@@ -386,6 +381,7 @@ export class FlowRuntime {
       if (list.length + added.length > maxDeclaredPaths) throw Error("一轮最多声明 "+maxDeclaredPaths+" 条路径");
       const at = new Date().toISOString();
       state.declaration = {visit, repo, paths:[...list, ...added.map(path => ({path, at}))]};
+      reacted(state, at);
     }));
     const run = this.store.run(a.run);
     if (!isHomeCopy(run)) return "已记录声明。发起本次运行的主机 "+run.replica!.home+" 仲裁后，Flow 会通知占用结果；收到之前先不要修改这些路径。";
@@ -767,8 +763,9 @@ export class FlowRuntime {
         if(actor==="agent" && node)entry.sourceAgentId=r.states[node].agentId??undefined;
         if(to)addressMessage(r,entry,to);
         if(node){
-          r.states[node].lastInteractionAt=new Date().toISOString();
-          delete r.states[node].remindedAt;
+          const now=new Date().toISOString();
+          r.states[node].lastInteractionAt=now;
+          reacted(r.states[node],now);
         }
         return to;
       });
@@ -820,17 +817,28 @@ export class FlowRuntime {
         s.resolvedQuestions=[...(s.resolvedQuestions??[]),key].slice(-100);
         const pending=s.questions?.find(q=>q.id===key);
         s.questions=s.questions?.filter(q=>q.id!==key);
-        if (pending) {
-          s.lastInteractionAt=new Date().toISOString();
-          delete s.remindedAt;
-        }
+        if (pending) s.lastInteractionAt=new Date().toISOString();
         if(denied && pending){
           s.phase="waiting";s.questionId=randomUUID();
           s.reason=state.questionId?[state.reason,pending.text].join("\n"):pending.text;
           append(r,"system","Flow","原生问题未获答复 · "+pending.text,a.node);
         }
       }
+      pauseOrResume(s,new Date().toISOString());
     });
+  }
+
+  /** The node session's answer to a 节点复核. It records a card and counts as a Flow call; the node keeps working. */
+  async reviewReport(agent:string,visit:number,review:number,report:AutoReviewReport) {
+    const a=this.required(agent);
+    const parsed=autoReviewReportSchema.parse(report);
+    return this.locked(a.run,async()=>this.store.update(a.run,r=>{
+      validateCurrent(r,a.node,visit,agent);
+      const node=r.graph.nodes.find(n=>n.id===a.node) as WorkNode, now=new Date().toISOString();
+      const recorded=recordReviewReport(r,node,agent,review,parsed,now);
+      r.states[a.node].lastInteractionAt=now;
+      return recorded;
+    }));
   }
 
   async artifact(id:string,sha:string,offset:number){
@@ -964,7 +972,7 @@ export class FlowRuntime {
       if(!r.remoteSource)s.questionId=randomUUID();
       s.closedThrough=r.messages.length;delete s.replyTo;
       s.lastInteractionAt=new Date().toISOString();
-      delete s.remindedAt;
+      reacted(s,s.lastInteractionAt);
       append(r,"agent",r.graph.nodes.find(n=>n.id===a.node)!.name,"等用户答复 · "+text,a.node);
     }));
   }
@@ -1030,7 +1038,7 @@ export class FlowRuntime {
           append(r,"agent",owner.name,result,a.node);
           r.messages[r.messages.length-1].replyTo=replyTo;
           state.replyTo=pendingMention(r,a.node);
-          state.lastInteractionAt=new Date().toISOString();delete state.remindedAt;
+          state.lastInteractionAt=new Date().toISOString();reacted(state,state.lastInteractionAt);
           return "answered" as const;
         });
       }
@@ -1093,7 +1101,7 @@ export class FlowRuntime {
       }
       const outcome=this.store.update(a.run,r=>{
         validateCurrent(r,a.node,visit,agent);
-        const s=r.states[a.node];s.lastInteractionAt=new Date().toISOString();delete s.remindedAt;
+        const s=r.states[a.node];s.lastInteractionAt=new Date().toISOString();reacted(s,s.lastInteractionAt);
         s.closedThrough=r.messages.length;delete s.replyTo;
         if(!block)appendDecisions(r,a.node,agent,visit,decisions);
         // Delivering releases what the node declared. A block keeps it for the retry of the user's choice.
@@ -1578,7 +1586,7 @@ export class FlowRuntime {
       ...feedback.map(m => chatReference(m)+" 来自「"+m.by+"」的返工建议："+m.suggestion)].filter(Boolean).join("\n");
     this.store.update(r.id,v=>{v.states[n.id].launch="sending";});
     await handle.send(brief,{messageId:messageId(r.id+"/"+n.id+"/"+s.visit),activeTurnBehavior:"steer"});
-    this.store.update(r.id,v=>{v.states[n.id].launch="none";v.states[n.id].lastInteractionAt=new Date().toISOString();delete v.states[n.id].remindedAt;});
+    this.store.update(r.id,v=>{v.states[n.id].launch="none";v.states[n.id].lastInteractionAt=new Date().toISOString();});
   }
 
   private async createWorktree(r:Run,n:WorkNode,worktree:NonNullable<WorkNode["worktree"]>) {
@@ -1700,7 +1708,7 @@ export class FlowRuntime {
     const working=runsHere(r,n) && r.status==="active" && s.phase==="running";
     if(working && !s.lastInteractionAt)this.store.update(id,v=>{v.states[n.id].lastInteractionAt=new Date().toISOString();});
     const scan=working && Date.now()-(this.questionScans.get(s.agentId)??0)>60_000;
-    const overdue=reviewDue(r,n,this.runOptions(r));
+    const overdue=reviewDue(r,n,s,this.runOptions(r),runsHere(r,n));
     if(!messages.length && !overdue && !scan)return;
     const api=this.api!;
     const remote=n.remote && !r.replica ? await api.hosts.client(n.remote.hostId) : undefined;
@@ -1711,7 +1719,9 @@ export class FlowRuntime {
         this.questionScans.set(s.agentId,Date.now());
         for(const q of current.agent.pendingPermissions??[])if(q.kind==="question")
           this.nativeQuestion(s.agentId,q.id,q.title||q.description||q.name);
-        if(!messages.length && (!overdue || this.store.run(id).states[n.id].questions?.length))return;
+        this.reconcileSession(id,n.id,s.agentId,current.agent);
+        const live=this.store.run(id);
+        if(!messages.length && !reviewDue(live,n,live.states[n.id],this.runOptions(live),runsHere(live,n)))return;
       }
       if(current?.agent.archivedAt){this.noteNativeArchive(s.agentId);if(messages.length)skip(messages);return;}
       if(!current || (!messages.length && !["idle","running"].includes(current.agent.status)))return;
@@ -1732,7 +1742,7 @@ export class FlowRuntime {
           if(legacy && x.phase==="waiting" && message.actor==="user" && message.target===n.id){
             x.phase="running";x.reason="";delete x.pendingSubmission;
           }
-          x.lastInteractionAt=new Date().toISOString();delete x.remindedAt;
+          x.lastInteractionAt=new Date().toISOString();
           return reworked;
         });
         // 要求修改 sends a delivery back to work. Its claims went with the delivery.
@@ -1741,26 +1751,70 @@ export class FlowRuntime {
             {messageId:messageId(id+"/redeclare/"+s.agentId+"/"+message.seq),activeTurnBehavior:"steer"});
       }
       if(!messages.length && overdue) {
-        // A permission request or a settings change may have arrived while we refreshed the session.
-        const live=this.store.run(id),state=live.states[n.id];
-        if (!reviewDue(live,n,this.runOptions(live)) || state.agentId!==s.agentId ||
-            state.visit!==s.visit || state.lastInteractionAt!==s.lastInteractionAt) return;
-        await h.send(n.prompt,{messageId:messageId(id+"/review/"+s.agentId+"/"+s.visit+"/"+s.lastInteractionAt),activeTurnBehavior:"steer"});
+        // Paseo is the authority on whether the session still runs a turn. A missed turn hook must not review an idle agent.
+        if(current.agent.status!=="running"){this.reconcileSession(id,n.id,s.agentId,current.agent);return;}
+        // A permission request, a Flow call or a settings change may have arrived while we refreshed the session.
+        const live=this.store.run(id),state=live.states[n.id],options=this.runOptions(live);
+        if (!reviewDue(live,n,state,options,runsHere(live,n)) || state.agentId!==s.agentId || state.visit!==s.visit) return;
+        const review=(state.reviews??0)+1;
+        await h.send(reviewPrompt(live,n,state,review,options.reviewMinutes),
+          {messageId:messageId(id+"/review/"+s.agentId+"/"+s.visit+"/"+review),activeTurnBehavior:"steer"});
         this.store.update(id,v=>{
-          const current=v.states[n.id];
-          if (current?.visit===s.visit && current.lastInteractionAt===s.lastInteractionAt) current.remindedAt=new Date().toISOString();
+          const x=v.states[n.id];
+          if (x?.visit===s.visit && x.agentId===s.agentId && (x.reviews??0)+1===review)
+            recordReviewRequest(v,n,options.reviewMinutes,new Date().toISOString());
         });
       }
     } finally {if(remote)await remote.dispose();}
   }
-  onTurn(agent: string, turn: string|null, start: boolean) {
+  /** The node session's turns: what it has run, whether it runs now, and the 节点复核 clock that follows them. */
+  onTurn(agent: string, turn: string|null, start: boolean, failed=false) {
     const a=this.find(agent);if(!a)return;
     const s=this.store.run(a.run).states[a.node];
-    if(start && ((turn && s.turns.includes(turn))||(!turn&&s.nullTurnOpen)))return;
-    if(!start && !s.nullTurnOpen)return;
+    const known=start && ((turn && s.turns.includes(turn))||(!turn&&s.nullTurnOpen));
+    if(known && s.session?.status==="running")return;
+    this.store.update(a.run,r=>{
+      const x=r.states[a.node],now=new Date().toISOString();
+      if(start){
+        if(!known){x.turns.push(turn||"unidentified-"+(x.turns.length+1));x.nullTurnOpen=!turn;}
+        turnStarted(x,now);
+      } else {
+        x.nullTurnOpen=false;
+        turnEnded(x,now,failed);
+      }
+    });
+  }
+  /** A tool permission the node's session waits on, or its outcome. Native questions go through nativeQuestion. */
+  nativePermission(agent:string,key:string,pending:boolean) {
+    const a=this.find(agent);if(!a)return;
+    if(pending===!!this.store.run(a.run).states[a.node].permissions?.includes(key))return;
     this.store.update(a.run,r=>{
       const x=r.states[a.node];
-      if(start){x.turns.push(turn||"unidentified-"+(x.turns.length+1));x.nullTurnOpen=!turn;}else x.nullTurnOpen=false;
+      const rest=(x.permissions??[]).filter(id=>id!==key);
+      if(pending)rest.push(key);
+      if(rest.length)x.permissions=rest.slice(-64);else delete x.permissions;
+      pauseOrResume(x,new Date().toISOString());
+    });
+  }
+  /** Paseo's own view of the session, for a turn or permission whose hook this host missed: a restart, or an older run. */
+  private reconcileSession(id:string,nodeId:string,agentId:string,
+      agent:{status:string;pendingPermissions?:readonly {id:string;kind:string}[]|null}) {
+    const status=agent.status==="running"||agent.status==="idle"||agent.status==="error"?agent.status:undefined;
+    // A Paseo that does not list pending permissions leaves the ones the hooks recorded.
+    const s=this.store.run(id).states[nodeId];
+    const permissions=Array.isArray(agent.pendingPermissions) ?
+      agent.pendingPermissions.filter(p=>p.kind!=="question").map(p=>p.id).slice(0,64) : s.permissions??[];
+    if(s.agentId!==agentId)return;
+    const settled=(!status || s.session?.status===status) && (status!=="running" || !!s.reviewClock) &&
+      JSON.stringify(s.permissions??[])===JSON.stringify(permissions);
+    if(settled)return;
+    this.store.update(id,r=>{
+      const x=r.states[nodeId],now=new Date().toISOString();
+      if(x.agentId!==agentId)return;
+      if(status==="running")turnStarted(x,now);
+      else if(status && x.session?.status!==status)turnEnded(x,now,status==="error");
+      if(permissions.length)x.permissions=permissions;else delete x.permissions;
+      pauseOrResume(x,now);
     });
   }
   /** An archive target alone is never a credential. Bind descendants to exactly one live visit. */
@@ -1842,11 +1896,13 @@ export class FlowRuntime {
         if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
         const gate=r.graph.nodes.find(g=>g.kind==="human" && r.states[g.id].phase==="blocked" && !isWaitingForJoin(r.states[g.id]) && r.states[g.id].from===n.id);
         const action=gate?"decision":attentionKind(s,n.kind);
+        const activity=sessionActivity(s,n.kind);
         rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
           ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(createdFor!==undefined&&{createdFor}),
           ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
           action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"&&s.questions?.length?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
-          ...(action&&action!=="blocked"&&{waitingFor:action})});
+          ...(action&&action!=="blocked"&&{waitingFor:action}),
+          ...((activity==="idle"||activity==="input"||activity==="error")&&{activity})});
       }
       markRelayBadges(r, rows.slice(start));
     }

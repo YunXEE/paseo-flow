@@ -223,7 +223,7 @@ function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,
     view==="inspector"?nodeId?<NodeInspector key={nodeId} c={c} host={host} run={r} nodeId={nodeId} select={selectNode} refresh={refresh}/>:records:
     view==="changes"?showChanges&&n?<NodeChanges key={host+":"+r.id+":"+n.id} c={c} host={host} run={r} node={n} visible={visible}/>:
       <View style={{padding:16}}><Label c={c} muted>{changesNote}</Label></View>:
-    view==="chat"?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} profiles={chatProfiles} nodes={r.graph.nodes} all={all} showAll={showAll}
+    view==="chat"?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} states={r.states} profiles={chatProfiles} nodes={r.graph.nodes} all={all} showAll={showAll}
       finding={finding} closeSearch={()=>setFinding(false)} header={<>
       {!closed&&r.status==="ready"&&<Label c={c} muted>{tr("本次路径已完成，等待你手动结束。")}</Label>}
     </>}>{afterSend=>r.status!=="closing"&&(!closed||!!recipients.length)&&<ChatComposer c={c} draft={draft} write={write} target={target} select={setTarget} recipients={recipients}

@@ -19,7 +19,7 @@ export const wireStateSchema = executionSchema.omit({
 export type WireState = z.infer<typeof wireStateSchema>;
 export const wireMessageSchema = messageSchema.pick({
   seq:true, at:true, by:true, actor:true, text:true, node:true, visit:true, suggestion:true, target:true,
-  sourceAgentId:true, sourceAgentServerId:true, nativeRecipients:true,
+  sourceAgentId:true, sourceAgentServerId:true, nativeRecipients:true, autoReview:true,
 }).extend({replyTo:messageRefSchema.optional()});
 export type WireMessage = z.infer<typeof wireMessageSchema>;
 export const wireDecisionSchema = decisionSchema.omit({sourceSeq:true}).extend({source:messageRefSchema.optional()});

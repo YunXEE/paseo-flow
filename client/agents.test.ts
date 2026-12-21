@@ -24,6 +24,11 @@ test("Flow labels retain their delivery phase and review state", () => {
   const pendingArchive = { ...unread, pendingArchive: true };
   assert.deepEqual(sidebarFlowState({ phase: "pending" }), { status: "pending", state: "未开始" });
   assert.deepEqual(sidebarFlowState({ phase: "running" }), { status: "running", state: "运行中" });
+  // A node at work shows what its session does, as Paseo shows the same session.
+  assert.deepEqual(sidebarFlowState({ phase: "running", activity: "idle" }), { status: "idle", state: "空闲" });
+  assert.deepEqual(sidebarFlowState({ phase: "running", activity: "input" }), { status: "needs_input", state: "需要输入" });
+  assert.deepEqual(sidebarFlowState({ phase: "running", activity: "error" }), { status: "failed", state: "出错" });
+  assert.deepEqual(sidebarFlowState({ phase: "done", activity: "idle" }), { status: "done", state: "已完成" });
   assert.deepEqual(sidebarFlowState({ phase: "blocked" }), { status: "failed", state: "阻断" });
   assert.deepEqual(sidebarFlowState({ phase: "waiting" }), { status: "needs_input", state: "待回复" });
   assert.deepEqual(sidebarFlowState({ phase: "waiting", waitingFor: "delivery" }), { status: "needs_input", state: "待验收" });
