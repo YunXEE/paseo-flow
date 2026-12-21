@@ -44,6 +44,5 @@ export function appendWorkerContext(run: Run, job: RemoteJob) {
       delete state.pendingSubmission;
     }
     state.lastInteractionAt = new Date().toISOString();
-    delete state.remindedAt;
   }
 }

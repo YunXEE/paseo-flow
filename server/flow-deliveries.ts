@@ -1,3 +1,6 @@
+import { verifyActions } from "./flow-github";
+import { checkProof } from "./flow-contract";
+import { preserveFile } from "./flow-inputs";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
@@ -86,7 +89,7 @@ function runCheck(base:string,check:Extract<DeliveryCheck,{type:"command"}>,item
     child.stdin?.end(JSON.stringify({itemId:item.id,name:item.name,des:item.des,value,visit})+"\n");
   });
 }
-export async function collectDeliveries(base:string,items:DeliveryItem[],submitted:SubmittedItem[],visit:number) {
+export async function collectDeliveries(base:string,items:DeliveryItem[],submitted:SubmittedItem[],visit:number,archive?:string) {
   const values=new Map(submitted.map(v=>[v.itemId,v.value]));
   if(values.size!==submitted.length||submitted.some(v=>!items.some(item=>item.id===v.itemId)))throw Error("提交包含重复或未知的交付项");
   const missing=items.filter(item=>!values.get(item.id)?.trim());
@@ -95,11 +98,23 @@ export async function collectDeliveries(base:string,items:DeliveryItem[],submitt
   let cwd:string|undefined;
   for(const item of items){
     const value=values.get(item.id)!,check=item.check;
-    let receipt:Receipt={itemId:item.id,visit,value};
+    const evidence=submitted.find(s=>s.itemId===item.id)?.evidence;
+    let receipt:Receipt={itemId:item.id,visit,value,...(evidence?.length?{evidence}:{})};
     try{
+      checkProof(item,value,evidence);
       switch(check?.type) {
         case "file":
-          receipt={...receipt,...await inspectFile(base,value,check)};break;
+          receipt={...receipt,...await inspectFile(base,value,check)};
+          if(archive)receipt.source=await preserveFile(archive,base,receipt);
+          break;
+        case "github-actions":{
+          cwd??=await repository(base);
+          const head=async()=>(await git(cwd!,["rev-parse","--verify","HEAD"])).trim();
+          receipt.value=linkTarget(value);
+          receipt.ci=await verifyActions(receipt.value,check,await head());
+          if(receipt.ci.sha!==await head())throw Error("工作区提交已变化，请核对新版本 CI");
+          break;
+        }
         case "github-pr":{
           receipt={...receipt,value:parseGitHubPullRequest(linkTarget(value)).url};
           break;

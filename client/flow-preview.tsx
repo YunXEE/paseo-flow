@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useMemo, useState } from "react";
-import { Image, Platform, Text, View } from "react-native";
+import { Image, Platform, View } from "react-native";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HtmlFrame, Markdown } from "@getpaseo/plugin/client/ui";
 import { artifactRpc, type Artifact } from "../shared/flow";
@@ -26,12 +27,16 @@ export function Preview({run,a,c,remote,owner}:{run:string;a:Artifact;c:Colors;r
     const peer=remote?hostRpcSources.get(remote.hostId):undefined;
     if(remote&&!peer)throw Error(tr("请连接执行主机后查看预览"));
     const part=remote?await peer!(remoteArtifactRpc,{run:remote.workerRun,sha:a.sha,offset}):await rpc({run,sha:a.sha,offset});
-    if(part.next<=offset||part.total!==a.bytes)throw Error(tr("预览内容不完整"));
+    if((a.bytes>0&&part.next<=offset)||part.total!==a.bytes)throw Error(tr("预览内容不完整"));
     return part;
   };
   const queryKey=["flow-preview",run,a.sha,remote,owner];
+  return <PreviewContent c={c} a={a} read={read} queryKey={queryKey}/>;
+}
+
+export function PreviewContent({a,c,read,queryKey}:PartProps) {
   const paged=a.mime.startsWith("text/")&&a.mime!=="text/html";
-  return <View style={{padding:8,gap:5,backgroundColor:c.surface1}}>
+  return <View style={{padding:8,gap:6,backgroundColor:c.surface1}}>
     <Label c={c}>{tr("{name}　·　第 {visit} 次交付",{name:a.name,visit:a.visit})}</Label>
     {paged?<TextPreview key={a.sha} a={a} c={c} read={read} queryKey={queryKey}/>:<FilePreview key={a.sha} a={a} c={c} read={read} queryKey={queryKey}/>}
   </View>;
@@ -39,7 +44,7 @@ export function Preview({run,a,c,remote,owner}:{run:string;a:Artifact;c:Colors;r
 
 // Plain text and Markdown show the first piece at once, then more on request.
 function TextPreview({a,c,read,queryKey}:PartProps) {
-  const q=useInfiniteQuery({queryKey:[...queryKey,"pages"],staleTime:Infinity,retry:false,
+  const q=useInfiniteQuery({queryKey:[...queryKey,"pages"],staleTime:Infinity,retry:false,gcTime:queryKey[0]==="flow-shared-preview"?0:undefined,
     initialPageParam:{offset:0,cursor:emptyText} as {offset:number;cursor:TextCursor},
     queryFn:async({pageParam})=>{
       if(pageParam.offset>=a.bytes)return {text:"",next:a.bytes,cursor:pageParam.cursor};
@@ -55,7 +60,7 @@ function TextPreview({a,c,read,queryKey}:PartProps) {
     {q.isLoading&&<Label c={c} muted>{tr("正在读取预览…")}</Label>}
     {q.error&&<Text style={{color:c.statusDanger}}>{trText(q.error.message)}</Text>}
     {a.mime==="text/markdown"?!!markdown&&<Markdown>{markdown}</Markdown>:
-      pages.map((page,i)=>!!page.text&&<Text key={i} selectable style={{color:c.foreground,fontSize:13,lineHeight:21}}>{page.text}</Text>)}
+      pages.map((page,i)=>!!page.text&&<Text key={i} selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{page.text}</Text>)}
     {q.hasNextPage&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6}}>
       <Text style={{flexGrow:1,flexShrink:1,flexBasis:160,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{tr("已显示 {v}，共 {v2}",{v:formatBytes(shown),v2:formatBytes(a.bytes)})}</Text>
       <Button c={c} size="sm" tone="outline" icon="ChevronDown" title={q.isFetchingNextPage?tr("正在读取…"):tr("继续显示")} disabled={q.isFetchingNextPage} onPress={()=>void q.fetchNextPage()}/></View>}
@@ -68,7 +73,7 @@ function FilePreview({a,c,read,queryKey}:PartProps) {
     (a.mime.startsWith("video/")&&Platform.OS==="web");
   const [requested,request]=useState(()=>a.bytes<=autoPreviewBytes||cache.getQueryData(queryKey)!==undefined);
   const [loaded,setLoaded]=useState(0);
-  const q=useQuery({queryKey,enabled:viewable&&requested,staleTime:Infinity,retry:false,queryFn:async({signal})=>{
+  const q=useQuery({queryKey,enabled:viewable&&requested,staleTime:Infinity,retry:false,gcTime:queryKey[0]==="flow-shared-preview"?0:undefined,queryFn:async({signal})=>{
     const chunks:string[]=[];let offset=0;
     while(offset<a.bytes){
       // Closing the preview stops a long read.

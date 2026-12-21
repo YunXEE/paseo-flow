@@ -5,7 +5,7 @@ import { MenuField, MenuLabel, MenuRow, Popover, type Anchor } from "./popover";
 import { tr, trText } from "./i18n";
 
 export type WorkspaceActions = {
-  pinned: boolean; pin(): Promise<void>; rename(title: string): Promise<void>; copy(): Promise<void>; archive(): Promise<void>;
+  pinned: boolean; pin(): Promise<void>; rename(title: string): Promise<void>; copy?(): Promise<void>; archive(): Promise<void>;
 };
 
 /**
@@ -27,6 +27,7 @@ export function WorkspaceMenu({ name, colors: c, Icon, actions, open, anchor, to
   const glyph = (name: "Copy" | "Pencil" | "Pin" | "PinOff" | "Archive") => <Icon name={name} size={14} color={c.foregroundMuted}/>;
   const row = (label: string, leading: ReturnType<typeof glyph> | undefined, press: () => void) => <MenuRow key={label} c={c} Icon={Icon} touch={touch}
     label={working === label ? label + "…" : label} accessibilityLabel={label} leading={leading} disabled={!!working} onPress={press}/>;
+  const copy = actions.copy;
   const save = () => void perform(tr("保存名称"), () => actions.rename(title.trim()));
   return <Popover c={c} open={open} onClose={onClose} anchor={anchor} align="end" width={260} label={tr("{name}的菜单",{name})} testID="coco-workspace-menu"
     footer={!!error && <MenuLabel c={c} tone={c.statusDanger}>{error}</MenuLabel>}>
@@ -35,7 +36,7 @@ export function WorkspaceMenu({ name, colors: c, Icon, actions, open, anchor, to
       {row(tr("保存名称"), undefined, save)}
       {row(tr("取消"), undefined, onClose)}
     </> : <>
-      {row(tr("复制工作区路径"), glyph("Copy"), () => void perform(tr("复制工作区路径"), actions.copy))}
+      {copy && row(tr("复制工作区路径"), glyph("Copy"), () => void perform(tr("复制工作区路径"), copy))}
       {row(tr("重命名"), glyph("Pencil"), () => setRenaming(true))}
       {row(actions.pinned ? tr("取消置顶") : tr("置顶"), glyph(actions.pinned ? "PinOff" : "Pin"), () => void perform(actions.pinned ? tr("取消置顶") : tr("置顶"), actions.pin))}
       {row(tr("归档工作区"), glyph("Archive"), () => void perform(tr("归档工作区"), actions.archive))}

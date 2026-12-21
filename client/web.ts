@@ -30,6 +30,8 @@ export interface CanvasInput {
   down(id:number,p:Point,pan:boolean,box?:boolean):void; move(id:number,p:Point):void; up(id:number,p:Point):void;
   cancel():void; wheel(p:Point,delta:number):void; key(key:string,command:boolean,shift:boolean):boolean;
   drop(kind:FlowNode["kind"],p:Point):void;
+  /** The pointer left the canvas with no button held. */
+  leave?():void;
 }
 const shapeFormat = "application/x-paseo-flow-shape";
 // Focus taken with the pointer shows no ring. Blur clears this, so focus reached with Tab keeps the browser's ring.
@@ -78,6 +80,7 @@ export function canvasDesktopInput(platform:string, view:unknown, current:()=>Ca
     pointerup(e) {if (active.delete(e.pointerId)) current().up(e.pointerId,local(e));},
     lostpointercapture(e) {if (active.has(e.pointerId)) handlers.pointercancel(e);},
     pointercancel() {active.clear();current().cancel();},
+    pointerleave() {if (!active.size) current().leave?.();},
     blur() {space=false;active.clear();current().cancel();el.style.removeProperty("outline");},
     wheel(e) {consume(e);current().wheel(local(e),e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?400:1));},
     keydown(e) {
@@ -107,10 +110,33 @@ export function canvasPaletteDrag(platform:string,view:unknown,kind:FlowNode["ki
   el.draggable=true;el.addEventListener("dragstart",start);
   return ()=>{el.draggable=previous;el.removeEventListener("dragstart",start);};
 }
+/** Nested Markdown links and copy controls own their click, even inside a pressable card. */
+export function isNestedControl(target:unknown, container:unknown) {
+  const element=target as {closest?:(selector:string)=>unknown}|null;
+  const control=element?.closest?.('a,button,input,[role="link"],[role="button"]');
+  return !!control && control!==container;
+}
+
 /** Whether the user has text selected on the page, so a press that ends a drag-select does not also toggle a card. */
 export function hasTextSelection(platform:string):boolean {
   if(platform!=="web")return false;
   return !!(globalThis as {getSelection?():{toString():string}|null}).getSelection?.()?.toString();
+}
+
+type Probe = { style:{cssText:string}; offsetWidth:number; clientWidth:number; remove():void };
+let gutter:number|undefined;
+/** The width a classic scrollbar takes from a scrolling box. Overlay scrollbars and native platforms take none. */
+export function scrollbarGutter(platform:string):number {
+  if(platform!=="web")return 0;
+  if(gutter!==undefined)return gutter;
+  const doc=(globalThis as {document?:{body?:{appendChild(node:Probe):void};createElement(tag:string):Probe}}).document;
+  if(!doc?.body)return 0;
+  const probe=doc.createElement("div");
+  probe.style.cssText="position:absolute;top:-9999px;left:-9999px;width:100px;height:100px;overflow:scroll;visibility:hidden";
+  doc.body.appendChild(probe);
+  gutter=Math.max(0,probe.offsetWidth-probe.clientWidth);
+  probe.remove();
+  return gutter;
 }
 
 // Paseo's menu keys, for a popover layer on the desktop. Items take focus from the arrows only, as in Paseo's popovers.
@@ -342,24 +368,10 @@ export function observeVisibleDelivery(platform: string, view: unknown, seen: ()
   };
 }
 
-// Paseo's UI kit has no image of an SVG, slider, color picker or video player. On the web Flow uses the browser's own.
+// Paseo's UI kit has no image of an SVG or video player. On the web Flow uses the browser's own.
 /** Artwork the browser draws from a data URL. Native draws it with Icon instead. */
 export function webImage(platform: string, src: string, style: CSSProperties): ReactElement | null {
   return platform === "web" ? createElement("img", { src, alt: "", draggable: false, style }) : null;
-}
-/** The browser's range slider. Native shows minus and plus buttons instead. */
-export function webRange(platform: string, p: { label: string; value: number; min: number; max: number; accent: string; onChange(value: number): void }): ReactElement | null {
-  if (platform !== "web") return null;
-  return createElement("input", { type: "range", "aria-label": p.label, value: p.value, min: p.min, max: p.max, step: 1,
-    style: { width: "100%", margin: 0, accentColor: p.accent },
-    onChange: (e: unknown) => p.onChange((e as { currentTarget: { valueAsNumber: number } }).currentTarget.valueAsNumber) });
-}
-/** The browser's color picker. Native types a hex value instead. */
-export function webColorInput(platform: string, p: { label: string; value: string; onChange(value: string): void }): ReactElement | null {
-  if (platform !== "web") return null;
-  return createElement("input", { type: "color", "aria-label": p.label, value: p.value,
-    style: { cursor: "pointer", width: 48, height: 32, border: 0, backgroundColor: "transparent" },
-    onChange: (e: unknown) => p.onChange((e as { currentTarget: { value: string } }).currentTarget.value) });
 }
 /** The browser's video player for a video file. Native lists the file without a player. */
 export function webVideo(platform: string, src: string, maxHeight: number): ReactElement | null {

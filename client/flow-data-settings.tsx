@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
@@ -35,7 +36,7 @@ export function FlowDataSettings({host,theme}:PluginSurfaceProps) {
       setConfirm(false);
     }
   }
-  return <View style={{padding:16,gap:10}}>
+  return <View style={{padding:16,gap:8}}>
     <SettingsSection title={tr("{label} · Flow 数据",{label:host.label})}>
       <SettingsCard>
         <SettingsAction label={tr("Flow 缓存")} hint={tr("清除当前主机上全部 Flow 模板和运行历史，包含群聊、交付记录与预览。")}

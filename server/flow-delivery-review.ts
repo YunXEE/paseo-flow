@@ -3,12 +3,14 @@ import { forwardPredecessors } from "../shared/flow-topology";
 
 export function mergeHandoffs(handoffs: Handoff[]): Handoff {
   const agents: Record<string, number> = {};
+  const direct:Record<string,number>={};
   const suggestions = new Set<number>();
   for (const delivery of handoffs) {
+    for(const [id,visit] of Object.entries(delivery.direct??{}))direct[id]=visit;
     for (const [id, visit] of Object.entries(delivery.agents)) agents[id] = Math.max(agents[id] ?? 0, visit);
     for (const seq of delivery.suggestions) suggestions.add(seq);
   }
-  return {agents, suggestions:[...suggestions]};
+  return {agents, suggestions:[...suggestions],...(Object.keys(direct).length?{direct}:{})};
 }
 
 function ancestors(parents: Map<string, Set<string>>, id: string): Set<string> {
@@ -28,9 +30,9 @@ function ancestors(parents: Map<string, Set<string>>, id: string): Set<string> {
 export function outgoingHandoff(run: Run, node: FlowNode): Handoff {
   const s = run.states[node.id];
   const inherited = s.handoff ?? mergeHandoffs([]);
-  if (node.kind === "agent") return {agents:{...inherited.agents, [node.id]:s.visit}, suggestions:[]};
+  if (node.kind === "agent") return {agents:{...inherited.agents, [node.id]:s.visit},direct:{[node.id]:s.visit}, suggestions:[]};
   const decision = node.kind === "human" && run.messages.findLast(m => m.node === node.id && m.visit === s.visit && m.suggestion);
-  return decision ? {agents:inherited.agents, suggestions:[...new Set([...inherited.suggestions, decision.seq])]} : inherited;
+  return decision ? {...inherited, suggestions:[...new Set([...inherited.suggestions, decision.seq])]} : inherited;
 }
 
 /** Align new receipts with any untracked arrivals already stored by an older version. */
@@ -236,4 +238,7 @@ export function nextAgentSession(state: Execution) {
   state.archived = false;
   state.nullTurnOpen = false;
   delete state.review;
+  delete state.session;
+  delete state.permissions;
+  delete state.reviewClock;
 }

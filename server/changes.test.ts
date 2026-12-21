@@ -106,6 +106,49 @@ test("节点更改读真实仓库：声明范围内未提交、交付的 Commit�
   }
 });
 
+test("工作区更改和 Paseo 用同一基准：分支按默认分支整条统计，Paseo 记下的基准优先，分离 HEAD 只看未提交", async () => {
+  const root = await mkdtemp(join(tmpdir(), "flow-workspace-base-"));
+  const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "flow@example.invalid"); git("config", "user.name", "Flow"); git("config", "core.autocrlf", "false");
+    await writeFile(join(root, "a.txt"), "a\n");
+    git("add", "."); git("commit", "-q", "-m", "init");
+    git("remote", "add", "origin", "https://example.invalid/repo.git");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    // A branch already pushed to its own upstream still counts everything since it left main.
+    git("checkout", "-q", "-b", "dev");
+    await writeFile(join(root, "b.txt"), "one\ntwo\n");
+    git("add", "."); git("commit", "-q", "-m", "b");
+    git("update-ref", "refs/remotes/origin/dev", "HEAD");
+    git("branch", "-q", "--set-upstream-to=origin/dev");
+    await writeFile(join(root, "b.txt"), "one\ntwo\nthree\n");
+    await writeFile(join(root, "c.txt"), "c\n");
+    const listed = await workspaceChangeList(root);
+    assert.equal(listed.upstream, "origin/main");
+    assert.deepEqual(listed.git.map(file => [file.path, file.status, file.added]), [["b.txt", "added", 3], ["c.txt", "added", 1]]);
+    assert.deepEqual((await changesSummary(root)).git, { added: 4, deleted: 0, files: { added: 2, deleted: 0, edited: 0 } });
+    // The base Paseo recorded for its worktree wins over the default branch.
+    git("branch", "-q", "release", "dev");
+    await mkdir(join(root, ".git", "paseo"));
+    await writeFile(join(root, ".git", "paseo", "worktree.json"), JSON.stringify({ version: 1, baseRefName: "release", baseRef: "release" }));
+    const recorded = await workspaceChangeList(root);
+    assert.equal(recorded.upstream, "release");
+    assert.deepEqual(recorded.git.map(file => [file.path, file.status, file.added, file.deleted]), [["b.txt", "modified", 1, 0], ["c.txt", "added", 1, 0]]);
+    const detail = await workspaceFileDetail(root, "b.txt");
+    assert.doesNotMatch(detail.text!, /^\+one$/m);
+    assert.match(detail.text!, /^\+three$/m);
+    // Detached, with no branch to place it, only uncommitted changes count.
+    git("checkout", "-q", "--detach");
+    const detached = await workspaceChangeList(root);
+    assert.equal(detached.upstream, null);
+    assert.deepEqual(detached.git.map(file => file.path), ["b.txt", "c.txt"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a new worktree starts from the repository's local or remote-tracking branches", async () => {
   const root = await mkdtemp(join(tmpdir(), "flow-branches-")), plain = await mkdtemp(join(tmpdir(), "flow-plain-"));
   const run = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });

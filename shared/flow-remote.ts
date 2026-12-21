@@ -1,5 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { flowOptionsSchema } from "./flow-settings";
+import { suggestedSubagentsSchema } from "./flow";
 import { artifactSchema, chatTargetSchema, decisionSchema, maintainerRequestText, messageActorSchema, nodeSchema, pendingSubmissionSchema, receiptSchema, remotePlacementSchema } from "./flow";
 
 const reference = z.string().min(1).max(160);
@@ -14,6 +16,8 @@ const seq=z.number().int().nonnegative();
 const chatMessage=z.object({seq:seq.positive(),by:z.string(),text:z.string(),target:chatTargetSchema.optional(),replyTo:seq.positive().optional()});
 const job = jobIdentity.extend({
   name: z.string().min(1).max(100),
+  goal:z.string().max(4000).optional(), suggestedSubagents:suggestedSubagentsSchema.optional(),
+  review:flowOptionsSchema.pick({reviewEnabled:true,reviewMinutes:true}).optional(),
   target: remotePlacementSchema,
   task: nodeSchema,
   retryNote: z.string().min(1).max(4000).optional(),

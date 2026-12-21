@@ -9,10 +9,10 @@ function mapValues<T, U>(record: Record<string, T>, fn: (value: T) => U): Record
   return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, fn(value)]));
 }
 function wireHandoff(run: Run, handoff: Handoff) {
-  return {agents:handoff.agents, suggestions:handoff.suggestions.map(seq => messageRef(run, seq))};
+  return {agents:handoff.agents,...(handoff.direct&&{direct:handoff.direct}), suggestions:handoff.suggestions.map(seq => messageRef(run, seq))};
 }
 function localHandoff(run: Run, handoff: NonNullable<WireState["handoff"]>): Handoff {
-  return {agents:handoff.agents, suggestions:handoff.suggestions.flatMap(ref => localSeq(run, ref) ?? [])};
+  return {agents:handoff.agents,...(handoff.direct&&{direct:handoff.direct}), suggestions:handoff.suggestions.flatMap(ref => localSeq(run, ref) ?? [])};
 }
 
 /** A node's state as its host sends it. Message numbers become references, and this copy's cursors stay here. */
@@ -36,9 +36,9 @@ export function importState(run: Run, wire: WireState): Execution {
 }
 
 function exportMessage(run: Run, message: Message): WireMessage {
-  const {seq, at, by, actor, text, node, visit, suggestion, target, sourceAgentId, sourceAgentServerId, nativeRecipients, replyTo} = message;
+  const {seq, at, by, actor, text, node, visit, suggestion, target, sourceAgentId, sourceAgentServerId, nativeRecipients, replyTo, autoReview} = message;
   return {seq, at, by, actor, text, node,
-    ...(visit && {visit}), ...(suggestion !== undefined && {suggestion}), ...(target && {target}),
+    ...(visit && {visit}), ...(suggestion !== undefined && {suggestion}), ...(target && {target}), ...(autoReview && {autoReview}),
     ...(sourceAgentId && {sourceAgentId}), ...(sourceAgentServerId && {sourceAgentServerId}), ...(nativeRecipients && {nativeRecipients}),
     ...(replyTo && {replyTo:messageRef(run, replyTo)})};
 }
@@ -129,7 +129,7 @@ export function acknowledge(run: Run, peer: string, hash: string, journal: numbe
 /** The first copy on a host, made from the starting host's graph. Its nodes start empty until their hosts report. */
 export function createReplica(payload: ReplicaPayload, self: string): Run {
   const top = payload.head!;
-  return {id:payload.run, graph:top.graph, started:top.started, status:"active", ended:null,
+  return {id:payload.run, graph:structuredClone(top.graph), started:top.started, status:"active", ended:null,
     states:Object.fromEntries(top.graph.nodes.map(node => [node.id, fresh()])),
     ...(top.graphEdits && {graphEdits:top.graphEdits}), ...(top.extensions && {extensions:top.extensions}),
     messages:[], descendants:[], archivePending:[], archiveScanned:false, error:"", launchKey:"replica:"+payload.run,
@@ -140,7 +140,7 @@ function adoptHead(run: Run, top: NonNullable<ReplicaPayload["head"]>) {
   const replica = run.replica!;
   if (top.graphRevision <= replica.graphRevision) return false;
   const before = new Map(run.graph.nodes.map(node => [node.id, node]));
-  run.graph = top.graph;
+  run.graph = structuredClone(top.graph);
   if (top.graphEdits) run.graphEdits = top.graphEdits;
   if (top.extensions) run.extensions = top.extensions;
   replica.owners = top.owners;
@@ -173,10 +173,25 @@ export function receiveReplica(run: Run, payload: ReplicaPayload): boolean {
   }
   for (const [id, wire] of Object.entries(payload.states)) {
     if (replica.owners[id] !== from || !run.states[id]) continue;
+    const current=run.states[id];
+    // Accept an equal revision as later journal batches can resolve additional message refs.
+    if ((wire.ownerRevision??0)<(current.ownerRevision??0) || wire.visit<current.visit ||
+        (wire.requirementsVersion??1)<(current.requirementsVersion??1)) continue;
     const mirror = importState(run, wire);
     if (JSON.stringify(mirror) === JSON.stringify(run.states[id])) continue;
     run.states[id] = mirror;
     changed = true;
+  }
+  // The home host owns topology. The execution host owns this visit's requirements.
+  // Reapply them after every new head as well as after an owner's revision arrives.
+  for (const node of run.graph.nodes) {
+    if (node.kind!=="agent") continue;
+    const state=run.states[node.id], revision=state.revisions?.at(-1);
+    if (!revision || revision.version+1!==state.requirementsVersion) continue;
+    if (JSON.stringify(node.deliverables)!==JSON.stringify(revision.after)) {
+      node.deliverables=structuredClone(revision.after);
+      changed=true;
+    }
   }
   for (const crossing of payload.crossings) {
     if (crossing.by !== from || replica.crossings.some(known => known.id === crossing.id)) continue;
@@ -210,6 +225,7 @@ export function receiveReplica(run: Run, payload: ReplicaPayload): boolean {
     settleRun(run);
     changed = changed || status !== run.status || messages !== run.messages.length;
   }
+  if (changed) peer.syncedAt = new Date().toISOString();
   return changed;
 }
 

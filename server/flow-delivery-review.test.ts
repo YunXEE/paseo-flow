@@ -4,11 +4,23 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaseoApi } from "./paseo-types";
-import { deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
-import { append, applyRunIncrement, finish, makeRun, reachableNodes } from "./flow-engine";
+import { deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, unreachableNodes, type Database, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
+import { append, applyRunIncrement, finish, flowIndex, makeRun, reachableNodes } from "./flow-engine";
 import { restoreDeliveryReviews } from "./flow-delivery-review";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
+import { requireWorkspaceArchive } from "../shared/workspace-archive";
+import { sidebarRunGroups } from "../client/sidebar-runs";
+
+test("workspace cleanup keeps declined archives pending on Paseo 0.22 and accepts older acknowledgements", () => {
+  const warnings = [{message:"Commit changes first"}];
+  assert.throws(() => requireWorkspaceArchive({error:"Blocked", archivedAt:null, warnings}), /Blocked/);
+  assert.throws(() => requireWorkspaceArchive({error:null, archivedAt:null, warnings}), /Commit changes first/);
+  assert.throws(() => requireWorkspaceArchive({error:null, archivedAt:null}), /主机尚未确认归档/);
+  assert.throws(() => requireWorkspaceArchive({error:null, canceled:true}), /主机尚未确认归档/);
+  requireWorkspaceArchive({error:null, archivedAt:"2026-12-16T00:00:00Z"});
+  requireWorkspaceArchive({error:null});
+});
 
 function work(id: string, ...next: string[]): WorkNode {
   return {id,name:id,kind:"agent",workspaceId:"agents-ws",profileId:"test",prompt:id,skill:"",join:"any",next,x:0,y:0};
@@ -27,7 +39,7 @@ async function fixtures(t: TestContext, run: Run) {
   const archives: string[] = [], workspaces: string[] = [], sent: string[] = [];
   const timeline = new Map<string,NativeDelivery>(), timelineFailures = new Set<string>();
   const active = new Set<string>();
-  const fail = new Set<string>();
+  const fail = new Set<string>(), workspaceWarnings = new Set<string>();
   const api = {agents:{ref:(id: string) => ({
     refresh:async() => ({agent:{id, status:active.has(id)?"running":"idle", archivedAt:archives.includes(id)?"yes":null}}),
     archive:async() => {if(fail.has(id))throw Error("native archive failed");archives.push(id);return {archivedAt:"yes"};},
@@ -37,11 +49,19 @@ async function fixtures(t: TestContext, run: Run) {
       return {seq:1,epoch:"native"};
     }},
     send:async(text:string)=>{sent.push(text);},
-  })},workspaces:{ref:(id:string)=>({refresh:async()=>workspaces.includes(id)?null:{id},archive:async()=>{workspaces.push(id);return {error:null};}})}} as unknown as PaseoApi;
+  })},workspaces:{ref:(id:string)=>({
+    refresh:async()=>workspaces.includes(id)?null:{id},
+    archive:async(...args:unknown[])=>{
+      assert.deepEqual(args,[], "Flow must not force an archive past a host warning");
+      if(workspaceWarnings.has(id))return {error:null,archivedAt:null,warnings:[{message:"Commit changes first"}]};
+      workspaces.push(id);
+      return {error:null};
+    }
+  })}} as unknown as PaseoApi;
   let runtime = new FlowRuntime(store, 0);
   runtime.attach(api);
   t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
-  return {archives,workspaces,active,fail,sent,timeline,timelineFailures,get runtime(){return runtime;},
+  return {archives,workspaces,workspaceWarnings,active,fail,sent,timeline,timelineFailures,get runtime(){return runtime;},
     read:()=>runtime.store.run(run.id),
     reopen:()=>{runtime.dispose();runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);runtime.attach(api);}};
 }
@@ -53,6 +73,31 @@ function legacySnapshot(run: Run) {
   }
   return snapshot;
 }
+
+test("接力工作树等待 PR 合并，全部节点已查看后不转入其他工作区", async t => {
+  const run=start({...work("build","test"),worktree:{base:"main",branchName:"task"}},
+    {...work("test","pr"),relay:"build",deliverables:[{id:"pr",name:"PR",des:"",check:{type:"github-pr" as const}}]},
+    {id:"pr",kind:"webhook",name:"合并",event:"either",pullRequest:{autoMerge:false},yes:null,no:null,x:0,y:0});
+  Object.assign(run.states.build,{workspaceId:"worktree",worktreeBranch:"task"});
+  finish(run,"build",1,"ready");
+  run.states.test.workspaceId="worktree";
+  finish(run,"test",1,"verified");
+  assert.equal(run.status,"active");
+  assert.equal(run.states.pr.reason,"等待 GitHub PR 合并");
+  const host=await fixtures(t,run);
+  for (const id of ["build","test"]) await host.runtime.markViewed(run.id,id,1);
+  const badges=host.runtime.badges();
+  assert.equal(badges.length,2);
+  assert(badges.every(b=>b.pendingArchive&&!b.unviewed&&!b.ownWorkspace&&b.createdFor==="build"));
+  const before=structuredClone(host.read());
+  const groups=sidebarRunGroups([{key:"tree",hostId:"mac",id:"worktree",status:"done",order:0}],
+    [{host:"mac",badges}],[{host:"mac",runs:[{id:run.id,flow:run.graph.id,name:run.graph.name,status:run.status,
+      started:run.started,completed:2,total:3,decisions:0,pendingArchive:2}]}]);
+  assert.deepEqual(groups.map(g=>[g.run?.id,g.finished,g.rows.map(r=>[r.key,r.relay?.length])]),[[run.id,false,[["tree",2]]]]);
+  assert.deepEqual(host.read(),before);
+  assert.deepEqual(host.archives,[]);
+  assert.deepEqual(host.workspaces,[]);
+});
 
 test("原生对话展示真实交付，重连复用同一行，旧轮和其他会话不能代读", async t => {
   const run=start(work("task","gate"),human("gate",null,"task"));
@@ -95,6 +140,26 @@ test("主机已归档的会话从待归档列表移除并保留未读事实", as
   assert(!host.runtime.badges().some(row=>row.agent===agent));
 });
 
+test("逻辑不可达的节点计为完成：判断后没走的分支直接算进已完成，新连线回来就恢复", () => {
+  const run=start(work("plan","gate"),human("gate","release","fix"),work("release"),work("fix","refix"),work("refix"));
+  const row=()=>flowIndex({drawings:[],runs:[run]} as unknown as Database).runs[0];
+  assert.deepEqual([row().progress?.done,row().completed,row().total],[0,0,5]);
+  finish(run,"plan",1,"方案");
+  // Until the decision is made, either branch may run.
+  assert.deepEqual([row().progress?.done,row().total],[1,5]);
+  finish(run,"gate",1,"通过",true);
+  assert.deepEqual([...unreachableNodes(run)].sort(),["fix","refix"]);
+  assert.deepEqual([row().progress?.done,row().progress?.running,row().completed,row().total],[4,1,4,5]);
+  // A new link from the working release brings the fix back, and with it the node after it.
+  applyRunIncrement(run,{request:"back",nodes:[],links:[{source:"release",port:"next",target:"fix"}],moves:[]});
+  assert.deepEqual([...unreachableNodes(run)],[]);
+  assert.equal(row().progress?.done,2);
+  finish(run,"release",1,"发布");
+  finish(run,"fix",1,"修复");finish(run,"refix",1,"复修");
+  assert.equal(run.status,"ready");
+  assert.deepEqual([row().progress?.done,row().total],[5,5]);
+});
+
 test("待归档是不可达：没有未完成节点能把工作送回的已交付任务才待归档，新连线回来就复活", () => {
   const run=start(work("plan","review"),human("review","build","plan"),work("build"));
   finish(run,"plan",1,"方案");
@@ -120,6 +185,30 @@ test("待归档是不可达：没有未完成节点能把工作送回的已交�
   // The run is quiet: every delivered task waits to be archived.
   assert.equal(line.status,"ready");
   assert.deepEqual(["a","b"].map(id=>deliveryReview(line,id)?.archive),["manual","manual"]);
+});
+
+test("Paseo 0.22 declines workspace cleanup after agent archival, then retries only the workspace after restart", async t => {
+  const run=start(work("task"));
+  const state=run.states.task;
+  state.ownWorkspace=true;
+  state.workspaceId="owned";
+  finish(run,"task",1,"delivery");
+  const host=await fixtures(t,run);
+  await host.runtime.markViewed(run.id,"task",1);
+  host.workspaceWarnings.add("owned");
+  await assert.rejects(host.runtime.archiveNode(run.id,"task",1),/Commit changes first/);
+  assert.deepEqual(host.archives,[state.agentId]);
+  assert.deepEqual(host.workspaces,[]);
+  host.reopen();
+  const pending=deliveryReview(host.read(),"task");
+  assert.equal(pending?.archive,"manual");
+  assert.match(pending?.error??"",/Commit changes first/);
+  assert(!host.read().states.task.archived);
+  host.workspaceWarnings.clear();
+  await host.runtime.archiveNode(run.id,"task",1);
+  assert.deepEqual(host.archives,[state.agentId]);
+  assert.deepEqual(host.workspaces,["owned"]);
+  assert.deepEqual(deliveryReview(host.read(),"task"),{visit:1,viewed:true,archive:"archived"});
 });
 
 test("待归档的会话可以先看后手动归档，失败可重试；结束运行不重复归档", async t => {

@@ -4,11 +4,13 @@ import { deliveredOutputs, forwardPredecessors } from "../shared/flow-topology";
 import { mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordCompletion, settleArchives } from "./flow-delivery-review";
 import {
   drawingEntries, progressKey, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
-  canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
-  assignOwners, isHomeCopy, ownsNode,
+  canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, runOverview, sameNodeSettings, sameRunOverview, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
+  assignOwners, attentionKind, attentionLabels, crossingsInFlight, isHomeCopy, ownsNode, reachableNodes, unreachableNodes,
   type Attachment, type Crossing, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type MessageRef, type OutputPort,
   type Replica, type Run, type RunGraphEdit, type RunSummary,
 } from "../shared/flow";
+// The run page counts its progress with these too, so they live with the shared model.
+export { crossingsInFlight, reachableNodes };
 
 export function append(run: Run, actor: Message["actor"], by: string, text: string, node: string | null = null, originSeq?: number) {
   const visit = node ? run.states[node]?.visit : undefined;
@@ -23,19 +25,24 @@ export function flowIndex(db: Database, project?: string, version:1|2=2) {
     .map(d=>d.project===undefined && legacyProject ? {...d,project:legacyProject} : d);
   const runs = db.runs.filter(r => project === undefined || r.graph.project === project).slice().reverse().map((r): RunSummary => ({
     id:r.id, flow:r.graph.id, name:r.graph.name, project:r.graph.project??legacyProject, workspaceId:r.workspaceId??legacyWorkspace, status:r.status, started:r.started,
-    completed:r.graph.nodes.filter(n => r.states[n.id]?.phase === "done").length, total:r.graph.nodes.length,
+    completed:runProgress(r).done, total:r.graph.nodes.length,
     pendingArchive:r.graph.nodes.filter(n => deliveryReview(r,n.id)?.archive === "manual").length,
     decisions:r.graph.nodes.filter(n => n.kind === "human" && r.states[n.id]?.phase === "blocked" && !isWaitingForJoin(r.states[n.id])).length,
     round:runRound(r), ...runAttention(r), progress:runProgress(r),
+    shareable:!r.replica && !r.remoteSource && !r.graph.nodes.some(n=>n.kind==="agent" && n.remote),
     ...(r.replica && {replica:{home:r.replica.home, hosts:r.replica.hosts}}),
   }));
   return {drawings, runs};
 }
-/** How many nodes stand at each step of the progress bar. Nodes that have not started fill the rest. */
+/**
+ * How many nodes stand at each step of the progress bar. A node the run can no longer reach counts as finished. Nodes
+ * that have not started fill the rest.
+ */
 export function runProgress(r: Run) {
   const counts = {done:0, running:0, waiting:0, joining:0, blocked:0};
+  const unreachable = unreachableNodes(r);
   for (const n of r.graph.nodes) {
-    const key = progressKey(r.states[n.id], n.kind);
+    const key = unreachable.has(n.id) ? "done" : progressKey(r.states[n.id], n.kind);
     if (key !== "pending") counts[key]++;
   }
   return counts;
@@ -65,10 +72,11 @@ export function runAttention(r: Run) {
   for (const n of r.graph.nodes) {
     const s = r.states[n.id];
     if (!s) continue;
-    const stopped = s.phase === "blocked" && s.visit > 0 && !isWaitingForJoin(s);
-    if (n.kind === "agent" && stopped) { blocked++; label = "阻断"; }
-    else if (n.kind === "agent" && s.phase === "waiting") { waiting++; label = s.pendingSubmission ? "待确认交付" : "待回复"; }
-    else if (n.kind === "human" && stopped) { waiting++; label = "等你决定"; }
+    const action = attentionKind(s,n.kind);
+    if (!action) continue;
+    if (action === "blocked") blocked++;
+    else waiting++;
+    label = attentionLabels[action];
   }
   return {waiting, blocked, ...(waiting + blocked === 1 && {urgent:label})};
 }
@@ -104,7 +112,7 @@ function dispatch(run: Run, source: string | null, port: OutputPort | undefined,
   const elsewhere = targets.filter(target => !ownsNode(run, target));
   if (!run.replica || !elsewhere.length) return;
   run.replica.crossings.push({id:randomUUID(), source, ...(port && {port}), visit, targets:elsewhere,
-    ...(handoff && {agents:handoff.agents, suggestions:handoff.suggestions.map(seq => messageRef(run, seq))}),
+    ...(handoff && {agents:handoff.agents,direct:handoff.direct, suggestions:handoff.suggestions.map(seq => messageRef(run, seq))}),
     ...(choice !== undefined && {choice}), by:run.replica.self});
 }
 
@@ -120,43 +128,13 @@ export function applyCrossing(run: Run, crossing: Crossing): boolean {
     if (crossing.targets.some(target => !replica.owners[target] || !run.states[target])) return false;
     const suggestions = (crossing.suggestions ?? []).map(ref => localSeq(run, ref));
     if (suggestions.some(seq => seq === undefined)) return false;
-    const handoff = crossing.source ? {agents:crossing.agents ?? {}, suggestions:suggestions as number[]} : undefined;
+    const handoff = crossing.source ? {agents:crossing.agents ?? {},direct:crossing.direct, suggestions:suggestions as number[]} : undefined;
     const mine = crossing.targets.filter(target => replica.owners[target] === replica.self);
     if (mine.length) run.status = "active";
     for (const target of mine) enter(run, target, crossing.source, handoff);
   }
   replica.applied.push(crossing.id);
   return true;
-}
-
-/**
- * The nodes that work, wait, collect a join, or that some path of the graph leads to from them, including the targets
- * of crossings still on their way. A delivered task outside this set is unreachable: no unfinished node can send work
- * back to it.
- */
-export function reachableNodes(run: Run): Set<string> {
-  const nodes = new Map(run.graph.nodes.map(node => [node.id, node]));
-  const live = new Set(run.graph.nodes.filter(node => {
-    const state = run.states[node.id];
-    return state && (state.phase === "running" || state.phase === "waiting" || state.phase === "blocked" || state.queued > 0 ||
-      Object.values(state.arrivals).some(Boolean));
-  }).map(node => node.id));
-  if (run.replica && crossingsInFlight(run)) for (const crossing of run.replica.crossings) for (const target of crossing.targets) live.add(target);
-  for (const work = [...live]; work.length;) {
-    const node = nodes.get(work.pop()!);
-    for (const target of node ? outputs(node) : []) if (!live.has(target)) { live.add(target); work.push(target); }
-  }
-  return live;
-}
-
-/** Whether a crossing still waits for the host of one of its targets. */
-export function crossingsInFlight(run: Run): boolean {
-  const replica = run.replica;
-  if (!replica) return false;
-  return replica.crossings.some(crossing => crossing.targets.some(target => {
-    const owner = replica.owners[target];
-    return owner === replica.self ? !replica.applied.includes(crossing.id) : !replica.peers[owner]?.applied?.includes(crossing.id);
-  }));
 }
 
 function takeJoinedHandoff(run: Run, id: string, required: Set<string>, trigger: string) {
@@ -249,11 +227,12 @@ export function recoverJoinWaits(run: Run) {
   }
 }
 function activate(s: Execution, n: FlowNode, from: string | null, delivery:number, handoff?: Handoff) {
+  delete s.inputReads;delete s.questionId;delete s.questions;delete s.resolvedQuestions;
   delete s.lastExit;
   delete s.retryNote;
   delete s.requiredAction;
   s.delivery=delivery;
-  delete s.pendingSubmission;delete s.replyTo;delete s.lastInteractionAt;delete s.remindedAt;
+  delete s.pendingSubmission;delete s.replyTo;delete s.lastInteractionAt;delete s.reviewClock;delete s.reviews;
   if (handoff) s.handoff = handoff;
   else delete s.handoff;
   if (n.kind === "agent") nextAgentSession(s);
@@ -385,7 +364,8 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
   if (run.status !== "active" && run.status !== "ready") throw Error("本次运行已结束，无法修改运行图");
   const edit = normalizeIncrement(runGraphEditSchema.parse(input));
   const updates = edit.updates ?? [];
-  if (!edit.nodes.length && !edit.links.length && !edit.moves.length && !updates.length) throw Error("没有可应用的运行图修改");
+  if (!edit.nodes.length && !edit.links.length && !edit.moves.length && !updates.length && !edit.overview) throw Error("没有可应用的运行图修改");
+  if (edit.overview && !sameRunOverview(run.graph, edit.overview.before)) throw Error("通用设置已在别处更新，请刷新运行图");
 
   const nodes = new Map(run.graph.nodes.map(n => [n.id, n]));
   const updated = new Set<string>();
@@ -429,7 +409,14 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
     nodes.set(source.id, next);
     links.push(link);
   }
-  const graph = {...run.graph, nodes:withRelayWorkspaces([...nodes.values()])};
+  const graph: Drawing = {...run.graph, nodes:withRelayWorkspaces([...nodes.values()])};
+  // Tasks that start after this edit open with the new goal; running ones keep the brief they began with.
+  const overview = edit.overview && [runOverview(run.graph), runOverview(edit.overview.after)] as const;
+  if (overview) {
+    delete graph.goal;
+    delete graph.suggestedSubagents;
+    Object.assign(graph, overview[1]);
+  }
   validateDrawingTopology(graph);
   validateRelays(graph.nodes);
   const owners = placeNodes(run, graph.nodes);
@@ -451,6 +438,8 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
   if (updated.size) changes.push("修改 " + updated.size + " 个未开始节点");
   if (links.length) changes.push("新增 " + links.length + " 条连线");
   if (positionChanges) changes.push("调整 " + positionChanges + " 个节点的位置");
+  if (overview && overview[0].goal !== overview[1].goal) changes.push("更新 Flow 目标");
+  if (overview && JSON.stringify(overview[0].suggestedSubagents) !== JSON.stringify(overview[1].suggestedSubagents)) changes.push("更新建议子代理");
   if (changes.length) append(run, "system", "Flow", "更新运行图 · " + changes.join("，"));
   // A new link back to a delivered task makes it reachable again.
   settleArchives(run, reachableNodes(run));
@@ -512,9 +501,10 @@ export function retry(r: Run, n: FlowNode, visit: number, note?: string) {
   if (r.status!=="active" || s.visit!==visit || s.phase!=="blocked" || n.kind!=="agent" || s.visit===0 || isWaitingForJoin(s)) throw Error("当前节点没有可重试的工作");
   const retryNote=note?.trim();
   if (!retryNote || retryNote.length>4000) throw Error("请填写 1 至 4000 字的重试说明");
+  delete s.inputReads;delete s.questionId;delete s.questions;
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";
   delete s.requiredAction;delete s.declaration;delete s.claimNotice;
-  s.delivery=r.messages.length;delete s.replyTo;delete s.remindedAt;delete s.lastInteractionAt;
+  s.delivery=r.messages.length;delete s.replyTo;delete s.lastInteractionAt;delete s.reviewClock;delete s.reviews;
   s.retryNote=retryNote;
   append(r,"system","用户","重试说明 · "+retryNote,n.id);
 }

@@ -3,7 +3,6 @@ import type { PaseoApi } from "./paseo-types";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
 import type { Run } from "../shared/flow";
 import { workspaceTitle } from "../shared/flow-title";
-import { readArtifact } from "./flow-artifacts";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 
@@ -70,6 +69,7 @@ export class RemoteFlowWorker {
     const old=this.flow.store.current.drawings.find(graph=>graph.id===key);
     const graph=this.flow.save({
       id:key,name:job.name,revision:old?.revision??0,entry:job.node,
+      goal:job.goal, suggestedSubagents:job.suggestedSubagents,
       nodes:[{...job.task,remote:undefined,workspaceId,next:[]}],
     });
     return this.flow.start(graph.id,graph.revision,key,{agent:job.agent,job,
@@ -106,9 +106,7 @@ export class RemoteFlowWorker {
   }
 
   artifact(run: string, sha: string, offset: number) {
-    const artifact=Object.values(this.flow.store.run(run).states).flatMap(state=>[...state.artifacts,...(state.pendingSubmission?.artifacts??[])]).find(value=>value.sha===sha);
-    if (!artifact) throw Error("预览不属于远端节点");
-    return readArtifact(this.flow.store.evidenceDirectory,artifact,offset);
+    return this.flow.artifact(run,sha,offset);
   }
 
   async archive(remote: RemoteArchive, api: PaseoApi) {

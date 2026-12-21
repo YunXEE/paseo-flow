@@ -81,6 +81,7 @@ test("daemon messages are translated by template and keep names and unknown caus
     assert.equal(trText("阻断 · 命令超时\n需要你处理：请在运行主机安装并登录 GitHub CLI (gh)"),
       "Blocked · The command timed out\nWhat you need to do: Install GitHub CLI (gh) on the run host and sign in");
     assert.equal(trText("更新运行图 · 新增 2 个节点，新增 1 条连线"), "Run graph updated · added 2 nodes, added 1 connection");
+    assert.equal(trText("更新运行图 · 更新 Flow 目标，更新建议子代理"), "Run graph updated · updated the flow goal, updated suggested subagents");
     assert.equal(trText("读取项目失败。工作区目录不可用"), "Couldn't read projects. The workspace folder isn't available");
     assert.equal(trText("GitHub 合并受阻 · BLOCKED\n未解决的审查线程：2"), "GitHub merge blocked · BLOCKED\nUnresolved review threads: 2");
     assert.equal(trText("connect ECONNREFUSED 127.0.0.1:6767"), "connect ECONNREFUSED 127.0.0.1:6767");

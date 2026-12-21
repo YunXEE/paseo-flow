@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { drawingSchema, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { alignLegacyPortRows } from "../shared/flow-layout";
-import { arrowAtMidpoint, contains, duplicateNodes, fitCamera, lineHit, links, movePositions, nodeHeight, nodesInBox, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, routeSignature, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
+import { arrowAtMidpoint, contains, duplicateNodes, fitCamera, linkSelectionAt, links, movePositions, nodeHeight, nodesInBox, nodeWidth, place, portAt, removeNode, reverseLinkAt, route, routedLinks, routeSignature, setLink, toScreen, toWorld, zoomAt } from "./flow-geometry";
 import { rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
-import { placeArrows, routeHops, type RoutePoint } from "./flow-route";
+import { placeArrows, routeHops, routeJunctions, tracedLinks, type Route, type RoutePoint } from "./flow-route";
 
 const actor=(id:string,x=0,y=0):WorkNode=>({id,x,y,name:id,kind:"agent",workspaceId:"ws",provider:"codex",skill:"",prompt:"",next:[],join:"any"});
 const gate:FlowNode={id:"gate",x:-450,y:100,name:"Gate",kind:"human",yes:null,no:null};
@@ -44,6 +44,12 @@ test("框选后整组移动保持间距，复制只重接组内连线和 PR 来�
   assert.equal(copy[1].y-copy[0].y,60);
   assert.deepEqual(copy[0].kind==="agent"&&copy[0].worktree?.base,"refs/heads/main");
   assert.equal(copy[0].kind==="agent"&&copy[0].worktree?.branchName,undefined);
+  const fixed={...task,workspaceId:"",worktree:{base:"dev/0.4.12",baseMode:"remote" as const,projectId:"p",branchName:"feat/ui"}};
+  const next=duplicateNodes([fixed],{x:0,y:0},nodes,()=>"fixed-copy")[0] as WorkNode;
+  assert.equal(next.worktree?.base,"dev/0.4.12");
+  assert.equal(next.worktree?.baseMode,"remote");
+  assert.equal(next.worktree?.projectId,"p");
+  assert.equal(next.worktree?.branchName,undefined);
   assert.deepEqual(copy[1].kind==="webhook"&&copy[1].pullRequest,{autoMerge:false,node:"copy1",item:"pr"});
   assert.deepEqual(task.next,["hook","outside"]);
   assert.deepEqual(links(duplicateNodes([task],{x:0,y:0},nodes,()=>"single")),[]);
@@ -126,6 +132,27 @@ test("新根、汇合和旧节点坐标计入运行增量，独立节点定义�
   assert.deepEqual(links(withRename.nodes),links(latest.nodes));
   const concurrent={...latest,nodes:latest.nodes.map(n=>({...n,name:"另一位用户已改名"}))};
   assert.deepEqual(rebaseRunDraft(concurrent,renamed),concurrent);
+});
+test("运行中改通用设置计入运行增量，空目标等于未填写，合并时别处的修改优先",()=>{
+  const original={...graph,goal:"旧目标"};
+  const draft={...original,goal:"新目标",suggestedSubagents:[{profileId:"reader",purpose:""}]};
+  const changes=runGraphChanges(original,draft);
+  assert.deepEqual(changes.overview,{before:{goal:"旧目标"},after:{goal:"新目标",suggestedSubagents:[{profileId:"reader"}]}});
+  assert.equal(runGraphChanges({...graph,goal:""},{...graph,goal:"  ",suggestedSubagents:[]}).overview,undefined);
+  // A node moved elsewhere keeps its new place, and the draft's goal lands on it.
+  const latest={...original,nodes:[{...original.nodes[0],x:40},...original.nodes.slice(1)]};
+  const merged=rebaseRunDraft(latest,changes);
+  assert.equal(merged.goal,"新目标");
+  assert.deepEqual(merged.suggestedSubagents,[{profileId:"reader"}]);
+  assert.equal(merged.nodes[0].x,40);
+  // The goal changed elsewhere in the meantime: the latest stays, and nothing is left to apply.
+  const elsewhere={...latest,goal:"别处的目标"};
+  assert.equal(rebaseRunDraft(elsewhere,changes).goal,"别处的目标");
+  assert.equal(runGraphChanges(elsewhere,rebaseRunDraft(elsewhere,changes)).overview,undefined);
+  // Clearing the goal drops it from the graph.
+  const clearing=runGraphChanges(original,{...original,goal:undefined});
+  assert.deepEqual(clearing.overview,{before:{goal:"旧目标"},after:{}});
+  assert.equal("goal" in rebaseRunDraft(original,clearing),false);
 });
 test("连线箭头按全长居中，回线朝左，中点在折角时沿下一段",()=>{
   assert.deepEqual(arrowAtMidpoint([{x:0,y:10},{x:130,y:10}]),{x:65,y:10,dx:1,dy:0});
@@ -210,7 +237,8 @@ test("回路和回退连线均有正交路径可选中，菱形角落的空白�
   for(const port of ["yes","no"] as const){
     const points=route(gate,port,portAt(gate,"in"),gate);
     assert.deepEqual(points[0],portAt(gate,port));assert.deepEqual(points.at(-1),portAt(gate,"in"));
-    for(let i=1;i<points.length;i++){assert(points[i].x===points[i-1].x||points[i].y===points[i-1].y);assert(lineHit(points,points[i],1));}
+    const loop:Omit<Route,"points">={source:gate.id,port,target:gate.id};
+    for(let i=1;i<points.length;i++){assert(points[i].x===points[i-1].x||points[i].y===points[i-1].y);assert.deepEqual(linkSelectionAt([{...loop,points}],points[i],1),loop);}
     assert(points.some(p=>p.y>gate.y+nodeHeight(gate)));
   }
   assert(!contains(gate,gate));assert(contains(gate,{x:gate.x+84,y:gate.y+50}));
@@ -228,13 +256,94 @@ test("新走线绕开中间的节点，交叉处横线跨过，每条线一个�
   assert(!crosses(path.points,b));
   assert.deepEqual(path.points[0],portAt(a,"next"));
   assert.deepEqual(path.points.at(-1),portAt(c,"in"));
-  assert.equal(routedLinks(nodes,true)[0].points.length,2);
   const tangle=routedLinks([{...a,next:["c"]},{...actor("d",300,-200),next:["e"]},c,actor("e",300,200)]);
   const arrows=placeArrows(tangle);
   assert.equal(arrows.length,tangle.length);
-  tangle.forEach((edge,i)=>assert(arrows[i]&&lineHit(edge.points,arrows[i]!,1)));
+  tangle.forEach((edge,i)=>assert(arrows[i]&&linkSelectionAt([edge],arrows[i]!,1)));
   const across=[{x:0,y:50},{x:200,y:50}],down=[{x:100,y:0},{x:100,y:100}];
   assert.deepEqual(routeHops([{points:across},{points:down}]),[[[100]],[[]]]);
+});
+test("点共用段选中经过该段的完整连线，点分支只选一条，反向拖动只断一条",()=>{
+  const a={...actor("A",0,120),next:["B","C"]},b=actor("B",432,0),c=actor("C",432,240);
+  const nodes=[a,b,c],routes=routedLinks(nodes),[ab,ac]=links(nodes);
+  assert.deepEqual(linkSelectionAt(routes,{x:240,y:154},6),{links:[ab,ac]});
+  assert.deepEqual(linkSelectionAt(routes,{x:386,y:34},6),ab);
+  assert.deepEqual(linkSelectionAt(routes,{x:386,y:274},6),ac);
+  assert.equal(linkSelectionAt(routes,{x:240,y:164},6),null);
+  const disconnect=reverseLinkAt(links(nodes),nodes,"B",portAt(a,"next"),10);
+  assert.deepEqual(disconnect,ab);
+  assert.deepEqual(links(setLink({...graph,nodes,entry:"A"},disconnect!,true).nodes),[ac]);
+});
+test("只选点击位置实际重合的线，排除附近平行线、十字交叉以及仅在端点相接的线",()=>{
+  const wire=(id:string,y:number,start:number,end:number):Route=>({source:id,port:"next",target:"dst",points:[{x:start,y},{x:end,y}]});
+  const a=wire("A",20,0,100),b=wire("B",20,120,40),c=wire("C",24,0,120),d=wire("D",20,120,160);
+  const vertical:Route={source:"V",port:"yes",target:"dst",points:[{x:60,y:0},{x:60,y:100}]};
+  const routes=[a,b,c,d,vertical];
+  const [ab,bb,cb,,vb]=routes.map(({source,port,target})=>({source,port,target}));
+  assert.deepEqual(linkSelectionAt(routes,{x:12,y:20},6),ab);
+  assert.deepEqual(linkSelectionAt(routes,{x:70,y:21},6),{links:[ab,bb]});
+  assert.deepEqual(linkSelectionAt(routes,{x:70,y:23},6),cb);
+  assert.deepEqual(linkSelectionAt(routes,{x:60,y:20},6),vb);
+  assert.deepEqual(linkSelectionAt(routes,{x:120,y:20},6),bb);
+});
+// The vertical strokes of a drawing: vertical pieces at one x that overlap or touch are one stroke.
+function strokes(routes:readonly {points:readonly RoutePoint[]}[]){
+  const byX=new Map<number,[number,number][]>();
+  for(const {points} of routes) for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i];
+    if(a.x===b.x&&a.y!==b.y)(byX.get(a.x)??byX.set(a.x,[]).get(a.x)!).push([Math.min(a.y,b.y),Math.max(a.y,b.y)]);
+  }
+  let n=0;
+  for(const list of byX.values()){list.sort((p,q)=>p[0]-q[0]);let end=-Infinity;for(const [lo,hi] of list){if(lo>end)n++;end=Math.max(end,hi);}}
+  return n;
+}
+const linkKeys=(nodes:readonly FlowNode[])=>new Set(links(nodes).map(l=>l.source+"\n"+l.port+"\n"+l.target));
+test("同一列间的竖线合股成主干，画出来的连通关系与真实连线一致",()=>{
+  // The screenshot graph: both outlets feed the same three nodes, so all six links share one bus.
+  const one={...actor("one",0,0),next:["mono","montage","events"]},two={...actor("two",0,240),next:["mono","montage","events"]};
+  const right=[actor("montage",432,-24),actor("events",432,132),actor("mono",432,276)];
+  const bus=routedLinks([one,two,...right]);
+  assert.equal(strokes(bus),1);
+  assert.deepEqual(tracedLinks(bus),linkKeys([one,two]));
+  assert(routeHops(bus).flat(2).length===0);
+  assert.equal(routeJunctions(bus).length,3);
+  const arrows=placeArrows(bus);
+  bus.forEach((link,i)=>{
+    const last=link.points.at(-1)!,before=link.points.at(-2)!;
+    assert(arrows[i]&&arrows[i]!.y===last.y&&arrows[i]!.x>before.x&&arrows[i]!.x<last.x&&arrows[i]!.dx===1,"the arrow sits on the stretch into the target");
+    bus.forEach((other,j)=>{if(other.target===link.target)assert.deepEqual(arrows[j],arrows[i]);});
+  });
+  // One outlet also links outside the shared block: it gets its own track and the drawing still implies no 02 → mono.
+  const partial=[one,{...two,next:["montage","events"]},...right];
+  const split=routedLinks(partial);
+  assert.equal(strokes(split),2);
+  assert.deepEqual(tracedLinks(split),linkKeys(partial));
+  assert.equal(new Set(routeHops(split).flat(2)).size,1);
+  // A fan-out and a fan-in each take one trunk.
+  const fan=routedLinks([{...actor("src",0,120),next:["a","b","c"]},actor("a",432,0),actor("b",432,132),actor("c",432,264)]);
+  const gather=routedLinks([{...actor("a",0,0),next:["dst"]},{...actor("b",0,132),next:["dst"]},{...actor("c",0,264),next:["dst"]},actor("dst",432,132)]);
+  assert.equal(strokes(fan),1);assert.equal(strokes(gather),1);
+  // Lines that cannot share keep apart, and the two that must cross jump once.
+  const cross=[{...actor("one",0,0),next:["low"]},{...actor("two",0,240),next:["high"]},actor("high",432,-24),actor("low",432,276)];
+  const crossed=routedLinks(cross);
+  assert.equal(strokes(crossed),2);
+  assert.deepEqual(tracedLinks(crossed),linkKeys(cross));
+  assert.equal(routeHops(crossed).flat(2).length,1);
+});
+test("连线在拐弯处汇合时画结点不画跨线弧，读回能发现画出来的假连线",()=>{
+  const across=[{x:0,y:50},{x:200,y:50}],down=[{x:100,y:0},{x:100,y:100}],turn=[{x:100,y:0},{x:100,y:50},{x:200,y:50}];
+  assert.deepEqual(routeHops([{points:across},{points:down}]),[[[100]],[[]]]);
+  assert.deepEqual(routeHops([{points:across},{points:down},{points:turn}]),[[[]],[[]],[[],[]]]);
+  assert.deepEqual(routeJunctions([{points:across},{points:down},{points:turn}]).map(j=>[j.x,j.y]),[[100,50]]);
+  // A bus for {a, b} → {x, y} that a's own line to z runs straight through: b now seems to reach z.
+  const drawn:Route[]=[
+    {source:"a",port:"next",target:"x",points:[{x:0,y:20},{x:100,y:20},{x:100,y:0},{x:300,y:0}]},
+    {source:"b",port:"next",target:"x",points:[{x:0,y:80},{x:100,y:80},{x:100,y:0},{x:300,y:0}]},
+    {source:"a",port:"next",target:"y",points:[{x:0,y:20},{x:100,y:20},{x:100,y:60},{x:300,y:60}]},
+    {source:"b",port:"next",target:"y",points:[{x:0,y:80},{x:100,y:80},{x:100,y:60},{x:300,y:60}]},
+    {source:"a",port:"next",target:"z",points:[{x:0,y:20},{x:140,y:20},{x:140,y:120},{x:300,y:120}]},
+  ];
+  assert(tracedLinks(drawn).has("b\nnext\nz"));
 });
 test("改名或改任务说明不重算连线，移动、改类型或接线才重算",()=>{
   const linked=setLink(graph,{source:"gate",port:"yes",target:"a"});

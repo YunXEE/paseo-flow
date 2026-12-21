@@ -29,9 +29,9 @@ export type DisplayControl = {
  * pages replace one another under a back row.
  */
 export function DisplayMenu({ colors: c, Icon, display: d, onDisplay, hosts, projects, renderProjectIcon, busy, error,
-  open, close, trigger, compact, touch, onSettings }: DisplayControl & {
+  open, close, trigger, compact, touch }: DisplayControl & {
   colors: PluginTheme["colors"]; Icon: SidebarIcon; open: boolean; close: () => void; trigger: RefObject<View | null>;
-  compact: boolean; touch: boolean; onSettings: () => void;
+  compact: boolean; touch: boolean;
 }) {
   // The open pages, outermost first: one at most from each depth.
   const [path, setPath] = useState<Page[]>([]);
@@ -64,7 +64,7 @@ export function DisplayMenu({ colors: c, Icon, display: d, onDisplay, hosts, pro
     {filtered.projectFilters && sub("projectFilters", { indicator: d.projectFilters.length > 0 })}
     <MenuSeparator c={c}/>
     {option(tr("显示后台工作区"), () => select({ background: !d.background }, false), { checked: d.background })}
-    {option(tr("侧栏样式"), () => { close(); onSettings(); })}
+    {option(tr("显示待归档工作区"), () => select({ archive: !d.archive }, false), { checked: d.archive, id: "coco-display-archive" })}
   </>;
   function body(page: Page): ReactNode {
     switch (page) {

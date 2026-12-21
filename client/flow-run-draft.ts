@@ -1,10 +1,10 @@
-import { canEditPendingNode, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, withOutputTargets, type Drawing, type Run, type RunGraphEdit } from "../shared/flow";
+import { canEditPendingNode, replaceRunNodeSettings, runNodeSettings, runOverview, sameNodeSettings, sameRunOverview, withOutputTargets, type Drawing, type Run, type RunGraphEdit } from "../shared/flow";
 import { links, outputPorts, setLink, type Link } from "./flow-geometry";
 import { tr } from "./i18n";
 
 type Changes = Omit<RunGraphEdit, "request">;
 export function hasRunGraphChanges(delta: Changes): boolean {
-  return !!(delta.nodes.length || delta.links.length || delta.moves.length || delta.updates?.length);
+  return !!(delta.nodes.length || delta.links.length || delta.moves.length || delta.updates?.length || delta.overview);
 }
 const edgeKey = (edge: Link) => [edge.source, edge.port, edge.target].join(":");
 
@@ -25,6 +25,7 @@ export function runGraphChanges(base: Drawing, drawing: Drawing): Changes {
     }
   }
   changes.links = links(drawing.nodes).filter(edge => !wires.has(edgeKey(edge)));
+  if (!sameRunOverview(base, drawing)) changes.overview = {before:runOverview(base), after:runOverview(drawing)};
   return changes;
 }
 
@@ -42,5 +43,9 @@ export function rebaseRunDraft(latest: Drawing, changes: Changes, states?: Run["
     return node;
   });
   nodes.push(...changes.nodes);
-  return changes.links.reduce((graph, edge) => setLink(graph, edge), {...latest, nodes});
+  // 通用设置 changed elsewhere in the meantime keeps the latest, as a conflicting node does.
+  const overview = changes.overview && sameRunOverview(latest, changes.overview.before) ? changes.overview.after : undefined;
+  const {goal, suggestedSubagents, ...rest} = latest;
+  const settled: Drawing = overview ? {...rest, ...overview, nodes} : {...latest, nodes};
+  return changes.links.reduce((graph, edge) => setLink(graph, edge), settled);
 }

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { createContext, createElement as h, useContext } from "react";
+import { createContext, createElement as h, useContext, useState } from "react";
+export { ScrollView } from "react-native-web";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
@@ -33,8 +34,8 @@ previewImports.deregister();
 const groupIcons = { attention: "CircleCheck", running: "CircleDot", needs_input: "CircleAlert", done: "CircleCheck", failed: "CircleX" };
 
 // The app supplies these SDK bindings at load time. Keep the SDK's real workspace selectors.
-export { useAgents, useProject, useProjects, useRpc, useWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
-export const Icon = () => null, Modal = Icon, TextInput = Icon, SettingsCard = Icon,
+export { useAgent, useAgents, useProject, useProjects, useRpc, useWorkspace, useWorkspaceLayout, useWorkspaces } from "@getpaseo/plugin/client";
+export const Icon = ({name}) => name==="Ellipsis" ? h("span",{"data-icon":name}) : null, Modal = Icon, TextInput = Icon, SettingsCard = Icon,
   SettingsInput = Icon, ComposerPill = Icon, copyText = async () => {}, useToast = () => ({});
 // Expose only the ProjectRef passed to Paseo. The stand-in never picks a source or loads artwork.
 export function ProjectIcon({ project }) {
@@ -73,14 +74,43 @@ async function mountSidebar(t, { client, navigation, workspaces, projects = [] }
     if (previous === undefined) delete globalThis.window;
     else globalThis.window = previous;
   });
-  function render(hosts = [host]) {
+  function render(hosts = [host], active = { workspace: null, agent: null }) {
     root.render(h(QueryClientProvider, { client: cache }, h(PluginClientStateProvider, { source },
       h(Hosts.Provider, { value: hosts }, h(FlowSidebar, { client, navigation,
-        active: { workspace: null, agent: null }, layout: { compact: true },
+        active, layout: { compact: true },
         theme: { colors: { surface0: "#181b1a", surface2: "#888888", foregroundMuted: "#999999" } } })))));
   }
   return { document: window.document, render, cache };
 }
+
+test("Paseo 0.22 renders standalone and project workspaces together and opens the correct native workspace", async t => {
+  const refs = createEntityRefs(), project = refs.project(host.serverId, "repo"), opened = [];
+  const workspaces = ["Research", "Library"].map((name, index) => ({
+    ref:refs.workspace(host.serverId,name), hostId:host.serverId, id:name, name, title:null, directory:"/" + name,
+    indicator:index ? "running" : "waiting", project:index ? project : null, projectId:index ? project.id : null,
+    projectDisplayName:index ? "Atlas" : null, projectKind:index ? "non_git" : null, projectRootPath:index ? "/repo" : null,
+  }));
+  const navigation = {openWorkspace:ref => opened.push(ref.key)};
+  const client = {paseo:{hosts:{list:async () => ({self:host})}}, rpc:async method => {
+    if (method === badgesRpc) return [];
+    assert.equal(method,listFlows);
+    return {drawings:[],runs:[]};
+  }};
+  const {document,render} = await mountSidebar(t,{client,navigation,workspaces,projects:[{ref:project,hostId:host.serverId,displayName:"Atlas"}]});
+  render();
+  const rows = () => [...document.querySelectorAll('[data-testid="coco-workspace-row"]')];
+  await t.waitFor(() => assert.equal(rows().length, 2));
+  for (const [index,ws] of workspaces.entries()) {
+    const row = rows().find(el => el.querySelector('[data-testid="coco-workspace-title"]').textContent === ws.name);
+    assert.ok(row);
+    assert.equal(row.querySelector("[data-project]")?.getAttribute("data-project"),index ? host.serverId+"/repo" : undefined);
+    assert.equal(row.querySelector('[data-testid="coco-meta-Folder"]')?.textContent,index ? "Atlas" : undefined);
+    assert.equal(row.querySelector('[data-testid="coco-meta-Server"]')?.textContent,host.label);
+    const button = row.querySelector('[data-testid="coco-workspace-title"]').closest('[role="button"]');
+    button.dispatchEvent(Object.assign(new window.Event("click", {bubbles:true}),{altKey:false}));
+  }
+  assert.deepEqual(opened,workspaces.map(w => w.ref.key));
+});
 
 // FlowSidebar joins the workspace title and the badge before it renders SidebarWorkspace.
 async function sidebarTitle(t, title, badge) {
@@ -107,6 +137,92 @@ async function sidebarTitle(t, title, badge) {
 const local = { tag: "示例", node: "07 坐火交互\n核对进入与中断", ownWorkspace: true };
 const remote = { tag: "示例", node: "远端核对\r\n检查报告", originHost: "origin" };
 const legacyTitle = "示例 · 07 坐火交互\n核对进入与中断";
+test("接力拨动不跳转，历史只选中正在查看的轮次，宿主卸载弹窗后再跳转", async t => {
+  const imports=registerHooks({...previewLoader,resolve(specifier,context,next){
+    if(specifier==="@getpaseo/plugin/client" || specifier==="@getpaseo/plugin/client/ui")
+      return {url:import.meta.url,shortCircuit:true};
+    return previewLoader.resolve(specifier,context,next);
+  }});
+  const {RelayControl}=await import("../client/relay-pill.tsx").finally(()=>imports.deregister());
+  const {window}=parseHTML("<html><body><main></main></body></html>"),doc=window.document;
+  const before=globalThis.window;
+  globalThis.window=window;
+  const root=createRoot(doc.querySelector("main"));
+  t.after(()=>{root.unmount();if(before)globalThis.window=before;else delete globalThis.window;});
+  const sessions=Array.from({length:8},(_,i)=>({agent:"a"+(i+1),node:"任务",phase:"done",relay:{position:i+1}}));
+  const jumps=[];
+  let dismiss,closeRequested=false;
+  function Host({items=sessions}){
+    const [Menu,setMenu]=useState(null);
+    dismiss=()=>setMenu(null);
+    return h("div",null,h(RelayControl,{sessions:items,agentId:"a4",project:"test",
+      c:{surface0:"#181b1a",surface2:"#272a29",foreground:"#fafafa"},openPopover:body=>setMenu(()=>body),
+      select:b=>jumps.push([b.agent,!!doc.querySelector('[role="menuitem"]')])}),
+      Menu&&h(Menu,{close:()=>{closeRequested=true;}}));
+  }
+  root.render(h(Host));
+  const buttons=()=>[...doc.querySelectorAll('[role="button"]')];
+  const click=el=>el.dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
+  const check=async labels=>t.waitFor(()=>{
+    assert.deepEqual(buttons().map(b=>b.querySelector("[data-icon]")?.getAttribute("data-icon")??b.textContent),labels);
+    assert.equal(buttons()[0].getAttribute("aria-expanded"),"false");
+    assert.equal(doc.querySelector('[aria-selected="true"]').textContent,"4");
+    assert.deepEqual(jumps,[]);
+  });
+  await check(["接力","Ellipsis","2","3","4","5","6","Ellipsis"]);
+  const label=buttons()[0], selected=doc.querySelector('[aria-selected="true"]');
+  const normal=label.style.backgroundColor;
+  click(label);
+  await t.waitFor(()=>assert.equal(label.getAttribute("aria-expanded"),"true"));
+  assert.notEqual(label.style.backgroundColor,normal);
+  assert.equal(label.style.backgroundColor,selected.style.backgroundColor);
+  const rows=()=>[...doc.querySelectorAll('[role="menuitem"]')];
+  assert.equal(rows().length,8);
+  assert.equal(doc.querySelector('[role="switch"]'),null);
+  assert.doesNotMatch(doc.body.textContent,/收起已交付标签|仅影响本机/);
+  assert.deepEqual(rows().map(r=>r.getAttribute("aria-selected")),["false","false","false","false","true","false","false","false"]);
+  assert.notEqual(rows()[0].style.backgroundColor,rows()[4].style.backgroundColor);
+  root.render(h(Host,{items:sessions.map(s=>s.agent==="a8"?{...s,node:"新交付"}:s)}));
+  await t.waitFor(()=>assert.match(rows()[0].textContent,/新交付/));
+  assert.equal(rows()[4].getAttribute("aria-selected"),"true");
+  dismiss();
+  await t.waitFor(()=>assert.equal(label.getAttribute("aria-expanded"),"false"));
+  assert.equal(label.style.backgroundColor,normal);
+  click(buttons()[1]);
+  await check(["接力","1","2","3","4","5","Ellipsis"]);
+  click(buttons().at(-1));
+  await check(["接力","Ellipsis","3","4","5","6","7","Ellipsis"]);
+  click(buttons().at(-1));
+  await check(["接力","Ellipsis","4","5","6","7","8"]);
+  click(label);
+  await t.waitFor(()=>assert.equal(rows().length,8));
+  click(rows()[0]);
+  await t.waitFor(()=>assert.equal(closeRequested,true));
+  assert.deepEqual(jumps,[]);
+  dismiss();
+  await t.waitFor(()=>assert.deepEqual(jumps,[["a8",false]]));
+  assert.equal(label.getAttribute("aria-expanded"),"false");
+  click(buttons().find(button=>button.textContent==="6"));
+  await t.waitFor(()=>assert.deepEqual(jumps,[["a8",false],["a6",false]]));
+});
+
+test("接力标题跟随正在回看的原生会话，工作区名、工作状态均不改变", async t => {
+  const refs = createEntityRefs(), ref = refs.workspace(host.serverId, "w"), project = refs.project(host.serverId, "p");
+  const ws = {ref,id:ref.id,hostId:ref.hostId,project,projectId:project.id,projectKind:"non_git",
+    projectDisplayName:"Preview",indicator:"running",name:"workspace",title:"Update Figma"};
+  const badges = badgesRpc.output.parse([1,2,3,4,5].map(n=>({...local,workspace:ref.id,agent:"a"+n,run:"r",
+    round:n,phase:n===5?"waiting":"done",action:"",relay:{source:"start",position:n,summary:""}})));
+  const client = {paseo:{hosts:{list:async()=>({self:host})}},rpc:async method=>method===badgesRpc?badges:{drawings:[],runs:[]}};
+  const {document,render} = await mountSidebar(t,{client,workspaces:[ws]});
+  for (const n of [5,1,3]) {
+    render([host],{workspace:ref,agent:refs.agent(host.serverId,"a"+n)});
+    await t.waitFor(()=>{
+      assert.equal(document.querySelector('[data-testid="flow-relay-prefix"]')?.textContent.trim(),"接力 "+n+"/5");
+      assert.equal(document.querySelector('[data-testid="coco-workspace-title"]').textContent,"接力 "+n+"/5  Update Figma");
+      assert.equal(document.querySelector('[data-testid="coco-flow-state"]').textContent,"待回复");
+    });
+  }
+});
 for (const [label, badge, title, expected] of [
   ["旧本地自动标题只显示节点首行", local, legacyTitle, "07 坐火交互"],
   ["旧远端自动标题只显示节点首行", remote, remote.node, "远端核对"],
@@ -277,7 +393,7 @@ test("a run's group shows the shared progress bar, done/total with what holds th
   // The fold chevron sits at the right end of the header, after the title and the count.
   assert.ok(header.innerHTML.indexOf("ChevronDown") > header.innerHTML.indexOf("2/8"));
   const state = document.querySelector('[data-testid="coco-flow-state"]');
-  assert.equal(state.textContent, "待确认交付");
+  assert.equal(state.textContent, "待验收");
   assert.match(state.getAttribute("style"), /color:(?:#db932e|rgba?\(219,\s*147,\s*46)/);
 });
 

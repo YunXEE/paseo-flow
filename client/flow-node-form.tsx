@@ -1,15 +1,16 @@
+import { Text } from "./flow-theme";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { getPaseoClient, useHosts, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { catalogRpc, gitBranchesRpc, profilesRpc, projectWorktreesRpc, relaySource, upstreamAgents, type BranchChoice, type FlowNode, type ProfileChoice, type WorkNode, type WorktreeChoice } from "../shared/flow";
-import { Button, DropdownTrigger, Field, Label, MenuItem, SectionHeader, Segmented, ToggleRow, key, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Button, DropdownTrigger, Field, Label, MenuItem, Segmented, ToggleRow, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { MenuField, MenuLabel, Popover } from "./popover";
 import { Deliverables } from "./flow-deliverables";
 import { GuidanceFields, type GuidanceGroup } from "./flow-guidance-fields";
 import type { Point } from "./flow-geometry";
 import { hostRpcSources } from "./host-rpc";
-import { shortDate, tr, trText } from "./i18n";
+import { chinese, shortDate, tr, trText } from "./i18n";
 
 export function createDraftNode(kind:FlowNode["kind"],position:Point):FlowNode {
   const base={id:key(),...position};
@@ -21,6 +22,30 @@ export function createDraftNode(kind:FlowNode["kind"],position:Point):FlowNode {
 
 export interface ProfileList {
   choices:ProfileChoice[]; loading:boolean; error?:string; refresh:()=>void;
+}
+/** Profiles always come from the host. A suggested profile is optional and never changes the node's own binding. */
+export function ProfileField({c,profiles,selected,multiple=false,choose}:{
+  c:Colors;profiles:ProfileList;selected:readonly string[];multiple?:boolean;choose:(id:string)=>void;
+}) {
+  const [open,setOpen]=useState(false);
+  const chosen=multiple?undefined:profiles.choices.find(p=>p.id===selected[0]);
+  const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
+  return <View style={{gap:8,minWidth:0}}>
+    <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+      <Text style={{color:c.foregroundMuted,fontSize:14,flex:1}}>Paseo Agent Profile</Text>
+      <Button c={c} size="sm" tone="ghost" icon="RotateCw" title={profiles.loading?tr("读取中…"):tr("刷新")}
+        label={tr("刷新 Agent Profiles")} disabled={profiles.loading} onPress={profiles.refresh}/>
+    </View>
+    {!!profiles.choices.length&&<Select c={c} label={multiple?tr("选择建议子代理"):tr("选择 Agent Profile")} value={chosen?.name??tr("选择预设")} open={open} setOpen={setOpen}>
+      {profiles.choices.map(p=><MenuItem key={p.id} c={c} title={p.name} detail={describe(p)} selected={selected.includes(p.id)}
+        onPress={()=>{choose(p.id);setOpen(false);}}/>)}
+    </Select>}
+    {chosen&&<Label c={c} muted>{describe(chosen)}</Label>}
+    {!multiple&&!profiles.loading&&!profiles.error&&!!selected[0]&&!chosen&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("原 Profile 在此主机已不可用，请重新选择。")}</Text>}
+    {profiles.error?<Text style={{color:c.statusDanger,fontSize:12}}>{profiles.error}</Text>:
+      !profiles.choices.length?<Label c={c} muted>{profiles.loading?tr("正在读取主机配置…"):tr("此主机暂无 Agent Profile。在 Paseo 设置的 Agent Profiles 中新建后，点刷新。")}</Label>:
+      multiple?<Label c={c} muted>{tr("可多选，点击铅笔编辑用途。")}</Label>:null}
+  </View>;
 }
 /** A form field's select: the shared dropdown trigger across the field, and its choices in a menu as wide as the field. */
 function Select({c,label,value,open,setOpen,disabled=false,children}:{c:Colors;label:string;value:string;open:boolean;setOpen:(open:boolean)=>void;
@@ -46,18 +71,24 @@ function WorkspaceField({c,label,workspaces,workspaceId,select}:{
   </View>;
 }
 type BranchList={data?:{git:boolean;local:BranchChoice[];remote:BranchChoice[]};loading:boolean;error?:string;refresh:()=>void};
-/** 来源分支 A: a local or remote-tracking branch of the project's repository, read again each time the menu opens. */
-function BranchField({c,base,sourceChosen,branches,choose}:{c:Colors;base:string;sourceChosen:boolean;branches:BranchList;choose:(ref:string)=>void}) {
+/** The text field accepts future remote branches. The picker still allows an explicit local branch. */
+function BranchField({c,plan,sourceChosen,branches,choose}:{c:Colors;plan:NonNullable<WorkNode["worktree"]>;sourceChosen:boolean;branches:BranchList;choose:(ref:string,mode?:"remote")=>void}) {
   const [open,setOpen]=useState(false);
+  const anchor=useRef<View>(null);
+  const {base,baseMode}=plan;
+  const manual=baseMode==="remote" || !base;
   const local=branches.data?.local??[], remote=branches.data?.remote??[];
-  const current=[...local,...remote].find(branch=>branch.ref===base);
-  const shown=current?.name??(base.startsWith("refs/heads/")?base.slice("refs/heads/".length):base);
-  const item=(branch:BranchChoice)=><MenuItem key={branch.ref} c={c} title={branch.name} selected={branch.ref===base}
+  const current=manual?undefined:[...local,...remote].find(branch=>branch.ref===base);
+  const shown=manual?base:current?.name??(base.startsWith("refs/heads/")?base.slice("refs/heads/".length):base);
+  const item=(branch:BranchChoice)=><MenuItem key={branch.ref} c={c} title={branch.name} selected={branch===current}
     onPress={()=>{choose(branch.ref);setOpen(false);}}/>;
   return <View style={{gap:6}}>
-    <Label c={c}>{tr("来源分支 A")}</Label>
-    <Select c={c} label={tr("选择来源分支 A")} value={shown||tr("选择来源分支")} open={open} disabled={!sourceChosen}
-      setOpen={next=>{setOpen(next);if(next)branches.refresh();}}>
+    <View ref={anchor} collapsable={false}>
+      <Field c={c} title={tr("来源分支 A")} value={shown} hint={tr("例如 dev/0.4.12")} maxLength={240}
+        onChange={name=>choose(name,"remote")} trailing={<Button c={c} size="sm" tone="ghost" title={tr("选择分支")}
+          label={tr("选择来源分支 A")} disabled={!sourceChosen} onPress={()=>{setOpen(true);branches.refresh();}}/>}/>
+    </View>
+    <Popover c={c} anchor={anchor} label={tr("选择来源分支 A")} open={open} onClose={()=>setOpen(false)} width="anchor" maxHeight={360}>
       {!!local.length&&<MenuLabel c={c}>{tr("本地分支")}</MenuLabel>}
       {local.map(item)}
       {!!remote.length&&<MenuLabel c={c}>{tr("远端分支")}</MenuLabel>}
@@ -65,9 +96,11 @@ function BranchField({c,base,sourceChosen,branches,choose}:{c:Colors;base:string
       {branches.loading&&!branches.data&&<MenuLabel c={c}>{tr("读取分支中…")}</MenuLabel>}
       {!!branches.data&&!local.length&&!remote.length&&<MenuLabel c={c}>{branches.data.git?tr("这个仓库还没有分支。"):tr("这个项目不在 Git 仓库里。")}</MenuLabel>}
       {!!branches.error&&<MenuLabel c={c} tone={c.statusDanger}>{branches.error}</MenuLabel>}
-    </Select>
-    {!sourceChosen&&<Label c={c} muted>{tr("先选择项目。")}</Label>}
-    {!!base&&!!branches.data&&!current&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("仓库里没有「{shown}」，请重新选择。",{shown})}</Text>}
+    </Popover>
+    {plan.baseNode?<Text style={{color:c.statusWarning,fontSize:12}}>{tr("请重新选择项目并填写固定的来源分支 A。")}</Text>:
+      manual?<Label c={c} muted>{tr("运行时从 origin 拉取手填分支。远端没有该分支时，改从 origin/master 创建。")}</Label>:
+      !!current&&<Label c={c} muted>{local.includes(current)?tr("本地分支"):tr("远端分支")}</Label>}
+    {!manual&&!!branches.data&&!current&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("仓库里没有「{shown}」，请重新选择。",{shown})}</Text>}
   </View>;
 }
 type ProjectList={data?:{projectId:string;name:string;root:string;git:boolean}[];loading:boolean;error?:string;refresh:()=>void};
@@ -131,9 +164,9 @@ function CheckoutFields({c,hostName,projects,projectId,path,worktrees,chooseProj
 function WorktreeFields({c,plan,local,sourceChosen,branches,edit}:{
   c:Colors; plan:NonNullable<WorkNode["worktree"]>;local:boolean;sourceChosen:boolean;branches:BranchList;edit:(plan:NonNullable<WorkNode["worktree"]>)=>void;
 }) {
-  const {base,branchName,archiveOnMerge}=plan;
-  return <View style={{gap:7}}>
-    <BranchField c={c} base={base} sourceChosen={sourceChosen} branches={branches} choose={next=>edit({...plan,base:next})}/>
+  const {branchName,archiveOnMerge}=plan;
+  return <View style={{gap:8}}>
+    <BranchField c={c} plan={plan} sourceChosen={sourceChosen} branches={branches} choose={(base,baseMode)=>edit({...plan,base,baseMode,baseNode:undefined})}/>
     <Field c={c} title={tr("新分支 B")} value={branchName??""} maxLength={240} hint={tr("例如 fix/input-conflict")}
       onChange={next=>edit({...plan,branchName:next})}/>
     {local&&<ToggleRow c={c} title={tr("PR 合并后清理本地工作树")} value={!!archiveOnMerge}
@@ -166,11 +199,16 @@ type WorkTab="prompt"|"deliverables"|GuidanceGroup;
 function NodeWorkTabs({c,node,hostId,edit,cwd,provider}:{c:Colors;node:WorkNode;hostId:string;edit:(n:Partial<WorkNode>)=>void;cwd?:string;provider?:string}) {
   const [tab,setTab]=useState<WorkTab>("prompt");
   const items=node.deliverables??[];
-  return <View style={{gap:8}}>
-    <Segmented<WorkTab> c={c} grow value={tab} onChange={setTab} items={[{key:"prompt",title:tr("任务说明")},
-      {key:"deliverables",title:items.length?tr("交付内容 · {v}",{v:items.length}):tr("交付内容")},{key:"constraints",title:tr("约束")},{key:"encouragements",title:tr("鼓励")}]}/>
+  const [compact,setCompact]=useState(false);
+  const short=compact&&!chinese();
+  return <View style={{gap:12}} onLayout={e=>setCompact(e.nativeEvent.layout.width<324)}>
+    <Segmented<WorkTab> c={c} size="sm" grow value={tab} onChange={setTab} items={[
+      {key:"prompt",title:tr("任务说明"),minWidth:56},
+      {key:"deliverables",title:short?tr("交付内容@@short"):items.length?tr("交付内容 · {v}",{v:items.length}):tr("交付内容"),minWidth:short?66:items.length>9?90:82},
+      {key:"constraints",title:short?tr("约束@@short"):tr("约束"),minWidth:short?44:32},
+      {key:"encouragements",title:short?tr("鼓励@@short"):tr("鼓励"),minWidth:short?40:32}]}/>
     {tab==="prompt"?<Field c={c} title={tr("任务说明")} bare value={node.prompt} maxLength={14000} minHeight={140} autoGrow hint={tr("说明这个节点要完成什么")} onChange={prompt=>edit({prompt})}/>:
-      tab==="deliverables"?<Deliverables c={c} items={items} change={deliverables=>edit({deliverables})}/>:
+      tab==="deliverables"?<Deliverables key={node.id} c={c} items={items} change={deliverables=>edit({deliverables})}/>:
       <GuidanceFields key={tab} c={c} node={node} edit={edit} hostId={hostId} cwd={cwd} provider={provider} only={tab}/>}
   </View>;
 }
@@ -184,7 +222,6 @@ function NodeWorkTabs({c,node,hostId,edit,cwd,provider}:{c:Colors;node:WorkNode;
  */
 export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;nodes:readonly FlowNode[];node:WorkNode;hostId:string;
   hosts?:readonly string[];edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
-  const [showProfiles,setShowProfiles]=useState(false);
   const [showHosts,setShowHosts]=useState(false);
   const [,updateHosts]=useReducer((value:number)=>value+1,0);
   useEffect(()=>hostRpcSources.subscribe(()=>updateHosts()),[]);
@@ -239,7 +276,6 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
   function chooseHost(value?:string) {
     setShowHosts(false);
     if (value===remote?.hostId) return;
-    setShowProfiles(false);
     edit({remote:value?{hostId:value,mode:"new"}:undefined,workspaceId:"",profileId:"",provider:undefined,worktree:undefined,reuse:undefined,relay:undefined,checkout:undefined});
   }
   const relaying=node.relay!==undefined;
@@ -254,12 +290,13 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
     if ((kind==="worktree")===!!node.worktree) return;
     // The chosen project carries over: a Git one to 新建工作树, and back to 选择工作树 at its root.
     const carried=projectChoices?.find(project=>project.projectId===(kind==="worktree"?pickedProject:worktreeProject));
-    const worktree=kind==="worktree"?{base:"",...(carried?.git&&{projectId:carried.projectId})}:undefined;
+    const worktree=kind==="worktree"?{base:"",baseMode:"remote" as const,...(carried?.git&&{projectId:carried.projectId})}:undefined;
     const checkout=kind==="pick"&&carried?{projectId:carried.projectId,path:carried.root}:undefined;
     edit({...(remote&&{remote:{hostId:remote.hostId,mode:kind==="worktree"?"existing" as const:"new" as const}}),worktree,checkout,workspaceId:""});
   }
   function chooseWorktreeProject(projectId:string) {
-    if (node.worktree) edit({worktree:{...node.worktree,base:"",projectId},workspaceId:""});
+    if (node.worktree) edit({worktree:{...node.worktree,base:node.worktree.baseMode==="remote"?node.worktree.base:"",
+      baseNode:undefined,projectId},workspaceId:""});
   }
   function chooseRelay(on:boolean) {
     if (on===relaying) return;
@@ -270,7 +307,6 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
   const workspaceField=(label:string)=><WorkspaceField c={c} label={label} workspaces={workspaces} workspaceId={node.workspaceId}
     select={workspaceId=>{if(workspaceId!==node.workspaceId)edit({workspaceId});}}/>;
   const chosen=profiles.choices.find(p=>p.id===node.profileId);
-  const describe=(p:ProfileChoice)=>[p.provider,p.model,p.modeId,p.thinkingOptionId].filter(Boolean).join(" · ");
   return <>
     <NodeWorkTabs c={c} node={node} edit={edit} hostId={remote?.hostId??hostId}
       cwd={node.checkout?.path??workspaces.find(w=>w.id===node.workspaceId)?.cwd??projectChoices?.find(project=>project.projectId===node.worktree?.projectId)?.root}
@@ -302,17 +338,9 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
         chooseWorktree={path=>{if(pickedProject)chooseCheckout({projectId:pickedProject,path});}}/>}
       </>}
     </View>
-    <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:13,gap:6}}>
-      <SectionHeader c={c} title="Agent Profile" trailing={<Button c={c} size="sm" tone="ghost" icon="RotateCw" title={profiles.loading?tr("读取中…"):tr("刷新")}
-        label={tr("刷新 Agent Profiles")} disabled={profiles.loading} onPress={profiles.refresh}/>}/>
-      {!!profiles.choices.length&&<Select c={c} label={tr("选择 Agent Profile")} value={chosen?.name??tr("选择 Paseo Agent Profile")} open={showProfiles} setOpen={setShowProfiles}>
-        {profiles.choices.map(p=><MenuItem key={p.id} c={c} title={p.name} detail={describe(p)} selected={p.id===node.profileId}
-          onPress={()=>{edit({profileId:p.id,provider:undefined});setShowProfiles(false);}}/>)}
-      </Select>}
-      {chosen&&<Label c={c} muted>{describe(chosen)}</Label>}
-      {!profiles.loading&&!profiles.error&&node.profileId&&!chosen&&<Text style={{color:c.statusWarning,fontSize:12}}>{tr("原 Profile 在此主机已不可用，请重新选择。")}</Text>}
-      {profiles.error?<Text style={{color:c.statusDanger,fontSize:12}}>{profiles.error}</Text>:
-        !profiles.choices.length&&<Label c={c} muted>{profiles.loading?tr("正在读取主机配置…"):tr("此主机暂无 Agent Profile。在 Paseo 设置的 Agent Profiles 中新建后，点刷新。")}</Label>}
+    <View style={{borderTopWidth:1,borderColor:c.border,paddingTop:12}}>
+      <ProfileField key={remote?.hostId??hostId} c={c} profiles={profiles} selected={node.profileId?[node.profileId]:[]}
+        choose={profileId=>edit({profileId,provider:undefined})}/>
     </View>
   </>;
 }

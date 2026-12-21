@@ -1,6 +1,6 @@
+import { Text, useFlowTheme } from "./flow-theme";
 import { createContext, useContext, useEffect, useRef, useState, type JSXElementConstructor, type ReactNode, type Ref, type RefObject } from "react";
-import { Animated, Easing, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions,
-  type PointerEvent, type PressableStateCallbackType, type ViewStyle } from "react-native";
+import { Animated, Easing, Modal, Platform, Pressable, ScrollView, TextInput, View, useWindowDimensions, type PointerEvent, type PressableStateCallbackType, type ViewStyle } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { borderAccent, statusPalette } from "./status-colors";
 import { popoverKeys } from "./web";
@@ -76,12 +76,12 @@ export type SurfaceProps = {
   width?: number | "anchor"; minWidth?: number; maxHeight?: number; label?: string; testID?: string;
   /** A sheet sits at the bottom of the window at its full width instead of beside its trigger. */
   sheet?: boolean;
-  footer?: ReactNode; children: ReactNode;
+  footer?: ReactNode; children: ReactNode; radius?: number;
   onPointerEnter?: (e: PointerEvent) => void; onPointerLeave?: (e: PointerEvent) => void;
 };
 /** One floating card of a menu, placed against `anchor`. A submenu is a second surface in the same layer. */
 export function PopoverSurface({ c, anchor, side = "bottom", align = "start", offset = 4, flip = false, width, minWidth = 180, maxHeight = 440,
-  label, testID, sheet = false, footer, children, onPointerEnter, onPointerLeave }: SurfaceProps) {
+  label, testID, sheet = false, footer, children, radius = 8, onPointerEnter, onPointerLeave }: SurfaceProps) {
   const open = useContext(LayerOpen);
   const area = useWindowDimensions();
   const [rect, setRect] = useState<Rect | null>(null);
@@ -111,10 +111,10 @@ export function PopoverSurface({ c, anchor, side = "bottom", align = "start", of
   return <Animated.View accessibilityRole="menu" accessibilityLabel={label} testID={testID} tabIndex={-1}
     onLayout={e => { const { width: w, height: h } = e.nativeEvent.layout; setSize(old => old && Math.abs(old.width - w) < 0.5 && Math.abs(old.height - h) < 0.5 ? old : { width: w, height: h }); }}
     onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}
-    style={{ position: "absolute", ...position, borderRadius: 8, backgroundColor: c.surface1, outlineWidth: 0,
+    style={{ position: "absolute", ...position, borderRadius: radius, backgroundColor: c.surface1, outlineWidth: 0,
       shadowColor: "#000", shadowOpacity: dim ? 0.2 : 0.04, shadowRadius: dim ? 8 : 16, shadowOffset: { width: 0, height: 4 }, elevation: dim ? 8 : 4,
       opacity: appear, transform: [{ scale: appear.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) }], transformOrigin: origin }}>
-    <View style={{ flexShrink: 1, minHeight: 0, borderRadius: 8, borderWidth: 1, borderColor: borderAccent(c), overflow: "hidden" }}>
+    <View style={{ flexShrink: 1, minHeight: 0, borderRadius: radius, borderWidth: 1, borderColor: borderAccent(c), overflow: "hidden" }}>
       <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingVertical: 4 }} keyboardShouldPersistTaps="handled">
         {children}
       </ScrollView>
@@ -138,13 +138,13 @@ type Interaction = PressableStateCallbackType & { hovered?: boolean; focused?: b
  */
 export function MenuRow({ c, Icon, label, detail, leading, trailing, value, selected, next = false, indicator = false, active = false,
   disabled = false, destructive = false, touch = false, onPress, onHoverIn, accessibilityLabel, testID, anchor, onPointerEnter, onPointerLeave }: {
-  c: Colors; Icon: Glyph; label: string; detail?: string; leading?: ReactNode; trailing?: ReactNode; value?: string; selected?: boolean;
+  c: Colors; Icon: Glyph; label: string; detail?: ReactNode; leading?: ReactNode; trailing?: ReactNode; value?: string; selected?: boolean;
   next?: boolean; indicator?: boolean; active?: boolean; disabled?: boolean; destructive?: boolean; touch?: boolean; onPress: () => void; onHoverIn?: () => void;
   accessibilityLabel?: string; testID?: string; anchor?: Ref<View>; onPointerEnter?: (e: PointerEvent) => void; onPointerLeave?: (e: PointerEvent) => void;
 }) {
   const end = trailing ?? (next ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
     {!!value && <Text numberOfLines={1} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 14, lineHeight: 18 }}>{value}</Text>}
-    {indicator && <View testID="coco-menu-indicator" style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.accent }}/>}
+    {indicator && <View testID="coco-menu-indicator" style={{ width: 6, height: 6, borderRadius: 9999, backgroundColor: c.accent }}/>}
     <Icon name="ChevronRight" size={14} color={c.foregroundMuted}/>
   </View> : selected ? <Icon name="Check" size={16} color={c.foregroundMuted}/> : null);
   const row = <Pressable testID={testID} accessibilityRole={selected === undefined ? "menuitem" : "checkbox"} accessibilityLabel={accessibilityLabel ?? label}
@@ -181,12 +181,13 @@ export function MenuField({ c, value, onChangeText, onSubmit, label, placeholder
   c: Colors; value: string; onChangeText: (text: string) => void; onSubmit: () => void; label: string; placeholder?: string; autoFocus?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
-  return <View style={{ flexDirection: "row", alignItems: "center", minHeight: 28, marginHorizontal: 4, paddingHorizontal: 8, paddingVertical: 4,
+  const {fontSize,touch}=useFlowTheme();
+  return <View style={{ flexDirection: "row", alignItems: "center", minHeight: touch ? 32 : 28, marginHorizontal: 4, paddingHorizontal: 8, paddingVertical: 4,
     borderWidth: 1, borderColor: focused ? c.accent : borderAccent(c), borderRadius: 6, backgroundColor: c.surface2 }}>
     <TextInput autoFocus={autoFocus} accessibilityLabel={label} value={value} onChangeText={onChangeText} onSubmitEditing={onSubmit}
       placeholder={placeholder} placeholderTextColor={c.foregroundMuted}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      style={{ flex: 1, minWidth: 0, paddingVertical: 0, paddingHorizontal: 0, color: c.foreground, fontSize: 12, lineHeight: 18, outlineWidth: 0 }}/>
+      style={{ flex: 1, minWidth: 0, paddingVertical: 0, paddingHorizontal: 0, color: c.foreground, fontSize: fontSize.sm, lineHeight: Math.round(fontSize.sm*1.4), outlineWidth: 0 }}/>
   </View>;
 }
 

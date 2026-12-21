@@ -1,17 +1,25 @@
-import type { Execution, Message } from "../shared/flow";
+import { attentionLabels, type Execution, type Message } from "../shared/flow";
+import { agentColors, identityColor } from "./profile-identity";
 import { tr, trText } from "./i18n";
 
-// The journal stores a status prefix on the first line. Give a heading, list or table its own block.
-export function deliveryMarkdown(text: string) {
-  return text.replace(/^(已交付|提交待验) · /, (_, head: string) => (head === "已交付" ? tr("已交付") : tr("提交待验")) + "\n\n");
+// Keep the daemon prefix out of the body. In particular, never infer delivery status from session housekeeping.
+export function deliveryContent(text:string) {
+  const prefix=/^(已交付|提交待验) · /.exec(text);
+  const pending=prefix?.[1]==="提交待验";
+  return {pending, label:!prefix?"":pending?tr(attentionLabels.delivery):tr("已交付"), body:text.slice(prefix?.[0].length??0)};
 }
 
 /** Flow writes its own records in Chinese, and they follow the app language. What people and agents wrote stays as written. */
 export function shownText(m: Pick<Message, "actor" | "text">) {
-  if (m.actor === "system") return trText(m.text);
-  // i18n-ignore: records Flow writes on the user's or the agent's behalf.
-  const record = m.actor === "user" ? m.text === "手动结束本次运行" || m.text.startsWith("确认放行 · ")
-    : m.text.startsWith("等用户答复 · ") || m.text.startsWith("等维护者答复 · ");
+  if (m.actor === "system") {
+    if (m.text.startsWith("提交待验 · ")) return m.text.replace(/^提交待验/, tr(attentionLabels.delivery));
+    if (/^等待(用户|维护者) · /.test(m.text)) return m.text.replace(/^等待(用户|维护者)/, tr(attentionLabels.reply));
+    return trText(m.text);
+  }
+  if (m.actor === "agent" && /^等(用户|维护者)答复 · /.test(m.text)) {
+    return m.text.replace(/^等(用户|维护者)答复/, tr(attentionLabels.reply));
+  }
+  const record = m.actor === "user" && (m.text === "手动结束本次运行" || m.text.startsWith("确认放行 · "));
   return record ? trText(m.text) : m.text;
 }
 /** Older runs signed the user's records 你 or 维护者. */
@@ -37,12 +45,10 @@ export function chatAuthorColors(messages: readonly Message[], dark: boolean) {
     const key = message.node ?? message.by;
     if (agents.has(key)) continue;
     // Assign in first-speaking order across the full history. Reserve blue for the user.
-    const position = (150 + agents.size * 122.23) % 320;
-    const hue = Math.round(position < 195 ? position : position + 40);
-    agents.set(key, `hsl(${hue}, 65%, ${dark ? 74 : 29}%)`);
+    agents.set(key,identityColor(agentColors[agents.size%agentColors.length],dark)!);
   }
   return (message: Message) => {
-    if (message.actor === "user") return dark ? "#8dbef6" : "#245ea1";
+    if (message.actor === "user") return identityColor("blue",dark);
     if (message.actor === "agent") return agents.get(message.node ?? message.by);
     return undefined;
   };

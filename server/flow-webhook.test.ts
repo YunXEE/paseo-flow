@@ -145,6 +145,7 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
   assert.equal(state().secondGate.pullRequest?.mergeable,true);
   assert.deepEqual(merged,[]);
   statuses.set(first,info("CLEAN"));
+  await runtime.readInputs(state().repair.agentId!,1);
   await runtime.report(state().repair.agentId!,1,"修复完成",false);
   assert.equal(state().repair.phase,"waiting");
   await runtime.confirmSubmission(run,"repair",1,state().repair.pendingSubmission!.id);

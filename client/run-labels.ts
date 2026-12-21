@@ -1,8 +1,11 @@
-import type { RunSummary } from "../shared/flow";
+import { attentionLabels, type RunSummary } from "../shared/flow";
 import { tr, trText } from "./i18n";
 
 /** What holds a run: the one state that holds it, or how many nodes wait or are blocked. Empty when nothing holds it. */
 export function runHold(run: RunSummary) {
+  // Earlier hosts send a display label rather than a waitingFor key.
+  if (run.urgent === "待确认交付") return tr(attentionLabels.delivery);
+  if (run.urgent === "等你决定") return tr(attentionLabels.decision);
   if (run.urgent) return trText(run.urgent);
   const waiting = run.waiting ?? run.decisions, blocked = run.blocked ?? 0;
   return [waiting > 0 && tr("{waiting} 待处理",{waiting}), blocked > 0 && tr("{blocked} 阻断",{blocked})].filter(Boolean).join(" · ");

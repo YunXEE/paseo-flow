@@ -4,7 +4,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { adoptHostRpcSources,contributeHostRpc,HostRpcSources,hostRpcSources,relayReplicas,servePeerOpenPanel } from "./host-rpc";
 import { remotePendingRpc,remoteResultRpc,remoteWorkerRpc } from "../shared/flow-remote";
 import { flowChanged } from "../shared/flow";
-import { replicaAckRpc,replicaPullRpc,replicaPushRpc } from "../shared/flow-replica";
+import { flowVersion,peerInfoRpc,replicaProtocol,replicaAckRpc,replicaPullRpc,replicaPushRpc } from "../shared/flow-replica";
 
 const flush=()=>new Promise<void>(resolve=>setImmediate(resolve));
 
@@ -101,7 +101,7 @@ test("a client carries each host's replica copy to the peer it names and acknowl
   t.mock.timers.enable({apis:["setTimeout","setInterval"]});
   t.mock.method(console,"warn",()=>{});
   const sources=new HostRpcSources();
-  const payload={run:"r"} as never;
+  const payload={run:"r",protocol:replicaProtocol,version:flowVersion} as never;
   let offline=true, owed=true;
   const pulls:unknown[]=[], pushes:string[]=[], acks:unknown[]=[];
   const home=async (contract:{name:string},input:unknown)=>{
@@ -116,6 +116,7 @@ test("a client carries each host's replica copy to the peer it names and acknowl
   await flush();
   assert.deepEqual(pulls,[]); // Nobody else is connected yet.
   sources.register("b",{openScreen(){},rpc:(async (contract:{name:string})=>{
+    if(contract.name===peerInfoRpc.name)return {host:"b",version:flowVersion,protocol:replicaProtocol};
     assert.equal(contract.name,replicaPushRpc.name);pushes.push("b");
     if (offline) throw Error("peer restarting");
     return true;

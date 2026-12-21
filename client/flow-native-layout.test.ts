@@ -3,13 +3,16 @@ import test from "node:test";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
 import { closeOldNativeTasks, revealExplorer, showExplorerPanel, watchNativeExplorer, whenNativeLayoutReady } from "./flow-native-layout";
 import { currentTaskRequest, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
+import { currentRelay, relayWindow, relaySessions, showRelay } from "./relay-sessions";
+import type { Badge } from "../shared/flow";
 
 function hostLayout(ws: WorkspaceRef, visible: boolean, ready = true) {
   type Tab = PluginWorkspaceLayoutState["tabs"][number];
   const tabs: Tab[] = [];
+  let nextTabId = 1;
   let main: string, side: string;
   const add = (panelId: string, paneId: string, params: Tab["params"] = {}) => {
-    const id = `tab${tabs.length + 1}-${panelId}`;
+    const id = `tab${nextTabId++}-${panelId}`;
     tabs.push({ id, panelId, paneId, params, locations: [paneId === "dock" ? "explorer" : "workspace"], title: panelId, modified: false });
     return id;
   };
@@ -67,6 +70,56 @@ const nav = () => {
   return { routes, openWorkspace(w: WorkspaceRef) { routes.push(w.key); }, openAgent(a: AgentRef) { routes.push(a.key); } };
 };
 const dock = (layout: PluginWorkspaceLayout) => layout.get().panes.find(p => p.kind === "explorer")?.activeTabId;
+
+test("接力每次拨动两轮，边界补足五个数字并隐藏到头一侧的按钮", () => {
+  const middle = relayWindow(8,16);
+  assert.deepEqual(middle.rounds,[6,7,8,9,10]);
+  assert.deepEqual(relayWindow(8,16,middle.previous).rounds,[4,5,6,7,8]);
+  assert.deepEqual(relayWindow(8,16,middle.next).rounds,[8,9,10,11,12]);
+  const fourth = relayWindow(4,8);
+  assert.deepEqual(fourth.rounds,[2,3,4,5,6]);
+  assert.deepEqual(relayWindow(4,8,fourth.previous),{rounds:[1,2,3,4,5],previous:undefined,next:3});
+  assert.deepEqual(relayWindow(4,8,fourth.next),{rounds:[4,5,6,7,8],previous:2,next:undefined});
+  for (let total=1;total<=23;total++) for (let selected=1;selected<=total;selected++) {
+    const {rounds,previous,next}=relayWindow(selected,total);
+    assert.equal(rounds.length,Math.min(total,5));
+    assert(rounds.includes(selected));
+    assert.equal(previous===undefined,rounds[0]===1);
+    assert.equal(next===undefined,rounds.at(-1)===total);
+  }
+  assert.deepEqual(relayWindow(2,3,12).rounds,[1,2,3]);
+});
+
+function member(n:number, extra:Partial<Badge>={}): Badge {
+  return {agent:"a"+n,run:"r",workspace:"same-id",tag:"t",node:"step "+n,phase:"done",round:n,action:"",
+    relay:{source:"start",position:n,summary:"ok"},...extra};
+}
+test("接力按运行、来源主机、工作区和接力源隔离，同一轮次只有一个会话", () => {
+  const a=member(1),b=member(2,{phase:"waiting",waitingFor:"reply"});
+  const items=relaySessions([b,member(3,{originHost:"other"}),member(4,{run:"r2"}),member(5,{workspace:"other"}),
+    member(6,{relay:undefined}),member(7,{relay:{source:"second",position:1,summary:""}}),a],b);
+  assert.deepEqual(items,[a,b]);
+  assert.equal(currentRelay(items),b);
+  assert.deepEqual(relaySessions([a,b],member(8,{relay:undefined})),[]);
+});
+
+test("接力回看只聚焦已有会话，缺失时打开一次，保留所有原生标签", () => {
+  const {layout,add,opened}=hostLayout(workspace("local"),true);
+  const ids=Array.from({length:23},(_,i)=>add("paseo/agent","primary",{agentId:"a"+(i+1)}));
+  add("paseo-flow/run-graph","primary");
+  const before=layout.get().tabs;
+  layout.close=()=>assert.fail("closing a Paseo agent tab can archive its conversation");
+  for(const n of [7,23,1,7]){
+    showRelay(layout,"a"+n);
+    assert.equal(layout.get().focusedTabId,ids[n-1]);
+  }
+  assert.deepEqual(layout.get().tabs,before);
+  assert.deepEqual(opened,[]);
+  showRelay(layout,"a24");
+  showRelay(layout,"a24");
+  assert.deepEqual(opened,["paseo/agent"]);
+  assert.equal(layout.get().tabs.length,before.length+1);
+});
 
 test("a native layout that hydrates while subscribing releases its listener exactly once",async()=>{
   const h=hostLayout(workspace("sync"),false,false);

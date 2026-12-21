@@ -1,5 +1,6 @@
+import { Text } from "./flow-theme";
 import {useState} from "react";
-import {Text, View} from "react-native";
+import { View } from "react-native";
 import {useQuery} from "@tanstack/react-query";
 import {useRpc} from "@getpaseo/plugin/client";
 import {appendRunNode, completedOutput, freeOutputs, nodeSchema, outputTargets, profilesRpc, runNodeHosts, validateNodeSettings, withOutputTargets, type FlowNode, type OutputPort, type Run} from "../shared/flow";
@@ -34,7 +35,7 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
       return result.node;
     });
   }
-  return <View style={{gap:10}} testID="flow-run-append-form">
+  return <View style={{gap:8}} testID="flow-run-append-form">
     <Label c={c}>{tr("从「{name}」的「{v}」出口追加节点",{name:source.name,v:tr(outletName[port])})}</Label>
     <Segmented<FlowNode["kind"]> c={c} grow disabled={busy} value={node.kind} onChange={kind=>{if (kind!==node.kind) setNode(draft(kind));}}
       items={nodeKinds.map(kind=>({key:kind,title:kind==="agent"?tr("任务"):tr(kindName[kind])}))}/>

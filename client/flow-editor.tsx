@@ -1,11 +1,13 @@
+import { Text } from "./flow-theme";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ScrollView, Text, View, type TextInput } from "react-native";
+import { ScrollView, View } from "react-native";
 import { drawingEntries, canEditPendingNode, maxFlowNodes, runNodeHosts, type Drawing, type FlowNode, type Run } from "../shared/flow";
 import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
 import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
 import { kindName, outletName } from "./flow-surface";
-import { Button, Field, Input, Label, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodePhaseLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { Button, Field, Label, PageHeader, Row, SectionHeader, Segmented, StatusBadge, ToggleRow, key, nodeStatusLabel, nodeStatus, type Colors, type WorkspaceChoice } from "./flow-ui";
+import { OverviewFields, RenameFlow } from "./flow-overview-fields";
 import { createDraftNode, WorkFields, type ProfileList } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
@@ -28,18 +30,23 @@ export function blank():Drawing {
 interface Props {
   c:Colors; host:string; drawing:Drawing; update:(g:Drawing)=>void; workspaces:WorkspaceChoice[]; profiles:ProfileList;
   dirty:boolean; saving:boolean; onSave:()=>void; preferredWidth?:number; rememberWidth?:(w:number)=>void; actions?:ReactNode; children?:ReactNode;
+  // A template opened from the library: the page header with 「返回库」, and the notices that sit under it.
+  onBack?:()=>void; notices?:ReactNode;
   runEdit?:{base:Drawing; run:Run; initialNode?:string; readOnly:boolean; summary:string; historyVersion:string;
     // The run's graph view: only the canvas, with the apply button at the end of its zoom bar. The selected node's
     // settings are edited in the Flow task beside it, which shares the selection through these two.
-    graphOnly?:boolean; selectedNode?:string; onSelectNode?:(id:string)=>void};
+    graphOnly?:boolean; selectedNode?:string; onSelectNode?:(id:string)=>void;
+    // A workspace's graph tab: the view it shares with the run's other graph tabs, and what a click on a node opens.
+    viewKey?:string; onOpenNode?:(id:string)=>void};
 }
-export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children,runEdit}:Props) {
+export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,saving,onSave,preferredWidth=484,rememberWidth,actions,children,onBack,notices,runEdit}:Props) {
   const [selection,select]=useState<Selection>(()=>runEdit?.initialNode?{node:runEdit.initialNode}:null);
   const [width,setWidth]=useState(0),[details,showDetails]=useState(false);
   const [dragged,setDragged]=useState<number|null>(null);
   const [notice,setNotice]=useState("");
   const copied=useSyncExternalStore(subscribeClipboard,clipboardSnapshot,clipboardSnapshot);
-  const lastSize=useRef<number|null>(null),titleInput=useRef<TextInput>(null);
+  const lastSize=useRef<number|null>(null);
+  const [rename,setRename]=useState(false),[lastNode,setLastNode]=useState<string>();
   const wide=width>=800;
   const panelWidth=Math.max(280,Math.min(dragged??preferredWidth,width-340));
   function resize(w:number){const next=Math.round(Math.max(280,Math.min(w,width-340)));lastSize.current=next;setDragged(next);}
@@ -52,7 +59,8 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   const selectedNodes=selectedIds(selection).map(id=>g.nodes.find(x=>x.id===id)).filter(node=>node!==undefined);
   const n=selectedNodes.length===1?selectedNodes[0]:undefined;
   const edge=selection&&"source" in selection?allLinks.find(e=>sameLink(e,selection)):undefined;
-  const selected=nodeSelection(selectedNodes.map(node=>node.id))??edge??null;
+  // A shared stroke highlights its connections, but never supplies a single deletion target.
+  const selected=nodeSelection(selectedNodes.map(node=>node.id))??edge??(selection&&"links" in selection?selection:null);
   const savedNode=!!n&&!!runEdit?.base.nodes.some(node=>node.id===n.id);
   const savedEdge=!!edge&&!removableLinks.includes(edge);
   const readOnly=runEdit?.readOnly??false;
@@ -70,8 +78,10 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
   function modify(id:string,fn:(v:FlowNode)=>FlowNode,group?:string){change({...g,nodes:g.nodes.map(v=>v.id===id?fn(v):v)},group);}
   function edit(v:Partial<FlowNode>){if(n&&!settingsLocked)modify(n.id,old=>({...old,...v} as FlowNode),n.id+":"+Object.keys(v).sort().join(","));}
   function pick(s:Selection){
+    if (n && !s) setLastNode(n.id);
     select(s);
     setNotice("");
+    if(!wide && !runEdit && (!s || "node" in s))showDetails(true);
     if(s&&"node" in s&&typeof s.node==="string")runEdit?.onSelectNode?.(s.node);
   }
   const shared=runEdit?.selectedNode;
@@ -139,7 +149,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     {n&&settingsLocked?<>
       <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
         <Text style={{color:c.foreground,fontSize:16,fontWeight:"500",flexShrink:1}}>{n.name}</Text>
-        {nodeState&&<StatusBadge c={c} tone={nodeStatus(nodeState,n.kind)}>{nodePhaseLabel(nodeState)}</StatusBadge>}
+        {nodeState&&<StatusBadge c={c} tone={nodeStatus(nodeState,n.kind)}>{nodeStatusLabel(nodeState,n.kind)}</StatusBadge>}
       </View>
       {n.kind==="agent"&&!!n.prompt&&<Label c={c}>{n.prompt}</Label>}
       {n.kind==="agent"&&<GuidanceFields c={c} node={n} hostId={host}/>}
@@ -160,15 +170,17 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
       <Label c={c}>{nameOf(edge.source)} → {nameOf(edge.target)}</Label>
       <Label c={c} muted>{tr("出口 · {v}",{v:tr(outletName[edge.port])})}</Label></>:
       selectedNodes.length>1?<><SectionHeader c={c} title={tr("已选中 {v} 个节点",{v:selectedNodes.length})}/>
-        <Label c={c} muted>{tr("拖动其中任一节点移动整组。")}</Label></>:<><SectionHeader c={c} title={tr("Flow 属性")}/>
+        <Label c={c} muted>{tr("拖动其中任一节点移动整组。")}</Label></>:<>
+        {runEdit?<SectionHeader c={c} title={tr("运行图")}/>:<OverviewFields c={c} graph={g} profiles={profiles} change={change}
+          back={lastNode&&g.nodes.some(node=>node.id===lastNode)?()=>pick({node:lastNode}):undefined}/>}
         <Label c={c} muted>{tr("起点 · {v}",{v:(entries.map(nameOf).join("、")||tr("待添加"))})}</Label>
         <Label c={c} muted>{tr("{v} 个节点 · {v2} 条连线",{v:g.nodes.length,v2:allLinks.length})}</Label>
         <Label c={c} muted>{runEdit?(readOnly?tr("选择节点查看运行状态和出线。"):tr("从工具栏选择节点，在画布空白处点击放置。")):tr("选择节点，编辑任务、交付内容和 Agent Profile。")}</Label></>}
   </ScrollView>;
-  if(runEdit?.graphOnly)return <View style={{flex:1,minHeight:0,minWidth:0,gap:7}}>
+  if(runEdit?.graphOnly)return <View style={{flex:1,minHeight:0,minWidth:0,gap:8}}>
     <View pointerEvents={busy?"none":"auto"} style={{flex:1,minWidth:0,minHeight:0}}>
       <FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit.run.states} delivered={delivered} readOnly={readOnly}
-        removableLinks={removableLinks} disconnect={disconnect}
+        removableLinks={removableLinks} disconnect={disconnect} viewKey={runEdit.viewKey} open={runEdit.onOpenNode}
         move={move} copy={copy} paste={paste} canPaste={copied?.host===host}
         undo={undo} redo={redo} canUndo={history.canUndo} canRedo={history.canRedo}
         note={notice||runEdit.summary} trailing={!readOnly&&<>
@@ -177,16 +189,22 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
     </View>
     {children}
   </View>;
-  return <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{flex:1,minHeight:0,minWidth:0,gap:7}}>
-    {(!runEdit||actions)&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
+  const renameButton=<Button c={c} size="sm" tone="ghost" iconOnly icon="Pencil" title={tr("重命名 Flow")} onPress={()=>setRename(true)}/>;
+  const general=!runEdit&&<Button c={c} testID="flow-open-general" size="sm" tone="ghost" icon="SlidersHorizontal" title={tr("通用设置")}
+    active={!selected&&(wide||details)} onPress={()=>{pick(null);showDetails(true);}}/>;
+  const body=<>
+    {!onBack&&(!runEdit||actions)&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8}}>
       {!runEdit&&<View style={{flexDirection:"row",alignItems:"center",flexGrow:1,flexShrink:1,flexBasis:wide?260:170,maxWidth:wide?420:undefined,
         minWidth:140,gap:4}}>
-        <Input ref={titleInput} c={c} flush accessibilityLabel={tr("Flow 名称")} value={g.name} onChangeText={name=>change({...g,name},"name")} maxLength={100}
-          placeholder={tr("输入 Flow 名称")} style={{flex:1,minWidth:0}} inputStyle={{fontWeight:"500",fontSize:16,lineHeight:22,paddingHorizontal:8,paddingVertical:5}}/>
-        <Button c={c} size="sm" tone="ghost" iconOnly icon="Pencil" title={tr("重命名 Flow")} onPress={()=>titleInput.current?.focus()}/>
+        <Text accessibilityRole="header" numberOfLines={1} style={{flex:1,minWidth:0,color:c.foreground,fontWeight:"500",fontSize:16}}>{g.name||tr("新 Flow")}</Text>
+        {renameButton}
       </View>}
-      {!!actions&&<View style={{flexDirection:"row",alignItems:"center",gap:8,marginLeft:"auto"}}>{actions}</View>}
+      <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8,marginLeft:"auto",maxWidth:"100%"}}>
+        {general}
+        {actions}
+      </View>
     </View>}
+    {rename&&<RenameFlow c={c} name={g.name} close={()=>setRename(false)} save={name=>change({...g,name})}/>}
     <View pointerEvents={busy?"none":"auto"} style={{flex:1,minWidth:0,minHeight:0,flexDirection:wide?"row":"column",gap:wide?0:5}}>
       {(!runEdit||width>0)&&<FlowCanvas drawing={g} c={c} selection={selected} select={pick} add={add} connect={connect} remove={remove} states={runEdit?.run.states} delivered={delivered} readOnly={readOnly}
         removableLinks={removableLinks} disconnect={disconnect}
@@ -209,5 +227,11 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
         <Button c={c} tone="primary" title={saving?(runEdit?tr("应用中…"):tr("保存中…")):saveLabel} label={saveLabel} disabled={saveDisabled} onPress={onSave}/>
       </View>}
     </View>
+  </>;
+  if(onBack&&!runEdit)return <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{flex:1,minHeight:0,minWidth:0}}>
+    <PageHeader c={c} title={g.name||tr("新 Flow")} onBack={onBack} titleTrailing={renameButton} actions={<>{general}{actions}</>}/>
+    {notices}
+    <View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:8}}>{body}</View>
   </View>;
+  return <View onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{flex:1,minHeight:0,minWidth:0,gap:8}}>{body}</View>;
 }

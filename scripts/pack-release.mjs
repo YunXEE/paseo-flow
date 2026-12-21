@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { developerFiles, developerReference, developerStubs } from "./release-developer.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = resolve(root, ".artifacts", "release");
@@ -13,6 +14,20 @@ function pack(cwd, dest) {
   const result = execFileSync(process.execPath, [npm, "pack", "--ignore-scripts", "--json", "--pack-destination", dest],
     { cwd, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
   return JSON.parse(result)[0];
+}
+
+/**
+ * The 开发者 page and its Git update runner belong to managed Git installations only. A release package leaves them
+ * out: both entry modules add nothing, and no remaining source may still name a removed module.
+ */
+async function stripDeveloper(stage) {
+  for (const file of developerFiles) await rm(join(stage, file));
+  for (const [file, text] of Object.entries(developerStubs)) await writeFile(join(stage, file), text);
+  const sources = (await readdir(stage, { recursive: true })).filter(file => /\.(?:tsx?|mjs|js)$/.test(file) && !file.split(/[\\/]/).includes("node_modules"));
+  for (const file of sources) {
+    const text = await readFile(join(stage, file), "utf8");
+    if (developerReference.test(text)) throw Error("Release source still references the developer channel: " + file);
+  }
 }
 
 await mkdir(output, { recursive: true });
@@ -30,6 +45,7 @@ try {
     throw Error("package-lock.json is out of sync");
   const replica = await readFile(join(stage, "shared", "flow-replica.ts"), "utf8");
   if (!replica.includes(`export const flowVersion = "${pkg.version}";`)) throw Error("flowVersion in shared/flow-replica.ts differs from package.json");
+  await stripDeveloper(stage);
   delete pkg.private;
   delete pkg.devDependencies;
   delete pkg.scripts;

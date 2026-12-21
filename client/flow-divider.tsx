@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Platform, View } from "react-native";
+import { Platform, View, type StyleProp, type ViewStyle } from "react-native";
 import { inspectorResizeInput } from "./web";
 import type { Colors } from "./flow-ui";
 import { tr } from "./i18n";
 
-export function InspectorDivider({c,width,change,finish}:{c:Colors;width:number;change:(w:number)=>void;finish:()=>void}) {
+export function InspectorDivider({c,width,change,finish,style}:{c:Colors;width:number;change:(w:number)=>void;finish:()=>void;style?:StyleProp<ViewStyle>}) {
   const bar=useRef<View>(null),latest=useRef({width,change,finish}),start=useRef(0);
   latest.current={width,change,finish};
   const [focused,focus]=useState(false);
@@ -15,7 +15,7 @@ export function InspectorDivider({c,width,change,finish}:{c:Colors;width:number;
     onStartShouldSetResponder={()=>Platform.OS!=="web"} onResponderGrant={e=>{start.current=width+e.nativeEvent.pageX;}}
     onResponderMove={e=>change(start.current-e.nativeEvent.pageX)} onResponderRelease={finish} onResponderTerminate={finish}
     onFocus={()=>focus(true)} onBlur={()=>focus(false)} onPointerEnter={()=>focus(true)} onPointerLeave={()=>focus(false)}
-    style={{width:12,alignItems:"center",justifyContent:"center"}}>
+    style={[{width:12,alignItems:"center",justifyContent:"center"},style]}>
     <View style={{width:3,height:48,borderRadius:2,backgroundColor:focused?c.accent:c.foregroundMuted,opacity:focused?1:.6}}/>
   </View>;
 }

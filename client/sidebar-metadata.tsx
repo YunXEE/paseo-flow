@@ -9,7 +9,7 @@ import { tr } from "./i18n";
 
 export type ServiceSummary = { name: string; health: "healthy" | "unhealthy" | null };
 export type WorkspaceMetadata = {
-  branch?: string | null; project: string; host?: HostBadge; service?: ServiceSummary | null;
+  branch?: string | null; project: string | null; host?: HostBadge; service?: ServiceSummary | null;
   request?: { number: number; merged: boolean; closed: boolean }; ci?: { state: "passed" | "failed" | "running"; label: string };
 };
 
@@ -33,7 +33,7 @@ export function WorkspaceMetaLine({ data, display, inProject, colors, size, Icon
   const muted = colors.foregroundMuted;
   const items: { key: string; icon: SidebarIconName; text?: string; color: string; iconOnly?: boolean }[] = [];
   if (display.branch && display.title !== "branch" && data.branch) items.push({ key: "GitBranch", icon: "GitBranch", text: data.branch, color: muted });
-  if (display.project && !inProject) items.push({ key: "Folder", icon: "Folder", text: data.project, color: muted });
+  if (display.project && !inProject && data.project) items.push({ key: "Folder", icon: "Folder", text: data.project, color: muted });
   if (display.host && data.host) items.push({ key: "Server", icon: "Server", text: data.host.label, color: muted });
   if (display.changeRequest && data.request) items.push({ key: "request", icon: data.request.merged ? "GitMerge" : "GitPullRequest",
     text: "#" + data.request.number, color: data.request.closed ? muted : colors.accent });

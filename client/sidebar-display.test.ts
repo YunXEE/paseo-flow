@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, type Placement } from "./sidebar-display";
+import { displaySchema, defaultDisplay, formatRowTime, projectCatalog, workspaceGroups, type Placement } from "./sidebar-display";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { hostRpcSources } from "./host-rpc";
+
+test("Paseo 0.22 keeps standalone workspaces in global and status groups without a project placement", () => {
+  assert.deepEqual(workspaceGroups({indicator:"waiting", project:null}), ["waiting", "all"]);
+  const project = {key:"host-a:repo"};
+  assert.deepEqual(workspaceGroups({indicator:"running", project}), ["running", "project:host-a:repo", "all"]);
+});
 
 const placements = [
   { key: "win/u", hostId: "win", name: "Orbit", identity: "remote:u" },
@@ -55,6 +61,8 @@ test("independent client installations keep their own route per host; reloads re
 test("saved display preferences are independent of style and time describes the status transition", () => {
   // Preferences saved before the Flow view grouped by run keep their other choices.
   assert.deepEqual(displaySchema.parse({ grouping: "status", sort: "manual", trailing: "timestamp" }), { ...defaultDisplay, trailing: "timestamp" });
+  // 「显示待归档工作区」 is its own switch, off by default; a saved 「显示后台工作区」 no longer turns it on.
+  assert.deepEqual(displaySchema.parse({ background: true }), { ...defaultDisplay, background: true, archive: false });
   const now = Date.parse(day(10));
   assert.equal(formatRowTime(new Date(now - 3600000).toISOString(), now), "1h");
   assert.equal(formatRowTime(day(1), now), "Nov 1");

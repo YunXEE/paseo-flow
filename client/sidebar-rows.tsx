@@ -5,12 +5,13 @@ import type { SidebarStyle } from "./sidebar-style";
 import { statusLabels, type SidebarIcon, type RowState } from "./sidebar-status";
 import { statusPalette } from "./status-colors";
 
-import { ProjectTile, projectTileSize, workspaceTreeAxis } from "./sidebar-project-tile";
+import { ProjectTile, projectTileSize, sidebarIconGap, workspaceTreeAxis } from "./sidebar-project-tile";
 import { WorkspaceMenu, type WorkspaceActions } from "./sidebar-menu";
 import { WorkspaceMetaLine, type WorkspaceMetadata } from "./sidebar-metadata";
 import { compactCount, lfsViolet, type DiffCounts } from "./pill-model";
 import { DisplayMenu, type DisplayControl } from "./sidebar-display-menu";
-import { showsFocusRing, sidebarPressStyle, watchMedia } from "./web";
+import { showsFocusRing, sidebarPressStyle } from "./web";
+import { useFlowTheme, useTouch } from "./flow-theme";
 import { formatRowTime, type SidebarDisplay } from "./sidebar-display";
 import { RunProgressBar, type ProgressCounts } from "./run-progress";
 import { visibleGroupRows, type RunGroup, type RunGroupRow } from "./sidebar-runs";
@@ -25,24 +26,24 @@ export function useSidebarLook() { return useContext(appearance)!; }
 
 const headerButtonStyle = { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 6 } as const;
 
-export function SidebarFrame({ colors, style, Icon, onSettings, children, compact = false, ...control }: DisplayControl & {
-  colors: Colors; style: SidebarStyle; compact?: boolean; Icon: SidebarIcon; onSettings: () => void; children: ReactNode;
+export function SidebarFrame({ colors, style, Icon, children, compact = false, ...control }: DisplayControl & {
+  colors: Colors; style: SidebarStyle; compact?: boolean; Icon: SidebarIcon; children: ReactNode;
 }) {
   const c = useMemo(() => style.accent ? { ...colors, accent: style.accent } : colors, [colors, style.accent]);
   const [menu, setMenu] = useState(false);
   const trigger = useRef<View>(null);
   const close = useCallback(() => { setMenu(false); trigger.current?.focus(); }, []);
-  const [touch, setTouch] = useState(Platform.OS !== "web");
-  useEffect(() => watchMedia(Platform.OS, "(hover: none) and (pointer: coarse)", setTouch), []);
+  const touch=useTouch();
+  const {fontSize}=useFlowTheme();
   const look = useMemo(() => ({ c, style, Icon, touch, compact, statusColors: statusPalette(colors), display: control.display }),
     [c, style, Icon, touch, compact, colors, control.display]);
   return <appearance.Provider value={look}>
     <View testID="coco-sidebar-frame" style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: c.surface0 }}>
       {sidebarPressStyle(Platform.OS)}
       {/* Sized like Paseo's own "Workspaces" section label: small, muted, normal weight. */}
-      <View style={{ paddingLeft: 15, paddingRight: 8 }}>
+      <View style={{ paddingLeft: 16, paddingRight: 8 }}>
         <View style={{ minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12, fontWeight: "400" }}>Flow</Text>
+          <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: fontSize.sm, fontWeight: "400" }}>Flow</Text>
           <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={tr("显示偏好")} aria-haspopup="menu"
             aria-expanded={menu} onPress={() => setMenu(value => !value)} testID="coco-display-trigger" style={headerButtonStyle}>
             <Icon name="SlidersHorizontal" size={14} color={c.foregroundMuted}/>
@@ -50,7 +51,7 @@ export function SidebarFrame({ colors, style, Icon, onSettings, children, compac
         </View>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingLeft: 8, paddingRight: 13.33, paddingTop: 4, paddingBottom: 18 }}>{children}</ScrollView>
-      <DisplayMenu {...control} colors={c} Icon={Icon} open={menu} trigger={trigger} close={close} compact={compact} touch={touch} onSettings={onSettings}/>
+      <DisplayMenu {...control} colors={c} Icon={Icon} open={menu} trigger={trigger} close={close} compact={compact} touch={touch}/>
     </View>
   </appearance.Provider>;
 }
@@ -68,10 +69,10 @@ export function SidebarRunGroup({ title, progress, total, detail, collapsed, onT
       style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 8,
         paddingVertical: 8, paddingLeft: 8, paddingRight: 12, borderRadius: 8, opacity: pressed ? 0.65 : 1, backgroundColor: hovered ? statusColors.selected : "transparent" })}>
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 20 }}>{title}</Text>
+        <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 14, lineHeight: 20 }}>{title}</Text>
         {total != null && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <RunProgressBar c={c} counts={progress ?? {}} total={total}/>
-          {!!detail && <Text numberOfLines={1} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 11, lineHeight: 14, fontVariant: ["tabular-nums"] }}>{detail}</Text>}
+          {!!detail && <Text numberOfLines={1} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 14, fontVariant: ["tabular-nums"] }}>{detail}</Text>}
         </View>}
       </View>
       {/* As in Paseo's own group headers, the chevron centres 2 in from the content's end, the rail the row actions sit on. */}
@@ -108,7 +109,7 @@ export function SidebarShowMore({ open, onPress }: { open: boolean; onPress: () 
     <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center" }}>
       <Icon name={open ? "ChevronUp" : "ChevronDown"} size={12} color={c.foregroundMuted}/>
     </View>
-    <Text style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 20 }}>{open ? tr("收起") : tr("显示更多")}</Text>
+    <Text style={{ color: c.foregroundMuted, fontSize: 14, lineHeight: 20 }}>{open ? tr("收起") : tr("显示更多")}</Text>
   </Pressable>;
 }
 
@@ -117,9 +118,9 @@ function DiffLabel({ counts }: { counts: DiffCounts }) {
   const { c, style: s, statusColors } = useSidebarLook();
   const { added, deleted, lfs } = counts, fontDelta = s.fontSize - 14;
   const label = [tr("代码 +{added} −{deleted}",{added,deleted}), !!lfs && tr("LFS 文件 {lfs} 个",{lfs})].filter(Boolean).join(tr("，"));
-  return <Text numberOfLines={1} accessibilityLabel={label} style={{ flexShrink: 1, fontSize: 11 + fontDelta, lineHeight: 14 + fontDelta, color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>
+  return <Text numberOfLines={1} accessibilityLabel={label} style={{ flexShrink: 1, fontSize: 12 + fontDelta, lineHeight: 14 + fontDelta, color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>
     {added || deleted ? <><Text style={{ color: c.statusSuccess }}>+{compactCount(added)}</Text>  <Text style={{ color: c.statusDanger }}>−{compactCount(deleted)}</Text></> : ""}
-    {!!lfs && <Text style={{ color: lfsViolet(statusColors.dim), fontWeight: "700" }}>{added || deleted ? " " : ""}B: {compactCount(lfs)}</Text>}
+    {!!lfs && <Text style={{ color: lfsViolet(statusColors.dim), fontWeight: "500" }}>{added || deleted ? " " : ""}B: {compactCount(lfs)}</Text>}
   </Text>;
 }
 
@@ -138,13 +139,13 @@ function RowTime({ value, color, fontSize }: { value: string; color: string; fon
 }
 // The trunk ends at the last marker, which can sit on a Flow label or at the center of a single-line row.
 const LastNodeTail = createContext<((tail: number | null) => void) | null>(null);
-export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, selected, expandable, expanded, checkingChildren = 0,
+export function SidebarWorkspace({ name, relay, metadata, icon, status, statusLabel, selected, expandable, expanded, checkingChildren = 0,
   onToggle, onOpen, counts, taskCount, diffError, actions, children, inProject = false, timestamp, opening, onFailure, badgeError, visibilityRef, flowState }: {
   name: string; metadata: WorkspaceMetadata; icon: ReactNode; status: WorkspaceIndicator; statusLabel?: string | null;
   selected: boolean; expandable: boolean; expanded: boolean; checkingChildren?: number; onToggle: () => void; onOpen: () => void;
   counts?: DiffCounts | null; taskCount?: number; diffError?: boolean; actions?: WorkspaceActions; children?: ReactNode;
   inProject?: boolean; timestamp?: string | null; opening?: boolean; onFailure?: (message: string) => void; badgeError?: boolean; visibilityRef?:Ref<View>;
-  flowState?: RowState;
+  flowState?: RowState; relay?: string;
 }) {
   const { c, style: s, Icon, statusColors, touch, display } = useSidebarLook();
   const [hover, setHover] = useState(false), [keyboard, setKeyboard] = useState(false), [menu, setMenu] = useState(false);
@@ -163,9 +164,9 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
   const showCounts = display.trailing === "diff" && !!counts;
   const title = display.title === "branch" && metadata.branch ? metadata.branch : name;
   const fontDelta = s.fontSize - 14;
-  const meta = { color: c.foregroundMuted, fontSize: 11 + fontDelta, lineHeight: 14 + fontDelta } as const;
-  const nameStyle = { flex: 1, minWidth: 0, color: c.foreground, fontSize: 13 + fontDelta,
-    fontWeight: "500", lineHeight: 20 + fontDelta } as const;
+  const meta = { color: c.foregroundMuted, fontSize: 12 + fontDelta, lineHeight: 14 + fontDelta } as const;
+  const nameStyle = { flex: 1, minWidth: 0, color: c.foreground, fontSize: 14 + fontDelta,
+    fontWeight: "400", lineHeight: 20 + fontDelta } as const;
   const pointerButton = { width: 18, height: 18, alignItems: "center", justifyContent: "center" } as const;
   function focus(e: FocusEvent) {
     setKeyboard(showsFocusRing(Platform.OS, e.currentTarget));
@@ -181,7 +182,9 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
   const bodyStyle = { flex: 1, minWidth: 0, alignSelf: "stretch", paddingTop: s.padding + (tree ? -1.33 : 0.1), paddingRight: rowEnd, gap: 1.8 } as const;
   const body = <>
     <View style={{ ...line, gap: 8 }}>
-      <Text testID="coco-workspace-title" numberOfLines={1} ellipsizeMode="tail" style={nameStyle}>{title}</Text>
+      <Text testID="coco-workspace-title" numberOfLines={1} ellipsizeMode="tail" style={nameStyle}>
+        {relay && <Text testID="flow-relay-prefix" style={{fontWeight:"500"}}>{relay}{"  "}</Text>}{title}
+      </Text>
       {showMenu ? <View style={{ width: touch ? 24 : 44 }}/> : showCounts ? <View style={{ maxWidth: "55%" }}><DiffLabel counts={counts}/></View> :
         display.trailing === "timestamp" && timestamp && <RowTime value={timestamp} color={meta.color} fontSize={meta.fontSize}/>}
     </View>
@@ -191,7 +194,7 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
         flowState ? <Text testID="coco-flow-state" numberOfLines={1} style={{ ...meta, marginLeft: "auto", flexShrink: 0, color: statusColors[flowState.status] }}>{flowState.state}</Text> :
         managed && !tree && <Text numberOfLines={1} style={meta}>{tr("任务：{taskCount}",{taskCount})}</Text>}
       {badgeError && <Text numberOfLines={1} style={{ ...meta, color: c.statusWarning }}>{tr("Flow 状态暂不可用")}</Text>}
-      {display.trailing === "diff" && diffError && <Text numberOfLines={1} style={{ color: c.statusWarning, fontSize: 10 }}>{tr("更改读取失败")}</Text>}
+      {display.trailing === "diff" && diffError && <Text numberOfLines={1} style={{ color: c.statusWarning, fontSize: 12 }}>{tr("更改读取失败")}</Text>}
     </View>
   </>;
   return <View ref={visibilityRef} collapsable={false}>
@@ -217,7 +220,7 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
           </Pressable>
         </View>}
       </View>
-      {disclosure && expanded && <View style={{ marginRight: 8.33, marginTop: 3, minWidth: 0,
+      {disclosure && expanded && <View style={{ marginRight: 8.33, marginTop: 4, minWidth: 0,
         minHeight: checkingChildren ? checkingChildren * nodeMinHeight(s) + (checkingChildren - 1) * nodeSpacing : undefined }}>
         {checkingChildren ? <SidebarAgentNotice>{tr("正在读取子会话…")}</SidebarAgentNotice> :
           <LastNodeTail.Provider value={setLastTail}>{children}</LastNodeTail.Provider>}
@@ -232,6 +235,6 @@ export function SidebarWorkspace({ name, metadata, icon, status, statusLabel, se
 
 export function SidebarAgentNotice({ warning, children }: { warning?: boolean; children: ReactNode }) {
   const { c, style } = useSidebarLook();
-  return <Text style={warning ? { marginLeft: style.indent, color: c.statusWarning }
-    : { paddingLeft: style.indent + 22, fontSize: 12, color: c.foregroundMuted }}>{children}</Text>;
+  return <Text style={warning ? { marginLeft: sidebarIconGap, fontSize:style.fontSize, color: c.statusWarning }
+    : { paddingLeft: sidebarIconGap * 2 + projectTileSize, fontSize: style.fontSize-2, color: c.foregroundMuted }}>{children}</Text>;
 }

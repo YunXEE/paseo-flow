@@ -1,4 +1,5 @@
-import { Text, View } from "react-native";
+import { Text } from "./flow-theme";
+import { View } from "react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { openExternalUrl, useHosts } from "@getpaseo/plugin/client";
 import { copyText } from "@getpaseo/plugin/client/ui";
@@ -93,7 +94,7 @@ function ExternalWebhookActions({ c, host, remote, target, source, mode, refresh
     {address.isPending && <Label c={c} muted>{tr("正在获取接收地址…")}</Label>}
     {url && <>
       <Label c={c} muted>{tr("接收地址")}</Label>
-      <Text selectable style={{ color: c.foreground, fontSize: 13 }}>{url}</Text>
+      <Text selectable style={{ color: c.foreground, fontSize: 14 }}>{url}</Text>
       {url.startsWith("http://127.0.0.1:") && <Label c={c} muted>
         {source.kind === "github" ? tr("在 GitHub 填写公网 HTTPS 地址，将同一路径转发到这里。") : tr("其他设备投递时，将 HTTPS 入口的同一路径转发到这里。")}
       </Label>}

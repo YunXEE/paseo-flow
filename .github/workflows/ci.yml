@@ -78,6 +78,8 @@ jobs:
         run: $NPM run typecheck
       - name: test
         run: $NPM test
+      - name: Check automatic release policy
+        run: node --test scripts/release-source.test.mjs
 
   package:
     name: package
@@ -146,8 +148,9 @@ jobs:
           check(lock.packages?.[""]?.version === version, `package-lock.json packages[""].version is ${lock.packages?.[""]?.version}`);
           const flowVersion = `export const flowVersion = "${version}";`;
           check(text("shared/flow-replica.ts").includes(flowVersion), "shared/flow-replica.ts flowVersion differs from package.json");
-          for (const readme of ["README.md", "README.zh-CN.md"])
-            check(text(readme).includes(`--ref v${version}`), `${readme} does not install v${version}`);
+          const npmInstall = `paseo plugin install npm:${source.name}@${version}`;
+          const checkReadme = file => check(text(file).split(/\r?\n/).includes(npmInstall), `${file} must include ${npmInstall}`);
+          for (const readme of ["README.md", "README.zh-CN.md"]) checkReadme(readme);
           const branch = env.EVENT === "pull_request" ? env.HEAD_REF : env.REF.replace(/^refs\/heads\//, "");
           const branchVersion = /^dev\/(\d+\.\d+\.\d+)$/.exec(branch)?.[1];
           check(!branchVersion || branchVersion === version, `branch ${branch} expects version ${branchVersion}, package.json has ${version}`);
@@ -201,7 +204,7 @@ jobs:
           for (const entry of entries.filter(entry => entry.startsWith("package/node_modules/")))
             check(bundledDirs.some(dir => entry.startsWith(dir)), `unexpected file ${entry}`);
           check(text(packed("shared/flow-replica.ts")).includes(flowVersion), "flowVersion in the tarball differs");
-          check(text(packed("README.md")).includes(`--ref v${version}`), "README.md in the tarball does not install this version");
+          checkReadme(packed("README.md"));
 
           if (problems.length) {
             for (const problem of problems) console.log(`::error::${problem}`);
