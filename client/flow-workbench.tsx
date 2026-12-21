@@ -14,10 +14,12 @@ import { FlowLibrary } from "./flow-library";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { RunRoom } from "./flow-run";
 import { RunGraphPane } from "./flow-run-graph";
+import { RunGeneralSettings } from "./flow-run-editor";
+import { useRunSelection } from "./flow-run-selection";
 import { InspectorDivider } from "./flow-divider";
 import { runTaskWidth } from "./flow-pane-layout";
 import { flowRoomQuery } from "./flow-room-query";
-import { Button, Dialog, Field, Group, Row, key, useFailure } from "./flow-ui";
+import { Button, Dialog, Field, Group, PageHeader, key, useFailure } from "./flow-ui";
 import { createDraft, forgetDraft, rememberDraft, restoreDraft, type DraftRestore } from "./flow-drafts";
 import { useFlowDrafts } from "./flow-draft-storage";
 import { tr, trText, useLocale } from "./i18n";
@@ -52,7 +54,10 @@ export function WorkbenchScreen(p:Props) {
  */
 function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:string}) {
   const c=theme.colors;
-  const [task,showTask]=useState(false);
+  const [task,showTask]=useState(false),[general,showGeneral]=useState(false);
+  // Picking another node brings its Flow task back.
+  const picked=useRunSelection(host.id,runId,()=>undefined);
+  useEffect(()=>showGeneral(false),[picked]);
   const settings=useSettings(editorSettings);
   const [page,setPage]=useState(0),[dragged,setDragged]=useState<number|null>(null);
   const lastWidth=useRef<number|null>(null);
@@ -77,14 +82,14 @@ function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:stri
   return <View onLayout={e=>{const next=e.nativeEvent.layout.width;setPage(old=>Math.abs(old-next)<1?old:next);}}
     style={{flex:1,minWidth:0,flexDirection:"row",backgroundColor:c.surface0}}>
     <View style={{flex:1,minWidth:0}}>
-      <View style={{flexDirection:"row",alignItems:"center",gap:8,paddingVertical:12,paddingHorizontal:16,borderBottomWidth:1,borderColor:c.border}}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{flex:1,minWidth:0,color:c.foreground,fontSize:14,lineHeight:20}}>{name??""}</Text>
-        <Button c={c} tone="ghost" icon="MessageSquare" title={tr("返回库")} onPress={library}/>
-      </View>
+      {/* The template's header too: 「返回库」, the name, then 通用设置, which takes the Flow task's place while it's on. */}
+      <PageHeader c={c} title={name??""} onBack={library} actions={<Button c={c} testID="flow-open-general" size="sm" tone="ghost"
+        icon="SlidersHorizontal" title={tr("通用设置")} active={general} onPress={()=>showGeneral(!general)}/>}/>
       <RunGraphPane c={c} host={host.id} runId={runId}/>
     </View>
     <View testID="flow-run-task" style={{width:taskWidth,minHeight:0,borderLeftWidth:1,borderColor:c.border}}>
-      <RunRoom openAgent={navigation?.openAgent} c={c} runId={runId} host={host.id} graphBeside/>
+      {general?<RunGeneralSettings c={c} host={host.id} runId={runId} close={()=>showGeneral(false)}/>:
+        <RunRoom openAgent={navigation?.openAgent} c={c} runId={runId} host={host.id} graphBeside/>}
       {/* The grip sits on the border, so dragging it moves the line between the graph and the task. */}
       <View style={{position:"absolute",left:-7,top:0,bottom:0,zIndex:2}}>
         <InspectorDivider c={c} width={taskWidth} style={{flex:1}}
@@ -198,16 +203,17 @@ function Workbench({client,...props}:Props) {
       busy(false);
     }
   }
-  return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
-    <View style={{paddingHorizontal:8,paddingVertical:6,borderBottomWidth:1,borderColor:c.border,gap:8}}>
-      <Row><Button c={c} title={tr("返回库")} tone="ghost" icon="ChevronLeft" onPress={()=>guard(library)}/></Row>
+  const back=()=>guard(library), editing=!opening&&!stale&&!!graph;
+  const messages=(notice||(dirty&&!!drafts.error)||ws.error||error)&&<View style={{paddingHorizontal:8,paddingVertical:6,borderBottomWidth:1,borderColor:c.border,gap:8}}>
       {notice&&<View style={{flexDirection:"row",alignItems:"center",gap:8}}>
         <Text style={{flex:1,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{draftNoticeText(notice,!!graph)}</Text>
         {notice.kind==="unreadable"?<Button c={c} size="sm" tone="outline" title={tr("丢弃草稿")} onPress={()=>{forgetDraft(host.id,notice.flow);setNotice(null);}}/>:
           <Button c={c} size="sm" tone="outline" title={notice.saved?tr("放弃未保存的修改"):tr("丢弃草稿")} onPress={()=>discard(notice.flow,notice.saved)}/>}</View>}
       {dirty&&!!drafts.error&&<Text style={{color:c.statusWarning}}>{tr("这台设备暂时无法写入草稿（{error}）。刷新或关闭应用前请先保存。",{error:trText(drafts.error)})}</Text>}
       {(ws.error||error)&&<Text selectable style={{color:c.statusDanger}}>{error||trText(ws.error?.message)}</Text>}
-    </View>
+    </View>;
+  return <View ref={ref} collapsable={false} style={{flex:1,minWidth:0,backgroundColor:c.surface0}}>
+    {!editing&&<><PageHeader c={c} title={graph?.name??""} onBack={back}/>{messages}</>}
     {next&&<Dialog c={c} title={tr("画布有未保存的修改")} message={tr("草稿会保留在这台设备上。")} onClose={()=>setNext(null)}
       actions={[{title:tr("继续编辑"),onPress:()=>setNext(null)},
         {title:tr("放弃修改并返回"),tone:"outline",onPress:()=>{setNext(null);if(graph)forgetDraft(host.id,graph.id);mark(false);next();}},
@@ -221,8 +227,8 @@ function Workbench({client,...props}:Props) {
       message={tr("这份草稿{v}（{v2}），库中现在是 v{revision}。打开草稿后保存，会用草稿替换 v{revision}。",{v:(stale.draft.base?tr("基于 v{base}",{base:stale.draft.base}):tr("在首次保存前创建")),v2:savedTime(stale.draft.savedAt),revision:stale.saved.revision})}
       actions={[{title:tr("丢弃草稿，打开 v{revision}",{revision:stale.saved.revision}),tone:"outline",onPress:()=>dropStale(stale)},
         {title:tr("打开草稿"),tone:"primary",onPress:()=>openStale(stale)}]}/>:
-    graph?<View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:6}}>
-      <FlowEditor key={graph.id+":"+generation} c={c} host={host.id} drawing={graph} update={edit} workspaces={ws.data??[]}
+    graph?<View style={{flex:1,minHeight:0,minWidth:0}}>
+      <FlowEditor key={graph.id+":"+generation} c={c} host={host.id} drawing={graph} update={edit} workspaces={ws.data??[]} onBack={back} notices={messages}
         dirty={dirty} saving={working} onSave={()=>void commit(false)} preferredWidth={settings.status==="ready"?settings.values.inspectorWidth:484}
         rememberWidth={width=>{if(settings.status==="ready")void settings.save({...settings.values,inspectorWidth:width},settings.revision);}}
         profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:trText(profiles.error?.message),refresh:()=>void profiles.refetch()}} actions={<>

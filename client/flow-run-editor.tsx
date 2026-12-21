@@ -1,6 +1,6 @@
 import { Text } from "./flow-theme";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
 import { homeHost } from "./owner-rpc";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +11,9 @@ import { FlowEditor } from "./flow-editor";
 import { selectRunNode, useRunSelection } from "./flow-run-selection";
 import { links } from "./flow-geometry";
 import { hasRunGraphChanges, rebaseRunDraft, runGraphChanges } from "./flow-run-draft";
-import { Button, key, runStatusLabel, useFailure, type Colors } from "./flow-ui";
+import { Button, Label, key, runStatusLabel, useFailure, type Colors } from "./flow-ui";
+import { OverviewFields } from "./flow-overview-fields";
+import { flowRoomQuery } from "./flow-room-query";
 import type { ProfileList } from "./flow-node-form";
 import { useFlowWorkspaces } from "./flow-workspaces";
 import { tr, trText } from "./i18n";
@@ -127,7 +129,8 @@ export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promis
     }
   }
   const counts = [changes.nodes.length && tr("{v} 个新节点",{v:changes.nodes.length}), changes.links.length && tr("{v} 条新连线",{v:changes.links.length}),
-    changes.moves.length && tr("{v} 处位置调整",{v:changes.moves.length}), changes.updates?.length && tr("{v} 个节点设置",{v:changes.updates.length})].filter(Boolean);
+    changes.moves.length && tr("{v} 处位置调整",{v:changes.moves.length}), changes.updates?.length && tr("{v} 个节点设置",{v:changes.updates.length}),
+    changes.overview && tr("通用设置有修改")].filter(Boolean);
   const destinations = new Set(links(graph.nodes).map(edge => edge.target));
   const roots = changes.nodes.filter(node => !destinations.has(node.id)).length;
   const closed = run.status === "closed" || run.status === "closing";
@@ -179,4 +182,30 @@ export function RunGraphEditor({c, host, run, onApplied, viewKey, onOpenNode}: P
       {!!edit.error && <Text selectable style={{color:c.statusDanger}}>{edit.error}</Text>}
     </FlowEditor>
   </View>;
+}
+
+/**
+ * A run's 通用设置 on the run page, in place of its Flow task. Changes join the run's graph draft and take effect with
+ * 「应用到本次运行」: tasks that start afterwards open with the new goal, and running ones keep the brief they began with.
+ */
+export function RunGeneralSettings({c, host, runId, close}: {c: Colors; host: string; runId: string; close: () => void}) {
+  const get = useRpc(getRun);
+  const q = useQuery({...flowRoomQuery(host, runId, () => get({run:runId})), retry:false});
+  return <View testID="flow-run-general" style={{flex:1, minHeight:0, minWidth:0, backgroundColor:c.surface0}}>
+    {q.data ? <RunOverview c={c} host={host} run={q.data} onApplied={() => q.refetch()} close={close}/> :
+      <View style={{padding:16}}><Label c={c} muted>{trText(q.error?.message) || tr("读取运行图…")}</Label></View>}
+  </View>;
+}
+
+function RunOverview({c, host, run, onApplied, close}: {c: Colors; host: string; run: Run; onApplied: () => Promise<unknown>; close: () => void}) {
+  const edit = useRunGraphDraft(host, run, onApplied);
+  const readProfiles = useRpc(profilesRpc);
+  const profiles = useQuery({
+    queryKey:["flow-native-profiles", host], queryFn:() => readProfiles({}), staleTime:15000, retry:false,
+  });
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16, gap:16}}>
+    <OverviewFields c={c} graph={edit.graph} readOnly={edit.readOnly} back={close} backTitle={tr("返回任务")} change={next => edit.update(next)}
+      profiles={{choices:profiles.data ?? [], loading:profiles.isFetching, error:trText(profiles.error?.message), refresh:() => void profiles.refetch()}}/>
+    <Label c={c} muted>{edit.readOnly ? edit.summary : tr("改完点运行图下方的「应用到本次运行」。之后启动的节点使用新的目标和建议，正在运行的节点不受影响。")}</Label>
+  </ScrollView>;
 }

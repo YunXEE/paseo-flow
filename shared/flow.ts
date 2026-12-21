@@ -214,9 +214,19 @@ const attachmentSchema = z.object({ source:id, port:outputSchema });
 export type Attachment = z.infer<typeof attachmentSchema>;
 const linkSchema = attachmentSchema.extend({target:id}).strict();
 const moveSchema = z.object({node:id, fromX:coordinate, fromY:coordinate, x:coordinate, y:coordinate}).strict();
+// 通用设置: the goal every task starts with and the profiles a node encouraged to delegate may pick.
+export const runOverviewSchema = z.object({ goal:z.string().max(4000).optional(), suggestedSubagents:suggestedSubagentsSchema.optional() }).strict();
+export type RunOverview = z.infer<typeof runOverviewSchema>;
+/** A graph's 通用设置 with empty values left out, so an empty goal and no goal compare equal. */
+export function runOverview(graph: RunOverview): RunOverview {
+  const goal = graph.goal?.trim() ? graph.goal : undefined, items = graph.suggestedSubagents ?? [];
+  return {...(goal && {goal}), ...(items.length && {suggestedSubagents:items.map(({profileId, purpose}) => ({profileId, ...(purpose && {purpose})}))})};
+}
+export const sameRunOverview = (a: RunOverview, b: RunOverview) => JSON.stringify(runOverview(a)) === JSON.stringify(runOverview(b));
 export const runGraphEditSchema = z.object({
   request:id, nodes:z.array(nodeSchema).max(maxFlowNodes), links:z.array(linkSchema).max(maxFlowNodes * 128), moves:z.array(moveSchema).max(maxFlowNodes),
   updates:z.array(z.object({node:id, before:nodeSettingsSchema, after:nodeSettingsSchema}).strict()).max(maxFlowNodes).optional(),
+  overview:z.object({before:runOverviewSchema, after:runOverviewSchema}).strict().optional(),
 }).strict();
 export type RunGraphEdit = z.infer<typeof runGraphEditSchema>;
 export const drawingSchema = z.object({ id, project: id.optional(), name: z.string().trim().min(1).max(100), revision: z.number().int().nonnegative(),

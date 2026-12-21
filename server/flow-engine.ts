@@ -4,7 +4,7 @@ import { deliveredOutputs, forwardPredecessors } from "../shared/flow-topology";
 import { mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordCompletion, settleArchives } from "./flow-delivery-review";
 import {
   drawingEntries, progressKey, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
-  canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, sameNodeSettings, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
+  canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, runOverview, sameNodeSettings, sameRunOverview, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
   assignOwners, attentionKind, attentionLabels, crossingsInFlight, isHomeCopy, ownsNode, reachableNodes, unreachableNodes,
   type Attachment, type Crossing, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type MessageRef, type OutputPort,
   type Replica, type Run, type RunGraphEdit, type RunSummary,
@@ -364,7 +364,8 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
   if (run.status !== "active" && run.status !== "ready") throw Error("本次运行已结束，无法修改运行图");
   const edit = normalizeIncrement(runGraphEditSchema.parse(input));
   const updates = edit.updates ?? [];
-  if (!edit.nodes.length && !edit.links.length && !edit.moves.length && !updates.length) throw Error("没有可应用的运行图修改");
+  if (!edit.nodes.length && !edit.links.length && !edit.moves.length && !updates.length && !edit.overview) throw Error("没有可应用的运行图修改");
+  if (edit.overview && !sameRunOverview(run.graph, edit.overview.before)) throw Error("通用设置已在别处更新，请刷新运行图");
 
   const nodes = new Map(run.graph.nodes.map(n => [n.id, n]));
   const updated = new Set<string>();
@@ -408,7 +409,14 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
     nodes.set(source.id, next);
     links.push(link);
   }
-  const graph = {...run.graph, nodes:withRelayWorkspaces([...nodes.values()])};
+  const graph: Drawing = {...run.graph, nodes:withRelayWorkspaces([...nodes.values()])};
+  // Tasks that start after this edit open with the new goal; running ones keep the brief they began with.
+  const overview = edit.overview && [runOverview(run.graph), runOverview(edit.overview.after)] as const;
+  if (overview) {
+    delete graph.goal;
+    delete graph.suggestedSubagents;
+    Object.assign(graph, overview[1]);
+  }
   validateDrawingTopology(graph);
   validateRelays(graph.nodes);
   const owners = placeNodes(run, graph.nodes);
@@ -430,6 +438,8 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
   if (updated.size) changes.push("修改 " + updated.size + " 个未开始节点");
   if (links.length) changes.push("新增 " + links.length + " 条连线");
   if (positionChanges) changes.push("调整 " + positionChanges + " 个节点的位置");
+  if (overview && overview[0].goal !== overview[1].goal) changes.push("更新 Flow 目标");
+  if (overview && JSON.stringify(overview[0].suggestedSubagents) !== JSON.stringify(overview[1].suggestedSubagents)) changes.push("更新建议子代理");
   if (changes.length) append(run, "system", "Flow", "更新运行图 · " + changes.join("，"));
   // A new link back to a delivered task makes it reachable again.
   settleArchives(run, reachableNodes(run));

@@ -23,7 +23,7 @@ export const SettingsRow=({label,error,children})=>h("div",null,label,error,chil
 export const SettingsSwitch=({label,value,disabled,onValueChange})=>h("button",{"aria-label":label,disabled,onClick:()=>onValueChange(!value)},String(value));
 export const SettingsAction=()=>null, SettingsSelect=()=>null;
 const c={surface0:"#fff",surface1:"#fafafa",surface2:"#eee",foreground:"#222",foregroundMuted:"#777",border:"#ddd",accent:"#20744a",statusSuccess:"#20744a"};
-let OverviewFields,RenameFlow,ProjectSettings,GuidanceFields,RunChat,ChatComposer,theme,ui;
+let OverviewFields,RenameFlow,ProjectSettings,GuidanceFields,RunChat,ChatComposer,FlowEditor,theme,ui;
 before(async()=>{
   const loader=registerHooks({resolve(specifier,context,next){
     if(specifier==="@getpaseo/plugin/client/ui" ||
@@ -39,6 +39,7 @@ before(async()=>{
     ({GuidanceFields}=await import("../client/flow-guidance-fields.tsx"));
     ({RunChat}=await import("../client/flow-run-chat.tsx"));
     ({ChatComposer}=await import("../client/flow-chat-composer.tsx"));
+    ({FlowEditor}=await import("../client/flow-editor.tsx"));
   }finally{loader.deregister();}
 });
 function mount(t,component){
@@ -178,6 +179,36 @@ test("群聊从完整历史检索内容或作者，定位自动展开，返回�
   assert.match(doc.body.textContent,/窄屏复验通过/);
   click("检索");input("搜索群聊","#79");click("定位到消息 #79");
   assert.match(doc.body.textContent,/第 78 条/);assert.doesNotMatch(doc.body.textContent,/窄屏复验通过/);
+});
+
+test("模板和运行页共用一行页头：返回库在前，名称居中，操作在同一行末尾",t=>{
+  let backs=0;
+  const graph={id:"g",name:"CoCoFlow 0.4.12",revision:29,entry:null,nodes:[]};
+  const profiles={choices:[],loading:false,refresh:()=>{}};
+  const {doc,click}=mount(t,()=>h(FlowEditor,{c,host:"h",drawing:graph,update:()=>{},workspaces:[],profiles,dirty:false,saving:false,onSave:()=>{},
+    onBack:()=>backs++,notices:h("p",{"data-testid":"notice"},"草稿提示"),actions:h("button",{"aria-label":"运行此 Flow"},"运行此 Flow")}));
+  const headers=doc.querySelectorAll('[data-testid="flow-page-header"]');
+  assert.equal(headers.length,1);
+  const order=[...headers[0].querySelectorAll('[aria-label]')].map(n=>n.getAttribute("aria-label"));
+  assert.deepEqual(order.filter(l=>["返回库","重命名 Flow","通用设置","运行此 Flow"].includes(l)),["返回库","重命名 Flow","通用设置","运行此 Flow"]);
+  assert.match(headers[0].textContent,/CoCoFlow 0\.4\.12/);
+  // The notices sit under the header, and nothing else repeats the name or 返回库.
+  assert.equal(headers[0].nextElementSibling.getAttribute("data-testid"),"notice");
+  assert.equal(doc.querySelectorAll('[aria-label="返回库"]').length,1);
+  assert.equal(doc.body.textContent.split("CoCoFlow 0.4.12").length,2);
+  click("返回库");assert.equal(backs,1);
+});
+
+test("运行中的通用设置可只读回看：目标原文、建议子代理和用途，没有编辑控件",t=>{
+  let backs=0;
+  const graph={id:"g",name:"Test",entry:null,nodes:[],revision:1,goal:"迁移动画\n保留接线",suggestedSubagents:[{profileId:"a",purpose:"读日志"}]};
+  const profiles={choices:[{id:"a",name:"Lemon Tea",provider:"codex"}],loading:false,refresh:()=>{}};
+  const {doc,field,click}=mount(t,()=>h(OverviewFields,{c,profiles,graph,readOnly:true,back:()=>backs++,backTitle:"返回任务",change:assert.fail}));
+  assert.equal(doc.querySelector('[data-testid="flow-goal"]').textContent,"迁移动画\n保留接线");
+  assert.equal(field("Flow 目标"),null);
+  assert.match(doc.body.textContent,/Lemon Tea读日志/);
+  for(const name of ["选择建议子代理","编辑 Lemon Tea 的用途","移除 Lemon Tea"])assert.equal(field(name),null,name);
+  click("返回任务");assert.equal(backs,1);
 });
 
 test("@ 名单首行写「全员」不带 @，和下面按名字列出的会话一致",t=>{

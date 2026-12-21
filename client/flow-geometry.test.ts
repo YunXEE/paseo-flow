@@ -133,6 +133,27 @@ test("新根、汇合和旧节点坐标计入运行增量，独立节点定义�
   const concurrent={...latest,nodes:latest.nodes.map(n=>({...n,name:"另一位用户已改名"}))};
   assert.deepEqual(rebaseRunDraft(concurrent,renamed),concurrent);
 });
+test("运行中改通用设置计入运行增量，空目标等于未填写，合并时别处的修改优先",()=>{
+  const original={...graph,goal:"旧目标"};
+  const draft={...original,goal:"新目标",suggestedSubagents:[{profileId:"reader",purpose:""}]};
+  const changes=runGraphChanges(original,draft);
+  assert.deepEqual(changes.overview,{before:{goal:"旧目标"},after:{goal:"新目标",suggestedSubagents:[{profileId:"reader"}]}});
+  assert.equal(runGraphChanges({...graph,goal:""},{...graph,goal:"  ",suggestedSubagents:[]}).overview,undefined);
+  // A node moved elsewhere keeps its new place, and the draft's goal lands on it.
+  const latest={...original,nodes:[{...original.nodes[0],x:40},...original.nodes.slice(1)]};
+  const merged=rebaseRunDraft(latest,changes);
+  assert.equal(merged.goal,"新目标");
+  assert.deepEqual(merged.suggestedSubagents,[{profileId:"reader"}]);
+  assert.equal(merged.nodes[0].x,40);
+  // The goal changed elsewhere in the meantime: the latest stays, and nothing is left to apply.
+  const elsewhere={...latest,goal:"别处的目标"};
+  assert.equal(rebaseRunDraft(elsewhere,changes).goal,"别处的目标");
+  assert.equal(runGraphChanges(elsewhere,rebaseRunDraft(elsewhere,changes)).overview,undefined);
+  // Clearing the goal drops it from the graph.
+  const clearing=runGraphChanges(original,{...original,goal:undefined});
+  assert.deepEqual(clearing.overview,{before:{goal:"旧目标"},after:{}});
+  assert.equal("goal" in rebaseRunDraft(original,clearing),false);
+});
 test("连线箭头按全长居中，回线朝左，中点在折角时沿下一段",()=>{
   assert.deepEqual(arrowAtMidpoint([{x:0,y:10},{x:130,y:10}]),{x:65,y:10,dx:1,dy:0});
   assert.deepEqual(arrowAtMidpoint([{x:120,y:10},{x:120,y:30},{x:10,y:30},{x:10,y:70}]),{x:55,y:30,dx:-1,dy:0});

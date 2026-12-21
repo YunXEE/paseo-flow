@@ -398,7 +398,7 @@ test("直接应用本轮交付要求，无需填写原因，旧候选和旧版�
   assert.equal(f.run().states.B.visit,1);
 });
 
-test("Flow 目标按需读取当次快照，不进入启动消息和群聊上下文",async t=>{
+test("Flow 目标写在每个任务说明最前面，按需读取当次快照，不进入群聊上下文",async t=>{
   const f=await fixture(t,[agentNode("A"),agentNode("B")],["A","B"]);
   const goal="验证所有动画替换后的行为保持一致";
   const a=f.id("A");
@@ -410,8 +410,9 @@ test("Flow 目标按需读取当次快照，不进入启动消息和群聊上下
   assert.throws(()=>rt.readOverview("unbound"),/绑定/);
   assert(!JSON.stringify(flowChatPage(f.run(),"A",0)).includes(goal));
   assert.deepEqual(rt.readOverview(f.id("B")),{goal});
-  for(const id of [a,f.id("B")])assert(f.sent.some(m=>m.agent===id));
-  assert(f.sent.every(m=>!m.text.includes(goal)));
+  for(const id of [a,f.id("B")])assert.match(f.sent.find(m=>m.agent===id)!.text,new RegExp("^Flow 目标：\\n"+goal+"\\n流程触发 · "));
+  // Only the opening brief carries it, once per task.
+  assert.equal(f.sent.filter(m=>m.text.includes(goal)).length,2);
 });
 
 test("直接上游一次列清单，原件按需取回，重试、旧游标和未读均不影响交付",async t=>{

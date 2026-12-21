@@ -295,6 +295,36 @@ test("追加与交付串行，重试和重开只派发一次，另一客户端�
   await reopened.report(restored.states.follow.agentId!,1,"完成",false);
   assert.equal(reopened.store.run(id).states.audit.phase,"blocked");
 });
+test("Flow 目标放在每个任务说明最前面，运行中改通用设置只影响之后启动的节点",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-goal-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,"state.json"),host=native(dir);
+  const runtime=new FlowRuntime(new FlowStore(file));runtime.attach(host.api);t.after(()=>runtime.dispose());
+  const template=runtime.save({...graph({...work("spec"),deliverables:[]}),goal:"迁移动画并保持接线"});
+  const id=await runtime.start(template.id,template.revision,"goal");
+  const briefs=(agent:string)=>host.sent.filter(m=>m.id===agent).map(m=>m.text);
+  const first=runtime.store.run(id).states.spec.agentId!;
+  assert.match(briefs(first)[0],/^Flow 目标：\n迁移动画并保持接线\n流程触发 · Flow「示例」/);
+  const before={goal:"迁移动画并保持接线"}, after={goal:"只核对接线",suggestedSubagents:[{profileId:"standard",purpose:"读日志"}]};
+  await assert.rejects(runtime.applyGraph(id,{request:"stale",nodes:[],links:[],moves:[],overview:{before:{goal:"旧目标"},after}}),/通用设置已在别处更新/);
+  await runtime.applyGraph(id,{request:"goal",moves:[],links:[],nodes:[{...work("check"),deliverables:[]}],overview:{before,after}});
+  await runtime.tick();
+  const run=runtime.store.run(id);
+  assert.equal(run.graph.goal,"只核对接线");
+  assert.deepEqual(run.graph.suggestedSubagents,after.suggestedSubagents);
+  assert(run.messages.some(m=>m.text==="更新运行图 · 新增 1 个节点，更新 Flow 目标，更新建议子代理"));
+  // A task that starts after the edit opens with the new goal; the running one is not sent it again.
+  assert.match(briefs(run.states.check.agentId!)[0],/^Flow 目标：\n只核对接线\n流程触发 · /);
+  assert.deepEqual(briefs(first).filter(text=>text.includes("Flow 目标")),[briefs(first)[0]]);
+  assert.equal(runtime.readOverview(first).goal,"只核对接线");
+  // An empty goal leaves the brief as it was.
+  await runtime.applyGraph(id,{request:"clear",nodes:[{...work("plain"),deliverables:[]}],links:[],moves:[],overview:{before:after,after:{}}});
+  await runtime.tick();
+  const cleared=runtime.store.run(id);
+  assert.equal(cleared.graph.goal,undefined);
+  assert.equal(cleared.graph.suggestedSubagents,undefined);
+  assert.match(briefs(cleared.states.plain.agentId!)[0],/^流程触发 · /);
+});
 test("全图一次接入独立任务和共同后继，主机重开后保留 Profile、历史和派发次数",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"flow-full-graph-"));
   t.after(()=>rm(dir,{recursive:true,force:true}));
@@ -764,7 +794,9 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.deepEqual(parallel[1],parallel[0]);
   assert.deepEqual(target.createdIn,["remote-existing"]);
   assert.deepEqual(createdWorkspaces,[]);
-  assert(target.sent.every(message=>!/用户指定在原工作区检查|相邻节点|只读查询目标|提取证据/.test(message.text)));
+  assert(target.sent.every(message=>!/用户指定在原工作区检查|相邻节点|提取证据/.test(message.text)));
+  // The executing host opens the task with the goal the job carried.
+  assert.match(target.sent[0].text,/^Flow 目标：\n只读查询目标\n流程触发 · /);
   assert.deepEqual(worker.flow.readOverview(first.agent),{goal:"只读查询目标",suggestedSubagents:saved.suggestedSubagents});
   assert(worker.flow.store.run(parallel[0].binding!.workerRun).decisions?.some(d=>d.text==="用户指定在原工作区检查"));
   assert(target.sent.every(message=>!message.text.includes("开工前请对齐范围")));

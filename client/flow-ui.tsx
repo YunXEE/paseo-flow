@@ -219,6 +219,21 @@ export function useFailure() {
  * Paseo's menu card, for a list that stays put, such as the @ list over the chat box. Menus that open from a button
  * use Popover, which draws the same card.
  */
+/**
+ * The top of a Flow opened from the library, a template and a run alike: 「返回库」 first, then the Flow's name and what
+ * follows it, and the page's actions at the end of the same row.
+ */
+export function PageHeader({c,title,onBack,titleTrailing,actions}:{c:Colors;title:string;onBack:()=>void;titleTrailing?:ReactNode;actions?:ReactNode}) {
+  return <View testID="flow-page-header" style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:8,rowGap:6,
+    paddingVertical:8,paddingHorizontal:8,borderBottomWidth:1,borderColor:c.border}}>
+    <Button c={c} tone="ghost" icon="ChevronLeft" title={tr("返回库")} onPress={onBack}/>
+    <View style={{flexDirection:"row",alignItems:"center",flexGrow:1,flexShrink:1,flexBasis:170,minWidth:120,gap:4}}>
+      <Text accessibilityRole="header" numberOfLines={1} style={{flexShrink:1,minWidth:0,color:c.foreground,fontWeight:"500",fontSize:16,lineHeight:22}}>{title}</Text>
+      {titleTrailing}
+    </View>
+    {actions&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8,marginLeft:"auto",maxWidth:"100%"}}>{actions}</View>}
+  </View>;
+}
 export function Menu({c,children,label,style}:{c:Colors;children:ReactNode;label?:string;style?:StyleProp<ViewStyle>}) {
   const dim=tokens(c).dim;
   return <View accessibilityRole="menu" accessibilityLabel={label} style={[{paddingVertical:4,borderRadius:8,borderWidth:1,borderColor:tokens(c).outline,

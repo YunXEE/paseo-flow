@@ -12,9 +12,12 @@ type OverviewProps = {
   profiles: ProfileList;
   change: (graph: Drawing, group?: string) => void;
   back?: () => void;
+  backTitle?: string;
+  /** An ended run, or one another host started: the settings read back without controls. */
+  readOnly?: boolean;
 };
 
-export function OverviewFields({c,graph,profiles,change,back}: OverviewProps) {
+export function OverviewFields({c,graph,profiles,change,back,backTitle,readOnly=false}: OverviewProps) {
   const [editing,setEditing] = useState<{id:string;purpose:string}>();
   const items = graph.suggestedSubagents ?? [];
   const names = new Map(profiles.choices.map(p=>[p.id,p.name]));
@@ -37,15 +40,19 @@ export function OverviewFields({c,graph,profiles,change,back}: OverviewProps) {
   }
   return <View testID="flow-general-settings" style={{gap:16}}>
     <SectionHeader c={c} title={tr("通用设置")} trailing={back&&
-      <Button c={c} tone="ghost" size="sm" title={tr("返回节点")} onPress={back}/>}/>
-    <Field c={c} title={tr("Flow 目标")} value={graph.goal??""} autoGrow minHeight={88} maxLength={4000}
-      hint={tr("这张图要达成什么目标？")} onChange={goal=>change({...graph,goal:goal||undefined},"goal")}/>
+      <Button c={c} tone="ghost" size="sm" title={backTitle??tr("返回节点")} onPress={back}/>}/>
+    {readOnly?<View style={{gap:8}}>
+      <Text style={{color:c.foregroundMuted,fontSize:14,lineHeight:20}}>{tr("Flow 目标")}</Text>
+      <Text testID="flow-goal" selectable style={{color:graph.goal?.trim()?c.foreground:c.foregroundMuted,fontSize:14,lineHeight:20}}>{graph.goal?.trim()||tr("未填写")}</Text>
+    </View>:<Field c={c} title={tr("Flow 目标")} value={graph.goal??""} autoGrow minHeight={88} maxLength={4000}
+      hint={tr("这张图要达成什么目标？每个节点的任务说明都从它开始。")} onChange={goal=>change({...graph,goal:goal||undefined},"goal")}/>}
     <View style={{gap:12,borderTopWidth:1,borderColor:c.border,paddingTop:16}}>
       <View style={{gap:4}}>
         <Text style={{fontSize:14,color:c.foregroundMuted}}>{tr("建议子代理")}</Text>
         <Text style={{fontSize:14,color:c.foregroundMuted}}>{tr("主 Agent 自行决定是否委派只读调查或分析。可按顺序优先选用下方预设，预设不可用时可另选。")}</Text>
       </View>
-      <ProfileField c={c} profiles={profiles} multiple selected={items.map(p=>p.profileId)} choose={toggle}/>
+      {!readOnly&&<ProfileField c={c} profiles={profiles} multiple selected={items.map(p=>p.profileId)} choose={toggle}/>}
+      {readOnly&&!items.length&&<Label c={c} muted>{tr("未选择")}</Label>}
       <View style={{gap:8}}>
         {items.map((item,i)=>{
           const id=item.profileId, name=names.get(id)??id;
@@ -57,11 +64,11 @@ export function OverviewFields({c,graph,profiles,change,back}: OverviewProps) {
                 {unavailable&&<Text style={{fontSize:12,color:c.statusWarning}}>{tr("此主机缺少该预设，仍可运行。")}</Text>}
                 {editing?.id!==id&&<Label c={c} muted>{item.purpose||tr("未填写用途")}</Label>}
               </View>
-              <Button c={c} iconOnly icon="Pencil" size="sm" tone="ghost" title={tr("编辑 {name} 的用途",{name})}
+              {!readOnly&&<><Button c={c} iconOnly icon="Pencil" size="sm" tone="ghost" title={tr("编辑 {name} 的用途",{name})}
                 onPress={()=>setEditing({id,purpose:item.purpose??""})}/>
               {i>0&&<Button c={c} iconOnly icon="ChevronUp" size="sm" tone="ghost" title={tr("上移 {name}",{name})} onPress={()=>move(i,-1)}/>}
               {i+1<items.length&&<Button c={c} iconOnly icon="ChevronDown" size="sm" tone="ghost" title={tr("下移 {name}",{name})} onPress={()=>move(i,1)}/>}
-              <Button c={c} iconOnly icon="X" size="sm" tone="ghost" title={tr("移除 {name}",{name})} onPress={()=>toggle(id)}/>
+              <Button c={c} iconOnly icon="X" size="sm" tone="ghost" title={tr("移除 {name}",{name})} onPress={()=>toggle(id)}/></>}
             </View>
             {editing?.id===id&&<>
               <Input c={c} accessibilityLabel={tr("预设用途")} value={editing.purpose} autoFocus maxLength={2000} multiline
