@@ -14,6 +14,8 @@ import { FlowLibrary } from "./flow-library";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { RunRoom } from "./flow-run";
 import { RunGraphPane } from "./flow-run-graph";
+import { InspectorDivider } from "./flow-divider";
+import { runTaskWidth } from "./flow-pane-layout";
 import { flowRoomQuery } from "./flow-room-query";
 import { Button, Dialog, Field, Group, Row, key, useFailure } from "./flow-ui";
 import { createDraft, forgetDraft, rememberDraft, restoreDraft, type DraftRestore } from "./flow-drafts";
@@ -51,6 +53,10 @@ export function WorkbenchScreen(p:Props) {
 function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:string}) {
   const c=theme.colors;
   const [task,showTask]=useState(false);
+  const settings=useSettings(editorSettings);
+  const [page,setPage]=useState(0),[dragged,setDragged]=useState<number|null>(null);
+  const lastWidth=useRef<number|null>(null);
+  const taskWidth=runTaskWidth(page,dragged??(settings.status==="ready"?settings.values.runTaskWidth:undefined));
   const get=useRpc(getRun);
   const name=useQuery({...flowRoomQuery(host.id,runId,()=>get({run:runId})),select:r=>r.graph.name,retry:false}).data;
   const library=()=>client.openScreen({screenId:"flow",params:{}});
@@ -68,7 +74,8 @@ function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:stri
         <Group><Button c={c} tone="primary" icon="Route" title={tr("Flow 任务")} grow onPress={()=>showTask(true)}/></Group>
       </View></>}
   </View>;
-  return <View style={{flex:1,minWidth:0,flexDirection:"row",backgroundColor:c.surface0}}>
+  return <View onLayout={e=>{const next=e.nativeEvent.layout.width;setPage(old=>Math.abs(old-next)<1?old:next);}}
+    style={{flex:1,minWidth:0,flexDirection:"row",backgroundColor:c.surface0}}>
     <View style={{flex:1,minWidth:0}}>
       <View style={{flexDirection:"row",alignItems:"center",gap:8,paddingVertical:12,paddingHorizontal:16,borderBottomWidth:1,borderColor:c.border}}>
         <Text accessibilityRole="header" numberOfLines={1} style={{flex:1,minWidth:0,color:c.foreground,fontSize:14,lineHeight:20}}>{name??""}</Text>
@@ -76,13 +83,19 @@ function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:stri
       </View>
       <RunGraphPane c={c} host={host.id} runId={runId}/>
     </View>
-    <View style={{width:500,minHeight:0,borderLeftWidth:1,borderColor:c.border}}>
-      <RunRoom openAgent={navigation?.openAgent} c={c} runId={runId} host={host.id}/>
+    <View testID="flow-run-task" style={{width:taskWidth,minHeight:0,borderLeftWidth:1,borderColor:c.border}}>
+      <RunRoom openAgent={navigation?.openAgent} c={c} runId={runId} host={host.id} graphBeside/>
+      {/* The grip sits on the border, so dragging it moves the line between the graph and the task. */}
+      <View style={{position:"absolute",left:-7,top:0,bottom:0,zIndex:2}}>
+        <InspectorDivider c={c} width={taskWidth} style={{flex:1}}
+          change={width=>{const next=runTaskWidth(page,width);lastWidth.current=next;setDragged(next);}}
+          finish={()=>{if(lastWidth.current!==null&&settings.status==="ready")void settings.save({...settings.values,runTaskWidth:lastWidth.current},settings.revision);}}/>
+      </View>
     </View>
   </View>;
 }
 const editorSettings=defineSettings({id:"flow-editor",scope:"device",version:1,
-  schema:z.object({inspectorWidth:z.number().int().min(280).default(484)})});
+  schema:z.object({inspectorWidth:z.number().int().min(280).default(484),runTaskWidth:z.number().int().min(280).optional()})});
 function Workbench({client,...props}:Props) {
   const {theme,host,params,layout}=props,c=theme.colors;
   const {ref,visible}=useFlowVisibility();
@@ -211,7 +224,7 @@ function Workbench({client,...props}:Props) {
     graph?<View style={{flex:1,minHeight:0,minWidth:0,padding:8,gap:6}}>
       <FlowEditor key={graph.id+":"+generation} c={c} host={host.id} drawing={graph} update={edit} workspaces={ws.data??[]}
         dirty={dirty} saving={working} onSave={()=>void commit(false)} preferredWidth={settings.status==="ready"?settings.values.inspectorWidth:484}
-        rememberWidth={width=>{if(settings.status==="ready")void settings.save({inspectorWidth:width},settings.revision);}}
+        rememberWidth={width=>{if(settings.status==="ready")void settings.save({...settings.values,inspectorWidth:width},settings.revision);}}
         profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:trText(profiles.error?.message),refresh:()=>void profiles.refetch()}} actions={<>
           <Button c={c} size="sm" tone="ghost" icon="Braces" title={tr("图定义 JSON")} active={io} onPress={()=>{showIo(!io);source(JSON.stringify(graph,null,2));}}/>
           <Button c={c} size="sm" icon="Play" title={tr("运行此 Flow")} disabled={working||!graph.nodes.length} onPress={runFlow}/></>}>

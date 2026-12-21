@@ -269,9 +269,10 @@ export function FlowCanvas(props:Props) {
         onPress={()=>{setJudge(k);openJudges(false);choose(k);}}/>)}
     </Popover></View>;
   const hint=reverse?tr("拖回来源出口以断开连线"):forward?tr("松开或点目标节点"):tool==="pan"?tr("拖动画布"):tool==="box"?tr("在空白处拖动框选"):tool!=="select"?tr("点画布放置{v}",{v:tr(kindName[tool])}):"";
-  // A phone-wide zoom bar shows its view buttons as icons so the editor's toggle still fits. On a narrow canvas the bar's end
-  // (the note and the editor's buttons) takes its own row, as the shapes do above, so its buttons never run past the edge.
-  const tight=size.width<440;
+  // The zoom bar keeps its end (the note and the editor's buttons) on the same row. When that end is there and the canvas is
+  // narrow, the view buttons show as icons to make room; only a phone-wide canvas still lets the end wrap below.
+  const tight=size.width<440||!!props.trailing&&narrow;
+  const wraps=size.width<440;
   return <View style={{flex:1,minWidth:0,minHeight:215,borderColor:c.border,borderWidth:1,borderRadius:8,overflow:"hidden"}}>
     <View style={{backgroundColor:c.surface1,paddingHorizontal:8,paddingVertical:6,gap:6,borderBottomWidth:1,borderColor:c.border,zIndex:2}}>
       {narrow?<><View style={{flexDirection:"row",alignItems:"center",gap:8}}>{tools}{commands}</View>{shapes}</>:
@@ -290,15 +291,15 @@ export function FlowCanvas(props:Props) {
       {!g.nodes.length&&tool==="select"&&<View pointerEvents="none" style={{position:"absolute",left:8,right:8,top:"46%",alignItems:"center"}}>
         <Text style={{color:c.foregroundMuted,backgroundColor:c.surface0,fontSize:14,padding:6}}>{tr("把节点拖到这里，或选择形状后点画布放置")}</Text></View>}
     </View>
-    <View style={{flexDirection:"row",flexWrap:narrow?"wrap":"nowrap",alignItems:"center",gap:4,paddingHorizontal:8,paddingVertical:4,borderTopWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
+    <View style={{flexDirection:"row",flexWrap:wraps?"wrap":"nowrap",alignItems:"center",gap:4,paddingHorizontal:8,paddingVertical:4,borderTopWidth:1,borderColor:c.border,backgroundColor:c.surface1}}>
       <Button c={c} size="sm" tone="ghost" iconOnly icon="Minus" title={tr("缩小")} onPress={()=>zoom(.8)}/>
       <Text style={{color:c.foreground,minWidth:40,textAlign:"center",fontSize:12}}>{camera.zoom<.01?"<1":Math.round(camera.zoom*100)}%</Text>
       <Button c={c} size="sm" tone="ghost" iconOnly icon="Plus" title={tr("放大")} onPress={()=>zoom(1.25)}/>
       <Button c={c} size="sm" tone="ghost" icon="Scan" title={tr("适合画面")} iconOnly={tight} onPress={frame}/>
       {!props.readOnly&&<Button c={c} size="sm" tone="ghost" icon="Grid3x3" title={tr("网格吸附")} iconOnly={tight} active={snap} onPress={()=>snapping(!snap)}/>}
       {!!props.trailing&&<View style={{flexGrow:1,flexShrink:1,minWidth:0,flexDirection:"row",alignItems:"center",gap:8,
-        flexWrap:"wrap",justifyContent:"flex-end",...(narrow?{flexBasis:"100%"}:null)}}>
-        {!!props.note&&<InfoHint c={c} text={props.note} end clearance={narrow?controlHeight("sm",touch)+4:0}/>}
+        flexWrap:"wrap",justifyContent:"flex-end"}}>
+        {!!props.note&&<InfoHint c={c} text={props.note} end clearance={wraps?controlHeight("sm",touch)+4:0}/>}
         {props.trailing}</View>}
     </View>
   </View>;

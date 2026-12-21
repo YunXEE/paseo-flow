@@ -1,7 +1,7 @@
 import { Text } from "./flow-theme";
 import { Icon } from "./flow-icon";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc, type PluginHostNavigationActions } from "@getpaseo/plugin/client";
 import { getRun, humanAction, deliveryReview, isWaitingForJoin, profilesRpc, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
@@ -22,11 +22,12 @@ import { RunDecisions } from "./flow-run-decisions";
 import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
-import { Button, Card, Disclosure, Field, Group, Heading, Label, Tabs, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
+import { Button, Card, Field, Group, Heading, Label, PaneBar, PaneScroll, Tabs, nodeStatus, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
+import { StatusMark } from "./status-mark";
 import { statusPalette } from "./status-colors";
 import { nodeHost, useHostRpc } from "./owner-rpc";
 import { RunHosts } from "./flow-run-hosts";
-import { chinese, tr, trText } from "./i18n";
+import { tr, trText } from "./i18n";
 
 // What a stopped or asking agent needs from the user. The action sits at the bottom of the card:
 // Replies carry the displayed request ID and go back to the same visit.
@@ -77,6 +78,8 @@ function HumanDecision({c,run,node,visit,owner,refresh}:{c:Colors;run:string;nod
 interface Props {
   c:Colors; runId:string; host:string; taskWorkspace?:string; initialAgent?:string; initialView?:TaskTarget["view"]; request?:TaskTarget;
   compact?:boolean; openAgent?:PluginHostNavigationActions["openAgent"];
+  // The run page shows the whole graph beside the task, so the node's preview starts folded there.
+  graphBeside?:boolean;
 }
 export function RunRoom(props:Props) {
   const get=useRpc(getRun);
@@ -112,8 +115,10 @@ function ActionCard({c,tone,icon,title,actions,children}:{c:Colors;tone:string;i
   </Card>;
 }
 type View_="records"|"inspector"|"changes"|"chat"|"decisions";
+const nodePages:readonly View_[]=["records","inspector","changes"];
+const firstLine=(text:string)=>text.split(/\r?\n/).find(line=>line.trim())?.trim()??text;
 
-function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,compact=false}:Props & {
+function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,graphBeside=false}:Props & {
   run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>; refreshDecision:()=>Promise<unknown>;
 }) {
   const post=useRpc(sendChat),readProfiles=useRpc(profilesRpc);
@@ -133,10 +138,9 @@ function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,
   const [all,showAll]=useState(false);
   const [chatVisit,setChatVisit]=useState(0);
   const [attachment,setAttachment]=useState<Attachment|null>(null);
-  const [width,setWidth]=useState(0);
   const [finding,setFinding]=useState(false);
   const [jump,setJump]=useState<Waiting|null>(null);
-  const [showCrop,setShowCrop]=useState(true);
+  const [showCrop,setShowCrop]=useState(!graphBeside);
   const handledRequest=useRef<TaskTarget|undefined>(undefined);
   const boundId=bound?.id;
   const boundVisit=boundId ? deliveryReview(r,boundId)?.visit ?? r.states[boundId]?.visit : undefined;
@@ -187,13 +191,10 @@ function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,
     try{const result=await fn();await refresh();after?.(result);}catch(e){failure(e);}finally{sending.current=false;setBusy(false);}
   }
 
-  const short=width>0&&width<(chinese()?440:560);
-  const tabs=[{key:"records",title:short?tr("记录"):tr("节点记录"),label:tr("节点记录")},{key:"inspector",title:short?tr("说明"):tr("节点说明"),label:tr("节点说明")},
-    {key:"changes",title:short?tr("更改"):tr("节点更改"),label:tr("节点更改")},
-    {key:"chat",title:short?tr("群聊"):tr("Flow 群聊"),label:tr("Flow 群聊")},{key:"decisions",title:short?tr("决策"):tr("用户决策"),label:tr("用户决策")}];
+  const tabs=[{key:"records",title:tr("节点记录"),short:tr("记录")},{key:"inspector",title:tr("节点说明"),short:tr("说明")},
+    {key:"changes",title:tr("节点更改"),short:tr("更改")},{key:"chat",title:tr("Flow 群聊"),short:tr("群聊")},{key:"decisions",title:tr("用户决策"),short:tr("决策")}];
+  // The node follows the selection in the run graph. Its pages share the bar above that names it, so the records start with what happened.
   const records=n&&s?<>
-    {/* The node follows the selection in the run graph; the records only name it. */}
-    <Text accessibilityRole="header" numberOfLines={2} style={{color:c.foreground,fontSize:16,lineHeight:23,fontWeight:"500"}}>{n.name}</Text>
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
     {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} host={host} openAgent={openAgent} c={c} run={r} node={n} refresh={refresh}/>}
     {showRequest&&<RequestCard key={JSON.stringify([host,r.id,n.id,s.visit,s.questionId])} c={c} tone={agentBlocked?phaseTone(c,s,n.kind):c.statusWarning}
@@ -205,7 +206,7 @@ function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,
     {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={c.statusWarning} icon="Scale" title={nodeStatusLabel(s,n.kind)}>
       <HumanDecision key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} run={r.id} node={n.id} visit={s.visit} owner={owner} refresh={refreshDecision}/>
     </ActionCard>}
-    <View style={{gap:12}}>
+    <View style={{gap:8}}>
       <Heading c={c}>{tr("执行记录")}</Heading>
       <NodeHistory key={n.id} c={c} host={host} run={r} node={n} active={visible} requestShown={showRequest} readingVisit={reading?.node===n.id?reading.visit:undefined}
         onReadVisit={visit=>read(visit?{node:n.id,visit}:null)}/>
@@ -215,15 +216,18 @@ function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,
   const showChanges=n?.kind==="agent"&&!!s&&(s.visit>0||!!s.agentId);
   const changesNote=pending?tr("这个节点应用到本次运行并启动后，这里显示它的更改。"):!n?"":n.kind!=="agent"?tr("人工判断和 Webhook 节点没有自己的更改。"):
     tr("节点启动后，这里显示它的更改。");
-  const content=attachment&&n&&!closed?<ScrollView key={attachment.source+":"+attachment.port} style={{flex:1,minHeight:0}}
-      keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,gap:12}}>
+  const appending=!!attachment&&!!n&&!closed;
+  const content=appending&&attachment&&n?<PaneScroll key={attachment.source+":"+attachment.port}>
       <RunAppendForm c={c} host={host} run={r} source={n} port={attachment.port} busy={busy}
         cancel={()=>setAttachment(null)} submit={fn=>void command(fn,selectNode)}/>
-    </ScrollView>:
+    </PaneScroll>:
     view==="inspector"?nodeId?<NodeInspector key={nodeId} c={c} host={host} run={r} nodeId={nodeId} select={selectNode} refresh={refresh}/>:records:
     view==="changes"?showChanges&&n?<NodeChanges key={host+":"+r.id+":"+n.id} c={c} host={host} run={r} node={n} visible={visible}/>:
       <View style={{padding:16}}><Label c={c} muted>{changesNote}</Label></View>:
-    view==="chat"?<RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} states={r.states} profiles={chatProfiles} nodes={r.graph.nodes} all={all} showAll={showAll}
+    view==="chat"?<><PaneBar c={c} testID="flow-run-bar" leading={<Icon name="Route" size={16} color={c.foregroundMuted}/>} title={tr("本次运行")}
+      detail={tr("{n} 条消息",{n:r.messages.length})} trailing={<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title={tr("搜索群聊")}
+        active={finding} onPress={()=>setFinding(!finding)}/>}/>
+    <RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} states={r.states} profiles={chatProfiles} nodes={r.graph.nodes} all={all} showAll={showAll}
       finding={finding} closeSearch={()=>setFinding(false)} header={<>
       {!closed&&r.status==="ready"&&<Label c={c} muted>{tr("本次路径已完成，等待你手动结束。")}</Label>}
     </>}>{afterSend=>r.status!=="closing"&&(!closed||!!recipients.length)&&<ChatComposer c={c} draft={draft} write={write} target={target} select={setTarget} recipients={recipients}
@@ -233,23 +237,22 @@ function RunView({c,run:r,host,openAgent,taskWorkspace,initialAgent,initialView,
         await post({run:r.id,...message});
         write(current=>current===draft?"":current);
         setTarget(undefined);afterSend();
-      })}/>}</RunChat>:
-    <ScrollView key={view==="decisions"?"decisions":nodeId} style={{flex:1,minHeight:0}}
-      keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,gap:view==="decisions"?8:12}}>
-      {view==="decisions"?<RunDecisions c={c} run={r} refresh={refresh}/>:records}
-    </ScrollView>;
-  return <View onLayout={event=>{const next=event.nativeEvent.layout.width;setWidth(old=>Math.abs(old-next)<1?old:next);}}
-    style={{flex:1,minWidth:0,minHeight:0,backgroundColor:c.surface0}}>
+      })}/>}</RunChat></>:
+    view==="decisions"?<RunDecisions c={c} run={r} refresh={refresh}/>:
+    <PaneScroll key={nodeId}>{records}</PaneScroll>;
+  // A node's pages open on the bar that names it, with its place in the graph below; the chat and the decisions cover the whole run.
+  const nodePage=!appending&&nodePages.includes(view);
+  return <View style={{flex:1,minWidth:0,minHeight:0,backgroundColor:c.surface0}}>
     <View testID="flow-task-column" style={{flex:1,minWidth:0,minHeight:0}}>
       <RunOverview c={c} run={r} attention={attention} open={jump} toggle={kind=>setJump(jump===kind?null:kind)} close={()=>setJump(null)}
         select={selectNode} error={queryError||r.error}/>
       {r.replica&&<RunHosts c={c} run={r} node={n?.id}/>}
-      {n&&<>
-        <Disclosure c={c} title={tr("缩略流程图")} open={showCrop} onToggle={()=>setShowCrop(value=>!value)}/>
+      <Tabs c={c} items={tabs} active={attachment?null:view} onSelect={key=>pickView(key as View_)}/>
+      {nodePage&&n&&s&&<>
+        <PaneBar c={c} testID="flow-node-bar" leading={<StatusMark c={c} tone={nodeStatus(s,n.kind)}/>} title={firstLine(n.name)} detail={nodeStatusLabel(s,n.kind)}
+          toggle={{label:tr("缩略流程图"),open:showCrop,onPress:()=>setShowCrop(value=>!value)}}/>
         {showCrop&&<RunCrop c={c} run={r} nodeId={n.id} select={selectNode}/>}
       </>}
-      <Tabs c={c} items={tabs} compact={short&&width<380} active={attachment?null:view} onSelect={key=>pickView(key as View_)}
-        trailing={view==="chat"&&!attachment&&<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title={tr("搜索群聊")} active={finding} onPress={()=>setFinding(!finding)}/>}/>
       <View style={{flex:1,minHeight:0}}>{content}</View>
     </View>
   </View>;

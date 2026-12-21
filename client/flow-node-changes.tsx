@@ -5,7 +5,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { commitFilesRpc, fileDetailRpc, formatBytes, nodeChangesRpc, type ChangedFile, type DeclaredPath, type FileDetail as Detail, type NodeChanges as Changes } from "../shared/changes";
 import { attentionLabels, type FlowNode, type Run } from "../shared/flow";
-import { Label, SectionHeader, StatusBadge, mono, shortTime, tokens, type Colors, type Interaction, type StatusTone } from "./flow-ui";
+import { Heading, Label, PaneScroll, StatusBadge, mono, shortTime, tokens, type Colors, type Interaction, type StatusTone } from "./flow-ui";
 import { useWorkspaceGitRefresh } from "./git-refresh";
 import { nodeHost, useHostRpc } from "./owner-rpc";
 import { tr, trText } from "./i18n";
@@ -42,7 +42,7 @@ export function NodeChanges({ c, host, run, node, visible }: { c: Colors; host: 
   const detail: DetailSource = { key: (path, commit) => ["flow-file-detail", rpcHost, workspace, { run: run.id, node: node.id, path, commit }],
     read: (path, commit) => readDetail({ run: run.id, node: node.id, path, commit }) };
   const scope: Scope = { c, owner, rpcHost, workspace, run: run.id, node: node.id, lfs: data.lfs, visible, interval, detail };
-  return <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingVertical: 12, paddingHorizontal: 16, gap: 12 }}>
+  return <PaneScroll>
     {!!query.error && <Text selectable style={{ color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{trText(query.error.message)}</Text>}
     {!!data.error && <Text selectable style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{trText(data.error)}</Text>}
     {data.claims && <Declared scope={scope} data={data} opened={opened}/>}
@@ -52,11 +52,12 @@ export function NodeChanges({ c, host, run, node, visible }: { c: Colors; host: 
         <Label c={c} muted>{data.declared.length ? tr("声明范围内没有未提交的改动。") : tr("声明路径后，这里列出其中没提交的改动。")}</Label>}
     </Section>}
     <Rounds scope={scope} data={data} current={state?.visit ?? 0} opened={opened}/>
-  </ScrollView>;
+  </PaneScroll>;
 }
 
+/** A titled block of a task page, styled like 执行记录 and 后续节点: its lines sit closer to its title than to the next block. */
 export function Section({ c, title, children }: { c: Colors; title: string; children: ReactNode }) {
-  return <View style={{ gap: 8 }}><SectionHeader c={c} title={title}/>{children}</View>;
+  return <View style={{ gap: 8 }}><Heading c={c}>{title}</Heading>{children}</View>;
 }
 /** Rows that belong together, in one card with a line between rows. */
 export function Box({ c, children, inner = false }: { c: Colors; children: ReactNode[]; inner?: boolean }) {

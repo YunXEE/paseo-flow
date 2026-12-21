@@ -1,11 +1,12 @@
 import { Text, useFlowTheme } from "./flow-theme";
 import { Icon } from "./flow-icon";
 import { Children, forwardRef, isValidElement, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { Platform, Pressable, TextInput, View, type PressableStateCallbackType, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle } from "react-native";
+import { Platform, Pressable, ScrollView, TextInput, View, type PressableStateCallbackType, type ScrollViewProps, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Modal, TextInput as PaseoInput, useToast, type ModalComponent } from "@getpaseo/plugin/client/ui";
 import { attentionKind, attentionLabels, progressKey, sessionActivity, sessionLabels, type Execution, type FlowNode, type ProgressKey, type Run, type SessionActivity } from "../shared/flow";
-import { fitDescriptionInput, showsFocusRing } from "./web";
+import { fitDescriptionInput, scrollbarGutter, showsFocusRing } from "./web";
+import { needsShortTabs, tabPadding } from "./flow-pane-layout";
 import { statusPalette } from "./status-colors";
 import { phaseTones } from "./run-progress";
 import { StatusMark, type StatusTone } from "./status-mark";
@@ -261,22 +262,67 @@ export function ProfileAvatar({c,source,icon,color}:{c:Colors;source:"profile"|"
   return <Icon name={source==="flow"?"Route":source==="all"?"AtSign":profileIcon(icon)} size={16}
     color={source==="profile"&&color?color:c.foregroundMuted}/>;
 }
-// `label` names the tab for assistive tech when its visible title is a short form.
-export interface TabItem { key:string; title:string; label?:string; disabled?:boolean }
-export function Tabs({c,items,active,onSelect,trailing,compact=false}:{c:Colors;items:readonly TabItem[];compact?:boolean;active:string|null;onSelect:(key:string)=>void;trailing?:ReactNode}) {
-  return <View accessibilityRole="tablist" style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",columnGap:compact?8:16,paddingHorizontal:16,minHeight:42,borderBottomWidth:1,borderColor:c.border}}>
+// The tabs split the bar evenly: five tabs take a fifth each, four a quarter. A tab shows its `short` title only when the
+// widest full title does not fit its share. Assistive tech always reads the full title.
+export interface TabItem { key:string; title:string; short?:string; disabled?:boolean }
+const tabInset=16;
+export function Tabs({c,items,active,onSelect}:{c:Colors;items:readonly TabItem[];active:string|null;onSelect:(key:string)=>void}) {
+  const {fontSize}=useFlowTheme();
+  const [room,setRoom]=useState(0);
+  const short=needsShortTabs(items.map(item=>item.title),fontSize.base??14,room);
+  return <View accessibilityRole="tablist" onLayout={e=>{const next=e.nativeEvent.layout.width-tabInset*2;setRoom(old=>Math.abs(old-next)<1?old:next);}}
+    style={{flexDirection:"row",paddingHorizontal:tabInset,minHeight:42,borderBottomWidth:1,borderColor:c.border}}>
     {items.map(item=>{
       const selected=item.key===active;
-      return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label??item.title} accessibilityState={{selected,disabled:item.disabled}}
+      return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.title} accessibilityState={{selected,disabled:item.disabled}}
         disabled={item.disabled} onPress={()=>onSelect(item.key)}
-        style={{minHeight:42,justifyContent:"center",borderBottomWidth:2,marginBottom:-1,borderColor:selected?c.accent:"transparent",opacity:item.disabled?.5:1}}>
-        {state=><Text style={{fontSize:14,fontWeight:"500",
-          color:selected||(state as Interaction).hovered?c.foreground:c.foregroundMuted}}>{item.title}</Text>}
+        style={{flex:1,flexBasis:0,minWidth:0,minHeight:42,alignItems:"center",justifyContent:"center",paddingHorizontal:tabPadding,
+          borderBottomWidth:2,marginBottom:-1,borderColor:selected?c.accent:"transparent",opacity:item.disabled?.5:1}}>
+        {state=><Text numberOfLines={1} style={{maxWidth:"100%",fontSize:14,fontWeight:"500",textAlign:"center",
+          color:selected||(state as Interaction).hovered?c.foreground:c.foregroundMuted}}>{short?item.short??item.title:item.title}</Text>}
       </Pressable>;
     })}
-    {trailing&&<View style={{marginLeft:"auto"}}>{trailing}</View>}
   </View>;
 }
+/**
+ * The line under the task tabs that says what the page is about, the same height on every page: the selected node on
+ * a node's pages, the whole run on the chat and the decisions. The page's own actions sit at its end.
+ */
+export function PaneBar({c,leading,title,detail,trailing,toggle,testID}:{c:Colors;leading?:ReactNode;title:string;detail?:string;
+  trailing?:ReactNode;toggle?:{label:string;open:boolean;onPress:()=>void};testID?:string}) {
+  const {touch}=useFlowTheme();
+  const style:ViewStyle={flexDirection:"row",alignItems:"center",gap:8,minHeight:controlHeight("sm",touch)+16,paddingHorizontal:16};
+  const body=(hovered:boolean)=><>
+    {leading}
+    <Text numberOfLines={1} style={{flexShrink:1,minWidth:0,color:c.foreground,fontSize:14,lineHeight:20,fontWeight:"500"}}>{title}</Text>
+    {!!detail&&<Text numberOfLines={1} style={{flexShrink:2,minWidth:0,color:c.foregroundMuted,fontSize:12,lineHeight:17}}>{detail}</Text>}
+    <View style={{flex:1,minWidth:0}}/>
+    {trailing}
+    {toggle&&<View style={{flexDirection:"row",alignItems:"center",gap:4}}>
+      <Text numberOfLines={1} style={{color:hovered?c.foreground:c.foregroundMuted,fontSize:12,lineHeight:17}}>{toggle.label}</Text>
+      <Icon name={toggle.open?"ChevronDown":"ChevronRight"} size={14} color={hovered?c.foreground:c.foregroundMuted}/>
+    </View>}
+  </>;
+  if(!toggle)return <View testID={testID} style={style}>{body(false)}</View>;
+  return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={toggle.label} accessibilityHint={title}
+    accessibilityState={{expanded:toggle.open}} aria-expanded={toggle.open} onPress={toggle.onPress}
+    style={state=>[style,{backgroundColor:state.pressed||(state as Interaction).hovered?tokens(c).highlight:"transparent"}]}>
+    {state=>body(!!(state as Interaction).hovered)}
+  </Pressable>;
+}
+/** The space between the blocks of a task page; a block's own lines sit closer, at 8. */
+export const paneGap=16;
+/**
+ * A task page's scrolling body. Every page keeps the same inset, and on the desktop a classic scrollbar takes its room
+ * from the right inset, so the text lines up with the header above whether or not the page scrolls.
+ */
+export const PaneScroll=forwardRef<ScrollView,ScrollViewProps&{gap?:number}>(function PaneScroll({gap=paneGap,style,contentContainerStyle,...props},ref) {
+  const gutter=scrollbarGutter(Platform.OS);
+  return <ScrollView ref={ref} keyboardShouldPersistTaps="handled" {...props}
+    style={[{flex:1,minHeight:0},gutter?stableGutter:null,style]}
+    contentContainerStyle={[{paddingVertical:16,paddingLeft:16,paddingRight:Math.max(4,16-gutter),gap},contentContainerStyle]}/>;
+});
+const stableGutter={scrollbarGutter:"stable"} as ViewStyle;
 export type PhaseKey=ProgressKey;
 export const phaseKey=progressKey;
 export { phaseTones };

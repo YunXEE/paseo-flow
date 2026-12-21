@@ -8,7 +8,7 @@ import { recipientLabel } from "./flow-chat-target";
 import { chatAuthorColors, formatChatTime, shownAuthor, shownText } from "./flow-history";
 import { statusPalette } from "./status-colors";
 import { ChatSearch } from "./flow-chat-search";
-import { Button, ProfileAvatar, type Colors } from "./flow-ui";
+import { Button, PaneScroll, ProfileAvatar, type Colors } from "./flow-ui";
 import { identityColor } from "./profile-identity";
 import { hasTextSelection } from "./web";
 import { tr } from "./i18n";
@@ -263,8 +263,7 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
       <Text style={{flex:1,color:c.foregroundMuted,fontSize:12}}>#{reference.seq}</Text>
       <Button c={c} size="sm" title={tr("返回最新")} tone="ghost" icon="ArrowDown" onPress={latest}/>
     </View>}
-    <ScrollView key={reference?.visit ?? 0} ref={scroll} testID="flow-chat-scroll" style={{flex:1, minHeight:0}} keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{padding:16, gap:rowGap}} scrollEventThrottle={16}
+    <PaneScroll key={reference?.visit ?? 0} ref={scroll} testID="flow-chat-scroll" gap={rowGap} scrollEventThrottle={16}
       onLayout={event => follow(position.viewportChanged(event.nativeEvent.layout.height))}
       onContentSizeChange={(_, height) => follow(position.contentChanged(height))}
       onScroll={({nativeEvent:{contentOffset, layoutMeasurement, contentSize}}) =>
@@ -278,6 +277,6 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
       </View>}
       {messages.slice(all ? prefixCount : first).map(row)}
       {children(latest)}
-    </ScrollView>
+    </PaneScroll>
   </View>;
 }

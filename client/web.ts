@@ -120,6 +120,22 @@ export function hasTextSelection(platform:string):boolean {
   return !!(globalThis as {getSelection?():{toString():string}|null}).getSelection?.()?.toString();
 }
 
+type Probe = { style:{cssText:string}; offsetWidth:number; clientWidth:number; remove():void };
+let gutter:number|undefined;
+/** The width a classic scrollbar takes from a scrolling box. Overlay scrollbars and native platforms take none. */
+export function scrollbarGutter(platform:string):number {
+  if(platform!=="web")return 0;
+  if(gutter!==undefined)return gutter;
+  const doc=(globalThis as {document?:{body?:{appendChild(node:Probe):void};createElement(tag:string):Probe}}).document;
+  if(!doc?.body)return 0;
+  const probe=doc.createElement("div");
+  probe.style.cssText="position:absolute;top:-9999px;left:-9999px;width:100px;height:100px;overflow:scroll;visibility:hidden";
+  doc.body.appendChild(probe);
+  gutter=Math.max(0,probe.offsetWidth-probe.clientWidth);
+  probe.remove();
+  return gutter;
+}
+
 // Paseo's menu keys, for a popover layer on the desktop. Items take focus from the arrows only, as in Paseo's popovers.
 type MenuElement = { tagName:string; getAttribute(name:string):string|null; closest(selector:string):MenuElement|null;
   querySelectorAll(selector:string):ArrayLike<MenuElement>; contains(node:unknown):boolean; focus():void; click():void;
