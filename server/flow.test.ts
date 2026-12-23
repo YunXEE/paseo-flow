@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
-import { addOutputTarget, catalogRpc, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { addOutputTarget, catalogRpc, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeHosts, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, enter, finish, flowIndex, makeRun, runAttention, runRound } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { migrateRetiredDecisions } from "../shared/flow-legacy";
@@ -1710,9 +1711,9 @@ test("美术预览固定到交付时内容，重做同一文件仍能取回旧�
 });
 
 type Host = {id:string; runtime:FlowRuntime; mock:ReturnType<typeof native>};
-async function twoHosts(t:{after:(fn:()=>Promise<void>)=>void}, name:string) {
+async function linkedHosts(t:{after:(fn:()=>Promise<void>)=>void}, name:string, ids:string[]) {
   const hosts:Host[]=[];
-  for (const id of ["A","B"]) {
+  for (const id of ids) {
     const dir=await mkdtemp(join(tmpdir(),"flow-replica-"+name+"-"+id+"-"));
     const runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);
     const mock=native(dir,new Map([["ws"+id,{directory:dir,projectId:"project"}]]));
@@ -1720,8 +1721,9 @@ async function twoHosts(t:{after:(fn:()=>Promise<void>)=>void}, name:string) {
     t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
     hosts.push({id,runtime,mock});
   }
-  return hosts as [Host,Host];
+  return hosts;
 }
+const twoHosts=async(t:Parameters<typeof linkedHosts>[0],name:string)=>await linkedHosts(t,name,["A","B"]) as [Host,Host];
 // Waits for the work a host scheduled after it took a peer's copy.
 const settled=(runtime:FlowRuntime,run:string)=>(runtime as unknown as {locked:(id:string,fn:()=>Promise<void>)=>Promise<void>}).locked(run,async()=>{});
 // What a Paseo client connected to both hosts relays between them.
@@ -1879,6 +1881,156 @@ test("多主机运行：运行图只在发起主机修改，新节点只能放�
   assert.deepEqual(atB().states.N.handoff?.agents,{X:1});
   assert(b.mock.created.includes(atB().states.N.agentId!));
   assert.equal(onA().states.N.phase,"running");
+});
+
+// Changes the host of a node in the running graph, as 执行主机 does in the node's settings.
+const place=(node:FlowNode,host:string)=>({...node,workspaceId:"ws"+host,remote:host==="A"?undefined:{hostId:host,mode:"existing" as const}}) as WorkNode;
+async function moveNode(home:Host,run:string,node:string,host:string) {
+  const current=home.runtime.store.run(run).graph.nodes.find(n=>n.id===node)!;
+  await home.runtime.applyGraph(run,{request:randomUUID(),nodes:[],links:[],moves:[],
+    updates:[{node,before:runNodeSettings(current),after:runNodeSettings(place(current,host))}]});
+}
+async function deliverNode(host:Host,run:string,node:string) {
+  const state=()=>host.runtime.store.run(run).states[node];
+  await host.runtime.report(state().agentId!,state().visit,node+" 完成",false);
+  // A human gate after the node reviews its delivery instead.
+  if (state().pendingSubmission) await host.runtime.confirmSubmission(run,node,state().visit,state().pendingSubmission!.id!);
+}
+
+test("更换执行主机：未开始的节点可以在参与主机间来回换，后面的判断随它走，开始后固定",async t=>{
+  const [a,b]=await twoHosts(t,"move");
+  const saved=a.runtime.save(graph(task("X","N"),task("N","G"),human("G","Z","N"),task("Z")));
+  const id=await a.runtime.start(saved.id,saved.revision,"move",undefined,["A","B"]);
+  const onA=()=>a.runtime.store.run(id), atB=()=>b.runtime.store.run(id);
+  await relay(a,b);
+  assert.deepEqual(runNodeHosts(onA(),"N","A"),["A","B"]);
+  assert.deepEqual(runNodeHosts(onA(),"X","A"),["A"]);
+  await assert.rejects(moveNode(a,id,"N","C"),/不在本次运行的主机里/);
+  await moveNode(a,id,"N","B");
+  assert.deepEqual(onA().replica?.owners,{X:"A",N:"B",G:"B",Z:"A"});
+  await relay(a,b);
+  assert.deepEqual(atB().replica?.owners,onA().replica?.owners);
+  await moveNode(a,id,"N","A");
+  assert.deepEqual(onA().replica?.owners,{X:"A",N:"A",G:"A",Z:"A"});
+  await moveNode(a,id,"N","B");
+  await relay(a,b);
+  assert.equal(b.mock.created.length,0);
+
+  await deliverNode(a,id,"X");
+  // This host already handed over to N, though nothing has reached B yet.
+  assert.deepEqual(runNodeHosts(onA(),"N","A"),["B"]);
+  await assert.rejects(moveNode(a,id,"N","A"),/「N」或它的前驱可能已经开始/);
+  await relay(a,b);
+  assert.equal(atB().states.N.phase,"running");
+  assert.deepEqual(atB().states.N.handoff?.agents,{X:1});
+  assert.deepEqual(b.mock.created,[atB().states.N.agentId]);
+  assert.equal(a.mock.created.length,1);
+  assert.deepEqual(runNodeHosts(onA(),"N","A"),["B"]);
+  await assert.rejects(moveNode(a,id,"N","A"),/节点已经开始/);
+  await deliverNode(b,id,"N");
+  await b.runtime.action(id,"G",1,"yes");
+  await relay(a,b);
+  assert.equal(onA().states.Z.phase,"running");
+  await deliverNode(a,id,"Z");
+  await relay(a,b);
+  assert.equal(onA().status,"ready");
+  assert.equal(atB().status,"ready");
+});
+
+test("更换执行主机：汇合节点已收到和还在路上的交付都跟到新主机，只启动一次",async t=>{
+  for (const order of ["P 先交付","Q 先交付","Q 的交付还没同步"]) {
+    const [a,b]=await twoHosts(t,"move-join");
+    const drawing={...graph(task("P","J"),onB(task("Q","J")),{...task("J"),join:"all" as const}),entries:["P","Q"]};
+    const saved=a.runtime.save(drawing);
+    const id=await a.runtime.start(saved.id,saved.revision,"move-join",undefined,["A","B"]);
+    const onA=()=>a.runtime.store.run(id), atB=()=>b.runtime.store.run(id);
+    await relay(a,b);
+    if (order!=="Q 先交付") await deliverNode(a,id,"P");
+    if (order!=="P 先交付") await deliverNode(b,id,"Q");
+    if (order!=="Q 的交付还没同步") await relay(a,b);
+    assert.deepEqual(onA().states.J.arrivals,order==="Q 先交付"?{Q:1}:{P:1},order);
+    await moveNode(a,id,"J","B");
+    await relay(a,b);
+    if (order==="Q 先交付") await deliverNode(a,id,"P");
+    if (order==="P 先交付") await deliverNode(b,id,"Q");
+    await relay(a,b);
+    assert.equal(atB().states.J.phase,"running",order);
+    assert.equal(atB().states.J.visit,1,order);
+    assert.equal(atB().states.J.queued,0,order);
+    assert.deepEqual(atB().states.J.arrivals,{P:0,Q:0},order);
+    assert.deepEqual(atB().states.J.handoff?.agents,{P:1,Q:1},order);
+    assert.equal(a.mock.created.length,1,order);
+    await deliverNode(b,id,"J");
+    await relay(a,b);
+    assert.equal(onA().status,"ready",order);
+  }
+});
+
+test("更换执行主机：前驱按旧位置发出的交接，由新主机补上",async t=>{
+  for (const source of ["B","C"]) {
+    const hosts=await linkedHosts(t,"move-race",["A","B","C"]), [a,b,c]=hosts;
+    const saved=a.runtime.save({...graph(place(task("U","N"),source),task("N")),entries:["U"]});
+    const id=await a.runtime.start(saved.id,saved.revision,"move-race",undefined,["A","B","C"]);
+    await relay(...hosts);
+    await deliverNode(source==="B"?b:c,id,"U");
+    // C's handover reaches B while B still believes that A runs N.
+    if (source==="C") await relay(b,c);
+    await moveNode(a,id,"N","B");
+    await relay(...hosts);
+    const state=b.runtime.store.run(id).states.N;
+    assert.equal(state.phase,"running",source);
+    assert.equal(state.visit,1,source);
+    assert.deepEqual(state.handoff?.agents,{U:1},source);
+    assert.deepEqual([a,c].map(host=>host.runtime.store.run(id).states.N.phase),["running","running"],source);
+    await deliverNode(b,id,"N");
+    await relay(...hosts);
+    for (const host of hosts) assert.equal(host.runtime.store.run(id).status,"ready",source+" "+host.id);
+  }
+});
+
+test("更换执行主机：另一台主机可能已启动的节点不能换，只等发起主机交付的可以",async t=>{
+  const [a,b]=await twoHosts(t,"move-away");
+  const drawing={...graph(task("X","M"),onB(task("M","N")),onB(task("N")),onB(task("U","V")),onB(task("V"))),entries:["X","U"]};
+  const saved=a.runtime.save(drawing);
+  const id=await a.runtime.start(saved.id,saved.revision,"move-away",undefined,["A","B"]);
+  const onA=()=>a.runtime.store.run(id), hosts=(node:string)=>runNodeHosts(onA(),node,"A");
+  // U was handed to B at the start, so V may be running there before A hears of it.
+  assert.deepEqual([hosts("U"),hosts("V")],[["B"],["B"]]);
+  await relay(a,b);
+  await deliverNode(b,id,"U");
+  await assert.rejects(moveNode(a,id,"V","A"),/「V」或它的前驱可能已经开始/);
+  assert.deepEqual([hosts("M"),hosts("N")],[["A","B"],["A","B"]]);
+  await moveNode(a,id,"N","A");
+  await deliverNode(a,id,"X");
+  assert.deepEqual([hosts("M"),hosts("N")],[["B"],["A","B"]]);
+  await relay(a,b);
+  await deliverNode(b,id,"M");
+  await relay(a,b);
+  assert.equal(onA().states.N.phase,"running");
+  assert(a.mock.created.includes(onA().states.N.agentId!));
+  assert.equal(b.runtime.store.run(id).graph.nodes.find(n=>n.id==="N")?.kind,"agent");
+  // Only the starting host edits the graph, so its copy alone offers other hosts.
+  assert.deepEqual(runNodeHosts(b.runtime.store.run(id),"N","B"),["A"]);
+});
+
+test("更换执行主机：还没拿到新运行图的旧主机不收新图上的交接，节点只在新主机启动",async t=>{
+  const hosts=await linkedHosts(t,"move-stale",["A","B","C"]), [a,b,c]=hosts;
+  const saved=a.runtime.save(graph(task("X","U"),place(task("U","N"),"C"),place(task("N"),"B")));
+  const id=await a.runtime.start(saved.id,saved.revision,"move-stale",undefined,["A","B","C"]);
+  await relay(...hosts);
+  await moveNode(a,id,"N","A");
+  await deliverNode(a,id,"X");
+  await relay(a,c);
+  await deliverNode(c,id,"U");
+  const [update]=c.runtime.replicaPull(["B"]);
+  assert.equal(await b.runtime.receiveReplica(update.payload),false);
+  assert.equal(b.runtime.store.run(id).states.N.phase,"pending");
+  await relay(...hosts);
+  assert.equal(b.mock.created.length,0);
+  for (const host of hosts) {
+    const {N}=host.runtime.store.run(id).states;
+    assert.deepEqual([N.phase,N.visit,N.agentId],["running",1,a.runtime.store.run(id).states.N.agentId],host.id);
+  }
 });
 
 test("Git 主机接收旧版副本仍验证协议、主机和交付权",async t=>{

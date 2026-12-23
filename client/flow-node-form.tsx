@@ -3,7 +3,7 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { getPaseoClient, useHosts, useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { catalogRpc, gitBranchesRpc, profilesRpc, projectWorktreesRpc, relaySource, upstreamAgents, type BranchChoice, type FlowNode, type ProfileChoice, type WorkNode, type WorktreeChoice } from "../shared/flow";
+import { catalogRpc, gitBranchesRpc, profilesRpc, projectWorktreesRpc, relaySource, runNodeHosts, upstreamAgents, type BranchChoice, type FlowNode, type ProfileChoice, type Run, type WorkNode, type WorktreeChoice } from "../shared/flow";
 import { Button, DropdownTrigger, Field, Label, MenuItem, Segmented, ToggleRow, key, type Colors, type WorkspaceChoice } from "./flow-ui";
 import { MenuField, MenuLabel, Popover } from "./popover";
 import { Deliverables } from "./flow-deliverables";
@@ -217,11 +217,11 @@ function NodeWorkTabs({c,node,hostId,edit,cwd,provider}:{c:Colors;node:WorkNode;
  * new worktree. 「沿用工作区」 runs in an existing workspace, or with 接力 in the workspace of a node before it.
  */
 /**
- * A task's host, workspace and profile. `hosts` limits the hosts a node of a running run may use: the run's hosts for
- * a new node, and its own host once the run placed it.
+ * A task's host, workspace and profile. In a running run the node picks among the run's hosts, and keeps its own once
+ * it may have started there.
  */
-export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;nodes:readonly FlowNode[];node:WorkNode;hostId:string;
-  hosts?:readonly string[];edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
+export function WorkFields({c,nodes,node,hostId,run,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;nodes:readonly FlowNode[];node:WorkNode;hostId:string;
+  run?:Run;edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
   const [showHosts,setShowHosts]=useState(false);
   const [,updateHosts]=useReducer((value:number)=>value+1,0);
   useEffect(()=>hostRpcSources.subscribe(()=>updateHosts()),[]);
@@ -273,6 +273,9 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
     else edit({checkout,workspaceId:""});
   }
   const localName=hosts.find(host=>host.serverId===hostId)?.label??tr("当前主机");
+  const allowed=run&&runNodeHosts(run,node.id,hostId);
+  const fixedHost=allowed?.length!==1?undefined:run?.replica?tr("这个节点或它的前驱可能已经在这台主机上开始，不能再更换主机。"):
+    tr("本次运行开始时只选了这台主机。要使用其他主机，请在开始运行时选择参与主机。");
   function chooseHost(value?:string) {
     setShowHosts(false);
     if (value===remote?.hostId) return;
@@ -318,6 +321,7 @@ export function WorkFields({c,nodes,node,hostId,hosts:allowed,edit,profiles:loca
         {hosts.filter(host=>host.serverId!==hostId&&(!allowed||allowed.includes(host.serverId))).map(host=><MenuItem key={host.serverId} c={c} title={host.label}
           selected={remote?.hostId===host.serverId} onPress={()=>chooseHost(host.serverId)}/>)}
       </Select>
+      {fixedHost&&<Label c={c} muted>{fixedHost}</Label>}
     </View>
     <View style={{gap:6}}>
       <Label c={c}>{tr("执行工作区")}</Label>

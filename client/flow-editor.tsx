@@ -1,7 +1,7 @@
 import { Text } from "./flow-theme";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
-import { drawingEntries, canEditPendingNode, maxFlowNodes, runNodeHosts, type Drawing, type FlowNode, type Run } from "../shared/flow";
+import { drawingEntries, canEditPendingNode, maxFlowNodes, type Drawing, type FlowNode, type Run } from "../shared/flow";
 import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
 import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
@@ -161,7 +161,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
         const next=on?[...entries.filter(id=>id!==n.id),n.id]:entries.filter(id=>id!==n.id);
         change({...g,entry:next[0]??null,entries:next});
       }}/>}
-      {n.kind==="agent"&&<WorkFields c={c} nodes={g.nodes} node={n} hostId={host} hosts={runEdit&&runNodeHosts(runEdit.run,n.id,host)} edit={edit} profiles={profiles} workspaces={workspaces}/>}
+      {n.kind==="agent"&&<WorkFields c={c} nodes={g.nodes} node={n} hostId={host} run={runEdit?.run} edit={edit} profiles={profiles} workspaces={workspaces}/>}
       {n.kind==="webhook"&&<WebhookFields c={c} node={n} nodes={g.nodes} edit={edit}/>}
       {(runEdit||n.kind==="agent")&&mergeSetting}
       {outlets}

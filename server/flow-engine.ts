@@ -4,7 +4,7 @@ import { deliveredOutputs, forwardPredecessors } from "../shared/flow-topology";
 import { mergeHandoffs, nextAgentSession, outgoingHandoff, queueHandoff, recordCompletion, settleArchives } from "./flow-delivery-review";
 import {
   drawingEntries, progressKey, addOutputTarget, completedOutput, deliveryReview, freeOutputs, isWaitingForJoin, joinWaitReason, maxFlowNodes, normalizeNodeGuidance, outputs, outputTargets, runGraphEditSchema,
-  canEditPendingNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, runOverview, sameNodeSettings, sameRunOverview, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
+  canEditPendingNode, canMoveNode, nodeSchema, replaceRunNodeSettings, runNodeSettings, runOverview, sameNodeSettings, sameRunOverview, validateDrawingTopology, validateNodeSettings, validateRelays, webhookModeNames, withRelayWorkspaces,
   assignOwners, attentionKind, attentionLabels, crossingsInFlight, isHomeCopy, ownsNode, reachableNodes, unreachableNodes,
   type Attachment, type Crossing, type Database, type Drawing, type Execution, type FlowNode, type Handoff, type Message, type MessageRef, type OutputPort,
   type Replica, type Run, type RunGraphEdit, type RunSummary,
@@ -116,6 +116,13 @@ function dispatch(run: Run, source: string | null, port: OutputPort | undefined,
     ...(choice !== undefined && {choice}), by:run.replica.self});
 }
 
+/** What a crossing hands over, in this copy's message numbers. Undefined until this copy has every message it cites. */
+function crossingHandoff(run: Run, crossing: Crossing): {handoff?: Handoff} | undefined {
+  const suggestions = (crossing.suggestions ?? []).map(ref => localSeq(run, ref));
+  if (suggestions.some(seq => seq === undefined)) return;
+  return crossing.source ? {handoff:{agents:crossing.agents ?? {},direct:crossing.direct, suggestions:suggestions as number[]}} : {};
+}
+
 /**
  * Enters this copy's targets of a crossing another host recorded. It waits until this copy shows the source's
  * finished visit, knows every target, and has every message the crossing cites.
@@ -126,15 +133,49 @@ export function applyCrossing(run: Run, crossing: Crossing): boolean {
   if (run.status === "active" || run.status === "ready") {
     if (crossing.source && (run.states[crossing.source]?.visit ?? 0) < crossing.visit) return false;
     if (crossing.targets.some(target => !replica.owners[target] || !run.states[target])) return false;
-    const suggestions = (crossing.suggestions ?? []).map(ref => localSeq(run, ref));
-    if (suggestions.some(seq => seq === undefined)) return false;
-    const handoff = crossing.source ? {agents:crossing.agents ?? {},direct:crossing.direct, suggestions:suggestions as number[]} : undefined;
+    const received = crossingHandoff(run, crossing);
+    if (!received) return false;
     const mine = crossing.targets.filter(target => replica.owners[target] === replica.self);
     if (mine.length) run.status = "active";
-    for (const target of mine) enter(run, target, crossing.source, handoff);
+    for (const target of mine) enter(run, target, crossing.source, received.handoff);
   }
   replica.applied.push(crossing.id);
   return true;
+}
+
+/** Places the nodes on their hosts. A node that changed hosts begins afresh on every copy. Returns the state each one had. */
+export function rehost(run: Run, owners: Record<string,string>): Map<string, Execution> {
+  const previous = run.replica!.owners;
+  const moved = new Map(Object.keys(owners).filter(id => previous[id] && previous[id] !== owners[id]).map(id => [id, run.states[id]]));
+  run.replica!.owners = owners;
+  for (const id of moved.keys()) run.states[id] = fresh();
+  return moved;
+}
+
+/**
+ * Enters a node this copy just took over with the crossings it had already settled while another host ran the node: its
+ * own, and the ones it applied. The node had not started, so none of them reached it. Later ones arrive as usual.
+ */
+export function enterMissedCrossings(run: Run, node: string) {
+  const replica = run.replica!;
+  if (run.status !== "active" && run.status !== "ready") return;
+  for (const crossing of replica.crossings) {
+    const applied = replica.applied.includes(crossing.id);
+    if (!crossing.targets.includes(node) || !applied && crossing.by !== replica.self) continue;
+    if (!applied) replica.applied.push(crossing.id);
+    run.status = "active";
+    enter(run, node, crossing.source, crossingHandoff(run, crossing)?.handoff);
+  }
+}
+
+/** Sends the deliveries a moved join had collected from this host's nodes on to its new host. That host has the others. */
+function forwardArrivals(run: Run, node: string, state: Execution) {
+  for (const [source, count] of Object.entries(state.arrivals)) {
+    const from = run.graph.nodes.find(candidate => candidate.id === source);
+    if (!from || !ownsNode(run, source)) continue;
+    const {lastExit, visit} = run.states[source];
+    for (let i=0; i<count; i++) dispatch(run, source, lastExit, visit, [node], state.arriving?.[source]?.[i] ?? outgoingHandoff(run, from));
+  }
 }
 
 function takeJoinedHandoff(run: Run, id: string, required: Set<string>, trigger: string) {
@@ -300,7 +341,8 @@ export function settleRun(run: Run) {
 }
 
 /**
- * Where each node of the edited graph runs. A new node must run on a host of this run, and a node keeps its host.
+ * Where each node of the edited graph runs, always on a host of this run. A task that has not started may change hosts, and
+ * the gates after it that have not started are placed again with it.
  * A run started on one host takes no tasks on other hosts, except an older run that already sends tasks there.
  */
 function placeNodes(run: Run, nodes: readonly FlowNode[]) {
@@ -312,19 +354,39 @@ function placeNodes(run: Run, nodes: readonly FlowNode[]) {
     if (picked) throw Error("「"+picked.name+"」：这次运行开始于 Flow 1.6 之前，其他主机上的节点请选择沿用工作区");
     return;
   }
-  const {home, hosts, owners: placed} = run.replica;
+  const {home, hosts} = run.replica;
+  const placed = {...run.replica.owners};
+  const moving = nodes.filter(node => node.kind === "agent" && placed[node.id] && (node.remote?.hostId ?? home) !== placed[node.id]);
+  for (const node of moving) {
+    if (!canMoveNode(run, node.id)) throw Error("「"+node.name+"」或它的前驱可能已经开始，不能再更换主机");
+    delete placed[node.id];
+  }
+  for (const work = [...moving]; work.length;) {
+    const after = outputs(work.pop()!);
+    for (const gate of nodes) {
+      if (gate.kind === "agent" || !after.includes(gate.id) || !placed[gate.id] || !canMoveNode(run, gate.id)) continue;
+      delete placed[gate.id];
+      work.push(gate);
+    }
+  }
   const owners = assignOwners(nodes, home, placed);
   for (const node of nodes) {
-    if (node.kind === "agent" && placed[node.id] && (node.remote?.hostId ?? home) !== placed[node.id])
-      throw Error("运行中不能更换「"+node.name+"」所在的主机");
     if (!hosts.includes(owners[node.id])) throw Error("「"+node.name+"」所在的主机不在本次运行的主机里");
   }
   return owners;
 }
 function adoptOwners(run: Run, owners: Record<string,string> | undefined) {
   if (!run.replica || !owners) return;
-  run.replica.owners = owners;
+  const {crossings, peers} = run.replica;
+  const moved = rehost(run, owners);
   run.replica.graphRevision++;
+  for (const [id, state] of moved) {
+    // The new host has yet to enter the node with these. The run isn't quiet until it reports them again.
+    const known = new Set(crossings.filter(crossing => crossing.targets.includes(id)).map(crossing => crossing.id));
+    const peer = peers[owners[id]];
+    if (peer?.applied) peer.applied = peer.applied.filter(crossing => !known.has(crossing));
+    forwardArrivals(run, id, state);
+  }
 }
 
 /** A join changed to "any" before it started: enter it once per arrival it already collected. */

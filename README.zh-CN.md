@@ -19,7 +19,7 @@ paseo plugin install npm:paseo-flow
 如果要与其他主机保持同一版本，可以在安装命令中指定版本号。
 
 ```sh
-paseo plugin install npm:paseo-flow@1.8.0
+paseo plugin install npm:paseo-flow@1.8.1
 ```
 
 确认 `paseo plugin ls paseo-flow` 显示 `running` 后，在 Paseo 的「设置 → 侧边栏 → 侧栏视图」选择 **Flow**。更新时运行 `paseo plugin update paseo-flow`。如需指定版本，可加上 `--version <版本号>`。

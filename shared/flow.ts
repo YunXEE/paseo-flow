@@ -412,7 +412,8 @@ const replicaSchema = z.object({
   home:hostId, hosts:z.array(hostId).min(2).max(16),
   // The host this copy is on.
   self:hostId,
-  // The host that runs each node. Only that host writes the node's state; the other copies mirror it.
+  // The host that runs each node. Only that host writes the node's state; the other copies mirror it. The starting host
+  // may move a node that has not started, and every copy then begins its state afresh.
   owners:z.record(z.string(),hostId),
   graphRevision:z.number().int().nonnegative(),
   crossings:z.array(crossingSchema), applied:z.array(z.string()),
@@ -431,7 +432,7 @@ export function isHomeCopy(run: Pick<Run,"replica">): boolean {
 }
 /**
  * Where each node of a replicated run runs. A task runs on its configured host. A gate runs on the host of the tasks
- * before it when they share one, otherwise on the starting host. Nodes already placed keep their host.
+ * before it when they share one, otherwise on the starting host. Nodes in `placed` keep their host.
  */
 export function assignOwners(nodes: readonly FlowNode[], home: string, placed: Readonly<Record<string,string>> = {}): Record<string,string> {
   const owners: Record<string,string> = {...placed};
@@ -455,11 +456,34 @@ export function runsHere(run: Pick<Run,"replica">, node: FlowNode): boolean {
   return run.replica ? run.replica.owners[node.id] === run.replica.self : !(node.kind === "agent" && node.remote);
 }
 /**
- * The hosts a node of a running run may use: the run's hosts for a new node, and its own host once the run placed it.
+ * The nodes on other hosts that may have started, or taken a delivery, without the starting host knowing yet: the targets
+ * of every crossing, and whatever a node at work there can reach without passing through a node of the starting host.
+ */
+function mayHaveStarted(run: Pick<Run,"graph"|"states"> & {replica: Replica}): Set<string> {
+  const {owners, self, crossings} = run.replica;
+  const nodes = new Map(run.graph.nodes.map(node => [node.id, node]));
+  const away = (id: string) => nodes.has(id) && owners[id] !== self;
+  const started = new Set([...crossings.flatMap(crossing => crossing.targets),
+    ...[...nodes.keys()].filter(id => !canEditPendingNode(run.states[id]))].filter(away));
+  for (const work = [...started]; work.length;)
+    for (const target of outputs(nodes.get(work.pop()!)!)) if (away(target) && !started.has(target)) { started.add(target); work.push(target); }
+  return started;
+}
+/**
+ * Whether a placed node can still move to another host of its run. Only the starting host moves nodes. It knows for
+ * certain that its own nodes have not started. A node on another host moves only while nothing there can have started it.
+ */
+export function canMoveNode(run: Pick<Run,"replica"|"graph"|"states">, node: string): boolean {
+  const replica = run.replica;
+  if (!replica || replica.self !== replica.home || !canEditPendingNode(run.states[node])) return false;
+  return replica.owners[node] === replica.self || !mayHaveStarted({...run, replica}).has(node);
+}
+/**
+ * The hosts a node of a running run may use: the run's hosts for a new node or one that can still move, otherwise its own.
  * A run on one host keeps new tasks on it, except an older run that already sends tasks to other hosts.
  */
-export function runNodeHosts(run: Pick<Run,"replica"|"graph">, node: string, self: string): string[] | undefined {
-  if (run.replica) return run.replica.owners[node] ? [run.replica.owners[node]] : run.replica.hosts;
+export function runNodeHosts(run: Pick<Run,"replica"|"graph"|"states">, node: string, self: string): string[] | undefined {
+  if (run.replica) return run.replica.owners[node] && !canMoveNode(run, node) ? [run.replica.owners[node]] : run.replica.hosts;
   return run.graph.nodes.some(candidate => candidate.kind === "agent" && candidate.remote) ? undefined : [self];
 }
 /** The hosts a template's tasks run on, besides the one it is started on. */

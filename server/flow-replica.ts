@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isHomeCopy, ownsNode, type Execution, type FlowDecision, type Handoff, type Message, type Replica, type Run } from "../shared/flow";
 import { flowVersion, replicaProtocol, type ReplicaPayload, type ReplicaUpdate, type WireDecision, type WireMessage, type WireState } from "../shared/flow-replica";
-import { applyCrossing, fresh, localSeq, messageRef, reachableNodes, releaseJoin, settleRun } from "./flow-engine";
+import { applyCrossing, enterMissedCrossings, fresh, localSeq, messageRef, reachableNodes, rehost, releaseJoin, settleRun } from "./flow-engine";
 
 const journalBatch = 100;
 
@@ -98,7 +98,7 @@ export function replicaUpdate(run: Run, peer: string): ReplicaUpdate | undefined
   const journal = own.slice(0, journalBatch).map(message => exportMessage(run, message));
   const more = own.length > journalBatch;
   const body = {
-    protocol:replicaProtocol, version:flowVersion, run:run.id, from:replica.self,
+    protocol:replicaProtocol, version:flowVersion, run:run.id, from:replica.self, graphRevision:replica.graphRevision,
     ...(isHomeCopy(run) && {head:head(run)}),
     status:run.status, ended:run.ended,
     states:Object.fromEntries(run.graph.nodes.filter(node => replica.owners[node.id] === replica.self)
@@ -143,7 +143,7 @@ function adoptHead(run: Run, top: NonNullable<ReplicaPayload["head"]>) {
   run.graph = structuredClone(top.graph);
   if (top.graphEdits) run.graphEdits = top.graphEdits;
   if (top.extensions) run.extensions = top.extensions;
-  replica.owners = top.owners;
+  const moved = rehost(run, top.owners);
   replica.graphRevision = top.graphRevision;
   for (const node of top.graph.nodes) run.states[node.id] ??= fresh();
   for (const node of top.graph.nodes) {
@@ -153,6 +153,7 @@ function adoptHead(run: Run, top: NonNullable<ReplicaPayload["head"]>) {
     run.status = "active";
     releaseJoin(run, node.id);
   }
+  for (const id of moved.keys()) if (ownsNode(run, id)) enterMissedCrossings(run, id);
   return true;
 }
 

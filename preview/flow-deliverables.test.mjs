@@ -17,7 +17,8 @@ export const TextInput=props=>props.accessibilityLabel==="来源分支 A"
   : h(NativeInput,props);
 export const Icon = ({ name }) => h("span", { "data-icon": name });
 export const Modal = undefined, useToast = () => ({});
-export const useHosts=()=>[],useRpc=()=>async()=>({git:true,local:[],remote:[]});
+let hosts=[];
+export const useHosts=()=>hosts,useRpc=()=>async()=>({git:true,local:[],remote:[]});
 export const getPaseoClient=()=>({projects:{list:async()=>({projects:[]})}});
 // Keep the form's menus in the test document without a native modal or positioning surface.
 export const Popover=({open,children})=>open?children:null, MenuLabel=({children})=>children, MenuField=()=>null;
@@ -120,6 +121,43 @@ test("来源分支 A 可手填尚不存在的远端分支，连线不影响固�
   render();
   assert.equal(node.worktree.base,"main");
   assert.equal(node.worktree.baseMode,undefined);
+});
+
+test("运行中未开始的节点可换到其他参与主机，可能已开始的只留所在主机并说明原因",t=>{
+  hosts=[{serverId:"mac",label:"Macbook",status:"online"},{serverId:"lap",label:"Laptop",status:"online"},{serverId:"other",label:"未参与",status:"online"}];
+  t.after(()=>{hosts=[];});
+  const {window}=parseHTML("<html><body><main></main></body></html>"),doc=window.document,root=createRoot(doc.querySelector("main"));
+  const previous={window:globalThis.window,document:globalThis.document,Event:globalThis.Event};
+  Object.assign(globalThis,{window,document:doc,Event:window.Event});
+  const cache=new QueryClient();
+  t.after(()=>{
+    root.unmount();cache.clear();
+    for(const [key,value] of Object.entries(previous))if(value)globalThis[key]=value;else delete globalThis[key];
+  });
+  const idle={phase:"pending",visit:0,agentId:null,arrivals:{}};
+  const work=(id,next,remote)=>({kind:"agent",id,name:id,next,prompt:"",workspaceId:"",profileId:"p",...(remote&&{remote:{hostId:remote,mode:"new"}})});
+  const nodes=[work("u",["n"],"lap"),work("n",[],"lap"),work("m",[])];
+  const run={graph:{nodes},states:{u:{...idle,phase:"running",visit:1,agentId:"x"},n:idle,m:idle},
+    replica:{home:"mac",self:"mac",hosts:["mac","lap"],owners:{u:"lap",n:"lap",m:"mac"},crossings:[],applied:[],peers:{}}};
+  const patches=[];
+  const show=(node,shown=run)=>flushSync(()=>root.render(h(QueryClientProvider,{client:cache},h(WorkFields,{key:node.id+!!shown.replica,
+    c,nodes,node,hostId:"mac",run:shown,profiles:{choices:[]},workspaces:[],edit:patch=>patches.push(patch)}))));
+  const field=name=>doc.querySelector('[aria-label="'+name+'"]');
+  const click=name=>flushSync(()=>field(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false})));
+  show(nodes[2]);
+  click("选择执行主机");
+  assert(field("Macbook")&&field("Laptop"));
+  assert.equal(field("未参与"),null);
+  assert(!doc.body.textContent.includes("不能再更换主机"));
+  click("Laptop");
+  assert.deepEqual(patches.at(-1).remote,{hostId:"lap",mode:"new"});
+  show(nodes[1]);
+  click("选择执行主机");
+  assert(field("Laptop"));
+  assert.equal(field("Macbook"),null);
+  assert(doc.body.textContent.includes("可能已经在这台主机上开始，不能再更换主机"));
+  show(nodes[2],{graph:{nodes:[nodes[2]]},states:{m:idle}});
+  assert(doc.body.textContent.includes("本次运行开始时只选了这台主机"));
 });
 
 function form(fields) {

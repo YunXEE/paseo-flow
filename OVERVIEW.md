@@ -15,7 +15,7 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 - Select **Edit requirements** and then **Apply to this run** on the task card. Pending submissions return for revision. Older drafts keep their original requirements and evidence. For multi-host runs, connect to the node’s execution host.
 - One call to `flow_read_inputs` lists all direct inputs for the current visit. Supply an item’s `key` to fetch its receipt. Git files stay tied to a commit and path. Flow saves other ordinary files by digest. An LFS pointer alone is marked as missing its original. Reading changes no progress markers.
 - A run can span several connected hosts. Each participating host keeps a full copy, advances its own nodes and hands off to the next host.
-- You can edit a running graph. Add nodes, change nodes that haven't started, then apply the change to the run.
+- You can edit a running graph. Add nodes, change nodes that haven't started, then apply the change to the run. A node that hasn't started can also move to another participating host.
 
 ## Queries and sharing
 
@@ -61,6 +61,7 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 ## Limits
 
 - Only the host that started a run can edit its graph, and new nodes must run on one of the run's hosts.
+- When a node changes hosts, the decision nodes after it that haven't started are placed again. A node can't move once it or a node before it may have started on another host. Flow doesn't sync code between hosts.
 - Hosts sync only while a client is connected to them. They catch up after reconnecting.
 - Older remote execution modes and mixed development versions may lack new operations. Upgrade participating hosts before using cross-host revisions and sharing.
 - Flow sends opening briefs and reminders in Chinese. Most tool descriptions are in English.

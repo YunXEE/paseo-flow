@@ -19,7 +19,7 @@ paseo plugin install npm:paseo-flow
 To match the version on another host, include its version number in the install command.
 
 ```sh
-paseo plugin install npm:paseo-flow@1.8.0
+paseo plugin install npm:paseo-flow@1.8.1
 ```
 
 Once `paseo plugin ls paseo-flow` shows `running`, choose **Flow** under Settings → Sidebar → Sidebar view in Paseo. To update, run `paseo plugin update paseo-flow`. Add `--version <version>` to select a specific release.

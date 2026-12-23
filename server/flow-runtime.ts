@@ -227,6 +227,8 @@ export class FlowRuntime {
       const top = input.head;
       if (!existing && (!top || input.from !== top.home || !top.hosts.includes(self) || input.status === "closing" || input.status === "closed"))
         return false;
+      // The peer already works by a later graph, where a node may have moved. Take its work after that graph arrives.
+      if (existing && !top && (input.graphRevision ?? 0) > existing.replica!.graphRevision) return false;
       const draft = existing ? structuredClone(existing) : createReplica(input, self);
       if (!receiveReplica(draft, input) && existing) return true;
       this.store.change(db => {
