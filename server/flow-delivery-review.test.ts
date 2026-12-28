@@ -88,7 +88,7 @@ test("接力工作树等待 PR 合并，全部节点已查看后不转入其他�
   for (const id of ["build","test"]) await host.runtime.markViewed(run.id,id,1);
   const badges=host.runtime.badges();
   assert.equal(badges.length,2);
-  assert(badges.every(b=>b.pendingArchive&&!b.unviewed&&!b.ownWorkspace&&b.createdFor==="build"));
+  assert(badges.every(b=>b.pendingArchive&&!b.unviewed&&!b.ownWorkspace&&b.createdFor==="build"&&b.createdWorktree));
   const before=structuredClone(host.read());
   const groups=sidebarRunGroups([{key:"tree",hostId:"mac",id:"worktree",status:"done",order:0}],
     [{host:"mac",badges}],[{host:"mac",runs:[{id:run.id,flow:run.graph.id,name:run.graph.name,status:run.status,
@@ -97,6 +97,19 @@ test("接力工作树等待 PR 合并，全部节点已查看后不转入其他�
   assert.deepEqual(host.read(),before);
   assert.deepEqual(host.archives,[]);
   assert.deepEqual(host.workspaces,[]);
+});
+
+test("接力沿用现有工作树里的新工作区时，标记不当作新建的工作树，创建者归档后也一样", async t => {
+  const run=start(work("build","test"),{...work("test","next"),relay:"build"},work("next"));
+  Object.assign(run.states.build,{workspaceId:"main",ownWorkspace:true});
+  finish(run,"build",1,"ready");
+  run.states.test.workspaceId="main";
+  finish(run,"test",1,"verified");
+  const host=await fixtures(t,run);
+  const marks=()=>host.runtime.badges().filter(b=>b.workspace==="main").map(b=>[b.nodeId,b.createdFor,b.createdWorktree]);
+  assert.deepEqual(marks(),[["build","build",undefined],["test","build",undefined]]);
+  host.runtime.store.update(run.id,current=>{current.states.build.archived=true;});
+  assert.deepEqual(marks(),[["test","build",undefined]]);
 });
 
 test("原生对话展示真实交付，重连复用同一行，旧轮和其他会话不能代读", async t => {

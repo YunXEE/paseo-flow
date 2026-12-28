@@ -48,7 +48,7 @@ test("the same Flow running twice shows two groups, the later one marked #2; fin
 test("a viewed relay in a Flow-created worktree stays with its active run until archive", () => {
   const sessions = [2, 1, 3].map(position => badge("tree", "r", {
     agent: "agent-" + position, node: "task-" + position, phase: "done", pendingArchive: true,
-    createdFor: "task-1", ownWorkspace: undefined, relay: { source: "source", position, summary: "sent" },
+    createdFor: "task-1", createdWorktree: true, ownWorkspace: undefined, relay: { source: "source", position, summary: "sent" },
   }));
   const here = [w("tree", 1), w("own", 2), w("chosen", 3)];
   const active = run("r", { completed: 3, pendingArchive: 3, waiting: 1 });
@@ -77,10 +77,27 @@ test("a viewed relay in a Flow-created worktree stays with its active run until 
   assert.equal(sidebarRunGroups([], [{host:"h", badges:sessions}], [{host:"h",runs:[active]}])[0].rows.length, 0);
 });
 
+test("a viewed relay in a workspace of an existing checkout follows 「显示待归档工作区」, on one host or several", () => {
+  const relay = (position: number) => ({ relay: { source: "source", position, summary: "sent" } });
+  const viewed = { phase: "done", pendingArchive: true, createdFor: "task-1" } as const;
+  const creator = badge("main", "r", { ...viewed, ...relay(1) });
+  const last = badge("main", "r", { ...viewed, ...relay(2), agent: "last", ownWorkspace: undefined });
+  const render = (badges: Badge[], archive: boolean, extra: Partial<RunSummary> = {}) => sidebarRunGroups([w("main", 0)],
+    [{ host: "h", badges }], [{ host: "h", runs: [run("r", extra)] }], { archive }).map(g => [g.title, g.rows.map(r => r.flowState?.state)]);
+  for (const extra of [{}, { replica: { home: "other", hosts: ["other", "h"] } }]) {
+    // The creator's badge goes once its session is archived. The workspace never moves to 「其他工作区」.
+    for (const badges of [[creator, last], [last]]) {
+      assert.deepEqual(render(badges, false, extra), [["Run r", []]]);
+      assert.deepEqual(render(badges, true, extra), [["Run r", ["待归档"]]]);
+    }
+    assert.deepEqual(render([creator, { ...last, unviewed: true }], false, extra), [["Run r", ["待查看"]]]);
+  }
+});
+
 test("worktree ownership is scoped to the host and replica home, including after the creator session is archived", () => {
   const atB = { ...w("tree", 1), key: "b:tree", hostId: "b" };
   const shared = run("copy", { replica: { home: "h", hosts: ["h", "b"] } });
-  const pending = badge("tree", "copy", { phase:"done", pendingArchive:true, ownWorkspace:undefined, createdFor:"original" });
+  const pending = badge("tree", "copy", { phase:"done", pendingArchive:true, ownWorkspace:undefined, createdFor:"original", createdWorktree:true });
   const groups = sidebarRunGroups([w("tree", 0), atB], [{host:"b", badges:[pending]}],
     [{host:"b",runs:[shared]},{host:"h",runs:[shared]}]);
   assert.deepEqual(groups.map(g => [g.host, g.rows.map(row => row.key)]), [["h", ["b:tree"]], [undefined, ["h:tree"]]]);

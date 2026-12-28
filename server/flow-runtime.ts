@@ -122,15 +122,17 @@ function createdWorkspace(run: Run, node: WorkNode) {
   const state = run.states[node.id];
   return state.workspaceId && (state.ownWorkspace || (node.worktree && state.worktreeBranch)) ? state.workspaceId : undefined;
 }
-/** Each workspace this run created on this host, with the full name of the node it was created for. */
+/** Each workspace this run created on this host, with the full name of the node it was created for and whether it is a new worktree. */
 function workspaceCreators(run: Run) {
-  const creators = new Map<string, string>();
+  const creators = new Map<string, {name: string; worktree: boolean}>();
   for (const node of run.graph.nodes) {
     if (node.kind !== "agent" || !runsHere(run, node)) continue;
     // A host running a task for another host created the workspace it was given.
     const workspace = createdWorkspace(run, node) ??
       (node.workspaceId && node.workspaceId === run.remoteSource?.createdWorkspace ? node.workspaceId : undefined);
-    if (workspace && !creators.has(workspace)) creators.set(workspace, node.name);
+    const state = run.states[node.id];
+    if (workspace && !creators.has(workspace))
+      creators.set(workspace, {name:node.name, worktree:!state.ownWorkspace && !!node.worktree && !!state.worktreeBranch});
   }
   return creators;
 }
@@ -1910,7 +1912,7 @@ export class FlowRuntime {
       for(const n of r.graph.nodes) {
         const s=r.states[n.id];
         if(n.kind!=="agent"||!runsHere(r,n)||!s.agentId||s.archived)continue;
-        const workspace=s.workspaceId??n.workspaceId,createdFor=creators.get(workspace);
+        const workspace=s.workspaceId??n.workspaceId,creator=creators.get(workspace);
         const review=r.remoteSource ? undefined : deliveryReview(r,n.id);
         const pending=review?.archive==="manual";
         if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
@@ -1918,7 +1920,7 @@ export class FlowRuntime {
         const action=gate?"decision":attentionKind(s,n.kind);
         const activity=sessionActivity(s,n.kind);
         rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
-          ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(createdFor!==undefined&&{createdFor}),
+          ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(creator&&{createdFor:creator.name}),...(creator?.worktree&&{createdWorktree:true}),
           ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
           action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
           ...(action&&action!=="blocked"&&{waitingFor:action}),
