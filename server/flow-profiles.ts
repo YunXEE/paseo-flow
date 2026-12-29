@@ -23,6 +23,18 @@ export function findLaunchProfile(profiles:LaunchProfile[]|undefined,node:WorkNo
     ?? (allowLegacy ? profiles?.find(p=>p.id===node.profileId && p.workspaceId===undefined) : undefined);
 }
 
+/** What a session made from a profile starts with. A profile without a model gets its provider's default. */
+export async function launchProfile(api:PaseoApi,profile:HostProfile,cwd:string,workspaceId?:string):Promise<LaunchProfile> {
+  const model=profile.model || await defaultModel(api,profile.provider,cwd);
+  const options=profile.featureValues || profile.options ? {...profile.featureValues,...profile.options}:undefined;
+  const systemPrompt = typeof profile.systemPrompt === "string" ? profile.systemPrompt : undefined;
+  return {...summary(profile),workspaceId,model,options,systemPrompt};
+}
+export function profileConfig(p:LaunchProfile):PaseoAgentConfig {
+  return {provider:p.provider+"/"+p.model,modeId:p.modeId,thinkingOptionId:p.thinkingOptionId,options:p.options,
+    ...(p.systemPrompt !== undefined && {systemPrompt:p.systemPrompt})};
+}
+
 export async function snapshotProfiles(api:PaseoApi,nodes:WorkNode[],directories:ReadonlyMap<string,string>):Promise<LaunchProfile[]> {
   const {config}=await api.config.get();
   const profiles=new Map((config.agentProfiles??[]).map(p=>[p.id,p]));
@@ -34,17 +46,13 @@ export async function snapshotProfiles(api:PaseoApi,nodes:WorkNode[],directories
     if(result.has(key))continue;
     const cwd=directories.get(node.workspaceId);
     if(!cwd)throw Error("找不到「"+node.name+"」的 Workspace 目录");
-    const model=p.model || await defaultModel(api,p.provider,cwd);
-    const options=p.featureValues || p.options ? {...p.featureValues,...p.options}:undefined;
-    const systemPrompt = typeof p.systemPrompt === "string" ? p.systemPrompt : undefined;
-    result.set(key,{...summary(p),workspaceId:node.workspaceId,model,options,systemPrompt});
+    result.set(key,await launchProfile(api,p,cwd,node.workspaceId));
   }
   return [...result.values()];
 }
 export async function launchConfig(api:PaseoApi,profiles:LaunchProfile[]|undefined,node:WorkNode,cwd:string):Promise<PaseoAgentConfig> {
   const p=findLaunchProfile(profiles,node);
-  if(p)return {provider:p.provider+"/"+p.model,modeId:p.modeId,thinkingOptionId:p.thinkingOptionId,options:p.options,
-    ...(p.systemPrompt !== undefined && {systemPrompt:p.systemPrompt})};
+  if(p)return profileConfig(p);
   // Runs saved by the old editor must still be able to hand off to their next node.
   if(!node.profileId && node.provider){
     const provider=node.provider;

@@ -27,7 +27,8 @@ function where(run:Run,node:FlowNode,self:string) {
   return run.replica?.owners[node.id] ?? (node.kind==="agent" ? node.remote?.hostId : undefined) ?? self;
 }
 
-export function statusOf(run:Run,current:string,self:string,connected:(host:string)=>boolean,requested?:string) {
+/** `current` is the node of the reading session. The session of 领航员 has none. */
+export function statusOf(run:Run,current:string|null,self:string,connected:(host:string)=>boolean,requested?:string) {
   const inspect=(n:FlowNode)=>{
     const s=run.states[n.id],local=runsHere(run,n),host=where(run,n,self);
     const syncedAt=run.replica?.peers[host]?.syncedAt ?? s.remoteVisits?.find(v=>v.visit===s.visit)?.syncedAt;
@@ -42,7 +43,7 @@ export function statusOf(run:Run,current:string,self:string,connected:(host:stri
   };
   const header={run:run.id,status:run.status,current,error:run.error||undefined,decisionRevision:run.decisionRevision??0};
   if (requested) return {...header,...inspect(nodeFor(run,requested))};
-  return {...header,...inspect(nodeFor(run,current)),nodes:run.graph.nodes.map(inspect)};
+  return {...header,...(current && inspect(nodeFor(run,current))),nodes:run.graph.nodes.map(inspect)};
 }
 
 export function readGraph(run:Run,self:string) {
@@ -84,11 +85,12 @@ type Filter = {node?:string; keyword?:string};
 function matches(text:string,keyword?:string) {
   return !keyword || text.toLowerCase().includes(keyword.toLowerCase());
 }
-export function chatLog(run:Run,current:string,query:Filter & {seq?:number;after:number;contextOnly:boolean}) {
-  if (query.contextOnly) return flowChatPage(run,current,query.after,true);
+export function chatLog(run:Run,current:string|null,query:Filter & {seq?:number;after:number;contextOnly:boolean}) {
+  if (query.contextOnly && current) return flowChatPage(run,current,query.after,true);
   const messages=run.messages.filter(m=>m.seq>query.after && (!query.seq || m.seq===query.seq)
     && (!query.node || query.node===m.node || query.node===m.target) && matches(m.text,query.keyword))
     .map(({seq,at,actor,by,node,visit,text,target,replyTo,author})=>({seq,at,actor,by,node,visit,text,target,replyTo,author}));
+  if (!current) return {run:run.id,messages,more:false};
   const state=run.states[current];
   return {run:run.id,node:current,visit:state.visit,replyTo:state.replyTo,requirementsVersion:state.requirementsVersion??1,
     messages,more:false};

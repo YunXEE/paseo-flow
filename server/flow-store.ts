@@ -97,7 +97,10 @@ export class FlowStore {
     writeFileSync(this.file+".tmp",JSON.stringify(next),"utf8");
     renameSync(this.file+".tmp",this.file);
     this.db=next;
-    if (quiet) return;
+    if (!quiet) this.touch(run);
+  }
+  /** Tells clients that something they show about a run changed. */
+  touch(run?:string) {
     for (const notify of this.listeners) {
       try { notify(run); }
       catch (error) { console.warn("[Flow] 写入后通知客户端失败",error instanceof Error?error.message:error); }

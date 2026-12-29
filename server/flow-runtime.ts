@@ -2,7 +2,7 @@ import { assignRound, checkCandidate, needsReview, reviewItems } from "./flow-co
 import { requireWorkspaceArchive } from "../shared/workspace-archive";
 import { inputsFor, inputGuidance, inputPrompt, materializeInput } from "./flow-inputs";
 import { validateNodeSettings, type DeliveryItem } from "../shared/flow";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PaseoApi } from "./paseo-types";
@@ -16,6 +16,8 @@ import {
 import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, deliveryCounts, finish, makeRun, reachableNodes, recordBlock, retry, validateCurrent } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowExchange } from "./flow-exchange";
+import { Navigator } from "./flow-navigator";
+import { messageId } from "./message-id";
 import { git, repository, repositoryBranches, repositoryWorktrees, samePath } from "./git";
 import { canPreview, captureArtifact, previewMetadata, readArtifact, readGitPreview } from "./flow-artifacts";
 import type { Artifact, DecisionClaim, Receipt, SubmittedItem } from "../shared/flow";
@@ -34,11 +36,12 @@ import { markRelayBadges, relayPending, relayWorkspace, sharedWorkspace } from "
 import { maxDeclaredPaths, scopePath, type Claim } from "../shared/flow";
 import { defaultFlowOptions, type FlowOptions } from "../shared/flow-settings";
 import { workspaceTitle } from "../shared/flow-title";
+import { navigatorName } from "../shared/flow-navigator";
 import { activeDeclaration, arbitrate, checkDeclaredPaths, claimNotice, heldPaths, lfsFilesUnder, lfsLock, lfsUnlock, repositoryKey, uncommittedPaths } from "./flow-claims";
 import { changesSummary, commitFiles, fileDetail, readNodeChanges, workspaceChangeList, workspaceFileDetail } from "./changes";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
 import { autoReviewReportSchema, broadcastTarget, canMentionAll, chatMembers, nodeCommitScope, outputs, sessionActivity, type AutoReviewReport } from "../shared/flow";
-import { pauseOrResume, reacted, recordReviewReport, recordReviewRequest, reviewDue, reviewPrompt, turnEnded, turnStarted } from "./flow-auto-review";
+import { pauseOrResume, recordReviewReport, recordReviewRequest, restartReview, reviewDue, reviewPrompt, turnEnded, turnStarted, typedAt, typedByUser } from "./flow-auto-review";
 import { appendWorkerContext, hasUnrecordedNativeDelivery } from "./flow-worker-context";
 import { evaluatePullRequest, githubPullRequests, type PullRequestService } from "./flow-pr";
 import { addressedTo, appendDecisions, chatAddress, decisionLine, hasHumanGate, pendingMention } from "./flow-collaboration";
@@ -58,10 +61,6 @@ function updateWorkerDecisions(run:Run, job:RemoteJob) {
   source.decisionRevision=version;
 }
 
-function messageId(key: string) {
-  const h=createHash("sha256").update(key).digest("hex");
-  return [h.slice(0,8),h.slice(8,12),"4"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
-}
 function errorText(e: unknown) {return e instanceof Error?e.message:String(e);}
 function chatReference(message: Message) {
   const local = "#" + message.seq;
@@ -99,7 +98,7 @@ function appendDeliveryManifest(run: Run, node: WorkNode, workspaceId: string, v
   append(run,"system",node.name,["已交付清单 · 第 "+visit+" 次 · Workspace "+workspaceId,...manifest].join("\n"),node.id);
 }
 /**
- * What ending a run archives on this host: the sessions of the nodes it runs and their sub-agents, then the
+ * What ending a run archives on this host: the sessions of the nodes it runs, their sub-agents and 领航员, then the
  * workspaces Flow created for them (its own workspaces and worktrees). A workspace the user chose stays.
  */
 function endTargets(run: Run) {
@@ -110,11 +109,13 @@ function endTargets(run: Run) {
     if (state.agentId && !state.archived) targets.add("agent:" + state.agentId);
   }
   for (const child of run.descendants) targets.add("agent:" + child);
+  if (run.navigator?.agentId) targets.add("agent:" + run.navigator.agentId);
   for (const node of local) {
     const workspace = createdWorkspace(run, node);
     if (workspace) targets.add("workspace:" + workspace);
   }
   if (run.remoteSource?.createdWorkspace) targets.add("workspace:" + run.remoteSource.createdWorkspace);
+  if (run.navigator?.workspaceId) targets.add("workspace:" + run.navigator.workspaceId);
   return [...targets];
 }
 /** The workspace Flow created for a node, its own workspace or its worktree. A workspace the user chose isn't one. */
@@ -149,6 +150,7 @@ export function nativeQuestionText(request:{name:string;title?:string;descriptio
 
 export class FlowRuntime {
   readonly exchange:FlowExchange;
+  readonly navigator:Navigator;
   private locks=new Map<string,Promise<unknown>>();
   private api?: PaseoApi;
   private timer?: ReturnType<typeof setInterval>;
@@ -160,6 +162,7 @@ export class FlowRuntime {
   constructor(readonly store: FlowStore, webhookPort = ExternalWebhookServer.portFor(store.evidenceDirectory),
     private readonly readCheck: ReadCheck = readGitHubCheck, private readonly pullRequests: PullRequestService = githubPullRequests) {
     this.exchange=new FlowExchange(this);
+    this.navigator=new Navigator(this);
     const keyDirectory = join(dirname(store.evidenceDirectory), "webhook-keys");
     this.external = new ExternalWebhookReceiver(keyDirectory, event => this.receiveExternal(event));
     this.webhook = new ExternalWebhookServer(webhookPort, (req,res)=>this.external.handle(req,res));
@@ -251,6 +254,8 @@ export class FlowRuntime {
   private requireHome(run: Run) {
     if (!isHomeCopy(run)) throw Error("请在发起本次运行的主机 "+run.replica!.home+" 上修改运行图");
   }
+  /** Runs a change of 领航员 in turn with everything else that works on the run. */
+  exclusive<T>(id: string, fn:()=>Promise<T>) { return this.locked(id,fn); }
   private async locked<T>(id: string, fn:()=>Promise<T>): Promise<T> {
     const p=(this.locks.get(id)??Promise.resolve()).catch(()=>{}).then(fn);
     this.locks.set(id,p);
@@ -281,6 +286,8 @@ export class FlowRuntime {
       }));
       await this.settleClaims();
     } finally {this.busy=false;}
+    // It reads quota and other sessions, which can take a while. Nodes don't wait for it.
+    void this.navigator.tick(this.api);
   }
 
   private claimsOn(run: Run) { return !run.remoteSource && this.runOptions(run).claims; }
@@ -396,7 +403,6 @@ export class FlowRuntime {
       if (list.length + added.length > maxDeclaredPaths) throw Error("一轮最多声明 "+maxDeclaredPaths+" 条路径");
       const at = new Date().toISOString();
       state.declaration = {visit, repo, paths:[...list, ...added.map(path => ({path, at}))]};
-      reacted(state, at);
     }));
     const run = this.store.run(a.run);
     if (!isHomeCopy(run)) return "已记录声明。发起本次运行的主机 "+run.replica!.home+" 仲裁后，Flow 会通知占用结果；收到之前先不要修改这些路径。";
@@ -494,13 +500,13 @@ export class FlowRuntime {
     // A host may leave a run of several hosts once the run no longer needs it.
     const departed=runs.filter(run=>run.status!=="closed" && run.replica && !requiredHosts(run).includes(run.replica.self)).map(run=>run.id);
     if(runs.some(run=>run.status!=="closed" && !departed.includes(run.id)))throw Error("请先结束此主机上尚未结束的 Flow");
-    if(this.locks.size||this.busy||this.exchange.transfer.busy)throw Error("此主机正在处理 Flow 操作，请稍后重试");
+    if(this.locks.size||this.busy||this.navigator.working||this.exchange.transfer.busy)throw Error("此主机正在处理 Flow 操作，请稍后重试");
     this.exchange.clear();
     if(drawings.length||runs.length)this.store.clearRecords(departed);
     this.checkedNativeArchives.clear();
     this.nextPullRequestRead.clear();
     let previewsCleared=true;
-    try{rmSync(this.store.evidenceDirectory,{recursive:true,force:true});}
+    try{rmSync(this.store.evidenceDirectory,{recursive:true,force:true});this.navigator.log.clear();}
     catch{previewsCleared=false;}
     return {templates:drawings.length,runs:runs.length,previewsCleared};
   }
@@ -777,15 +783,18 @@ export class FlowRuntime {
         const entry=r.messages[r.messages.length-1];
         if(actor==="agent" && node)entry.sourceAgentId=r.states[node].agentId??undefined;
         if(to)addressMessage(r,entry,to);
-        if(node){
-          const now=new Date().toISOString();
-          r.states[node].lastInteractionAt=now;
-          reacted(r.states[node],now);
-        }
+        if(node)r.states[node].lastInteractionAt=new Date().toISOString();
         return to;
       });
       if(address)await this.deliver(id);
     });
+  }
+
+  /** A chat line of 领航员 about a node. It goes to the node's session only while that runs: an idle one may wait for the user. */
+  remind(run:Run,node:string,text:string) {
+    const running=sessionActivity(run.states[node])==="running";
+    append(run,"system",navigatorName,text,running?null:node);
+    if(running)addressMessage(run,run.messages[run.messages.length-1],node);
   }
 
   editDecision(id:string,action:"add"|"update"|"delete",decisionId?:string,text?:string,expectedText?:string) {
@@ -833,7 +842,10 @@ export class FlowRuntime {
         s.resolvedQuestions=[...(s.resolvedQuestions??[]),key].slice(-100);
         const pending=s.questions?.find(q=>q.id===key);
         s.questions=s.questions?.filter(q=>q.id!==key);
-        if (pending) s.lastInteractionAt=new Date().toISOString();
+        if (pending) {
+          s.lastInteractionAt=new Date().toISOString();
+          restartReview(s,s.lastInteractionAt);
+        }
       }
       pauseOrResume(s,new Date().toISOString());
     });
@@ -983,7 +995,7 @@ export class FlowRuntime {
       if(!r.remoteSource)s.questionId=randomUUID();
       s.closedThrough=r.messages.length;delete s.replyTo;
       s.lastInteractionAt=new Date().toISOString();
-      reacted(s,s.lastInteractionAt);
+      restartReview(s,s.lastInteractionAt);
       append(r,"agent",r.graph.nodes.find(n=>n.id===a.node)!.name,"等用户答复 · "+text,a.node);
     }));
   }
@@ -1049,7 +1061,7 @@ export class FlowRuntime {
           append(r,"agent",owner.name,result,a.node);
           r.messages[r.messages.length-1].replyTo=replyTo;
           state.replyTo=pendingMention(r,a.node);
-          state.lastInteractionAt=new Date().toISOString();reacted(state,state.lastInteractionAt);
+          state.lastInteractionAt=new Date().toISOString();
           return "answered" as const;
         });
       }
@@ -1112,7 +1124,7 @@ export class FlowRuntime {
       }
       const outcome=this.store.update(a.run,r=>{
         validateCurrent(r,a.node,visit,agent);
-        const s=r.states[a.node];s.lastInteractionAt=new Date().toISOString();reacted(s,s.lastInteractionAt);
+        const s=r.states[a.node];s.lastInteractionAt=new Date().toISOString();restartReview(s,s.lastInteractionAt);
         s.closedThrough=r.messages.length;delete s.replyTo;
         if(!block)appendDecisions(r,a.node,agent,visit,decisions);
         // Delivering releases what the node declared. A block keeps it for the retry of the user's choice.
@@ -1758,6 +1770,7 @@ export class FlowRuntime {
             x.phase="running";x.reason="";delete x.pendingSubmission;
           }
           x.lastInteractionAt=new Date().toISOString();
+          if(message.actor==="user")restartReview(x,x.lastInteractionAt);
           return reworked;
         });
         // 要求修改 sends a delivery back to work. Its claims went with the delivery.
@@ -1768,7 +1781,10 @@ export class FlowRuntime {
       if(!messages.length && overdue) {
         // Paseo is the authority on whether the session still runs a turn. A missed turn hook must not review an idle agent.
         if(current.agent.status!=="running"){this.reconcileSession(id,n.id,s.agentId,current.agent);return;}
-        // A permission request, a Flow call or a settings change may have arrived while we refreshed the session.
+        // Paseo doesn't tell plugins who sent a message. Read it once a review is due.
+        const typed=await this.lastTyped(s.agentId,current.agent.lastUserMessageAt,Date.now()-this.runOptions(this.store.run(id)).reviewMinutes*60_000);
+        if(typed)this.store.update(id,v=>{if(v.states[n.id].agentId===s.agentId)typedAt(v.states[n.id],typed);},true);
+        // A permission request, a user message or a settings change may have arrived while we read the session.
         const live=this.store.run(id),state=live.states[n.id],options=this.runOptions(live);
         if (!reviewDue(live,n,state,options,runsHere(live,n)) || state.agentId!==s.agentId || state.visit!==s.visit) return;
         const review=(state.reviews??0)+1;
@@ -1781,6 +1797,22 @@ export class FlowRuntime {
         });
       }
     } finally {if(remote)await remote.dispose();}
+  }
+  /** When the user last typed in a session, if that was after `since`. A session that can't be read counts as left alone. */
+  private async lastTyped(agent:string,last:string|null|undefined,since:number) {
+    if(last && Date.parse(last)<since)return;
+    try {
+      const {timeline}=this.api!.agents.ref(agent);
+      let page=await timeline.refetch({direction:"tail",limit:200});
+      for(let pages=0;pages<20;pages++) {
+        for(const entry of page.entries.toReversed()) {
+          if(Date.parse(entry.timestamp)<since)return;
+          if(typedByUser(entry.item))return entry.timestamp;
+        }
+        if(!page.hasOlder || !page.startCursor)return;
+        page=await timeline.refetch({direction:"before",cursor:page.startCursor,limit:200});
+      }
+    } catch(cause) {console.warn("Flow review",agent,errorText(cause));}
   }
   /** The node session's turns: what it has run, whether it runs now, and the 节点复核 clock that follows them. */
   onTurn(agent: string, turn: string|null, start: boolean, failed=false) {
@@ -1797,6 +1829,7 @@ export class FlowRuntime {
           const asked=x.reason;
           x.phase="running";x.reason="";delete x.questionId;
           x.lastInteractionAt=now;
+          restartReview(x,now);
           append(r,"system","Flow","已在原会话答复 · "+asked,a.node);
         }
         turnStarted(x,now);
@@ -1839,14 +1872,19 @@ export class FlowRuntime {
       pauseOrResume(x,now);
     });
   }
-  /** An archive target alone is never a credential. Bind descendants to exactly one live visit. */
-  reader(id:string) {
+  /**
+   * An archive target alone is never a credential. Bind descendants to exactly one live visit. The session 领航员 checks
+   * a run with reads it without a node.
+   */
+  reader(id:string):{run:string;node:string|null;root:string;visit:number;parent:string|null;workspace?:string}|null {
     const direct=this.find(id);
     if (direct) {
       const r=this.store.run(direct.run);
       return r.status==="active" || r.status==="ready" ?
-        {...direct,root:id,visit:r.states[direct.node].visit,parent:null as string|null,workspace:undefined as string|undefined} : null;
+        {...direct,root:id,visit:r.states[direct.node].visit,parent:null} : null;
     }
+    const watched=this.navigator.watching(id);
+    if (watched) return {run:watched.id,node:null,root:id,visit:0,parent:null};
     for (const r of this.store.current.runs) {
       const binding=r.childBindings?.find(item=>item.agent===id);
       if (!binding || (r.status!=="active" && r.status!=="ready")) continue;
@@ -1859,12 +1897,12 @@ export class FlowRuntime {
   noteChild(id:string,parent:string|null,workspace?:string|null) {
     if (!parent || parent===id || this.find(id)) return;
     const owner=this.reader(parent);
-    if (!owner || !owner.visit) return;
-    const r=this.store.run(owner.run);
+    if (!owner?.node || !owner.visit) return;
+    const {node}=owner, r=this.store.run(owner.run);
     if (r.descendants.includes(id)) return;
     this.store.update(r.id,v=>{
       v.descendants.push(id);
-      (v.childBindings??=[]).push({agent:id,parent,root:owner.root,node:owner.node,visit:owner.visit,workspace:workspace??undefined});
+      (v.childBindings??=[]).push({agent:id,parent,root:owner.root,node,visit:owner.visit,workspace:workspace??undefined});
     },true);
   }
   noteNativeArchive(agent: string) {

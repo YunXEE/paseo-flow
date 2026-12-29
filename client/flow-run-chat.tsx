@@ -202,7 +202,7 @@ export function RunChat({c, messages, nodes, profiles, all, showAll, finding, cl
       const expanded = expandedRecords.has(m.seq);
       const request = m.autoReview && !m.autoReview.report ? m.autoReview : undefined;
       const status = request && reviewStatus(m);
-      const text = request ? request.minutes ? tr("系统自动复核 · 第 {n} 次 · Agent 已连续运行 {minutes} 分钟未汇报",{n:request.review,minutes:request.minutes}) :
+      const text = request ? request.minutes ? tr("系统自动复核 · 第 {n} 次 · Agent 已独自工作 {minutes} 分钟",{n:request.review,minutes:request.minutes}) :
         tr("系统自动复核 · 第 {n} 次",{n:request.review}) : shownText(m);
       return <Pressable key={m.seq} accessibilityRole="button" accessibilityLabel={tr("流程记录 #{seq} · {by}",{seq:m.seq,by:m.by})} aria-expanded={expanded}
         onPress={() => {if (!hasTextSelection(Platform.OS)) toggleRecord(m.seq);}} {...hoverProps(m)}

@@ -12,7 +12,8 @@ import { defaultFlowOptions } from "../shared/flow-settings.ts";
 // Keep host controls in the document while exercising the real forms, buttons, queries and schema.
 export const Icon=({name,size})=>h("i",{"data-icon":name,"data-size":size}), Modal=undefined, useToast=()=>({error:assert.fail});
 export const Popover=({open,children})=>open?children:null,MenuLabel=({children})=>children,MenuField=()=>null;
-export const useHosts=()=>[],useRpc=()=>async()=>[],getPaseoClient=()=>({projects:{list:async()=>({projects:[]})}});
+let rpc=async()=>[];
+export const useHosts=()=>[],useRpc=contract=>input=>rpc(contract,input),getPaseoClient=()=>({projects:{list:async()=>({projects:[]})}});
 export const TextInput=({accessibilityLabel,ref,value,onChangeText,onBlur,editable,testID})=>
   h("input",{ref,value,"aria-label":accessibilityLabel,"data-testid":testID,disabled:editable===false,
     onInput:e=>onChangeText(e.target.value),onChange:()=>{},onBlur});
@@ -21,13 +22,14 @@ export const useSettings=()=>settings;
 export const SettingsCard=({children})=>h("div",null,children),SettingsSection=SettingsCard;
 export const SettingsRow=({label,error,children})=>h("div",null,label,error,children);
 export const SettingsSwitch=({label,value,disabled,onValueChange})=>h("button",{"aria-label":label,disabled,onClick:()=>onValueChange(!value)},String(value));
-export const SettingsAction=()=>null, SettingsSelect=()=>null;
+export const SettingsAction=()=>null, SettingsSelect=({label,value,options,disabled,onValueChange})=>h("div",null,options.map(o=>
+  h("button",{key:o.value,"aria-label":label+" · "+o.label,"aria-pressed":o.value===value,disabled,onClick:()=>onValueChange(o.value)},o.label)));
 const c={surface0:"#fff",surface1:"#fafafa",surface2:"#eee",foreground:"#222",foregroundMuted:"#777",border:"#ddd",accent:"#20744a",statusSuccess:"#20744a"};
-let OverviewFields,RenameFlow,ProjectSettings,GuidanceFields,RunChat,ChatComposer,FlowEditor,theme,ui;
+let OverviewFields,RenameFlow,ProjectSettings,RunNavigator,GuidanceFields,RunChat,ChatComposer,FlowEditor,theme,ui;
 before(async()=>{
   const loader=registerHooks({resolve(specifier,context,next){
     if(specifier==="@getpaseo/plugin/client/ui" ||
-      (specifier==="@getpaseo/plugin/client" && /\/(flow-node-form|flow-skill-catalog|project-settings)\.tsx?$/.test(context.parentURL)) ||
+      (specifier==="@getpaseo/plugin/client" && /\/(flow-node-form|flow-skill-catalog|project-settings|flow-run-navigator|owner-rpc)\.tsx?$/.test(context.parentURL)) ||
       (specifier==="./popover"&&/\/(flow-guidance-fields|flow-node-form)\.tsx$/.test(context.parentURL)))
       return {url:import.meta.url,shortCircuit:true};
     return next(specifier==="react-native"?"react-native-web":specifier,context);
@@ -36,6 +38,7 @@ before(async()=>{
     theme=await import("../client/flow-theme.tsx");ui=await import("../client/flow-ui.tsx");
     ({OverviewFields,RenameFlow}=await import("../client/flow-overview-fields.tsx"));
     ({ProjectSettings}=await import("../client/project-settings.tsx"));
+    ({RunNavigator}=await import("../client/flow-run-navigator.tsx"));
     ({GuidanceFields}=await import("../client/flow-guidance-fields.tsx"));
     ({RunChat}=await import("../client/flow-run-chat.tsx"));
     ({ChatComposer}=await import("../client/flow-chat-composer.tsx"));
@@ -91,7 +94,7 @@ test("项目复核拒绝零和小数，离开输入框提交新值，停用保�
   const writes=[];
   settings={status:"ready",values:{...defaultFlowOptions,claims:true},revision:4,saving:false,
     async save(values,revision){assert.equal(revision,settings.revision);writes.push(values);settings.values=values;settings.revision++;return true;}};
-  const {doc,input,fire,field,render,click}=mount(t,()=>h(ProjectSettings,{theme:{colors:c}}));
+  const {doc,input,fire,field,render,click}=mount(t,()=>h(ProjectSettings,{theme:{colors:c},host:{id:"local"}}));
   const name="复核时间（分钟）";
   assert.equal(field(name).value,"45");
   for(const v of ["","0","1.1"]){input(name,v);fire(name,"focusout");assert.match(doc.body.textContent,/正整数/);assert.deepEqual(writes,[]);}
@@ -100,6 +103,50 @@ test("项目复核拒绝零和小数，离开输入框提交新值，停用保�
   click("启用节点复核");await new Promise(r=>setImmediate(r));render();
   assert.equal(writes[1].reviewEnabled,false);assert.equal(writes[1].reviewMinutes,60);
   assert(field(name).disabled);
+});
+test("领航员默认关闭，间隔只收正整数，可选检查方向的预设；预设移除后仍标明",async t=>{
+  t.after(()=>{rpc=async()=>[];});
+  rpc=async()=>[{id:"tea",name:"Lemon Tea",provider:"codex"}];
+  settings={status:"ready",values:{...defaultFlowOptions,navigatorProfile:"gone"},revision:1,saving:false,
+    async save(values){settings.values=values;settings.revision++;return true;}};
+  const {doc,input,fire,field,render,click}=mount(t,()=>h(ProjectSettings,{theme:{colors:c},host:{id:"local"}}));
+  const settle=async()=>{for(let i=0;i<3;i++)await new Promise(r=>setImmediate(r));render();};
+  const name="心跳间隔（分钟）";
+  await settle();
+  assert.equal(field(name).value,"30");assert(field(name).disabled);
+  assert.equal(field("检查方向的预设 · 已移除的预设").getAttribute("aria-pressed"),"true");
+  click("启用领航员");await settle();
+  assert.equal(settings.values.navigator,true);assert(!field(name).disabled);
+  input(name,"0");fire(name,"focusout");assert.match(doc.body.textContent,/正整数/);assert.equal(settings.values.navigatorMinutes,30);
+  input(name,"20");fire(name,"focusout");await settle();
+  assert.equal(settings.values.navigatorMinutes,20);
+  click("检查方向的预设 · Lemon Tea");await settle();
+  assert.equal(settings.values.navigatorProfile,"tea");
+  assert.equal(field("检查方向的预设 · 已移除的预设"),null);
+  assert.equal(settings.values.reviewMinutes,45);
+});
+test("领航日志从新到旧列出心跳、动作和汇报，点节点名可跳到该节点",async t=>{
+  t.after(()=>{rpc=async()=>[];});
+  const at="2026-12-29T01:00:00.000Z",asked=[],picked=[];
+  const entries=[
+    {at,kind:"report",check:2,report:{summary:"A 在统一播放入口。",concerns:[{node:"a",concern:"改到了任务之外的场景。"}]}},
+    {at,kind:"sleep",done:1,total:3,check:2,missed:1,rest:{kind:"quota",nodes:["a"],until:at},
+      nodes:[{id:"a",name:"实现",state:"quota",until:at,error:"You've hit your 5-hour limit"}],quota:[{name:"Claude",window:"5h",remaining:0,resetsAt:at}]},
+    {at,kind:"beat",resumed:true,done:1,total:3,nodes:[{id:"b",name:"审查",state:"reply",host:"PC"}],actions:["「实现」额度恢复，已叫醒会话继续"],problem:"这次没能检查方向：主机忙"}];
+  rpc=async(contract,input)=>{asked.push([contract.name,input]);return {entries,more:asked.length===1,enabled:true,minutes:30,checks:false,asleep:{kind:"quota",nodes:["a"],until:at,since:at}};};
+  const run={id:"r",status:"active",navigator:{beatAt:at},graph:{nodes:[{id:"a",name:"实现"},{id:"b",name:"审查"}]}};
+  const {doc,render,click}=mount(t,()=>h(RunNavigator,{c,host:"Mac",run,visible:true,select:id=>picked.push(id)}));
+  const settle=async()=>{for(let i=0;i<3;i++)await new Promise(r=>setImmediate(r));render();};
+  await settle();
+  assert.deepEqual(asked,[["flow.navigator-log",{run:"r",limit:40}]]);
+  assert.deepEqual([...doc.querySelectorAll('[data-testid^="flow-navigator-"]')].map(n=>n.getAttribute("data-testid").slice(15)),["report","sleep","beat"]);
+  const text=doc.body.textContent;
+  for(const part of [/第 2 次检查的汇报/,/改到了任务之外的场景/,/等待额度恢复/,/5-hour limit/,/Claude 5h 0%/,/第 1 次检查没有汇报/,/有变化，继续记录/,/审查待回复PC/,
+    /已叫醒会话继续/,/这次没能检查方向：主机忙/,/已完成 1\/3/,/休眠中/,/没有选择检查方向的预设/])assert.match(text,part);
+  click("审查");assert.deepEqual(picked,["b"]);
+  click("显示更早的日志");await settle();
+  assert.deepEqual(asked[1][1],{run:"r",limit:160});
+  assert.doesNotMatch(doc.body.textContent,/显示更早的日志/);
 });
 test("旧节点的鼓励开关默认关闭，已有的鼓励内容独立保留",t=>{
   const node={id:"a",name:"A",workspaceId:"ws",encouragements:[{kind:"text",value:"解释缺口"}]};
@@ -144,7 +191,7 @@ test("复核分钟保存尚未完成时关掉复核，不丢开关也不覆盖�
       if(writes.length===1)await new Promise(r=>{release=r;});
       settings.values=values;settings.revision="v"+(writes.length+1);return true;
     }};
-  const {input,fire,field,render,click}=mount(t,()=>h(ProjectSettings,{theme:{colors:c}}));
+  const {input,fire,field,render,click}=mount(t,()=>h(ProjectSettings,{theme:{colors:c},host:{id:"local"}}));
   const name="复核时间（分钟）";
   input(name,"75");fire(name,"focusout");
   assert.equal(writes.length,1);
@@ -235,7 +282,7 @@ test("群聊消息间距收紧，相连的流程记录排成紧凑列表",t=>{
 test("自动复核在群聊里标明由系统发起，汇报成卡片，未汇报的复核单独标出",t=>{
   const at="2026-12-10T00:00:00Z";
   const request=(seq,review)=>({seq,node:"a",by:"Flow",actor:"system",visit:1,at,
-    text:"系统自动复核 · 第 "+review+" 次 · Agent 已连续运行 45 分钟未汇报",autoReview:{visit:1,review,minutes:45}});
+    text:"系统自动复核 · 第 "+review+" 次 · Agent 已独自工作 45 分钟",autoReview:{visit:1,review,minutes:45}});
   const messages=[request(1,1),{seq:2,node:"a",by:"A",actor:"agent",visit:1,at,text:"系统自动复核汇报 · 第 1 次",
     autoReview:{visit:1,review:1,report:{goal:"读懂源码结构",done:"列出了模块",next:"补反例",drift:"任务没说要不要改测试"}}},
     request(3,2),request(4,3)];
@@ -243,7 +290,7 @@ test("自动复核在群聊里标明由系统发起，汇报成卡片，未汇�
   const {doc,render}=mount(t,()=>h(RunChat,{c,nodes:[],messages,states,finding:false,all:false,showAll:()=>{},closeSearch:()=>{},header:null},()=>null));
   const marks=()=>[...doc.querySelectorAll("[data-testid^='flow-review-']")].map(node=>node.getAttribute("data-testid"));
   assert.deepEqual(marks(),["flow-review-reported","flow-review-drift","flow-review-missed","flow-review-waiting"]);
-  assert.match(doc.body.textContent,/系统自动复核 · 第 3 次 · Agent 已连续运行 45 分钟未汇报等待汇报/);
+  assert.match(doc.body.textContent,/系统自动复核 · 第 3 次 · Agent 已独自工作 45 分钟等待汇报/);
   for(const text of ["系统自动复核 · 第 1 次","理解的目标","读懂源码结构","已完成","列出了模块","下一步","补反例","偏离与疑问","任务没说要不要改测试"])
     assert.ok(doc.body.textContent.includes(text),text);
   // Once the node delivers, a review still without a report stays marked as missed.

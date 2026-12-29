@@ -15,6 +15,7 @@ import { workspaceSkills } from "./flow-skills";
 import { dirname, join } from "node:path";
 import { remoteArchiveResultRpc, remoteArchiveRpc, remoteArtifactRpc, remotePendingRpc, remoteResultRpc, remoteWorkerRpc } from "../shared/flow-remote";
 import { RemoteFlowWorker } from "./flow-remote-worker";
+import { navigatorLogRpc } from "../shared/flow-navigator";
 import { peerInfoRpc, replicaAckRpc, replicaPullRpc, replicaPushRpc } from "../shared/flow-replica";
 import { changesSummaryRpc, commitFilesRpc, fileDetailRpc, nodeChangesRpc, workspaceChangesRpc, workspaceFileDetailRpc } from "../shared/changes";
 import { defaultFlowOptions, experimentalSettings, type FlowOptions } from "../shared/flow-settings";
@@ -102,6 +103,7 @@ export function contributeFlow(server: PluginServerContext) {
   server.handle(clearFlowCache,(_,{paseo})=>attach(paseo).clearCache());
   server.handle(startFlow,async({flow:id,revision,request,hosts},{paseo})=>({id:await attach(paseo).start(id,revision,request,undefined,hosts)}));
   server.handle(getRun,({run},{paseo})=>publicRun(attach(paseo).store.run(run)));
+  server.handle(navigatorLogRpc,({run,limit},{paseo})=>attach(paseo).navigator.read(run,limit));
   server.handle(appendRunNode,async({run,source,port,node},{paseo})=>({node:await attach(paseo).appendNode(run,{source,port},node)}));
   server.handle(applyRunGraph,async({run,...edit},{paseo})=>({run:await attach(paseo).applyGraph(run,edit)}));
   server.handle(artifactRpc,({run,sha,offset},{paseo})=>attach(paseo).artifact(run,sha,offset));

@@ -19,6 +19,7 @@ import { selectRunNode, useRunSelection } from "./flow-run-selection";
 import { ChatComposer } from "./flow-chat-composer";
 import { chatRecipients, prepareChatMessage } from "./flow-chat-target";
 import { RunDecisions } from "./flow-run-decisions";
+import { RunNavigator } from "./flow-run-navigator";
 import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
@@ -111,7 +112,7 @@ function ActionCard({c,tone,icon,title,actions,children}:{c:Colors;tone:string;i
     {!!actions&&<Group>{actions}</Group>}
   </Card>;
 }
-type View_="records"|"inspector"|"changes"|"chat"|"decisions";
+type View_="records"|"inspector"|"changes"|"chat"|"decisions"|"navigator";
 const nodePages:readonly View_[]=["records","inspector","changes"];
 const firstLine=(text:string)=>text.split(/\r?\n/).find(line=>line.trim())?.trim()??text;
 
@@ -175,8 +176,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
   const palette=statusPalette(c);
   const authorColor=chatAuthorColors(r.messages,palette.dim);
   function readingTarget(id:string){return deliveryReview(r,id)?.visit??Math.max(1,r.states[id].visit);}
-  // Choosing a node keeps the tab, except the chat and decisions, which belong to the whole run.
-  function selectNode(id:string){select(id);pickView(view==="chat"||view==="decisions"?"records":view,id);}
+  // Choosing a node keeps the tab, except the chat, the decisions and the log, which belong to the whole run.
+  function selectNode(id:string){select(id);pickView(nodePages.includes(view)?view:"records",id);}
   function pickView(next:View_,selected=nodeId,canRead=true){
     if(next==="chat") setChatVisit(visit=>visit+1);
     read(canRead&&next==="records"&&selected&&r.states[selected]?{node:selected,visit:readingTarget(selected)}:null);
@@ -188,7 +189,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
   }
 
   const tabs=[{key:"records",title:tr("节点记录"),short:tr("记录")},{key:"inspector",title:tr("节点说明"),short:tr("说明")},
-    {key:"changes",title:tr("节点更改"),short:tr("更改")},{key:"chat",title:tr("Flow 群聊"),short:tr("群聊")},{key:"decisions",title:tr("用户决策"),short:tr("决策")}];
+    {key:"changes",title:tr("节点更改"),short:tr("更改")},{key:"chat",title:tr("Flow 群聊"),short:tr("群聊")},{key:"decisions",title:tr("用户决策"),short:tr("决策")},
+    ...(r.navigator||r.options?.navigator?[{key:"navigator",title:tr("领航日志"),short:tr("领航")}]:[])];
   // The node follows the selection in the run graph. Its pages share the bar above that names it, so the records start with what happened.
   const records=n&&s?<>
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
@@ -234,8 +236,9 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
         setTarget(undefined);afterSend();
       })}/>}</RunChat></>:
     view==="decisions"?<RunDecisions c={c} run={r} refresh={refresh}/>:
+    view==="navigator"?<RunNavigator key={host+":"+r.id} c={c} host={host} run={r} visible={visible} select={selectNode}/>:
     <PaneScroll key={nodeId}>{records}</PaneScroll>;
-  // A node's pages open on the bar that names it, with its place in the graph below; the chat and the decisions cover the whole run.
+  // A node's pages open on the bar that names it, with its place in the graph below; the chat, the decisions and the log cover the whole run.
   const nodePage=!appending&&nodePages.includes(view);
   return <View style={{flex:1,minWidth:0,minHeight:0,backgroundColor:c.surface0}}>
     <View testID="flow-task-column" style={{flex:1,minWidth:0,minHeight:0}}>

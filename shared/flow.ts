@@ -2,6 +2,7 @@ import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { repoPattern, validateWebhookSource, webhookSourceSchema } from "./external-webhook";
 import { flowOptionsSchema } from "./flow-settings";
+import { navigatorStateSchema } from "./flow-navigator";
 
 const id = z.string().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/);
 export const flowChanged = defineSubscription({
@@ -301,8 +302,8 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   session:z.object({status:z.enum(["running","idle","error"]), since:z.string()}).optional(),
   // Tool permissions the session waits on. Native questions are in `questions`.
   permissions:z.array(z.string().max(200)).max(64).optional(),
-  // 节点复核: when the session's current running stretch without a Flow call began, and since when a permission or
-  // question pauses it. Only an agent running without reacting this long is reviewed.
+  // 节点复核: when the session's stretch of work without the user began, moved on by the time it didn't work, and since when
+  // an ended turn, a permission or a question pauses it.
   reviewClock:z.object({from:z.string(), paused:z.string().optional()}).optional(),
   // How many 节点复核 Flow sent this visit.
   reviews:z.number().int().positive().optional(),
@@ -508,7 +509,9 @@ export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(l
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string(), replica:replicaSchema.optional(),
   // The settings of the host that started the run, and its 声明占用 as that host arbitrates it.
-  options:flowOptionsSchema.optional(), claims:z.array(claimSchema).max(maxFlowNodes * maxDeclaredPaths).optional() });
+  options:flowOptionsSchema.optional(), claims:z.array(claimSchema).max(maxFlowNodes * maxDeclaredPaths).optional(),
+  // What this host's 领航员 remembers about the run. It never travels to another host.
+  navigator:navigatorStateSchema.optional() });
 export type Run = z.infer<typeof runSchema>;
 
 // The same visit may have returned submissions made before revisions. Completed visits
@@ -755,14 +758,9 @@ export function relaySource(nodes: readonly FlowNode[], node: WorkNode): WorkNod
   return current === node ? undefined : current;
 }
 
-/** The agent nodes that share a workspace through relay: every relaying node and the node whose workspace it continues in. */
-export function relayMembers(nodes: readonly FlowNode[]): Set<string> {
-  const members = new Set<string>();
-  for (const node of nodes) {
-    const source = node.kind === "agent" ? relaySource(nodes, node) : undefined;
-    if (source) { members.add(node.id); members.add(source.id); }
-  }
-  return members;
+/** The agent nodes that continue in another node's workspace. The node they continue from starts that workspace, so it doesn't relay. */
+export function relayingNodes(nodes: readonly FlowNode[]): Set<string> {
+  return new Set(nodes.filter(node => node.kind === "agent" && relaySource(nodes, node)).map(node => node.id));
 }
 
 /** A relay node takes its source's configured workspace, which resolves its Agent Profile. It runs in the workspace the source got. */
