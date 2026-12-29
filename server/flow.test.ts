@@ -7,13 +7,15 @@ import { tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
-import { addOutputTarget, catalogRpc, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeHosts, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { addOutputTarget, archiveFlowWorkspace, getRun, humanAction, listFlows, saveFlow, startFlow, catalogRpc, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeHosts, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { append, attachSuccessor, enter, finish, flowIndex, makeRun, runAttention, runRound } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { migrateRetiredDecisions } from "../shared/flow-legacy";
 import { FlowRuntime } from "./flow-runtime";
 import { relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
-import { flowChatPage, workspaceCatalog } from "./flow-plugin";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { defaultFlowOptions } from "../shared/flow-settings";
+import { contributeFlow, flowChatPage, workspaceCatalog } from "./flow-plugin";
 import { RemoteFlowWorker } from "./flow-remote-worker";
 import { remoteWorkerRpc } from "../shared/flow-remote";
 import { git, inGitWorkTree } from "./git";
@@ -520,6 +522,90 @@ function native(cwd:string, workspaces=new Map([["ws",{directory:cwd,projectId:"
     }}} as unknown as PaseoApi;
   return {api,member,created,createdIn,archived,sent,attempts,configs,profiles,ownWorkspaces,archivedWorkspaces,parents};
 }
+
+async function pluginHost(t: TestContext, legacy = false) {
+  const dir = await mkdtemp(join(tmpdir(), "flow-rpc-"));
+  const service = native(dir), store = new FlowStore(join(dir,"state.json"));
+  type Handler = (input: unknown, context: {paseo: PaseoApi}) => unknown;
+  const handlers = new Map<string, Handler>();
+  const reads = t.mock.fn(async () => ({providers:[]}));
+  Object.assign(service.api.providers, {listUsage:reads});
+  t.mock.timers.enable({apis:["setInterval"]});
+  const plugin = contributeFlow({
+    ...(!legacy && {paseo:service.api}),
+    registerSettings:() => ({
+      read:async () => ({status:"ready", values:{...defaultFlowOptions,navigator:true}}),
+      subscribe:() => () => {},
+    }),
+    addHook:() => {},
+    handle:({name}: {name:string}, handler: Handler) => handlers.set(name,handler),
+  } as unknown as PluginServerContext,store);
+  t.after(async () => { plugin.dispose(); await rm(dir,{recursive:true,force:true}); });
+  // A 0.23 request loses its client immediately on return, even for the owner.
+  const invoke = async (name: string, input: unknown, api: PaseoApi) => {
+    const {proxy,revoke} = Proxy.revocable(api,{});
+    try { return await handlers.get(name)!(input,{paseo:legacy ? api : proxy}); }
+    finally { revoke(); }
+  };
+  const tick = async () => {
+    t.mock.timers.tick(5000);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  return {dir,store,invoke,tick,service,reads};
+}
+
+test("Paseo 0.23 keeps simultaneous RPCs separate and runs the next Navigator heartbeat as the plugin",async t=>{
+  const {dir,invoke,tick,service,store,reads} = await pluginHost(t);
+  const first = native(dir), second = native(dir);
+  await invoke(saveFlow.name,graph(work("build")),first.api);
+  // Both starts wait for the same launch lock. Each must create and message its own session.
+  const launch = (request:string, api:PaseoApi) => invoke(startFlow.name,{flow:"flow",revision:1,request},api);
+  await Promise.all([launch("one",first.api),launch("two",second.api)]);
+  const [one,two] = store.current.runs;
+  assert.deepEqual(first.sent.map(m=>m.id),[one.states.build.agentId]);
+  assert.deepEqual(second.sent.map(m=>m.id),[two.states.build.agentId]);
+  assert.equal(service.created.length,0);
+  await invoke(getRun.name,{run:one.id},second.api);
+  await tick();
+  assert.equal(reads.mock.callCount(),1);
+  assert.deepEqual(store.current.runs.map(r=>r.navigator?.beats),[1,1]);
+});
+
+test("Paseo 0.23 does not retry a denied workspace operation as the plugin",async t=>{
+  const {dir,invoke,service} = await pluginHost(t);
+  const denied = native(dir);
+  denied.api.workspaces.ref = () => { throw Error("workspace access denied"); };
+  await assert.rejects(invoke(archiveFlowWorkspace.name,{workspace:"ws"},denied.api),/workspace access denied/);
+  assert.deepEqual(service.archivedWorkspaces,[]);
+  const owner = native(dir);
+  await invoke(archiveFlowWorkspace.name,{workspace:"ws"},owner.api);
+  assert.deepEqual(owner.archivedWorkspaces,["ws"]);
+});
+
+test("Paseo 0.23 resumes before any RPC and dispatches after an acknowledged decision with the service client",async t=>{
+  const {dir,invoke,tick,service,store,reads} = await pluginHost(t);
+  const caller = native(dir);
+  const saved = makeRun(graph(human("choose","next",null),work("next")),"restored");
+  saved.profiles = await snapshotProfiles(caller.api,[work("next")],new Map([["ws",dir]]));
+  store.change(db=>db.runs.push(saved));
+  await tick();
+  assert.equal(reads.mock.callCount(),1);
+  await invoke(humanAction.name,{run:saved.id,node:"choose",visit:1,action:"yes",waitForDispatch:false},caller.api);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(caller.created.length,0);
+  assert.deepEqual(service.sent.map(m=>m.id),[store.run(saved.id).states.next.agentId]);
+  assert.equal(store.run(saved.id).states.next.launch,"none");
+});
+
+test("Paseo 0.21 and 0.22 start the background loop with their shared handler client",async t=>{
+  const {invoke,tick,store,service,reads} = await pluginHost(t,true);
+  store.change(db=>db.runs.push(makeRun(graph(human("choose",null,null)),"legacy")));
+  await tick();
+  assert.equal(reads.mock.callCount(),0);
+  await invoke(listFlows.name,{},service.api);
+  await tick();
+  assert.equal(reads.mock.callCount(),1);
+});
 
 // Observe the existing workspace mock, including calls made by a remote worker.
 function recordWorkspaceTitles(t:TestContext,api:PaseoApi) {

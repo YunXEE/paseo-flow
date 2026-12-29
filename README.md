@@ -8,7 +8,9 @@ Flow is a Paseo plugin for drawing agent workflows on a canvas and running them 
 
 ### Install
 
-Flow supports Paseo 0.22.0 and requires at least 0.21.0. Enable plugins on each host. All hosts in a run must use the same version of Flow.
+Flow supports Paseo 0.23.0 and requires at least 0.21.0. Enable plugins on each host. All hosts in a run must use the same version of Flow.
+
+On a protected Paseo 0.23 host, use an Owner account to operate Flow. Collaborators can see the plugin UI but lack permission to call Flow by default.
 
 Install the latest release from npm.
 

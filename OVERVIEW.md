@@ -27,7 +27,8 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 
 ## Setup
 
-- Paseo 0.22.0 is supported. The minimum host version is 0.21.0. Enable plugins on each host.
+- Paseo 0.23.0 is supported. The minimum host version is 0.21.0. Enable plugins on each host.
+- On a protected Paseo 0.23 host, use an Owner account to operate Flow. Collaborators can see the plugin UI but lack permission to call Flow by default.
 - Use matching Flow versions on all hosts for stable releases. Development installations can attempt to sync across versions using the same protocol. One Paseo client must stay connected to all participating hosts for their copies to sync.
 - Task nodes use Agent Profiles. Create them in Paseo's settings first.
 - Worktree features need projects managed by Git.
@@ -52,6 +53,7 @@ Flow lets you draw an agent workflow on a canvas and run it across your Paseo ho
 
 ## Data and permissions
 
+- On Paseo 0.23, requests from the UI use the current account’s permissions. Navigator, scheduled checks, webhooks and node dispatch after a request returns use the plugin service account. Local runs can resume after a plugin reload. Cross-host sync still needs a connected client.
 - Templates, runs, group chat, decisions and delivery records are stored in the `flow-workbench` folder of each host's Paseo home.
 - In a multi-host run, run state, chat and decisions are copied to the other participating hosts over Paseo's host connections.
 - Paseo sends node briefs, decisions, chat messages and deliverable requirements to the agent’s provider.

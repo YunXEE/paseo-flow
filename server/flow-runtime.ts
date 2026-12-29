@@ -2,6 +2,7 @@ import { assignRound, checkCandidate, needsReview, reviewItems } from "./flow-co
 import { requireWorkspaceArchive } from "../shared/workspace-archive";
 import { inputsFor, inputGuidance, inputPrompt, materializeInput } from "./flow-inputs";
 import { validateNodeSettings, type DeliveryItem } from "../shared/flow";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -152,7 +153,9 @@ export class FlowRuntime {
   readonly exchange:FlowExchange;
   readonly navigator:Navigator;
   private locks=new Map<string,Promise<unknown>>();
-  private api?: PaseoApi;
+  private backgroundApi?: PaseoApi;
+  private readonly caller = new AsyncLocalStorage<PaseoApi>();
+  private get api() { return this.caller.getStore() ?? this.backgroundApi; }
   private timer?: ReturnType<typeof setInterval>;
   private busy=false;
   private readonly checkedNativeArchives = new Set<string>();
@@ -170,9 +173,17 @@ export class FlowRuntime {
       void this.webhook.start().catch(e=>console.error("Webhook",errorText(e)));
     }
   }
+  /** Paseo 0.23 supplies the plugin client at startup. Older hosts first supply it in a handler or hook. */
   attach(api: PaseoApi) {
-    this.api=api;
-    if (!this.timer) { this.timer=setInterval(()=>void this.tick(),5000); this.timer.unref(); }
+    if (this.backgroundApi) return;
+    this.backgroundApi=api;
+    this.timer=setInterval(()=>void this.tick(),5000);
+    this.timer.unref();
+  }
+  /** An RPC's client belongs only to its own async call chain, including time spent waiting for a run lock. */
+  asCaller<T>(api: PaseoApi, run: () => T): T {
+    if (!this.backgroundApi) this.attach(api);
+    return this.caller.run(api,run);
   }
   dispose() { if (this.timer) clearInterval(this.timer); this.webhook.dispose(); this.exchange.dispose(); }
   private hostOptions: () => FlowOptions = () => defaultFlowOptions;
@@ -241,8 +252,7 @@ export class FlowRuntime {
         if (index < 0) db.runs.push(draft); else db.runs[index] = draft;
       }, draft.id);
       // Launching or archiving a session can take a while. The relay doesn't wait for it.
-      if (this.api) void this.locked(draft.id, () => this.store.run(draft.id).status === "closing" ? this.archive(draft.id) : this.pump(draft.id))
-        .catch(e => console.error("Flow", draft.id, errorText(e)));
+      this.schedulePump(draft.id);
       return true;
     });
   }
@@ -1184,7 +1194,7 @@ export class FlowRuntime {
       return target.node.source;
     };
     const source = lookup();
-    const url = await this.webhook.start() + webhookPath(source);
+    const url = await this.caller.exit(() => this.webhook.start()) + webhookPath(source);
     if (action === "details") return {url};
     if (action === "secret") return {url, secret: await this.external.secret(source)};
     if (source.kind !== "github" || this.webhookGate({run:id,node,visit}).node.event === "comment") throw Error("请选择接收检查的 GitHub 节点");
@@ -1233,7 +1243,11 @@ export class FlowRuntime {
     }));
   }
   private schedulePump(id: string) {
-    if (this.api) void this.locked(id, () => this.pump(id)).catch(e => console.error("Flow", id, errorText(e)));
+    // Dispatch can outlive the RPC that saved the decision or received the replica.
+    if (this.backgroundApi) this.caller.exit(() => {
+      void this.locked(id, () => this.store.run(id).status === "closing" ? this.archive(id) : this.pump(id))
+        .catch(e => console.error("Flow", id, errorText(e)));
+    });
   }
   async mergePullRequest(id:string, nodeId:string, visit:number) {
     await this.locked(id,async()=>{
@@ -1495,7 +1509,7 @@ export class FlowRuntime {
     }
     const run = this.store.run(id);
     if (run.status === "active" && run.graph.nodes.some(n => n.kind === "webhook" && n.source && ownsNode(run, n.id) && run.states[n.id].phase === "blocked" && !isWaitingForJoin(run.states[n.id]))) {
-      await this.webhook.start();
+      await this.caller.exit(() => this.webhook.start());
     }
     await this.deliver(id);
     await this.publishDeliveryRecords(id);

@@ -18,13 +18,16 @@ export class RemoteFlowWorker {
     this.flow = new FlowRuntime(new FlowStore(file));
   }
 
-  async execute(job: RemoteJob, api: PaseoApi): Promise<RemoteResult> {
+  execute(job: RemoteJob, api: PaseoApi) {
+    return this.flow.asCaller(api, () => this.executeJob(job,api));
+  }
+
+  private async executeJob(job: RemoteJob, api: PaseoApi): Promise<RemoteResult> {
     const {self}=await api.hosts.list();
     if (self.serverId !== job.target.hostId || self.serverId === job.origin) throw Error("执行主机与 Flow 节点配置不符");
     if (job.task.kind !== "agent" || job.task.id !== job.node || job.task.remote?.hostId !== job.target.hostId ||
         job.task.remote.mode !== job.target.mode || job.task.remote.projectId !== job.target.projectId) throw Error("远端任务与原节点配置不符");
     const key=stableKey(job.origin,job.run,job.node,job.visit);
-    this.flow.attach(api);
     let promise=this.starting.get(key);
     if (!promise) {
       const existing=this.flow.store.current.runs.find(run=>run.launchKey===key);
@@ -109,7 +112,11 @@ export class RemoteFlowWorker {
     return this.flow.artifact(run,sha,offset);
   }
 
-  async archive(remote: RemoteArchive, api: PaseoApi) {
+  archive(remote: RemoteArchive, api: PaseoApi) {
+    return this.flow.asCaller(api, () => this.archiveJob(remote,api));
+  }
+
+  private async archiveJob(remote: RemoteArchive, api: PaseoApi) {
     const {self}=await api.hosts.list();
     if (self.serverId!==remote.hostId || self.serverId===remote.identity.origin) throw Error("归档请求的执行主机不符");
     const {origin,run,node,visit,agent}=remote.identity;
@@ -117,7 +124,6 @@ export class RemoteFlowWorker {
     const state=worker.states[node];
     if (worker.launchKey!==stableKey(origin,run,node,visit) || state?.agentId!==agent || state.phase!=="done")
       throw Error("归档请求与远端交付记录不符");
-    this.flow.attach(api);
     if (state.archived) return true;
     await this.flow.markViewed(worker.id,node,state.visit);
     await this.flow.archiveNode(worker.id,node,state.visit);

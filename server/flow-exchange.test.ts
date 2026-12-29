@@ -43,7 +43,7 @@ async function machine(t:TestContext,host:string) {
   type Definition={name:string;input:{parse:(i:unknown)=>unknown};output?:{parse:(o:unknown)=>unknown}};
   type Handler=(input:unknown,context:unknown)=>Promise<unknown>;
   const handlers=new Map<string,Handler>();
-  const stop=registerExchange({handle:(contract:Definition,fn:Handler)=>handlers.set(contract.name,fn)} as unknown as PluginServerContext,()=>runtime,runtime);
+  const stop=registerExchange({handle:(contract:Definition,fn:Handler)=>handlers.set(contract.name,fn)} as unknown as PluginServerContext,runtime);
   const served:Envelope[]=[];
   const transport={block:false,spoof:false};
   const rpc=(async(contract:Definition,input:unknown)=>{
