@@ -640,6 +640,8 @@ export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), out
   createdFor:z.string().optional(),
   // That workspace is a new Git worktree with its own branch, not a workspace in a checkout that already existed.
   createdWorktree:z.boolean().optional(),
+  // A relay session used this worktree, even if only one of its conversations remains unarchived.
+  relayedWorktree:z.boolean().optional(),
   // Reachable conversations in an explicit relay. A retry in the same conversation keeps its place.
   relay:z.object({source:id,position:z.number().int().positive(),summary:z.string()}).optional(),
   // What a waiting node waits for: the user's choice at the gate after it, its delivery's acceptance, or a reply.

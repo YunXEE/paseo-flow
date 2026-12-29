@@ -45,6 +45,21 @@ test("the same Flow running twice shows two groups, the later one marked #2; fin
   assert.deepEqual(groups.map(g => [g.title, g.finished]), [["Run r2 #2", false], ["Run r3", false], ["Run r1", true]]);
 });
 
+test("an individual worktree follows the archive switch while the next node runs in its own worktree", () => {
+  const tree = (name: string, extra: Partial<Badge> = {}) => badge(name, "r", {
+    ownWorkspace: undefined, createdFor: name, createdWorktree: true, ...extra,
+  });
+  const plan = tree("plan", { phase: "done", pendingArchive: true });
+  const render = (archive: boolean, first = plan, indexed = true) => sidebarRunGroups([w("plan", 0), w("task", 1, "running")],
+    [{ host: "h", badges: [first, tree("task")] }], [{ host: "h", runs: indexed ? [run("r")] : [] }], { archive })
+    .map(group => group.rows.map(row => [row.key, row.flowState?.state]));
+  const running = ["h:task", "运行中"];
+  assert.deepEqual(render(false), [[running]]);
+  assert.deepEqual(render(true), [[running, ["h:plan", "待归档"]]]);
+  assert.deepEqual(render(false, plan, false), [[running]]);
+  assert.deepEqual(render(false, { ...plan, unviewed: true }), [[["h:plan", "待查看"], running]]);
+});
+
 test("a viewed relay in a Flow-created worktree stays with its active run until archive", () => {
   const sessions = [2, 1, 3].map(position => badge("tree", "r", {
     agent: "agent-" + position, node: "task-" + position, phase: "done", pendingArchive: true,
@@ -97,7 +112,8 @@ test("a viewed relay in a workspace of an existing checkout follows 「显示待
 test("worktree ownership is scoped to the host and replica home, including after the creator session is archived", () => {
   const atB = { ...w("tree", 1), key: "b:tree", hostId: "b" };
   const shared = run("copy", { replica: { home: "h", hosts: ["h", "b"] } });
-  const pending = badge("tree", "copy", { phase:"done", pendingArchive:true, ownWorkspace:undefined, createdFor:"original", createdWorktree:true });
+  const pending = badge("tree", "copy", { phase:"done", pendingArchive:true, ownWorkspace:undefined,
+    createdFor:"original", createdWorktree:true, relayedWorktree:true });
   const groups = sidebarRunGroups([w("tree", 0), atB], [{host:"b", badges:[pending]}],
     [{host:"b",runs:[shared]},{host:"h",runs:[shared]}]);
   assert.deepEqual(groups.map(g => [g.host, g.rows.map(row => row.key)]), [["h", ["b:tree"]], [undefined, ["h:tree"]]]);

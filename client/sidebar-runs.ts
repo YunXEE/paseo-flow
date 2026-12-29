@@ -39,8 +39,8 @@ const latest = (group: RunGroup) => Math.min(Infinity, ...group.rows.map(r => r.
 /**
  * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node. A node waiting to be
  * archived whose delivery was viewed leaves the sidebar, with the workspace Flow created for it, unless 「显示待归档工作区」
- * is on. A new Git worktree remains grouped while the run is active, even when its last conversation is waiting for
- * archive: its branch may still wait to be merged. A run left with no rows keeps only its title.
+ * is on. A new Git worktree shared by relay sessions remains grouped while the run is active, even when its last
+ * conversation is waiting for archive. A run left with no rows keeps only its title.
  */
 export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   badges: readonly { host: string; badges: readonly Badge[] }[],
@@ -66,7 +66,8 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     if (badge.ownWorkspace || badge.createdFor !== undefined) hidden.add(workspace);
     if (status === "closed") continue;
     if (badge.pendingArchive && !badge.unviewed && !options.archive) {
-      if (badge.createdWorktree && (status === "active" || status === undefined)) {
+      // Older hosts only identify relays while multiple conversations remain.
+      if (badge.createdWorktree && (badge.relayedWorktree || badge.relay) && (status === "active" || status === undefined)) {
         const previous = worktrees.get(workspace);
         if (!previous || (badge.relay?.position ?? 0) > (previous.badge.relay?.position ?? 0)) {
           worktrees.set(workspace, { badge, state, run, host: origin, list });

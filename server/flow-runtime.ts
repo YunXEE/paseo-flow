@@ -124,19 +124,21 @@ function createdWorkspace(run: Run, node: WorkNode) {
   const state = run.states[node.id];
   return state.workspaceId && (state.ownWorkspace || (node.worktree && state.worktreeBranch)) ? state.workspaceId : undefined;
 }
-/** Each workspace this run created on this host, with the full name of the node it was created for and whether it is a new worktree. */
-function workspaceCreators(run: Run) {
+/** Track workspace ownership and actual relay use across the run, including archived sessions. */
+function workspaceHistory(run: Run) {
   const creators = new Map<string, {name: string; worktree: boolean}>();
+  const relayed = new Set<string>();
   for (const node of run.graph.nodes) {
     if (node.kind !== "agent" || !runsHere(run, node)) continue;
     // A host running a task for another host created the workspace it was given.
     const workspace = createdWorkspace(run, node) ??
       (node.workspaceId && node.workspaceId === run.remoteSource?.createdWorkspace ? node.workspaceId : undefined);
     const state = run.states[node.id];
+    if (node.relay && state.agentId && state.workspaceId) relayed.add(state.workspaceId);
     if (workspace && !creators.has(workspace))
       creators.set(workspace, {name:node.name, worktree:!state.ownWorkspace && !!node.worktree && !!state.worktreeBranch});
   }
-  return creators;
+  return {creators, relayed};
 }
 /**
  * What a native question asks, for the sidebar and the 待处理 list. Providers put the question itself in the request's
@@ -1960,7 +1962,7 @@ export class FlowRuntime {
   badges(): Badge[] {
     const rows: Badge[]=[];
     for(const r of this.store.current.runs){
-      const rounds=deliveryCounts(r),creators=workspaceCreators(r),start=rows.length;
+      const rounds=deliveryCounts(r),{creators,relayed}=workspaceHistory(r),start=rows.length;
       for(const n of r.graph.nodes) {
         const s=r.states[n.id];
         if(n.kind!=="agent"||!runsHere(r,n)||!s.agentId||s.archived)continue;
@@ -1972,7 +1974,8 @@ export class FlowRuntime {
         const action=gate?"decision":attentionKind(s,n.kind);
         const activity=sessionActivity(s,n.kind);
         rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
-          ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(creator&&{createdFor:creator.name}),...(creator?.worktree&&{createdWorktree:true}),
+          ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(creator&&{createdFor:creator.name}),
+          ...(creator?.worktree&&{createdWorktree:true,...(relayed.has(workspace)&&{relayedWorktree:true})}),
           ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
           action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
           ...(action&&action!=="blocked"&&{waitingFor:action}),

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaseoApi } from "./paseo-types";
-import { deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, unreachableNodes, type Database, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
+import { badgesRpc, deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, unreachableNodes, type Database, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
 import { append, applyRunIncrement, finish, flowIndex, makeRun, reachableNodes } from "./flow-engine";
 import { restoreDeliveryReviews } from "./flow-delivery-review";
 import { FlowRuntime } from "./flow-runtime";
@@ -74,6 +74,29 @@ function legacySnapshot(run: Run) {
   return snapshot;
 }
 
+test("单节点新建工作树已查看后按开关隐藏，同一运行中别的工作树接力不影响它", async t => {
+  const run=start({...work("plan","build"),worktree:{base:"main",branchName:"plan"}},
+    {...work("build","test"),worktree:{base:"plan",branchName:"build"}}, {...work("test"),relay:"build"});
+  Object.assign(run.states.plan,{workspaceId:"plan-tree",worktreeBranch:"plan"});
+  finish(run,"plan",1,"ready");
+  Object.assign(run.states.build,{workspaceId:"build-tree",worktreeBranch:"build"});
+  finish(run,"build",1,"implemented");
+  run.states.test.workspaceId="build-tree";
+  const host=await fixtures(t,run);
+  const rows=(archive:boolean)=>sidebarRunGroups(
+    ["plan-tree","build-tree"].map((id,order)=>({key:id,id,hostId:"mac",status:"done",order})),
+    [{host:"mac",badges:badgesRpc.output.parse(host.runtime.badges())}],
+    [{host:"mac",runs:flowIndex(host.runtime.store.current).runs}],{archive})
+    .map(g=>[g.run?.id,g.rows.map(row=>row.key)]);
+  await host.runtime.markViewed(run.id,"build",1);
+  assert.deepEqual(rows(false),[[run.id,["plan-tree","build-tree"]]]);
+  await host.runtime.markViewed(run.id,"plan",1);
+  assert.deepEqual(rows(false),[[run.id,["build-tree"]]]);
+  assert.deepEqual(rows(true),[[run.id,["build-tree","plan-tree"]]]);
+  assert.deepEqual(host.archives,[]);
+  assert.deepEqual(host.workspaces,[]);
+});
+
 test("接力工作树等待 PR 合并，全部节点已查看后不转入其他工作区", async t => {
   const run=start({...work("build","test"),worktree:{base:"main",branchName:"task"}},
     {...work("test","pr"),relay:"build",deliverables:[{id:"pr",name:"PR",des:"",check:{type:"github-pr" as const}}]},
@@ -97,6 +120,12 @@ test("接力工作树等待 PR 合并，全部节点已查看后不转入其他�
   assert.deepEqual(host.read(),before);
   assert.deepEqual(host.archives,[]);
   assert.deepEqual(host.workspaces,[]);
+  await host.runtime.archiveNode(run.id,"build",1);
+  const remaining=badgesRpc.output.parse(host.runtime.badges());
+  assert.deepEqual(remaining.map(b=>[b.nodeId,b.relay,b.relayedWorktree]),[["test",undefined,true]]);
+  const after=sidebarRunGroups([{key:"tree",hostId:"mac",id:"worktree",status:"done",order:0}],
+    [{host:"mac",badges:remaining}],[{host:"mac",runs:flowIndex(host.runtime.store.current).runs}]);
+  assert.deepEqual(after.map(g=>[g.run?.id,g.rows.map(r=>r.key)]),[[run.id,["tree"]]]);
 });
 
 test("接力沿用现有工作树里的新工作区时，标记不当作新建的工作树，创建者归档后也一样", async t => {
