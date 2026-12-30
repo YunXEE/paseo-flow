@@ -588,7 +588,9 @@ const runSummarySchema = z.object({ id, flow:id, project:z.string().optional(), 
   started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int(), pendingArchive:z.number().int().optional(),
   round:z.number().int().optional(), waiting:z.number().int().optional(), blocked:z.number().int().optional(), urgent:z.string().optional(),
   progress:z.object({ done:z.number().int(), running:z.number().int(), waiting:z.number().int(), joining:z.number().int(), blocked:z.number().int() }).optional(),
-  shareable:z.boolean().optional(),replica:z.object({home:z.string(), hosts:z.array(z.string())}).optional() });
+  shareable:z.boolean().optional(),replica:z.object({home:z.string(), hosts:z.array(z.string())}).optional(),
+  // The workspace of the run's 领航员, on the host that started the run.
+  navigator:z.object({workspace:z.string()}).optional() });
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional(), version:z.literal(2).optional() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(runSummarySchema) }) });

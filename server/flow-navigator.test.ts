@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { AgentToolContext, AgentToolDefinition, PluginServerContext } from "@getpaseo/plugin/server";
-import type { Drawing, FlowNode, Replica, WorkNode } from "../shared/flow";
+import { listFlows, type Drawing, type FlowNode, type Replica, type WorkNode } from "../shared/flow";
 import { defaultFlowOptions, flowOptionsSchema, type FlowOptions } from "../shared/flow-settings";
 import { flowAgentTools, registerAgentTools } from "./flow-agent-tools";
-import { append, makeRun } from "./flow-engine";
+import { append, flowIndex, makeRun } from "./flow-engine";
 import { spentWindows, stopPlan } from "./flow-navigator";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
@@ -334,6 +334,20 @@ test("方向检查用选定预设的单独会话，只读；偏离提醒只送�
   await f.runtime.close(f.seed);
   assert(f.archived.includes(navigator) && f.archived.includes("workspace-1"));
   await assert.rejects(call("flow_status", {}), /读取权/);
+});
+
+test("领航员的工作区一建好，侧栏就能把它归到所属的运行", async t => {
+  const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
+  const listed = () => listFlows.output.parse(flowIndex(f.store.current)).runs[0].navigator;
+  await f.tick(0, profile);
+  assert.equal(listed(), undefined);
+  // Clients read the list again only when told. The session starts after its workspace, so this comes before it.
+  const told: unknown[] = [];
+  t.after(f.store.subscribe(run => { if (!f.opened.length) told.push([run, listed()]); }));
+  await f.tick(30 * minute, profile);
+  assert.equal(f.opened.length, 1);
+  assert.deepEqual(told, [[f.seed, {workspace:"workspace-1"}]]);
+  assert.deepEqual(listed(), {workspace:"workspace-1"});
 });
 
 test("多主机运行只由发起主机写日志，每台主机只叫醒自己的会话", async t => {

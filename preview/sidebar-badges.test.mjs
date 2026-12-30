@@ -441,3 +441,28 @@ for (const surface0 of ["#181b1a", "#ffffff"]) {
     }
   });
 }
+
+test("侧栏把领航员排在所属运行的分组里，点击打开它的工作区，用户改过的名称保留", async t => {
+  const refs = createEntityRefs(), project = refs.project(host.serverId, "p"), opened = [];
+  const at = (id, title) => ({ ref: refs.workspace(host.serverId, id), id, hostId: host.serverId, project, projectId: project.id,
+    projectKind: "non_git", projectDisplayName: "Preview", indicator: "done", name: id, title });
+  const workspaces = [at("nav", "领航员 · 示例运行"), at("task", "甲"), at("plain", "普通工作区")];
+  const badges = badgesRpc.output.parse([{ agent: "a", node: "甲", nodeId: "a", visit: 1, tag: "示例运行", run: "r", round: 1, phase: "running",
+    action: "", activity: "idle", workspace: "task", ownWorkspace: true }]);
+  let run = { id: "r", flow: "f", name: "示例运行", status: "active", started: "2026-12-30T00:00:00Z", completed: 0, total: 1, decisions: 0, navigator: { workspace: "nav" } };
+  const client = { paseo: { hosts: { list: async () => ({ self: host }) } }, rpc: async method =>
+    method === badgesRpc ? badges : listFlows.output.parse({ drawings: [], runs: [run] }) };
+  const { document, render, cache } = await mountSidebar(t, { client, workspaces, navigation: { openWorkspace: ref => opened.push(ref.id) } });
+  render();
+  const groups = () => [...document.querySelectorAll('[data-testid="coco-run-group"]')].map(group => [group.querySelector('[role="heading"]').textContent,
+    ...[...group.querySelectorAll('[data-testid="coco-workspace-row"]')].map(row => [row.querySelector('[data-testid="coco-workspace-title"]').textContent,
+      row.querySelector('[data-testid="coco-flow-state"]')?.textContent])]);
+  await t.waitFor(() => assert.deepEqual(groups(), [["示例运行", ["甲", "空闲"], ["领航员", undefined]], ["其他工作区", ["普通工作区", undefined]]]));
+  const title = [...document.querySelectorAll('[data-testid="coco-workspace-title"]')].find(el => el.textContent === "领航员");
+  title.closest('[role="button"]').dispatchEvent(Object.assign(new window.Event("click", { bubbles: true }), { altKey: false }));
+  await t.waitFor(() => assert.deepEqual(opened, ["nav"]));
+  workspaces[0] = { ...workspaces[0], title: "盯进度" };
+  run = { ...run, name: "示例运行二" };
+  await cache.refetchQueries({ type: "active" }, { throwOnError: true });
+  await t.waitFor(() => assert.deepEqual(groups()[0].at(-1), ["盯进度", undefined]));
+});

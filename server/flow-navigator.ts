@@ -10,7 +10,7 @@ import {
   type NavigatorEntry, type NavigatorReport, type NavigatorRest, type NavigatorState, type NavigatorStop, type WatchedState,
 } from "../shared/flow-navigator";
 import type { FlowOptions } from "../shared/flow-settings";
-import { workspaceTitle } from "../shared/flow-title";
+import { navigatorTitle } from "../shared/flow-title";
 import { append, runProgress } from "./flow-engine";
 import { launchProfile, profileConfig } from "./flow-profiles";
 import type { FlowRuntime } from "./flow-runtime";
@@ -367,10 +367,11 @@ export class Navigator {
       if (!await source.refresh().catch(() => null)) continue;
       const project = projects.find(item => item.projectId === source.projectId), path = project?.projectRootPath ?? source.directory;
       if (!path) continue;
-      const created = await api.workspaces.create({title:navigatorName + " · " + workspaceTitle(run.graph.name),
+      const created = await api.workspaces.create({title:navigatorTitle(run.graph.name),
         source:{kind:"directory", path, ...(source.projectId && {projectId:source.projectId})},
         idempotencyKey:messageId(id + "/navigator/workspace/" + stateOf(this.flow.store.run(id)).sessions)});
-      this.remember(id, navigator => { navigator.workspaceId = created.id; });
+      // The sidebar shows it with its run, so clients hear of it before its session starts.
+      this.flow.store.update(id, run => { (run.navigator ??= stateOf(run)).workspaceId = created.id; });
       const workspace = api.workspaces.ref(created.id);
       await workspace.refresh();
       return {workspace, directory:workspace.directory ?? path};

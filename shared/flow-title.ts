@@ -1,4 +1,5 @@
 import type { Badge } from "./flow";
+import { navigatorName } from "./flow-navigator";
 
 /**
  * The title Flow gives a workspace it creates for a node: the first line of the node's name that isn't blank, without
@@ -7,6 +8,9 @@ import type { Badge } from "./flow";
 export function workspaceTitle(node: string) {
   return node.split(/\r\n|\r|\n/).map(line => line.trim()).find(Boolean) ?? node;
 }
+
+/** The title Flow gives the workspace of a run's 领航员. In the run's own group it shows as 领航员 alone. */
+export function navigatorTitle(run: string) { return navigatorName + " · " + workspaceTitle(run); }
 
 /**
  * The title a workspace shows in its Flow group. Before 1.7.1 Flow titled a workspace it created 「Flow 名 · 完整节点名」,

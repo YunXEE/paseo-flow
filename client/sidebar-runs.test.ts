@@ -144,3 +144,43 @@ test("a run shared by two hosts is one group under the host that started it, wit
     [{ host: "b", runs: [run("r1", { name: "Copy on b", ...shared })] }, { host: "a", runs: [run("r1", { name: "Copy on a", ...shared })] }]);
   assert.deepEqual(groups.map(g => [g.title, g.host, g.rows.map(r => r.key)]), [["Copy on a", "a", ["a:n1", "b:n2"]]]);
 });
+
+test("领航员 stands in its run's group, after the open nodes, and never holds the group open", () => {
+  const nav = (workspace = "nav", extra: Partial<RunSummary> = {}) => run("r", { navigator: { workspace }, ...extra });
+  const show = (status: RunGroupWorkspace["status"], badges: Badge[], runs: RunSummary[], archive = false) =>
+    sidebarRunGroups([w("nav", 0, status), w("a", 1), w("b", 2)], [{ host: "h", badges }], [{ host: "h", runs }], { archive })
+      .map(g => [g.title, g.rows.map(r => r.key), g.finished] as const);
+  const idle = badge("a", "r", { activity: "idle" }), over = badge("b", "r", { phase: "done", pendingArchive: true });
+  // Its check starts and ends every half hour. The row keeps its place meanwhile.
+  for (const status of ["done", "attention", "running", "waiting"] as const)
+    assert.deepEqual(show(status, [idle, over], [nav()], true), [["Run r", ["h:a", "h:nav", "h:b"], false]], status);
+  for (const status of ["needs_input", "failed"] as const)
+    assert.deepEqual(show(status, [idle, over], [nav()], true), [["Run r", ["h:nav", "h:a", "h:b"], false]], status);
+  // It is no task: no badge, no state of a node, and the run's name for its title.
+  const row = sidebarRunGroups([w("nav", 0)], [{ host: "h", badges: [] }], [{ host: "h", runs: [nav()] }])[0].rows[0];
+  assert.deepEqual(row, { key: "h:nav", status: "done", order: 0, navigator: "Run r" });
+  // A run whose path is done folds and sinks as before, unless 领航员 needs you.
+  const ready = nav("nav", { status: "ready" }), other = ["其他工作区", ["h:a"], false] as const;
+  assert.deepEqual(show("running", [over], [ready]), [["Run r", ["h:nav"], true], other]);
+  assert.deepEqual(show("needs_input", [over], [ready]), [["Run r", ["h:nav"], false], other]);
+  // Ending the run archives its workspace. Until that is through it doesn't come back as an ordinary one.
+  assert.deepEqual(show("done", [], [nav("nav", { status: "closed" })]), [["其他工作区", ["h:a", "h:b"], false]]);
+  // Hosts before this field, and a workspace with the same id on another host, change nothing.
+  assert.deepEqual(show("done", [idle], [run("r")]), [["Run r", ["h:a"], false], ["其他工作区", ["h:nav", "h:b"], false]]);
+  const elsewhere = sidebarRunGroups([{ ...w("nav", 0), key: "b:nav", hostId: "b" }], [], [{ host: "h", runs: [nav()] }, { host: "b", runs: [] }]);
+  assert.deepEqual(elsewhere.map(g => [g.title, g.rows.map(r => r.key)]), [["Run r", []], ["其他工作区", ["b:nav"]]]);
+});
+
+test("领航员 of a run on several hosts stands in the one group, and doesn't move that group among the others", () => {
+  const replica = { home: "h", hosts: ["h", "b"] };
+  const shared = run("r", { replica }), at = (host: string, id: string, order: number, status: RunGroupWorkspace["status"] = "running"): RunGroupWorkspace =>
+    ({ key: host + ":" + id, hostId: host, id, status, order });
+  // Only the host that started the run knows its 领航员, whichever copy of the run is read first.
+  for (const indexes of [[{ host: "b", runs: [shared] }, { host: "h", runs: [{ ...shared, navigator: { workspace: "nav" } }] }],
+    [{ host: "h", runs: [{ ...shared, navigator: { workspace: "nav" } }] }, { host: "b", runs: [shared] }]])
+    assert.deepEqual(sidebarRunGroups([at("h", "nav", 0), at("b", "n", 1)], [{ host: "b", badges: [badge("n", "r")] }], indexes).map(g => [g.host, g.rows.map(r => r.key)]),
+      [["h", ["b:n", "h:nav"]]]);
+  const order = (navigator: number) => sidebarRunGroups([w("one", 1, "running"), w("two", 2, "running"), { ...w("nav", navigator, "running") }],
+    [{ host: "h", badges: [badge("one", "r1"), badge("two", "r2")] }], [{ host: "h", runs: [run("r1"), run("r2", { navigator: { workspace: "nav" } })] }]).map(g => g.title);
+  assert.deepEqual([order(0), order(3)], [["Run r1", "Run r2"], ["Run r1", "Run r2"]]);
+});

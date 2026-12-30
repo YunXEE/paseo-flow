@@ -31,6 +31,7 @@ export function flowIndex(db: Database, project?: string, version:1|2=2) {
     round:runRound(r), ...runAttention(r), progress:runProgress(r),
     shareable:!r.replica && !r.remoteSource && !r.graph.nodes.some(n=>n.kind==="agent" && n.remote),
     ...(r.replica && {replica:{home:r.replica.home, hosts:r.replica.hosts}}),
+    ...(r.navigator?.workspaceId && {navigator:{workspace:r.navigator.workspaceId}}),
   }));
   return {drawings, runs};
 }

@@ -26,6 +26,7 @@ const samples: Sample[] = [
   {...atlas, name:"迁移玩家存档", status:"needs_input", run:"atlas", phase:"waiting", waitingFor:"delivery", native:[212,18], aggregate:[212,18,1]},
   {...atlas, name:"控制面板原型", status:"failed", run:"atlas", phase:"blocked", native:[0,0], aggregate:[0,0,0]},
   {...atlas, name:"交互：选择与确认", status:"running", run:"atlas", phase:"running", native:[40,6], aggregate:[40,6,0]},
+  {...atlas, name:"领航员", status:"running", native:[0,0], aggregate:[0,0,0]},
   {...orbit, name:"迁移动画样例", status:"needs_input", run:"montage", phase:"done", waitingFor:"decision", native:[0,0], aggregate:[0,0,0]},
   {...orbit, name:"问题调查", status:"running", run:"input", phase:"running", native:[893,0], aggregate:[893,0,1]},
   {name:"Continue the Flow sidebar work", project:"Flow", branch:"main", service:"sidebar-preview",
@@ -39,7 +40,7 @@ const samples: Sample[] = [
 const started = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
 const progress = (done: number, running = 0, waiting = 0, blocked = 0) => ({ done, running, waiting, joining: 0, blocked });
 const runs: RunSummary[] = [
-  { id:"atlas", flow:"atlas", name:"Atlas | 头显试玩评审", status:"active", started:started(2), completed:2, total:8, decisions:1, waiting:1, blocked:1, progress:progress(2, 1, 1, 1) },
+  { id:"atlas", flow:"atlas", name:"Atlas | 头显试玩评审", status:"active", started:started(2), completed:2, total:8, decisions:1, waiting:1, blocked:1, progress:progress(2, 1, 1, 1), navigator:{workspace:"领航员"} },
   { id:"montage", flow:"montage", name:"Orbit 动画迁移", status:"active", started:started(3), completed:1, total:3, decisions:1, waiting:1, urgent:"待判断", progress:progress(1, 0, 1) },
   { id:"input", flow:"input", name:"技能输入干扰修复", status:"active", started:started(4), completed:2, total:4, decisions:0, progress:progress(2, 1) },
   { id:"sandbox", flow:"sandbox", name:"交付沙盒边界回归", status:"ready", started:started(5), completed:3, total:3, decisions:0, progress:progress(3) },
