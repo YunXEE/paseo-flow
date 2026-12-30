@@ -2,7 +2,7 @@ import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { repoPattern, validateWebhookSource, webhookSourceSchema } from "./external-webhook";
 import { flowOptionsSchema } from "./flow-settings";
-import { navigatorStateSchema } from "./flow-navigator";
+import { navigatorStateSchema, navigatorStatuses } from "./flow-navigator";
 
 const id = z.string().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/);
 export const flowChanged = defineSubscription({
@@ -299,7 +299,8 @@ export type Handoff = z.infer<typeof handoffSchema>;
 const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "waiting", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
   lastInteractionAt:z.string().optional(), replyTo:z.number().int().positive().optional(),
   // The node's session as the host running it last saw it: in a turn, idle after one, or failed in its last turn.
-  session:z.object({status:z.enum(["running","idle","error"]), since:z.string()}).optional(),
+  // `stuck` says what 领航员 there found after a failed turn: a used-up limit to wait out, or an error left to the user.
+  session:z.object({status:z.enum(["running","idle","error"]), since:z.string(), stuck:z.enum(["quota","held"]).optional()}).optional(),
   // Tool permissions the session waits on. Native questions are in `questions`.
   permissions:z.array(z.string().max(200)).max(64).optional(),
   // 节点复核: when the session's stretch of work without the user began, moved on by the time it didn't work, and since when
@@ -589,8 +590,9 @@ const runSummarySchema = z.object({ id, flow:id, project:z.string().optional(), 
   round:z.number().int().optional(), waiting:z.number().int().optional(), blocked:z.number().int().optional(), urgent:z.string().optional(),
   progress:z.object({ done:z.number().int(), running:z.number().int(), waiting:z.number().int(), joining:z.number().int(), blocked:z.number().int() }).optional(),
   shareable:z.boolean().optional(),replica:z.object({home:z.string(), hosts:z.array(z.string())}).optional(),
-  // The workspace of the run's 领航员, on the host that started the run.
-  navigator:z.object({workspace:z.string()}).optional() });
+  // The run's 领航员, on the host that started the run: its workspace, how many checks it made, how the run stands while it
+  // checks, and whether it shows its own icon rather than its project's.
+  navigator:z.object({workspace:z.string(), checks:z.number().int().optional(), status:z.enum(navigatorStatuses).optional(), icon:z.boolean().optional()}).optional() });
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional(), version:z.literal(2).optional() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(runSummarySchema) }) });

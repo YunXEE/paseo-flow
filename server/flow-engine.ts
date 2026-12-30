@@ -17,7 +17,7 @@ export function append(run: Run, actor: Message["actor"], by: string, text: stri
   run.messages.push({ seq: run.messages.length + 1, at: new Date().toISOString(), actor, by, text, node, ...(visit && {visit}), ...(originSeq !== undefined && {originSeq}) });
 }
 
-export function flowIndex(db: Database, project?: string, version:1|2=2) {
+export function flowIndex(db: Database, project?: string, version:1|2=2, navigator:(run:Run)=>RunSummary["navigator"]=()=>undefined) {
   // Older host bundles validate the shared list before they can render any entry.
   const legacyProject=version===1 ? "flow" : undefined;
   const legacyWorkspace=version===1 ? "" : undefined;
@@ -31,7 +31,7 @@ export function flowIndex(db: Database, project?: string, version:1|2=2) {
     round:runRound(r), ...runAttention(r), progress:runProgress(r),
     shareable:!r.replica && !r.remoteSource && !r.graph.nodes.some(n=>n.kind==="agent" && n.remote),
     ...(r.replica && {replica:{home:r.replica.home, hosts:r.replica.hosts}}),
-    ...(r.navigator?.workspaceId && {navigator:{workspace:r.navigator.workspaceId}}),
+    navigator:navigator(r),
   }));
   return {drawings, runs};
 }

@@ -2,7 +2,7 @@ import { defineAgentTool, type AgentToolContext, type AgentToolDefinition, type 
 import { z } from "zod";
 import { autoReviewReportSchema, chatTargetSchema, decisionClaimSchema, maintainerRequestText, maxDeclaredPaths, submittedItemSchema, type Run } from "../shared/flow";
 import { deliveryQuery, readFileQuery, searchQuery } from "../shared/flow-exchange";
-import { navigatorReportSchema } from "../shared/flow-navigator";
+import { navigatorReportSchema, navigatorStatuses } from "../shared/flow-navigator";
 import { chatLog, decisionLog, overview, readGraph, readTask, statusOf } from "./flow-queries";
 import type { FlowRuntime } from "./flow-runtime";
 import type { PaseoApi } from "./paseo-types";
@@ -138,10 +138,13 @@ export function flowAgentTools(withAgent:WithAgent) {
       return {text:"复核汇报已记录。按核对后的理解继续任务。"};
     }});
   const navigatorReport=defineAgentTool({name:"flow_navigator_report",title:"提交领航员汇报",
-    description:"Answer the check Flow sent you, once. summary tells the maintainer how far the run is, where it is stuck and what it needs from them. List a node in concerns only when it drifts from its task, delivery requirements or user decisions, and say what shows it. Flow passes a concern on to a node that is running. Pass an empty list when nothing drifts.",
-    input:z.object({check:positive.describe("The check number from the message."),...navigatorReportSchema.shape}).strict(),
-    async execute({check,summary,concerns},{agent,paseo}){
-      const recorded=await withAgent(agent.id,paseo).navigator.report(agent.id,check,{summary,concerns});
+    description:"Answer the check Flow sent you, once. status says how the run stands. summary tells the maintainer how far the run is, where it is stuck and what it needs from them. List a node in concerns only when it drifts from its task, delivery requirements or user decisions, or stopped with nobody left to continue it, and say what shows it. Flow passes a concern on to a node that is running. Pass an empty list when there is none.",
+    // A checking session that was opened before status existed still reports without it.
+    input:z.object({check:positive.describe("The check number from the message."),
+      status:z.enum(navigatorStatuses).optional().describe("Always pass it. attention: an agent has a problem, such as drifting from its goal. blocked: a node can't move on. normal: everything else, also when a node only waits for the user's answer, review or decision."),
+      ...navigatorReportSchema.shape}).strict(),
+    async execute({check,status,summary,concerns},{agent,paseo}){
+      const recorded=await withAgent(agent.id,paseo).navigator.report(agent.id,check,{summary,concerns},status);
       return {text:recorded?"汇报已记入领航日志，请结束本轮。":"这次检查已经汇报过，请结束本轮。"};
     }});
   const actions=[chat,declare,wait,block,finish,review];

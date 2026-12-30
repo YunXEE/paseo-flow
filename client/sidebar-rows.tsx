@@ -140,12 +140,14 @@ function RowTime({ value, color, fontSize }: { value: string; color: string; fon
 // The trunk ends at the last marker, which can sit on a Flow label or at the center of a single-line row.
 const LastNodeTail = createContext<((tail: number | null) => void) | null>(null);
 export function SidebarWorkspace({ name, relay, metadata, icon, status, statusLabel, selected, expandable, expanded, checkingChildren = 0,
-  onToggle, onOpen, counts, taskCount, diffError, actions, children, inProject = false, timestamp, opening, onFailure, badgeError, visibilityRef, flowState }: {
+  onToggle, onOpen, counts, taskCount, diffError, actions, children, inProject = false, timestamp, opening, onFailure, badgeError, visibilityRef, flowState, finding }: {
   name: string; metadata: WorkspaceMetadata; icon: ReactNode; status: WorkspaceIndicator; statusLabel?: string | null;
   selected: boolean; expandable: boolean; expanded: boolean; checkingChildren?: number; onToggle: () => void; onOpen: () => void;
   counts?: DiffCounts | null; taskCount?: number; diffError?: boolean; actions?: WorkspaceActions; children?: ReactNode;
   inProject?: boolean; timestamp?: string | null; opening?: boolean; onFailure?: (message: string) => void; badgeError?: boolean; visibilityRef?:Ref<View>;
   flowState?: RowState; relay?: string;
+  /** What 领航员 finds, in place of the line counts or the time. It stays beside the row's actions. */
+  finding?: RowState;
 }) {
   const { c, style: s, Icon, statusColors, touch, display } = useSidebarLook();
   const [hover, setHover] = useState(false), [keyboard, setKeyboard] = useState(false), [menu, setMenu] = useState(false);
@@ -185,7 +187,8 @@ export function SidebarWorkspace({ name, relay, metadata, icon, status, statusLa
       <Text testID="coco-workspace-title" numberOfLines={1} ellipsizeMode="tail" style={nameStyle}>
         {relay && <><Text testID="flow-relay-prefix" style={{fontWeight:"500"}}>{relay}</Text>-</>}{title}
       </Text>
-      {showMenu ? <View style={{ width: touch ? 24 : 44 }}/> : showCounts ? <View style={{ maxWidth: "55%" }}><DiffLabel counts={counts}/></View> :
+      {finding && <Text testID="coco-row-finding" numberOfLines={1} style={{ ...meta, flexShrink: 0, color: statusColors[finding.status] }}>{finding.state}</Text>}
+      {showMenu ? <View style={{ width: touch ? 24 : 44 }}/> : finding ? null : showCounts ? <View style={{ maxWidth: "55%" }}><DiffLabel counts={counts}/></View> :
         display.trailing === "timestamp" && timestamp && <RowTime value={timestamp} color={meta.color} fontSize={meta.fontSize}/>}
     </View>
     <View style={{ ...line, gap: 4, justifyContent: managed && !tree ? "space-between" : "flex-start" }}>

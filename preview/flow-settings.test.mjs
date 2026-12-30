@@ -115,13 +115,17 @@ test("领航员默认关闭，间隔只收正整数，可选检查方向的预�
   await settle();
   assert.equal(field(name).value,"30");assert(field(name).disabled);
   assert.equal(field("检查方向的预设 · 已移除的预设").getAttribute("aria-pressed"),"true");
+  assert.equal(field("北极燕鸥图标").textContent,"false");assert(field("北极燕鸥图标").disabled);
   click("启用领航员");await settle();
   assert.equal(settings.values.navigator,true);assert(!field(name).disabled);
+  assert(!field("北极燕鸥图标").disabled);
+  click("北极燕鸥图标");await settle();
+  assert.equal(settings.values.navigatorIcon,true);assert.equal(settings.values.navigator,true);
   input(name,"0");fire(name,"focusout");assert.match(doc.body.textContent,/正整数/);assert.equal(settings.values.navigatorMinutes,30);
   input(name,"20");fire(name,"focusout");await settle();
   assert.equal(settings.values.navigatorMinutes,20);
   click("检查方向的预设 · Lemon Tea");await settle();
-  assert.equal(settings.values.navigatorProfile,"tea");
+  assert.equal(settings.values.navigatorProfile,"tea");assert.equal(settings.values.navigatorIcon,true);
   assert.equal(field("检查方向的预设 · 已移除的预设"),null);
   assert.equal(settings.values.reviewMinutes,45);
 });
@@ -147,6 +151,19 @@ test("领航日志从新到旧列出心跳、动作和汇报，点节点名可�
   click("显示更早的日志");await settle();
   assert.deepEqual(asked[1][1],{run:"r",limit:160});
   assert.doesNotMatch(doc.body.textContent,/显示更早的日志/);
+});
+test("领航日志的汇报标明当时的状态；没有偏离但需要注意时，不说「没有发现偏离」",async t=>{
+  t.after(()=>{rpc=async()=>[];});
+  const report=(check,status,concerns=[])=>({at:"2026-12-30T0"+check+":00:00.000Z",kind:"report",check,status,report:{summary:"进展 "+check,concerns}});
+  const entries=[report(5,"blocked",[{node:"a",concern:"停下后没有人会继续"}]),report(4,"blocked"),report(3,"attention"),report(2,"normal"),report(1)];
+  rpc=async()=>({entries,more:false,enabled:true,minutes:30,checks:true});
+  const run={id:"r",status:"active",navigator:{},graph:{nodes:[{id:"a",name:"实现"}]}};
+  const {doc,render}=mount(t,()=>h(RunNavigator,{c,host:"Mac",run,visible:true,select(){}}));
+  for(let i=0;i<3;i++)await new Promise(r=>setImmediate(r));
+  render();
+  const words=[...doc.querySelectorAll('[data-testid="flow-navigator-report"]')].map(card=>
+    [/阻断|需要注意|正常/.exec(card.textContent)?.[0],/没有发现偏离/.test(card.textContent)]);
+  assert.deepEqual(words,[["阻断",false],["阻断",true],["需要注意",false],["正常",true],[undefined,true]]);
 });
 test("旧节点的鼓励开关默认关闭，已有的鼓励内容独立保留",t=>{
   const node={id:"a",name:"A",workspaceId:"ws",encouragements:[{kind:"text",value:"解释缺口"}]};

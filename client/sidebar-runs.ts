@@ -11,8 +11,8 @@ import { tr } from "./i18n";
  */
 export type RunGroupWorkspace = { key: string; hostId: string; id: string; status: WorkspaceIndicator; order: number };
 export type RunGroupRow = { key: string; status: RowStatus; order: number; badge?: Badge; flowState?: RowState; relay?: Badge[];
-  /** On the row of the run's 领航员: the run's name. */
-  navigator?: string };
+  /** On the row of the run's 领航员: the run's name, and what the host says about 领航员. */
+  navigator?: { run: string } & Omit<NonNullable<RunSummary["navigator"]>, "workspace"> };
 export type RunGroup = {
   key: string; title: string; host?: string; run?: RunSummary; rows: RunGroupRow[];
   /** Every node has finished: the group sinks and starts folded. */
@@ -58,10 +58,10 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     if (!summaries.has(key) || host === home) summaries.set(key, { host, run });
   }
   const flows = new Map<string, { badge: Badge; state: RowState; run: string; host: string; list: readonly Badge[] }>();
-  const hidden = new Set<string>(), navigators = new Map<string, string>();
+  const hidden = new Set<string>(), navigators = new Map<string, { group: string; host: string; run: RunSummary }>();
   for (const { host, runs } of indexes) for (const run of runs) if (run.navigator) {
     const workspace = place(host, run.navigator.workspace);
-    if (run.status === "closed") hidden.add(workspace); else navigators.set(workspace, place(run.replica?.home ?? host, run.id));
+    if (run.status === "closed") hidden.add(workspace); else navigators.set(workspace, { group: place(run.replica?.home ?? host, run.id), host, run });
   }
   for (const { host, badges: list } of badges) for (const badge of list) {
     const home = shared.get(place(host, badge.run));
@@ -93,8 +93,10 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
       groupOf(flow.run, flow.badge.tag, flow.host).rows.push({ key: w.key, status: flow.state.status, order: w.order, badge: flow.badge, flowState: flow.state,
         ...(relay.length > 1 && {relay}) });
     } else if (watched) {
-      const { host, run } = summaries.get(watched)!;
-      groupOf(watched, run.name, host).rows.push({ key: w.key, status: w.status, order: w.order, navigator: run.name });
+      const { run } = watched, { workspace, ...seen } = run.navigator!;
+      // Until you answer what its own session asks, it can't check.
+      groupOf(watched.group, run.name, watched.host).rows.push({ key: w.key, status: w.status, order: w.order,
+        navigator: { run: run.name, ...seen, ...(seen.status && w.status === "needs_input" && { status: "blocked" }) } });
     } else if (!hidden.has(at)) other.push({ key: w.key, status: w.status, order: w.order });
   }
   if (options.titleOnly !== false) for (const [key, { host, run }] of summaries) if (run.status !== "closed") groupOf(key, run.name, host);

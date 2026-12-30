@@ -8,10 +8,12 @@ import { SidebarFrame, SidebarRunSection, SidebarWorkspace } from "../client/sid
 import { PreviewProjectIcon } from "./project-icon";
 import { defaultDisplay, displaySchema, projectCatalog, type SidebarDisplay, type SidebarProject } from "../client/sidebar-display";
 import { sidebarRunGroups, type RunGroupRow } from "../client/sidebar-runs";
+import { navigatorFinding } from "../client/run-labels";
 import type { Badge, RunSummary } from "../shared/flow";
 import { defaultSidebarStyle } from "../client/sidebar-style";
 import type { SidebarIcon } from "../client/sidebar-status";
 
+import navigatorIcon from "../client/assets/sidebar/navigator.svg";
 import orbitIcon from "./orbit.png";
 
 type Colors = PluginTheme["colors"];
@@ -40,7 +42,7 @@ const samples: Sample[] = [
 const started = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
 const progress = (done: number, running = 0, waiting = 0, blocked = 0) => ({ done, running, waiting, joining: 0, blocked });
 const runs: RunSummary[] = [
-  { id:"atlas", flow:"atlas", name:"Atlas | 头显试玩评审", status:"active", started:started(2), completed:2, total:8, decisions:1, waiting:1, blocked:1, progress:progress(2, 1, 1, 1), navigator:{workspace:"领航员"} },
+  { id:"atlas", flow:"atlas", name:"Atlas | 头显试玩评审", status:"active", started:started(2), completed:2, total:8, decisions:1, waiting:1, blocked:1, progress:progress(2, 1, 1, 1), navigator:{workspace:"领航员", checks:12, status:"blocked", icon:true} },
   { id:"montage", flow:"montage", name:"Orbit 动画迁移", status:"active", started:started(3), completed:1, total:3, decisions:1, waiting:1, urgent:"待判断", progress:progress(1, 0, 1) },
   { id:"input", flow:"input", name:"技能输入干扰修复", status:"active", started:started(4), completed:2, total:4, decisions:0, progress:progress(2, 1) },
   { id:"sandbox", flow:"sandbox", name:"交付沙盒边界回归", status:"ready", started:started(5), completed:3, total:3, decisions:0, progress:progress(3) },
@@ -113,15 +115,18 @@ function App() {
                   onFold={value => setFolds(old => ({ ...old, [group.key]: value }))}
                   onMore={() => setMore(old => old.includes(group.key) ? old.filter(k => k !== group.key) : [...old, group.key])}
                   renderRow={(row: RunGroupRow) => {
-                    const w = samples.find(s => s.name === row.key)!;
-                    const counts = mode === "aggregate" ? {added:w.aggregate[0],deleted:w.aggregate[1],commits:w.aggregate[2]} :
+                    const w = samples.find(s => s.name === row.key)!, guide = row.navigator;
+                    const counts = guide ? null : mode === "aggregate" ? {added:w.aggregate[0],deleted:w.aggregate[1],commits:w.aggregate[2]} :
                       w.native.some(Boolean) ? {added:w.native[0],deleted:w.native[1]} : null;
                     const name = names[w.name] || w.name;
                     return <SidebarWorkspace key={w.name} name={name} relay={w.relay} timestamp={new Date(sampleTime - samples.indexOf(w) * 900000).toISOString()}
-                      metadata={{ project:w.project, branch:w.branch, host:{label:w.host || "Laptop"},
+                      metadata={guide ? { project:w.project, host:{label:w.host || "Laptop"} } : { project:w.project, branch:w.branch, host:{label:w.host || "Laptop"},
                       request:w.background ? { number:12, merged:false, closed:false } : undefined, ci:w.background ? { state:"running", label:"2/3" } : undefined,
-                      service:w.service ? { name:w.service, health:"healthy" } : null }} icon={<PreviewProjectIcon name={w.project} identity={w.identity} image={w.image}/>} status={w.status} counts={counts}
-                      flowState={row.flowState} expandable={false} expanded={false} selected={selected===w.name}
+                      service:w.service ? { name:w.service, health:"healthy" } : null }}
+                      icon={guide?.icon ? <span style={{display:"flex"}} dangerouslySetInnerHTML={{__html:navigatorIcon.replace('width="64" height="64"', 'width="16" height="16"')}}/> :
+                        <PreviewProjectIcon name={w.project} identity={w.identity} image={w.image}/>} status={w.status} counts={counts}
+                      flowState={guide?.checks ? { status:"idle", state:"第 " + guide.checks + " 次" } : row.flowState}
+                      finding={guide?.status && navigatorFinding(guide.status)} expandable={false} expanded={false} selected={selected===w.name}
                       onToggle={()=>select(w.name)} onOpen={()=>{ select(w.name); setMessage("示例工作区 · "+name+(row.badge?" · 节点 Agent 与 Flow 任务":"")); }}
                       actions={{pinned:pinned.includes(w.name), pin:async()=>setPinned(prev=>prev.includes(w.name)?prev.filter(v=>v!==w.name):[...prev,w.name]),
                         rename:async title=>setNames(prev=>({...prev,[w.name]:title})), copy:async()=>{await navigator.clipboard.writeText(w.project);},

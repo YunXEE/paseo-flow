@@ -57,7 +57,8 @@ export function contributeFlow(server: PluginServerContext, store = new FlowStor
   let options:FlowOptions={...defaultFlowOptions,reviewEnabled:false};
   const adopt=(state:Awaited<ReturnType<typeof settings.read>>)=>{ options=state.status==="ready" ? state.values : defaultFlowOptions; };
   void settings.read().then(adopt).catch(()=>{});
-  const stopSettings=settings.subscribe(adopt);
+  // The run list shows 领航员 by these settings.
+  const stopSettings=settings.subscribe(state=>{ adopt(state); flow.store.touch(); });
   flow.useOptions(()=>options);
   worker.flow.useOptions(()=>options);
   server.handle(flowChanged,(_,{push,signal})=>new Promise<void>((resolve,reject)=>{
@@ -100,7 +101,7 @@ export function contributeFlow(server: PluginServerContext, store = new FlowStor
   rpc(catalogRpc,(_,paseo)=>workspaceCatalog(paseo));
   rpc(projectWorktreesRpc,({projectId})=>flow.projectWorktrees(projectId));
   rpc(gitBranchesRpc,(source)=>flow.gitBranches(source));
-  rpc(listFlows,({project,version})=>flowIndex(flow.store.current,project,version??1));
+  rpc(listFlows,({project,version})=>flowIndex(flow.store.current,project,version??1,run=>flow.navigator.summary(run)));
   rpc(saveFlow,(graph)=>flow.save(graph));
   rpc(deleteFlow,({flow:id,revision})=>flow.deleteTemplate(id,revision));
   rpc(clearFlowCache,()=>flow.clearCache());

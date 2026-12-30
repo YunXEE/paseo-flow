@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { findSvgIconProblem } from "@getpaseo/plugin";
 import { createEntityRefs, PluginClientStateProvider } from "@getpaseo/plugin/client/host";
 import { changesSummaryRpc } from "../shared/changes.ts";
 import { badgesRpc, listFlows } from "../shared/flow.ts";
@@ -35,7 +36,7 @@ const groupIcons = { attention: "CircleCheck", running: "CircleDot", needs_input
 
 // The app supplies these SDK bindings at load time. Keep the SDK's real workspace selectors.
 export { useAgent, useAgents, useProject, useProjects, useRpc, useWorkspace, useWorkspaceLayout, useWorkspaces } from "@getpaseo/plugin/client";
-export const Icon = ({name}) => name==="Ellipsis" ? h("span",{"data-icon":name}) : null, Modal = Icon, TextInput = Icon, SettingsCard = Icon,
+export const Icon = ({name, icon, size}) => icon?.svg ? h("span",{"data-svg":icon.svg,"data-size":size}) : name==="Ellipsis" ? h("span",{"data-icon":name}) : null, Modal = Icon, TextInput = Icon, SettingsCard = Icon,
   SettingsInput = Icon, ComposerPill = Icon, copyText = async () => {}, useToast = () => ({});
 // Expose only the ProjectRef passed to Paseo. The stand-in never picks a source or loads artwork.
 export function ProjectIcon({ project }) {
@@ -466,4 +467,75 @@ test("侧栏把领航员排在所属运行的分组里，点击打开它的工�
   run = { ...run, name: "示例运行二" };
   await cache.refetchQueries({ type: "active" }, { throwOnError: true });
   await t.waitFor(() => assert.deepEqual(groups()[0].at(-1), ["盯进度", undefined]));
+});
+
+test("领航员那一行：不显示分支、行数和 PR，右下是检查次数，右上是状态，打开开关才换成北极燕鸥图标", async t => {
+  const refs = createEntityRefs(), project = refs.project(host.serverId, "p"), asked = [];
+  // Both stand in folders with a branch, changes, a running service and a pull request. For 领航员 that is the project's own checkout.
+  const at = (id, title) => ({ ref: refs.workspace(host.serverId, id), id, hostId: host.serverId, project, projectId: project.id,
+    projectKind: "git", projectDisplayName: "Preview", branch: "dev/base", diffStat: { additions: 41, deletions: 7 }, indicator: "done", name: id, title });
+  const entry = id => ({ id, name: id, projectId: project.id, projectKind: "git", projectDisplayName: "Preview", projectRootPath: "/repo",
+    scripts: [{ type: "service", lifecycle: "running", scriptName: "build", health: "healthy" }],
+    githubRuntime: { pullRequest: { number: 12, url: "https://example.com/pr/12", title: "PR", state: "open", isMerged: false, isDraft: false, checksStatus: "pending", checks: [] } } });
+  directories.set(host.serverId, { projects: [], entries: [entry("nav"), entry("task")] });
+  t.after(() => directories.clear());
+  const workspaces = [at("nav", "领航员 · 示例运行"), at("task", "甲")];
+  const badges = badgesRpc.output.parse([{ agent: "a", node: "甲", nodeId: "a", visit: 1, tag: "示例运行", run: "r", round: 1, phase: "running",
+    action: "", activity: "idle", workspace: "task", ownWorkspace: true }]);
+  let navigator = { workspace: "nav", checks: 12, status: "normal" };
+  const client = { paseo: { hosts: { list: async () => ({ self: host }) } }, rpc: async (method, input) => {
+    if (method === badgesRpc) return badges;
+    if (method === changesSummaryRpc) {
+      asked.push(input.workspaceId);
+      return changesSummaryRpc.output.parse({ enabled: true, git: { added: 41, deleted: 7, files: { added: 0, deleted: 0, edited: 1 } }, lfs: { files: 0, bytes: null } });
+    }
+    assert.equal(method, listFlows);
+    return listFlows.output.parse({ drawings: [], runs: [{ id: "r", flow: "f", name: "示例运行", status: "active", started: "2026-12-30T00:00:00Z",
+      completed: 0, total: 1, decisions: 0, navigator }] });
+  } };
+  const { document, render, cache } = await mountSidebar(t, { client, workspaces });
+  render();
+  const row = title => [...document.querySelectorAll('[data-testid="coco-workspace-row"]')]
+    .find(el => el.querySelector('[data-testid="coco-workspace-title"]').textContent === title);
+  const text = (title, id) => row(title)?.querySelector('[data-testid="' + id + '"]')?.textContent;
+  const metas = title => [...row(title).querySelectorAll('[data-testid^="coco-meta-"]')].map(el => el.getAttribute("data-testid").slice(10));
+  const shows = async next => { navigator = next; await cache.refetchQueries({ type: "active" }, { throwOnError: true }); };
+  // The ordinary row shows all of it, so its absence on the other one means something.
+  await t.waitFor(() => {
+    assert.deepEqual(metas("甲"), ["GitBranch", "Folder", "Server", "request", "checks", "Globe"]);
+    assert.match(row("甲").textContent, /\+41.*dev\/base.*#12.*build/);
+    assert.equal(text("领航员", "coco-flow-state"), "第 12 次");
+  });
+  assert.deepEqual(metas("领航员"), ["Folder", "Server"]);
+  assert.equal(row("领航员").textContent, "领航员正常Preview·Preview第 12 次");
+  assert.equal(text("甲", "coco-row-finding"), undefined);
+  // Nor does it ask the host for its line counts.
+  asked.length = 0;
+  await shows(navigator);
+  assert.deepEqual(asked, ["task"]);
+
+  const colors = new Set();
+  for (const [status, label] of [["normal", "正常"], ["attention", "需要注意"], ["blocked", "阻断"]]) {
+    await shows({ ...navigator, status });
+    await t.waitFor(() => assert.equal(text("领航员", "coco-row-finding"), label));
+    colors.add(row("领航员").querySelector('[data-testid="coco-row-finding"]').style.color);
+  }
+  assert.equal(colors.size, 3);
+
+  // The switch on the host that started the run decides on the icon.
+  const icon = title => ["data-project", "data-size", "data-svg"].map(name =>
+    row(title).querySelector('[data-testid="coco-project-tile"] [' + name + "]")?.getAttribute(name));
+  assert.deepEqual(icon("领航员"), ["preview/p", undefined, undefined]);
+  await shows({ ...navigator, icon: true });
+  await t.waitFor(() => assert.deepEqual(icon("领航员").slice(0, 2), [undefined, "16"]));
+  const drawing = icon("领航员")[2];
+  assert.equal(findSvgIconProblem(drawing), null);
+  assert.match(drawing, /<rect width="64" height="64" rx="16"/);
+  assert.deepEqual(icon("甲"), ["preview/p", undefined, undefined]);
+
+  // Before the first check, and while it doesn't check, the row has neither.
+  await shows({ workspace: "nav" });
+  await t.waitFor(() => assert.equal(text("领航员", "coco-row-finding"), undefined));
+  assert.equal(text("领航员", "coco-flow-state"), undefined);
+  assert.equal(row("领航员").textContent, "领航员Preview·Preview");
 });

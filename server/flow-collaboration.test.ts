@@ -559,7 +559,7 @@ test("原生问题文本取问题原文，标题只作兜底",()=>{
 
 test("项目复核仅接受安全的正整数分钟，已有设置保留原值",()=>{
   assert.deepEqual(flowOptionsSchema.parse({claims:true,holdMinutes:120,lfs:true}),
-    {claims:true,holdMinutes:120,lfs:true,reviewEnabled:true,reviewMinutes:45,navigator:false,navigatorMinutes:30,navigatorProfile:""});
+    {claims:true,holdMinutes:120,lfs:true,reviewEnabled:true,reviewMinutes:45,navigator:false,navigatorMinutes:30,navigatorProfile:"",navigatorIcon:false});
   for (const text of ["", " ", "0", "000", "+2", "-1", "4.5", "1e3", "30 分钟", "9007199254740992"])
     assert.equal(reviewMinutesValue(text),undefined,text);
   assert.equal(reviewMinutesValue("2"),2);

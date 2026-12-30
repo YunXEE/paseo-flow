@@ -3,11 +3,11 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import { dirname, join } from "node:path";
 import {
   isHomeCopy, isWaitingForJoin, progressKey, runsHere, sessionActivity,
-  type Execution, type FlowNode, type Run, type WorkNode,
+  type Execution, type FlowNode, type Run, type RunSummary, type WorkNode,
 } from "../shared/flow";
 import {
   navigatorEntrySchema, navigatorName, navigatorReportSchema, navigatorStateSchema,
-  type NavigatorEntry, type NavigatorReport, type NavigatorRest, type NavigatorState, type NavigatorStop, type WatchedState,
+  type NavigatorEntry, type NavigatorReport, type NavigatorRest, type NavigatorState, type NavigatorStatus, type NavigatorStop, type WatchedState,
 } from "../shared/flow-navigator";
 import type { FlowOptions } from "../shared/flow-settings";
 import { navigatorTitle } from "../shared/flow-title";
@@ -50,6 +50,12 @@ const byNavigator = (message: Run["messages"][number]) => message.actor === "sys
 const sameStop = (stop: NavigatorStop | undefined, state: Execution): stop is NavigatorStop =>
   !!stop && stop.visit === state.visit && stop.turns === state.turns.length && stop.at === state.session?.since;
 const stateOf = (run: Run): NavigatorState => run.navigator ?? navigatorStateSchema.parse({});
+/** Records a stop, and why the session is stuck in the node's state, which the run's other hosts get. */
+function keepStop(run: Run, node: string, stop: NavigatorStop) {
+  (run.navigator ??= stateOf(run)).stops[node] = stop;
+  const session = run.states[node].session!;
+  if (stop.held) session.stuck = "held"; else if (stop.quota) session.stuck = "quota"; else delete session.stuck;
+}
 
 /** The windows of a provider that limit this model and are used up. A window whose reset time has passed has recovered. */
 export function spentWindows(usage: Usage | undefined, model: string, now: number) {
@@ -72,6 +78,11 @@ export function stopPlan(stop: {error: string; model: string; at: string; tries:
   return {quota, until:failed + (known && !stop.tries ? afterReset : unknownReset), held:stop.tries >= unknownTries};
 }
 
+/** Why a session that failed doesn't go on by itself. Only the host that runs a node plans its wakes. Others go by the node's state. */
+function stuckOn(run: Run, node: string) {
+  const stop = run.navigator?.stops[node];
+  return stop ? stop.held ? "held" : stop.quota ? "quota" : undefined : run.states[node].session?.stuck;
+}
 /** What a node in progress is doing. A node that hasn't started, has delivered, or waits for other branches has none. */
 function watchedState(node: FlowNode, run: Run): WatchedState | undefined {
   const state = run.states[node.id];
@@ -84,7 +95,7 @@ function watchedState(node: FlowNode, run: Run): WatchedState | undefined {
   if (state.phase !== "running") return;
   if (state.launch !== "none") return "starting";
   const activity = sessionActivity(state);
-  return activity === "error" && run.navigator?.stops[node.id]?.quota && !run.navigator.stops[node.id].held ? "quota" : activity;
+  return activity === "error" && stuckOn(run, node.id) === "quota" ? "quota" : activity;
 }
 export function watchedNodes(run: Run): Watched[] {
   return run.graph.nodes.flatMap(node => {
@@ -110,13 +121,31 @@ export function signature(run: Run) {
     run.decisionRevision ?? 0, said, states])).digest("hex").slice(0, 32);
 }
 
+/** The nodes that stand still without waiting on an answer or a review: the visit and what it stopped on, by node. */
+function stillNodes(run: Run): Record<string, string> {
+  return Object.fromEntries(watchedNodes(run).filter(({state}) => state === "idle" || state === "error" || state === "quota" || state === "blocked")
+    .map(({id, state}) => [id, run.states[id].visit + " " + state]));
+}
+/**
+ * How the run stands for 领航员 checking with `profile`: the most serious of whether it can check at all, what Flow sees
+ * right now and what the last report found. Waiting for the user's answer, review or decision is normal.
+ */
+export function navigatorStatus(run: Run, profile: string): NavigatorStatus {
+  if (run.status !== "active") return "normal";
+  const {down, found} = stateOf(run), nodes = watchedNodes(run), still = stillNodes(run), rests = Object.entries(found?.still ?? {});
+  const stuck = found?.status === "blocked" && (!rests.length || rests.some(([node, stop]) => still[node] === stop));
+  if (down === profile || stuck || runProgress(run).blocked ||
+    nodes.some(node => node.state === "quota" || node.state === "error" && stuckOn(run, node.id) === "held")) return "blocked";
+  return found?.status === "attention" || nodes.some(node => node.state === "error") ? "attention" : "normal";
+}
+
 const userStates: readonly WatchedState[] = ["reply", "input", "delivery", "decision", "blocked"];
 /** Why the heartbeat may rest: only the user can move the run on, it waits for a limit to reset, or nothing changed for long. */
 export function restFor(run: Run, nodes: readonly Watched[], quiet: number): NavigatorRest | undefined {
   const ids = (list: readonly Watched[]) => list.map(node => node.id);
   const busy = nodes.some(node => node.state === "running" || node.state === "starting");
   if (busy) return quiet >= quietRunningBeats ? {kind:"quiet", nodes:ids(nodes)} : undefined;
-  const user = (node: Watched) => userStates.includes(node.state) || (node.state === "error" && !!run.navigator?.stops[node.id]?.held);
+  const user = (node: Watched) => userStates.includes(node.state) || (node.state === "error" && stuckOn(run, node.id) === "held");
   const rest = nodes.filter(node => !user(node));
   if (!rest.length) return {kind:"user", nodes:ids(nodes)};
   if (rest.every(node => node.state === "quota" && node.until))
@@ -251,7 +280,7 @@ export class Navigator {
           await handle.send(wakeText(run, node, stop.quota),
             {messageId:messageId(id + "/navigator/wake/" + state.agentId + "/" + turns + "/" + at), activeTurnBehavior:"steer"});
         } catch (cause) {
-          this.remember(id, navigator => { navigator.stops[node.id] = {...stop, until:iso(now + minute)}; });
+          this.flow.store.update(id, current => { keepStop(current, node.id, {...stop, until:iso(now + minute)}); }, true);
           throw cause;
         }
       }
@@ -259,9 +288,10 @@ export class Navigator {
         old ? undefined : stop.held ? "会话反复出错，自动叫醒没有用，等你处理" : !same && stop.quota && !stop.tries ? "额度用完停下，恢复后由 Flow 叫醒" : undefined;
       const line = news && "「" + node.name + "」" + news;
       this.flow.store.update(id, current => {
-        (current.navigator ??= stateOf(current)).stops[node.id] = wake ? {...stop, sent:true, tries:stop.tries + 1} : stop;
+        keepStop(current, node.id, wake ? {...stop, sent:true, tries:stop.tries + 1} : stop);
         if (line) append(current, "system", navigatorName, line, node.id);
-      }, !line);
+        // The sidebar tells a limit from an error that Flow retries, so clients hear of every new stop.
+      }, !line && same);
     });
   }
 
@@ -294,7 +324,10 @@ export class Navigator {
     const running = nodes.some(node => node.state === "running");
     if (options.navigatorProfile && before.beats && run.status === "active" && (running || before.check?.signature !== seen)) {
       try { Object.assign(entry, await this.check(api, id, options.navigatorProfile, nodes, actions, before.check, now)); }
-      catch (cause) { entry.problem = "这次没能检查方向：" + errorText(cause); }
+      catch (cause) {
+        entry.problem = "这次没能检查方向：" + errorText(cause);
+        this.remember(id, navigator => { navigator.down = options.navigatorProfile; });
+      }
     }
     this.log.add(id, entry);
     // Clients that show the log read it again when the run changes.
@@ -405,8 +438,9 @@ export class Navigator {
       "- 需要时在节点的工作区目录里用 git status、git log、git diff 只读核对实际改动。",
       "", "判断每个进行中的节点是否偏离：做的事超出或背离任务、交付要求或用户决策，反复重试同一个失败的做法，或者长时间没有推进。写法和风格上的不同意见不算偏离。拿不准就不提。",
       "", "最后调用 flow_navigator_report(check=" + number + ") 汇报一次，然后结束：",
+      "- status：这次运行的状况。normal 正常。attention 需要注意，有节点的 Agent 出了问题，例如偏离目标。blocked 阻断，有节点无法推进，例如会话停下后没有人会继续它。只是在等用户回复、验收或判断的算 normal。",
       "- summary：给用户看的进展，几句话说清做到哪里、卡在哪里、需要用户做什么。",
-      "- concerns：确有偏离的节点，每条写明依据。Flow 会转告正在运行的节点。没有就传空数组。已经提醒过、节点正在处理的不要重复。",
+      "- concerns：确有偏离的节点，以及会话停下后没有人会继续的节点，每条写明依据。Flow 会转告正在运行的节点。没有就传空数组。已经在等用户处理或等额度恢复的不用列，已经提醒过、节点正在处理的不要重复。",
     ].join("\n");
   }
   private async excerpts(api: PaseoApi, agent: string) {
@@ -416,12 +450,25 @@ export class Navigator {
     } catch { return []; }
   }
 
+  /** What the run list says about 领航员. How the run stands is left out while it doesn't check. */
+  summary(run: Run): RunSummary["navigator"] {
+    const {workspaceId, check} = stateOf(run), options = this.flow.runOptions(run);
+    if (!workspaceId) return;
+    return {workspace:workspaceId, ...(check && {checks:check.number}), ...(options.navigatorIcon && {icon:true}),
+      ...(options.navigator && options.navigatorProfile && {status:navigatorStatus(run, options.navigatorProfile)})};
+  }
+  /** After a turn that failed, for example on a usage limit, the checking session can't check until one of its turns works. */
+  onTurnEnd(agent: string, failed: boolean) {
+    const run = this.watching(agent), down = failed ? run?.navigator?.profileId : undefined;
+    if (!run || run.navigator!.down === down) return;
+    this.flow.store.update(run.id, ({navigator}) => { if (down) navigator!.down = down; else delete navigator!.down; });
+  }
   /** The run a checking session belongs to while it may read it. */
   watching(agent: string) {
     return this.flow.store.current.runs.find(run => run.navigator?.agentId === agent && (run.status === "active" || run.status === "ready"));
   }
   /** The checking session's report. A concern reaches a node that is running as a chat message. Others only show it. */
-  async report(agent: string, check: number, raw: NavigatorReport) {
+  async report(agent: string, check: number, raw: NavigatorReport, stands: NavigatorStatus = "normal") {
     const id = this.watching(agent)?.id, report = navigatorReportSchema.parse(raw);
     if (!id) throw Error("当前会话不是进行中 Flow 的领航员");
     return this.flow.exclusive(id, async () => {
@@ -430,9 +477,16 @@ export class Navigator {
       if (current.reported) return false;
       for (const {node} of report.concerns)
         if (!run.graph.nodes.some(item => item.id === node && item.kind === "agent")) throw Error("找不到节点 " + node);
-      this.log.add(id, {at:iso(Date.now()), kind:"report", check, report});
+      // A concern is a problem of an agent, whatever the report calls the run.
+      const status = report.concerns.length && stands === "normal" ? "attention" : stands;
+      const still = Object.entries(stillNodes(run)), named = still.filter(([node]) => report.concerns.some(item => item.node === node));
+      const found = {status, ...(status === "blocked" && {still:Object.fromEntries(named.length ? named : still)})};
+      this.log.add(id, {at:iso(Date.now()), kind:"report", check, report,
+        status:run.status === "active" ? navigatorStatus({...run, navigator:{...run.navigator!, found, down:undefined}}, "") : status});
       this.flow.store.update(id, draft => {
         draft.navigator!.check!.reported = true;
+        draft.navigator!.found = found;
+        delete draft.navigator!.down;
         for (const {node, concern} of report.concerns)
           this.flow.remind(draft, node, concernText(draft.graph.nodes.find(item => item.id === node)!.name, concern));
       });

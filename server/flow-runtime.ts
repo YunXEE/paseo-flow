@@ -1861,7 +1861,8 @@ export class FlowRuntime {
   }
   /** The node session's turns: what it has run, whether it runs now, and the 节点复核 clock that follows them. */
   onTurn(agent: string, turn: string|null, start: boolean, failed=false) {
-    const a=this.find(agent);if(!a)return;
+    const a=this.find(agent);
+    if(!a){if(!start)this.navigator.onTurnEnd(agent,failed);return;}
     const s=this.store.run(a.run).states[a.node];
     const known=start && ((turn && s.turns.includes(turn))||(!turn&&s.nullTurnOpen));
     if(known && s.session?.status==="running")return;

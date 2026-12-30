@@ -158,7 +158,7 @@ test("领航员 stands in its run's group, after the open nodes, and never holds
     assert.deepEqual(show(status, [idle, over], [nav()], true), [["Run r", ["h:nav", "h:a", "h:b"], false]], status);
   // It is no task: no badge, no state of a node, and the run's name for its title.
   const row = sidebarRunGroups([w("nav", 0)], [{ host: "h", badges: [] }], [{ host: "h", runs: [nav()] }])[0].rows[0];
-  assert.deepEqual(row, { key: "h:nav", status: "done", order: 0, navigator: "Run r" });
+  assert.deepEqual(row, { key: "h:nav", status: "done", order: 0, navigator: { run: "Run r" } });
   // A run whose path is done folds and sinks as before, unless 领航员 needs you.
   const ready = nav("nav", { status: "ready" }), other = ["其他工作区", ["h:a"], false] as const;
   assert.deepEqual(show("running", [over], [ready]), [["Run r", ["h:nav"], true], other]);
@@ -169,6 +169,24 @@ test("领航员 stands in its run's group, after the open nodes, and never holds
   assert.deepEqual(show("done", [idle], [run("r")]), [["Run r", ["h:a"], false], ["其他工作区", ["h:nav", "h:b"], false]]);
   const elsewhere = sidebarRunGroups([{ ...w("nav", 0), key: "b:nav", hostId: "b" }], [], [{ host: "h", runs: [nav()] }, { host: "b", runs: [] }]);
   assert.deepEqual(elsewhere.map(g => [g.title, g.rows.map(r => r.key)]), [["Run r", []], ["其他工作区", ["b:nav"]]]);
+});
+
+test("领航员's row carries its checks, how the run stands and its icon, and is blocked while its own session asks you", () => {
+  const show = (indicator: RunGroupWorkspace["status"], navigator: Partial<NonNullable<RunSummary["navigator"]>>) => {
+    const [group] = sidebarRunGroups([w("nav", 0, indicator), w("a", 1)], [{ host: "h", badges: [badge("a", "r", { activity: "idle" })] }],
+      [{ host: "h", runs: [run("r", { navigator: { workspace: "nav", ...navigator } })] }]);
+    const row = group.rows.find(item => item.key === "h:nav")!;
+    assert.equal(row.status, indicator);
+    return [group.finished, group.rows.indexOf(row), row.navigator];
+  };
+  const seen = { checks: 3, icon: true } as const;
+  // What it found is text on its row. It moves nothing in the group.
+  for (const status of ["normal", "attention", "blocked"] as const)
+    assert.deepEqual(show("done", { ...seen, status }), [false, 1, { run: "Run r", ...seen, status }], status);
+  for (const status of ["normal", "attention"] as const)
+    assert.deepEqual(show("needs_input", { ...seen, status }), [false, 0, { run: "Run r", ...seen, status: "blocked" }], status);
+  // A host that says nothing about it, because it doesn't check or runs an earlier Flow, gets no status here either.
+  assert.deepEqual(show("needs_input", { checks: 3 }), [false, 0, { run: "Run r", checks: 3 }]);
 });
 
 test("领航员 of a run on several hosts stands in the one group, and doesn't move that group among the others", () => {

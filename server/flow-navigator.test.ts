@@ -6,10 +6,12 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { AgentToolContext, AgentToolDefinition, PluginServerContext } from "@getpaseo/plugin/server";
 import { listFlows, type Drawing, type FlowNode, type Replica, type WorkNode } from "../shared/flow";
+import { replicaPayloadSchema } from "../shared/flow-replica";
 import { defaultFlowOptions, flowOptionsSchema, type FlowOptions } from "../shared/flow-settings";
 import { flowAgentTools, registerAgentTools } from "./flow-agent-tools";
 import { append, flowIndex, makeRun } from "./flow-engine";
-import { spentWindows, stopPlan } from "./flow-navigator";
+import { navigatorStatus, restFor, spentWindows, stopPlan, watchedNodes } from "./flow-navigator";
+import { receiveReplica, replicaUpdate } from "./flow-replica";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import type { PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
@@ -78,7 +80,10 @@ async function fixture(t: TestContext, nodes: FlowNode[], entries = [nodes[0].id
     if (replica) store.update(seed.id, current => { current.options = options; });
     await runtime.navigator.tick(api, start + after);
   };
-  const log = () => { options = on; return runtime.navigator.read(seed.id, 100); };
+  const use = (change: Partial<FlowOptions>) => { options = {...on, ...change}; };
+  /** What the run list tells the sidebar about 领航员, under the options of the last heartbeat. */
+  const listed = () => listFlows.output.parse(flowIndex(store.current, undefined, 2, run => runtime.navigator.summary(run))).runs[0].navigator;
+  const log = () => runtime.navigator.read(seed.id, 100);
   const fail = (node: string, error: string) => {
     runtime.onTurn(id(node), null, false, true);
     Object.assign(session(id(node)), {status:"error", lastError:error});
@@ -89,7 +94,7 @@ async function fixture(t: TestContext, nodes: FlowNode[], entries = [nodes[0].id
   const checks = () => sent.filter(message => message.text.startsWith("Flow 领航员 · 第"));
   await pump();
   for (const node of nodes) if (run().states[node.id].agentId && run().states[node.id].launch === "none" && run().states[node.id].phase === "running") turn(node.id, true);
-  return {runtime, store, api, run, id, pump, tick, log, fail, turn, said, wakes, checks, session, sessions, sent, world, workspaces, opened, granted, archived, start, seed:seed.id, directory};
+  return {runtime, store, api, run, id, pump, tick, use, listed, log, fail, turn, said, wakes, checks, session, sessions, sent, world, workspaces, opened, granted, archived, start, seed:seed.id, directory};
 }
 
 test("领航员默认关闭：不写日志，也不叫醒会话", async t => {
@@ -338,7 +343,7 @@ test("方向检查用选定预设的单独会话，只读；偏离提醒只送�
 
 test("领航员的工作区一建好，侧栏就能把它归到所属的运行", async t => {
   const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
-  const listed = () => listFlows.output.parse(flowIndex(f.store.current)).runs[0].navigator;
+  const listed = () => f.listed();
   await f.tick(0, profile);
   assert.equal(listed(), undefined);
   // Clients read the list again only when told. The session starts after its workspace, so this comes before it.
@@ -346,8 +351,145 @@ test("领航员的工作区一建好，侧栏就能把它归到所属的运行",
   t.after(f.store.subscribe(run => { if (!f.opened.length) told.push([run, listed()]); }));
   await f.tick(30 * minute, profile);
   assert.equal(f.opened.length, 1);
-  assert.deepEqual(told, [[f.seed, {workspace:"workspace-1"}]]);
-  assert.deepEqual(listed(), {workspace:"workspace-1"});
+  assert.deepEqual(told, [[f.seed, {workspace:"workspace-1", status:"normal"}]]);
+  assert.deepEqual(listed(), {workspace:"workspace-1", checks:1, status:"normal"});
+});
+
+test("领航员状态：额度用完、会话反复出错和节点阻断是阻断，正在自动重试是需要注意，只等用户是正常", async t => {
+  const f = await fixture(t, [task("A"), task("B")], ["A", "B"]);
+  const stands = () => navigatorStatus(f.run(), "tea");
+  assert.equal(stands(), "normal");
+  // An error Flow still retries, then a limit it waits out, then one it leaves to the user.
+  f.fail("A", "API Error: Connection reset");
+  assert.equal(stands(), "attention");
+  await f.tick(0);
+  assert.equal(stands(), "attention");
+  f.turn("A", true);
+  assert.equal(stands(), "normal");
+  f.world.windows = [{id:"five_hour", label:"5h", remainingPct:0, resetsAt:new Date(f.start + 2 * hour).toISOString()}];
+  f.fail("A", "You've hit your 5-hour limit");
+  await f.tick(minute);
+  assert.equal(stands(), "blocked");
+  await f.tick(2 * hour + 2 * minute);
+  f.turn("A", true);
+  assert.equal(stands(), "normal");
+  f.store.update(f.seed, run => { run.states.A.session!.status = "error"; run.navigator!.stops.A = {visit:1, turns:1, at:run.states.A.session!.since, provider:"claude", model:"", error:"x", quota:false, until:"", tries:3, held:true}; });
+  assert.equal(stands(), "blocked");
+  f.turn("A", true);
+
+  // A node that reports a block stands in the way until the user deals with it. Waiting for an answer or a review doesn't.
+  await f.runtime.report(f.id("B"), 1, "缺少仓库权限", {requiredAction:"开通仓库权限"});
+  assert.equal(stands(), "blocked");
+  await f.runtime.action(f.seed, "B", 1, "retry", "已开通");
+  assert.notEqual(stands(), "blocked");
+  await f.pump();
+  f.turn("B", true);
+  await f.runtime.wait(f.id("B"), f.run().states.B.visit, "用哪个分支？");
+  f.turn("B", false);
+  await f.runtime.report(f.id("A"), 1, "完成", false);
+  f.turn("A", false);
+  assert.deepEqual([f.run().states.A.phase, f.run().states.B.phase], ["waiting", "waiting"]);
+  assert.equal(stands(), "normal");
+});
+
+test("重试过的会话再因额度停下时不再记一行，侧栏仍会立即收到阻断", async t => {
+  const f = await fixture(t, [task("A")]), stands = () => navigatorStatus(f.run(), "tea");
+  f.fail("A", "API Error: Connection reset");
+  await f.tick(0);
+  await f.tick(2 * minute);
+  assert.equal(f.wakes().length, 1);
+  f.turn("A", true);
+  f.world.windows = [{id:"five_hour", label:"5h", remainingPct:0, resetsAt:new Date(f.start + 2 * hour).toISOString()}];
+  f.fail("A", "You've hit your 5-hour limit");
+  assert.equal(stands(), "attention");
+  const lines = f.said().length, told: string[] = [];
+  t.after(f.store.subscribe(() => told.push(stands())));
+  await f.tick(3 * minute);
+  assert.equal(f.said().length, lines);
+  assert.ok(told.includes("blocked"), told.join());
+});
+
+test("领航员自己报告状态：偏离至少是需要注意；报告的阻断在所指节点动起来后失效；旧会话不带状态也能汇报", async t => {
+  const f = await fixture(t, [task("A"), task("B"), task("C")], ["A", "B", "C"]), profile = {navigatorProfile:"tea"};
+  const status = () => f.listed()?.status;
+  f.turn("B", false);
+  f.turn("C", false);
+  await f.tick(0, profile);
+  let check = 0;
+  const report = async (input: object) => {
+    await f.tick(++check * 30 * minute, profile);
+    const tool = flowAgentTools(() => f.runtime).navigator.find(item => item.name === "flow_navigator_report")!;
+    const context = {agent:{id:f.opened[0].agentId, parentAgentId:null, workspaceId:"workspace-1"}, paseo:f.api, signal:new AbortController().signal} as unknown as AgentToolContext;
+    await tool.execute(tool.input.parse({check, summary:"进展", concerns:[], ...input}), context);
+    assert.equal(f.listed()?.checks, check);
+    return [status(), f.log().entries[0].status];
+  };
+  assert.deepEqual(await report({}), ["normal", "normal"]);
+  assert.match(f.checks()[0].text, /- status：.*normal.*attention.*blocked/);
+  assert.deepEqual(await report({concerns:[{node:"A", concern:"改到了任务之外"}]}), ["attention", "attention"]);
+  assert.deepEqual(await report({status:"normal", concerns:[{node:"A", concern:"还在改任务之外的文件"}]}), ["attention", "attention"]);
+  assert.deepEqual(await report({status:"attention"}), ["attention", "attention"]);
+  assert.deepEqual(await report({status:"normal"}), ["normal", "normal"]);
+
+  // The report names B, so what C does changes nothing.
+  assert.deepEqual(await report({status:"blocked", concerns:[{node:"B", concern:"停下后没有人会继续"}]}), ["blocked", "blocked"]);
+  f.turn("C", true);
+  f.turn("C", false);
+  f.turn("C", true);
+  assert.equal(status(), "blocked");
+  f.turn("B", true);
+  assert.equal(status(), "normal");
+  // Without a name it rests on every node that stood still, and on nothing Flow can see when all of them ran.
+  assert.deepEqual(await report({status:"blocked"}), ["blocked", "blocked"]);
+  f.turn("B", false);
+  f.turn("C", false);
+  assert.equal(status(), "blocked");
+  assert.deepEqual(await report({status:"blocked"}), ["blocked", "blocked"]);
+  f.turn("B", true);
+  assert.equal(status(), "blocked");
+  f.turn("C", true);
+  assert.equal(status(), "normal");
+  await assert.rejects(report({status:"fine"}));
+});
+
+test("领航员自己不能检查时是阻断：会话出错或预设已移除，恢复或换预设后解除；关闭后不给状态", async t => {
+  const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
+  f.world.profiles.push({id:"mint", name:"Mint", provider:"codex", model:"gpt", modeId:"read-only"});
+  await f.tick(0, profile);
+  await f.tick(30 * minute, profile);
+  const navigator = f.opened[0].agentId, told: unknown[] = [];
+  t.after(f.store.subscribe(run => told.push(run)));
+  assert.equal(f.listed()?.status, "normal");
+  // Opening the session clears Paseo's own error mark. Flow keeps the block until a turn works.
+  f.runtime.onTurn(navigator, "t1", true);
+  f.runtime.onTurn(navigator, "t1", false, true);
+  assert.equal(f.listed()?.status, "blocked");
+  assert.deepEqual(told, [f.seed]);
+  f.runtime.onTurn(navigator, "t2", true);
+  assert.equal(f.listed()?.status, "blocked");
+  f.runtime.onTurn(navigator, "t2", false);
+  assert.equal(f.listed()?.status, "normal");
+  f.runtime.onTurn("someone-else", "t", false, true);
+  assert.equal(told.length, 2);
+
+  f.runtime.onTurn(navigator, "t3", false, true);
+  assert.equal(f.listed()?.status, "blocked");
+  f.use({navigatorProfile:"mint"});
+  assert.equal(f.listed()?.status, "normal");
+  await f.tick(60 * minute, {navigatorProfile:"gone"});
+  assert.match(f.log().entries[0].problem!, /预设已移除/);
+  f.use({navigatorProfile:"gone"});
+  assert.equal(f.listed()?.status, "blocked");
+
+  // Nobody watches the run then, so there is nothing to say about it.
+  for (const change of [{navigator:false, navigatorProfile:"tea"}, {navigatorProfile:""}]) {
+    f.use(change);
+    assert.deepEqual(f.listed(), {workspace:"workspace-1", checks:1});
+  }
+  f.use({navigatorProfile:"gone", navigatorIcon:true});
+  assert.deepEqual(f.listed(), {workspace:"workspace-1", checks:1, status:"blocked", icon:true});
+  f.store.update(f.seed, run => { run.status = "ready"; });
+  assert.equal(f.listed()?.status, "normal");
 });
 
 test("多主机运行只由发起主机写日志，每台主机只叫醒自己的会话", async t => {
@@ -362,6 +504,49 @@ test("多主机运行只由发起主机写日志，每台主机只叫醒自己�
   assert.deepEqual(f.wakes().map(message => message.agent), [f.id("y")]);
   assert.equal(f.run().navigator?.beatAt, undefined);
   assert.equal(f.log().entries.length, 0);
+});
+
+test("别的主机上的节点额度用完，或反复出错已交给用户时，发起主机同样显示阻断", async t => {
+  const replica: Replica = {home:"A", self:"B", hosts:["A", "B"], owners:{x:"A", y:"B"}, graphRevision:0, crossings:[], applied:[], peers:{}};
+  const f = await fixture(t, [task("x"), task("y")], ["x", "y"], replica);
+  // A started the run and shows 领航员. Only B plans the wakes of y, so A goes by what B sends.
+  const home = structuredClone(f.run());
+  home.replica!.self = "A";
+  Object.assign(home.states.x, {phase:"running", visit:1, launch:"none", agentId:"on-A", session:{status:"running", since:new Date().toISOString()}});
+  const seen = () => {
+    receiveReplica(home, replicaPayloadSchema.parse(structuredClone(replicaUpdate(f.run(), "A")!.payload)));
+    return [navigatorStatus(home, "tea"), watchedNodes(home).find(node => node.id === "y")!.state];
+  };
+  assert.deepEqual(seen(), ["normal", "running"]);
+  f.fail("y", "API Error: Connection reset");
+  assert.deepEqual(seen(), ["attention", "error"]);
+  await f.tick(0);
+  assert.deepEqual(seen(), ["attention", "error"]);
+
+  f.turn("y", true);
+  f.world.windows = [{id:"five_hour", label:"5h", remainingPct:0, resetsAt:new Date(f.start + 2 * hour).toISOString()}];
+  f.fail("y", "You've hit your 5-hour limit");
+  await f.tick(minute);
+  assert.deepEqual(seen(), ["blocked", "quota"]);
+  await f.tick(2 * hour + 2 * minute);
+  assert.equal(f.wakes().length, 1);
+  f.turn("y", true);
+  assert.deepEqual(seen(), ["normal", "running"]);
+
+  f.world.windows = [{id:"five_hour", label:"5h", remainingPct:90}];
+  for (let tries = 0; !f.run().navigator!.stops.y.held; tries++) {
+    assert.ok(tries < 4);
+    f.turn("y", true);
+    f.fail("y", "API Error: Connection reset");
+    assert.deepEqual(seen(), ["attention", "error"]);
+    await f.tick(3 * hour);
+  }
+  assert.deepEqual(seen(), ["blocked", "error"]);
+  // With nothing else at work, A's heartbeat rests for the user as it would for a node of its own.
+  home.states.x.phase = "done";
+  assert.deepEqual(restFor(home, watchedNodes(home), 0), {kind:"user", nodes:["y"]});
+  f.turn("y", true);
+  assert.deepEqual(seen(), ["normal", "running"]);
 });
 
 test("清除记录会删掉领航日志；日志里写坏的一行不影响其余记录", async t => {

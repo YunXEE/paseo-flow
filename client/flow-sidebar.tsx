@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSy
 import { Platform, View } from "react-native";
 import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PluginWorkspaceSnapshot, WorkspaceIndicator } from "@getpaseo/plugin";
-import { ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon as NativeIcon, ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { getPaseoClient, useAgents, useHosts, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import type { PaseoWorkspace } from "./paseo-types";
@@ -34,6 +34,8 @@ import { projectTileSize } from "./sidebar-project-tile";
 import { hostRpcSources } from "./host-rpc";
 import { listWorkspaceAgents, showAgentInSidebar } from "./agents";
 import { sidebarRunGroups, type RunGroup, type RunGroupRow, type RunGroupWorkspace } from "./sidebar-runs";
+import { navigatorFinding } from "./run-labels";
+import navigatorIcon from "./assets/sidebar/navigator.svg";
 import { tr, useLocale, trText } from "./i18n";
 
 type Props = PluginSidebarViewProps & { client: PluginClientContext };
@@ -234,7 +236,7 @@ function sidebarWorkspace(w: PluginWorkspaceSnapshot) {
 }
 type WorkspaceProps = Pick<Props,"client" | "navigation"> & { active: ActiveSelection; compact: boolean;
   w: WorkspaceRef; muted: string; hostBadge?: HostBadge; raw?: PaseoWorkspace;
-  trailing: SidebarDisplay["trailing"]; badge?: Badge; flowState?: RowState; agent?: AgentRef; relay?: Badge[]; navigator?: string };
+  trailing: SidebarDisplay["trailing"]; badge?: Badge; flowState?: RowState; agent?: AgentRef; relay?: Badge[]; navigator?: RunGroupRow["navigator"] };
 const projectOf = (w: PluginWorkspaceSnapshot) => w.project;
 const sameProject = (a: ProjectRef | null, b: ProjectRef | null) => a?.key === b?.key;
 const WorkspaceRow = memo(function WorkspaceRow(p: WorkspaceProps & { local: boolean; online: boolean }) {
@@ -250,7 +252,7 @@ const WorkspaceRow = memo(function WorkspaceRow(p: WorkspaceProps & { local: boo
 
 /** One workspace. A node's workspace opens with the node's Agent in front and its task in Flow 任务. */
 function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; project: ProjectRef | null; online: boolean; owner?: Owner; opening: boolean; selected: boolean }) {
-  const { ws, owner, badge: b } = p, cwd = ws.cwd;
+  const { ws, owner, badge: b, navigator: guide } = p, cwd = ws.cwd;
   const activeAgent = useSyncExternalStore(p.active.subscribe, () =>
     p.relay && p.active.current.workspace?.key === p.w.key ? p.active.current.agent?.id : undefined);
   const shown = p.relay?.find(item => item.agent === activeAgent) ?? (p.relay && currentRelay(p.relay));
@@ -273,7 +275,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
       }, fail);
   }, [b, p.agent, p.navigation, p.w, p.compact, p.active, owner, cache, failed, toast]);
   // Paseo's own line counts; with 「Git LFS 支持」 on that host, the lines outside LFS and 「B: N」 for the LFS files instead.
-  const showLfs = visible && !!owner && p.online && ws.projectKind === "git" && p.trailing === "diff";
+  const showLfs = visible && !!owner && p.online && ws.projectKind === "git" && p.trailing === "diff" && !guide;
   const gitInterval = useWorkspaceGitRefresh(p.w.hostId, p.w, showLfs, 15000);
   const changes = useQuery({
     queryKey: changesSummaryKey(p.w.hostId, p.w.id),
@@ -287,19 +289,24 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
       ...(split.lfs.files ? { lfs: split.lfs.files } : {}) } : null) :
     ws.added != null ? { added: ws.added, deleted: ws.deleted ?? 0 } : null;
   const handle = () => p.client.paseo.workspaces.ref(p.w);
-  const guide = p.navigator !== undefined && ws.title === navigatorTitle(p.navigator);
-  return <SidebarWorkspace visibilityRef={ref} name={guide ? tr(navigatorName) : ws.title ? shownWorkspaceTitle(ws.title, b) : ws.name}
+  // 领航员 works in the project's own folder. The branch there, its changes and its pull request aren't 领航员's.
+  return <SidebarWorkspace visibilityRef={ref}
+    name={guide && ws.title === navigatorTitle(guide.run) ? tr(navigatorName) : ws.title ? shownWorkspaceTitle(ws.title, b) : ws.name}
     relay={shown?.relay && p.relay ? tr("接力 {n}/{total}", {n:shown.relay.position,total:p.relay.length}) : undefined}
-    metadata={{ project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null,
-      host: p.hostBadge,
-      service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}
+    metadata={guide ? { project: ws.projectDisplayName, host: p.hostBadge } :
+      { project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null,
+        host: p.hostBadge,
+        service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}
     timestamp={ws.statusEnteredAt}
-    icon={p.project ? <ProjectIcon project={p.project} size={projectTileSize} displayName={ws.projectDisplayName ?? undefined}/> :
+    icon={guide?.icon ? <NativeIcon icon={{ svg: navigatorIcon }} size={projectTileSize}/> :
+      p.project ? <ProjectIcon project={p.project} size={projectTileSize} displayName={ws.projectDisplayName ?? undefined}/> :
       <Icon name="Folder" size={projectTileSize} color={p.muted}/>}
-    status={ws.indicator} statusLabel={ws.indicatorLabel} flowState={p.flowState}
+    status={ws.indicator} statusLabel={ws.indicatorLabel}
+    flowState={guide?.checks ? { status: "idle", state: tr("第 {n} 次@@check", { n: guide.checks }) } : p.flowState}
+    finding={guide?.status && navigatorFinding(guide.status)}
     expanded={false} expandable={false}
     selected={p.selected} opening={p.opening} onFailure={failed}
-    counts={counts}
+    counts={guide ? null : counts}
     onToggle={open} onOpen={open} actions={{
       pinned: !!ws.pinnedAt, pin: async () => { await handle().setPinned(!ws.pinnedAt); },
       copy: cwd ? () => copyText(cwd) : undefined, rename: async title => { await handle().setTitle(title || null); },

@@ -8,6 +8,8 @@ import type { Run } from "../shared/flow";
 import { navigatorLogRpc, type NavigatorEntry, type NavigatorRest, type WatchedState } from "../shared/flow-navigator";
 import { homeHost, useHostRpc } from "./owner-rpc";
 import { Button, Card, Label, PaneBar, PaneScroll, shortTime, type Colors, type Interaction } from "./flow-ui";
+import { navigatorFinding } from "./run-labels";
+import { statusPalette } from "./status-colors";
 import { tr, trText } from "./i18n";
 
 const page = 40, most = 2000;
@@ -74,13 +76,14 @@ export function RunNavigator({c, host, run, visible, select}: {c: Colors; host: 
     </View>;
   }
   function row(entry: NavigatorEntry, index: number) {
-    const {report} = entry;
+    const {report} = entry, finding = entry.status && navigatorFinding(entry.status);
     const quota = entry.quota?.map(({name, window, remaining, resetsAt}) => name + " " + window + " " + remaining + "%" +
       (remaining < 100 && resetsAt ? tr("（{time} 恢复）", {time:shortTime(resetsAt)}) : "")) ?? [];
     return <View key={entry.at + ":" + entry.kind + ":" + index} testID={"flow-navigator-" + entry.kind}><Card c={c} style={{gap:8}}>
       <View style={{flexDirection:"row", alignItems:"center", gap:8}}>
         <Icon name={entry.kind === "report" ? "ClipboardCheck" : entry.kind === "sleep" ? "Moon" : "Activity"} size={14} color={c.foregroundMuted}/>
         <Text accessibilityRole="header" style={{...plain, fontWeight:"500"}}>{entryTitle(entry)}</Text>
+        {finding && <Text numberOfLines={1} style={{...muted, flexShrink:0, color:statusPalette(c)[finding.status]}}>{finding.state}</Text>}
         {entry.total !== undefined && <Text numberOfLines={1} style={{...muted, flexShrink:1}}>{tr("已完成 {done}/{total}", {done:entry.done, total:entry.total})}</Text>}
         <Text style={{...muted, marginLeft:"auto"}}>{shortTime(entry.at)}</Text>
       </View>
@@ -92,7 +95,7 @@ export function RunNavigator({c, host, run, visible, select}: {c: Colors; host: 
         {nodeName(item.node)}
         <Text selectable style={{...plain, color:c.foregroundMuted}}>{item.concern}</Text>
       </View>)}
-      {report && !report.concerns.length && <Text style={muted}>{tr("没有发现偏离")}</Text>}
+      {report && !report.concerns.length && entry.status !== "attention" && <Text style={muted}>{tr("没有发现偏离")}</Text>}
       {!!entry.missed && <Text style={{...muted, color:c.statusWarning}}>{tr("第 {n} 次检查没有汇报", {n:entry.missed})}</Text>}
       {!!entry.problem && <Text selectable style={{...muted, color:c.statusWarning}}>{trText(entry.problem)}</Text>}
       {entry.kind !== "report" && !!entry.check && <Text style={muted}>{tr("已开始第 {n} 次检查", {n:entry.check})}</Text>}

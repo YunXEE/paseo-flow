@@ -1,4 +1,6 @@
 import { attentionLabels, type RunSummary } from "../shared/flow";
+import type { NavigatorStatus } from "../shared/flow-navigator";
+import type { RowState } from "./sidebar-status";
 import { tr, trText } from "./i18n";
 
 /** What holds a run: the one state that holds it, or how many nodes wait or are blocked. Empty when nothing holds it. */
@@ -16,6 +18,15 @@ export function runProgress(run: RunSummary) {
   if (run.status === "ready") return tr("路径已走完，等你结束");
   if (run.status === "closing") return tr("正在结束");
   return runHold(run) || tr("运行中");
+}
+
+/** How 领航员 finds a run, with the sidebar status whose color it takes. */
+export function navigatorFinding(status: NavigatorStatus): RowState {
+  switch (status) {
+    case "blocked": return { status: "failed", state: tr("阻断") };
+    case "attention": return { status: "needs_input", state: tr("需要注意") };
+    case "normal": return { status: "idle", state: tr("正常@@run") };
+  }
 }
 
 /** The second line of a run's sidebar group, after its progress bar: finished nodes out of all nodes, as in the Flow design. */
