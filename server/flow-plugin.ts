@@ -117,6 +117,7 @@ export function contributeFlow(server: PluginServerContext, store = new FlowStor
   rpc(humanAction,async(i)=>{
     if(i.action==="accept") await flow.confirmSubmission(i.run,i.node,i.visit,i.submissionId);
     else if(i.action==="answer"||i.action==="return")await flow.respond(i.run,i.node,i.visit,i.action,i.submissionId,i.suggestion);
+    else if(i.action==="reset")await flow.resetSession(i.run,i.node,i.visit,i.suggestion);
     else await flow.action(i.run,i.node,i.visit,i.action,i.suggestion,i.waitForDispatch);
     return true;
   });

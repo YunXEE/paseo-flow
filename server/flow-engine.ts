@@ -558,17 +558,29 @@ export function recordBlock(run: Run, node: FlowNode, reason: string, requiredAc
   append(run,"system",node.name,"阻断 · "+reason+(requiredAction?"\n需要你处理："+requiredAction:""),node.id);
 }
 
-export function retry(r: Run, n: FlowNode, visit: number, note?: string) {
+/** The blocked task 重试 and 重置会话 start again. Throws once its visit has moved on. */
+export function requireBlocked(r: Run, n: FlowNode, visit: number) {
   const s=r.states[n.id];
   if (r.status!=="active" || s.visit!==visit || s.phase!=="blocked" || n.kind!=="agent" || s.visit===0 || isWaitingForJoin(s)) throw Error("当前节点没有可重试的工作");
+  return s;
+}
+/**
+ * 重试 goes on in the node's session, or in a new one once that is archived. 重置会话 always takes a new one, after its
+ * caller archived the old. The workspace stays either way.
+ */
+export function retry(r: Run, n: FlowNode, visit: number, note?: string, reset=false) {
+  const s=requireBlocked(r,n,visit);
   const retryNote=note?.trim();
-  if (!retryNote || retryNote.length>4000) throw Error("请填写 1 至 4000 字的重试说明");
+  if ((!reset && !retryNote) || (retryNote && retryNote.length>4000)) throw Error("请填写 1 至 4000 字的重试说明");
+  if (reset) s.archived=true;
+  nextAgentSession(s);
+  s.agentId??=randomUUID();
   delete s.inputReads;delete s.questionId;delete s.questions;
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";
   delete s.requiredAction;delete s.declaration;delete s.claimNotice;
   s.delivery=r.messages.length;delete s.replyTo;delete s.lastInteractionAt;delete s.reviewClock;delete s.reviews;
-  s.retryNote=retryNote;
-  append(r,"system","用户","重试说明 · "+retryNote,n.id);
+  if (retryNote) s.retryNote=retryNote; else delete s.retryNote;
+  append(r,"system","用户",(reset?"重置会话":"重试说明")+(retryNote?" · "+retryNote:""),n.id);
 }
 export function validateCurrent(r: Run, id: string, visit: number, agentId: string) {
   const s=r.states[id];

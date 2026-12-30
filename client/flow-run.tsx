@@ -29,23 +29,28 @@ import { nodeHost, useHostRpc } from "./owner-rpc";
 import { RunHosts } from "./flow-run-hosts";
 import { tr, trText } from "./i18n";
 
-// What a stopped agent needs from the user, with the retry at the bottom of the card. The retry note goes back to the
-// same visit. A question is answered in the node's own conversation, never from this panel.
-function BlockedCard({c,tone,title,reason,cause,busy,retry}:{c:Colors;tone:string;title:string;reason:string;cause?:string;busy:boolean;
-  retry:(note:string)=>void}) {
-  const [note,setNote]=useState<string|null>(null);
-  const suggestion=note?.trim()??"";
-  return <ActionCard c={c} tone={tone} icon="CircleAlert" title={title}
-    actions={note===null?<Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>setNote("")}/>:undefined}>
+// What a stopped agent needs from the user, with the two ways on at the bottom of the card: 重试 sends a note to the same
+// session, 重置会话 starts a new one in its workspace. A question is answered in the node's own conversation, never here.
+function BlockedCard({c,tone,title,reason,cause,busy,profile,retry,reset}:{c:Colors;tone:string;title:string;reason:string;cause?:string;busy:boolean;
+  profile?:string;retry:(note:string)=>void;reset?:(note?:string)=>void}) {
+  const [way,choose]=useState<"retry"|"reset"|null>(null),[note,setNote]=useState("");
+  const suggestion=note.trim(),resetting=way==="reset";
+  return <ActionCard c={c} tone={tone} icon="CircleAlert" title={title} actions={way===null?<>
+      <Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>choose("retry")}/>
+      {reset&&<Button c={c} title={tr("重置会话")} icon="MessageSquarePlus" grow disabled={busy} onPress={()=>choose("reset")}/>}
+    </>:undefined}>
     {!!cause&&cause!==reason&&<>
       <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{cause}</Text>
       <Label c={c} muted>{tr("需要你处理")}</Label>
     </>}
     <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{reason}</Text>
-    {note!==null&&<View style={{gap:8}}>
-      <Field c={c} title={tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
-      <Group><Button c={c} title={tr("确认重试")} tone="primary" grow disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
-        <Button c={c} title={tr("取消")} grow disabled={busy} onPress={()=>setNote(null)}/></Group>
+    {way!==null&&<View style={{gap:8}}>
+      {resetting&&<Text style={{color:c.foregroundMuted,fontSize:14,lineHeight:21}}>{
+        tr("归档本节点的旧会话，在原工作区开新会话继续，已有改动都保留。新会话使用「{profile}」的最新设置，本次运行中还没开始的同预设节点也一样。新会话看不到旧对话，需要延续的决定请写在下面。",{profile:profile??"Agent Profile"})}</Text>}
+      <Field c={c} title={resetting?tr("补充说明（可选）"):tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
+      <Group><Button c={c} title={resetting?tr("确认重置"):tr("确认重试")} tone="primary" grow disabled={busy||(!resetting&&!suggestion)}
+        onPress={()=>resetting?reset?.(suggestion||undefined):retry(suggestion)}/>
+        <Button c={c} title={tr("取消")} grow disabled={busy} onPress={()=>{choose(null);setNote("");}}/></Group>
     </View>}
   </ActionCard>;
 }
@@ -78,6 +83,8 @@ interface Props {
   compact?:boolean; openAgent?:PluginHostNavigationActions["openAgent"];
   // The run page shows the whole graph beside the task, so the node's preview starts folded there.
   graphBeside?:boolean;
+  // Takes a panel beside a session on to the one that replaced it.
+  follow?:(agent:string)=>void;
 }
 export function RunRoom(props:Props) {
   const get=useRpc(getRun);
@@ -116,8 +123,8 @@ type View_="records"|"inspector"|"changes"|"chat"|"decisions"|"navigator";
 const nodePages:readonly View_[]=["records","inspector","changes"];
 const firstLine=(text:string)=>text.split(/\r?\n/).find(line=>line.trim())?.trim()??text;
 
-function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,graphBeside=false}:Props & {
-  run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>; refreshDecision:()=>Promise<unknown>;
+function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,graphBeside=false,follow}:Props & {
+  run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<{data?:Run}>; refreshDecision:()=>Promise<unknown>;
 }) {
   const post=useRpc(sendChat),readProfiles=useRpc(profilesRpc);
   const bound=initialAgent?r.graph.nodes.find(n=>n.kind==="agent"&&(r.states[n.id]?.workspaceId??n.workspaceId)===taskWorkspace&&r.states[n.id]?.agentId===initialAgent):undefined;
@@ -183,9 +190,15 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     read(canRead&&next==="records"&&selected&&r.states[selected]?{node:selected,visit:readingTarget(selected)}:null);
     setAttachment(null);switchView(next);setFinding(false);setJump(null);
   }
-  async function command<T,>(fn:()=>Promise<T>,after?:(value:T)=>void){
+  async function command<T,>(fn:()=>Promise<T>,after?:(value:T,run?:Run)=>void){
     if(sending.current)return;sending.current=true;setBusy(true);
-    try{const result=await fn();await refresh();after?.(result);}catch(e){failure(e);}finally{sending.current=false;setBusy(false);}
+    try{const result=await fn(),{data}=await refresh();after?.(result,data);}catch(e){failure(e);}finally{sending.current=false;setBusy(false);}
+  }
+  function resetSession(id:string,visit:number,suggestion?:string){
+    void command(()=>act({run:r.id,node:id,visit,action:"reset",suggestion}),(_,run)=>{
+      const session=run?.states[id];
+      if(id===bound?.id&&session?.phase==="running"&&session.agentId)follow?.(session.agentId);
+    });
   }
 
   const tabs=[{key:"records",title:tr("节点记录"),short:tr("记录")},{key:"inspector",title:tr("节点说明"),short:tr("说明")},
@@ -196,8 +209,10 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
     {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} c={c} run={r} node={n} refresh={refresh}/>}
     {showRequest&&<BlockedCard key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} tone={phaseTone(c,s,n.kind)} title={nodeStatusLabel(s,n.kind)}
-      cause={s.requiredAction?trText(s.reason):undefined} reason={actionText(n,s)} busy={busy}
-      retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
+      cause={s.requiredAction?trText(s.reason):undefined} reason={actionText(n,s)} busy={busy} profile={r.profiles?.find(p=>p.id===n.profileId)?.name}
+      retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}
+      // An older run's node on another host gets a new session there at every retry.
+      reset={n.remote&&!r.replica?undefined:suggestion=>resetSession(n.id,s.visit,suggestion)}/>}
     {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host} remote={owner}
       run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
     {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={c.statusWarning} icon="Scale" title={nodeStatusLabel(s,n.kind)}>

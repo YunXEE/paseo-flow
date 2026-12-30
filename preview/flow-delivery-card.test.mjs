@@ -13,6 +13,7 @@ export { TextInput } from "react-native-web";
 export const Icon=()=>null, Modal=undefined, HtmlFrame=Icon, useToast=()=>({}), openExternalUrl=()=>{};
 export const Markdown=({children})=>h("article",null,children,h("a",{href:"#report"}));
 export const useTranslation=undefined, defineTranslations=undefined;
+export const useHosts=()=>[], useWorkspace=()=>null, getPaseoClient=()=>({}), copyText=async()=>{};
 let read,mark,revise;
 export const useRpc=contract=>input=>{
   if(contract.name===humanAction.name || contract.name===reviseDelivery.name)return revise(input);
@@ -209,4 +210,52 @@ test("退回稿展示提交时的标题与标准，后续改要求不重写同�
   more().dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
   for(let i=0;i<100&&!doc.body.textContent.includes("原要求");i++)await wait(10);
   assert.match(doc.body.textContent,/原要求旧标准附录第 3 页/);assert.doesNotMatch(doc.body.textContent,/新版|新标准/);
+});
+
+test("重置会话先说清去向，说明可以不填，确认后面板转到新会话；重试仍要写说明",async t=>{
+  const {root,doc,window,TaskPanel}=await mount(t,"../client/flow-task-panel.tsx");
+  const cache=new QueryClient();
+  t.after(()=>cache.clear());
+  const node={id:"build",kind:"agent",name:"执行",x:0,y:0,join:"any",workspaceId:"ws",profileId:"standard",prompt:"",skill:"",next:[],deliverables:[]};
+  let state={phase:"blocked",visit:2,agentId:"old",launch:"none",reason:"提示词不允许",requiredAction:"请换新会话",turns:[],
+    arrivals:{},queued:0,receipts:[],commits:[],artifacts:[],archived:false};
+  read=async()=>({id:"r",status:"active",graph:{id:"f",name:"发布",entry:"build",nodes:[node]},states:{build:state},messages:[],
+    profiles:[{id:"standard",name:"程序开发"}]});
+  const requests=[],opened=[],routes=[];
+  let compact=false;
+  revise=async input=>{requests.push(input);state={...state,phase:"running",visit:3,agentId:"new",reason:""};return true;};
+  const explorer={id:"side",kind:"explorer"},layout={open:panel=>opened.push(panel),focus(){},close(){},subscribe:()=>()=>{},
+    get:()=>({panes:[explorer],tabs:[],explorer:{visible:true}}),explorer:{show(){},hide(){}}};
+  const render=agent=>root.render(h(QueryClientProvider,{client:cache},h(TaskPanel,{client:{workspaceLayout:()=>layout},host:{id:"test"},workspaceId:"ws",
+    tab:{state:undefined,setState(){}},theme:{colors:{surface0:"#111",foreground:"#fff"}},layout:{platform:"web",compact},
+    navigation:{openAgent:to=>routes.push(to),openWorkspace(){}},params:{run:"r",agent,view:"records"}})));
+  const button=name=>doc.querySelector('[role="button"][aria-label="'+name+'"]');
+  async function click(name){
+    await t.waitFor(()=>assert(button(name),doc.body.textContent));
+    button(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
+  }
+  render("old");
+  await click("重试本节点");
+  await t.waitFor(()=>assert.equal(button("确认重试")?.getAttribute("aria-disabled"),"true"));
+  await click("取消");
+  await click("重置会话");
+  await t.waitFor(()=>assert.match(doc.body.textContent,/原工作区开新会话继续，已有改动都保留。新会话使用「程序开发」的最新设置/));
+  await click("确认重置");
+  const task={panelId:"flow-task",params:{run:"r",agent:"new",view:"records"}};
+  await t.waitFor(()=>assert.deepEqual(opened,[{panelId:"paseo/agent",params:{agentId:"new"}},task]));
+  assert.deepEqual(requests,[{run:"r",node:"build",visit:2,action:"reset",suggestion:undefined}]);
+  render("new");
+  await t.waitFor(()=>{
+    assert.match(doc.body.textContent,/执行记录/);
+    assert.doesNotMatch(doc.body.textContent,/找不到这个 Agent|重置会话/);
+  });
+
+  // A phone routes to the new session and shows its task in the one overlay.
+  state={...state,phase:"blocked",reason:"素材缺失"};compact=true;opened.length=0;
+  await cache.invalidateQueries();
+  render("new");
+  revise=async()=>{state={...state,phase:"running",visit:4,agentId:"newer",reason:""};return true;};
+  await click("重置会话");
+  await click("确认重置");
+  await t.waitFor(()=>assert.deepEqual([routes,opened],[[{agentId:"newer",serverId:"test"}],[{...task,params:{...task.params,agent:"newer"}}]]));
 });

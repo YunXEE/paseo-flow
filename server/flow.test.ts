@@ -8,7 +8,7 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { PaseoAgentConfig, PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
 import { addOutputTarget, archiveFlowWorkspace, getRun, humanAction, listFlows, saveFlow, startFlow, catalogRpc, deliveryItemSchema, drawingSchema, nodeSchema, runGraphEditSchema, publicRun, readNodeGuidance, runNodeHosts, runNodeSettings, validateDrawing, withRelayWorkspaces, type Drawing, type FlowNode, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
-import { append, attachSuccessor, enter, finish, flowIndex, makeRun, runAttention, runRound } from "./flow-engine";
+import { append, attachSuccessor, enter, finish, flowIndex, makeRun, recordBlock, runAttention, runRound } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { migrateRetiredDecisions } from "../shared/flow-legacy";
 import { FlowRuntime } from "./flow-runtime";
@@ -16,6 +16,7 @@ import { relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { defaultFlowOptions } from "../shared/flow-settings";
 import { contributeFlow, flowChatPage, workspaceCatalog } from "./flow-plugin";
+import { chatLog } from "./flow-queries";
 import { RemoteFlowWorker } from "./flow-remote-worker";
 import { remoteWorkerRpc } from "../shared/flow-remote";
 import { git, inGitWorkTree } from "./git";
@@ -569,6 +570,19 @@ test("Paseo 0.23 keeps simultaneous RPCs separate and runs the next Navigator he
   await tick();
   assert.equal(reads.mock.callCount(),1);
   assert.deepEqual(store.current.runs.map(r=>r.navigator?.beats),[1,1]);
+});
+
+test("重置会话经插件接口执行，说明可以不填，重试仍须填写",async t=>{
+  const {dir,invoke,store} = await pluginHost(t), caller = native(dir);
+  await invoke(saveFlow.name,graph(work("build")),caller.api);
+  const {id} = await invoke(startFlow.name,{flow:"flow",revision:1,request:"reset"},caller.api) as {id:string};
+  const old = store.run(id).states.build.agentId!;
+  store.update(id,run=>recordBlock(run,run.graph.nodes[0],"提示词不允许"));
+  const input = {run:id,node:"build",visit:1,action:"reset"};
+  assert.equal(humanAction.input.safeParse({...input,action:"retry"}).success,false);
+  assert.equal(await invoke(humanAction.name,humanAction.input.parse(input),caller.api),true);
+  const {agentId,phase} = store.run(id).states.build;
+  assert.deepEqual([phase,caller.archived,caller.created],["running",[old],[old,agentId]]);
 });
 
 test("Paseo 0.23 does not retry a denied workspace operation as the plugin",async t=>{
@@ -1458,6 +1472,135 @@ test("Profile 系统提示词仅用于新建会话，重启和返工沿用本轮
   await reopened.action(id,"review",2,"yes");
   assert.deepEqual(host.configs.map(config=>config.systemPrompt),[systemPrompt,systemPrompt]);
   assert.doesNotMatch(JSON.stringify(host.sent),/native-profile-marker/);
+});
+// A run whose task "build" relays from "plan" and is blocked at its first visit.
+async function blockedRelay(t:TestContext) {
+  const dir=await mkdtemp(join(tmpdir(),"flow-reset-")),host=native(dir);
+  const profile=Object.assign(host.profiles[0],{systemPrompt:"旧提示词"}),other={...profile,id:"other",name:"验收"};
+  host.profiles.push(other);
+  const runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  runtime.attach(host.api);
+  const task=(id:string,...next:string[]):WorkNode=>({...work(id,...next),deliverables:[]});
+  const saved=runtime.save(graph(task("plan","build"),{...task("build","next","check"),workspaceId:"",relay:"plan"},task("next"),{...task("check"),profileId:"other"}));
+  const id=await runtime.start(saved.id,saved.revision,"reset");
+  const read=()=>runtime.store.run(id),state=()=>read().states;
+  const deliver=async(node:string)=>{
+    const {agentId,visit}=state()[node];
+    await runtime.report(agentId!,visit,node+" 完成",false);
+    await runtime.confirmSubmission(id,node,visit,state()[node].pendingSubmission!.id!);
+  };
+  await deliver("plan");
+  const old=state().build.agentId!;
+  await runtime.report(old,1,"提示词不允许新增测试目录",{requiredAction:"请换新会话。"});
+  // Paseo tells the plugin about an archived session before it answers the call that archived it.
+  const ref=host.api.agents.ref;
+  host.api.agents.ref=((agent:string)=>{
+    const handle=ref(agent);
+    return {...handle,archive:async()=>{const done=await handle.archive();runtime.noteNativeArchive(agent);return done;}};
+  }) as typeof ref;
+  return {id,host,runtime,profile,other,read,state,deliver,old};
+}
+test("重置会话在原工作区换新会话，它和之后启动的节点使用最新预设",async t=>{
+  const {id,host,runtime,profile,other,read,state,deliver,old}=await blockedRelay(t);
+  const workspace=state().build.workspaceId;
+  await runtime.action(id,"build",1,"retry","我批准新增测试目录");
+  await runtime.report(old,2,"提示词仍不允许",{requiredAction:"请换新会话。"});
+  assert.equal(state().build.agentId,old);
+  // Both presets change while the run is going. Only the one the reset node uses is read again.
+  profile.systemPrompt=other.systemPrompt="新提示词";
+  for(const [node,visit] of [["build",1],["plan",1],["next",0]] as const)await assert.rejects(runtime.resetSession(id,node,visit),/可重试/);
+  assert.deepEqual(host.archived,[]);
+
+  const sends=host.sent.length;
+  await runtime.resetSession(id,"build",2);
+  const fresh=state().build.agentId!;
+  assert.notEqual(fresh,old);
+  assert.deepEqual(host.archived,[old]);
+  assert.deepEqual(host.archivedWorkspaces,[]);
+  assert.equal(state().build.workspaceId,workspace);
+  assert.deepEqual([state().build.phase,state().build.visit,state().build.archived],["running",3,false]);
+  assert.deepEqual(runtime.badges().filter(b=>b.nodeId==="build").map(b=>[b.agent,b.workspace,b.relay?.position]),[[fresh,workspace,2]]);
+  assert(read().messages.some(m=>m.node==="build"&&m.visit===3&&m.by==="用户"&&m.text==="重置会话"));
+
+  // The new session is told where to read what the old one was blocked on and what the user already approved.
+  const brief=host.sent.slice(sends).find(m=>m.id===fresh)!.text;
+  assert.match(brief,/之前的会话已归档.*flow_read_chat\(node="build"\)/);
+  assert.doesNotMatch(brief,/重试说明|我批准/);
+  const log=chatLog(read(),"build",{node:"build",after:0,contextOnly:false}).messages.map(m=>m.text);
+  assert(log.some(text=>text.startsWith("阻断 · 提示词不允许新增测试目录")) && log.includes("重试说明 · 我批准新增测试目录"));
+
+  await assert.rejects(runtime.report(old,3,"旧会话交付",false));
+  await assert.rejects(runtime.resetSession(id,"build",2),/可重试/);
+  assert.deepEqual(host.archived,[old]);
+  await deliver("build");
+  assert.deepEqual(host.created,["plan","build","next","check"].flatMap(node=>node==="build"?[old,fresh]:[state()[node].agentId!]));
+  assert.deepEqual(host.configs.map(config=>config.systemPrompt),["旧提示词","旧提示词","新提示词","新提示词","旧提示词"]);
+});
+test("重置会话的说明写入新会话的任务；预设已从 Paseo 移除时沿用本次运行的设置并留下记录",async t=>{
+  const {id,host,runtime,read,state,old}=await blockedRelay(t);
+  host.profiles.length=0;
+  await runtime.resetSession(id,"build",1,"  按方案第二条继续  ");
+  const fresh=state().build.agentId!;
+  assert.deepEqual([host.archived,host.created.at(-1),host.configs.at(-1)!.systemPrompt],[[old],fresh,"旧提示词"]);
+  assert.match(host.sent.at(-1)!.text,/用户给本轮的重试说明：\n按方案第二条继续\n/);
+  assert.deepEqual(read().messages.filter(m=>m.visit===2&&m.node==="build").map(m=>m.text),
+    ["重置会话 · 按方案第二条继续","Agent Profile「程序开发」已从 Paseo 移除，新会话沿用本次运行保存的设置"]);
+});
+test("归档没有确认或会话不属于本节点时，重置不改动运行；手动归档过的会话重试后换新会话",async t=>{
+  const {id,host,runtime,read,state,old}=await blockedRelay(t);
+  const before=structuredClone(read()),ref=host.api.agents.ref,labels=(await ref(old).refresh())!.agent.labels as Record<string,string>;
+  labels["flow.node"]="plan";
+  await assert.rejects(runtime.resetSession(id,"build",1),/归属/);
+  labels["flow.node"]="build";
+  host.api.agents.ref=((agent:string)=>({...ref(agent),archive:async()=>({archivedAt:null})})) as unknown as typeof ref;
+  await assert.rejects(runtime.resetSession(id,"build",1),/尚未确认归档/);
+  host.api.agents.ref=ref;
+  assert.deepEqual(read(),before);
+  assert.deepEqual(host.archived,[]);
+
+  await ref(old).archive();
+  runtime.noteNativeArchive(old);
+  await runtime.action(id,"build",1,"retry","接着做");
+  assert.notEqual(state().build.agentId,old);
+  assert.deepEqual([state().build.phase,host.created.at(-1)],["running",state().build.agentId]);
+});
+test("重置后新会话没建成，再重试时仍说明之前的会话已归档，之后的重试不再重复",async t=>{
+  const {id,host,runtime,state,old}=await blockedRelay(t);
+  const ref=host.api.workspaces.ref;
+  host.api.workspaces.ref=((workspace:string)=>({...ref(workspace),agents:{create:async()=>{throw Error("模型不可用");}}})) as unknown as typeof ref;
+  await runtime.resetSession(id,"build",1);
+  assert.deepEqual([state().build.phase,state().build.reason,host.archived],["blocked","模型不可用",[old]]);
+  host.api.workspaces.ref=ref;
+  await runtime.action(id,"build",2,"retry","再启动一次");
+  const fresh=state().build.agentId!,briefs=()=>host.sent.filter(m=>m.id===fresh).map(m=>/之前的会话已归档/.test(m.text));
+  assert.deepEqual([host.created.at(-1),briefs()],[fresh,[true]]);
+  await runtime.report(fresh,3,"缺素材",{requiredAction:"请补素材。"});
+  await runtime.action(id,"build",3,"retry","素材已补");
+  assert.deepEqual([state().build.agentId,briefs()],[fresh,[true,false]]);
+});
+test("会话还没建成就阻断的节点，重置后按最新预设启动",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-reset-start-")),host=native(dir);
+  const runtime=new FlowRuntime(new FlowStore(join(dir,"state.json")),0);
+  t.after(async()=>{runtime.dispose();await rm(dir,{recursive:true,force:true});});
+  const ref=host.api.workspaces.ref;
+  host.api.workspaces.ref=(id=>{
+    const workspace=ref(id as string);
+    return {...workspace,agents:{create:async(o:Parameters<typeof workspace.agents.create>[0])=>{
+      if(o.config.provider!=="omp/fixed")throw Error("模型不可用");
+      return workspace.agents.create(o);
+    }}};
+  }) as typeof ref;
+  runtime.attach(host.api);
+  const saved=runtime.save(graph({...work("build"),deliverables:[]})),id=await runtime.start(saved.id,saved.revision,"broken-model");
+  const state=()=>runtime.store.run(id).states.build;
+  assert.deepEqual([state().phase,state().reason],["blocked","模型不可用"]);
+  host.profiles[0].model="fixed";
+  await runtime.action(id,"build",1,"retry","再试一次");
+  assert.deepEqual([state().phase,state().reason],["blocked","模型不可用"]);
+  await runtime.resetSession(id,"build",2);
+  assert.deepEqual([state().phase,host.created,host.archived],["running",[state().agentId],[]]);
+  assert.doesNotMatch(host.sent.at(-1)!.text,/之前的会话已归档/);
 });
 test("旧版 Provider 草图能打开和保存；新运行选用 Profile，已添加的交付项需命名",()=>{
   const node=work("art"),draft={...node,provider:"codex",profileId:undefined,deliverables:undefined};
