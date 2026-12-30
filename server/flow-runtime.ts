@@ -1458,7 +1458,8 @@ export class FlowRuntime {
     }
     return repositoryBranches((await this.nodeWorkspace({name:"仓库工作区",workspaceId:source.workspaceId})).directory);
   }
-  private async prepareNodes(nodes: FlowNode[], run?: Run): Promise<LaunchProfile[]> {
+  /** Checks where the nodes start and copies the Agent Profiles the run has no copy of. `scope` holds the nodes their relays lead to. */
+  private async prepareNodes(nodes: FlowNode[], run?: Run, scope: readonly FlowNode[] = nodes): Promise<LaunchProfile[]> {
     const directories=new Map<string,string>(), checkouts=new Map<string,Awaited<ReturnType<FlowRuntime["projectWorktrees"]>>>();
     for (const node of nodes) {
       if (node.kind==="agent" && !node.remote && node.workspaceId && !directories.has(node.workspaceId)) {
@@ -1479,6 +1480,12 @@ export class FlowRuntime {
       const existingBinding=run?.graph.nodes.some(old=>old.kind==="agent" && old.workspaceId===n.workspaceId && old.profileId===n.profileId);
       return n.profileId && !findLaunchProfile(run?.profiles,n,!!existingBinding);
     });
+    // A relay starts where its source does, and an edit can change the relay alone.
+    for (const node of missing) {
+      const source=directories.has(node.workspaceId) ? undefined : relaySource(scope,node);
+      const folder=source?.checkout?.path ?? (source?.worktree?.projectId && (await this.project(source.worktree.projectId)).projectRootPath);
+      if (folder) directories.set(node.workspaceId,folder);
+    }
     return missing.length ? snapshotProfiles(this.api!, missing, directories) : [];
   }
   async applyGraph(id: string, edit: RunGraphEdit) {
@@ -1493,7 +1500,7 @@ export class FlowRuntime {
         return replaceRunNodeSettings(node,update.after);
       });
       const scope = [...run.graph.nodes.map(node => updatedNodes.find(updated => updated.id === node.id) ?? node), ...edit.nodes];
-      const profiles = await this.prepareNodes(withRelayWorkspaces([...edit.nodes, ...updatedNodes],scope),run);
+      const profiles = await this.prepareNodes(withRelayWorkspaces([...edit.nodes, ...updatedNodes],scope),run,scope);
       this.store.update(id, current => {
         applyRunIncrement(current, edit);
         if (profiles.length) current.profiles = [...(current.profiles ?? []), ...profiles];
@@ -1508,7 +1515,8 @@ export class FlowRuntime {
       if (run.extensions?.some(e=>e.node===node.id && e.source===at.source && e.port===at.port)) return node.id;
       if (run.replica) this.requireHome(run);
       checkSuccessor(run,at,node);
-      const profiles=await this.prepareNodes(withRelayWorkspaces([node],[...run.graph.nodes,node]),run);
+      const scope=[...run.graph.nodes,node];
+      const profiles=await this.prepareNodes(withRelayWorkspaces([node],scope),run,scope);
       this.store.update(id,current=>{
         attachSuccessor(current,at,node);
         if (profiles.length) current.profiles=[...(current.profiles??[]),...profiles];

@@ -2350,6 +2350,70 @@ test("新建工作树从所选项目的仓库分出，来源分支按项目读�
   assert.deepEqual(titles(),["06 轻击与重击"]);
 });
 
+test("运行中单独修改或新增接力节点，能换上本次运行没用过的预设，前一节点用哪种工作区都可以",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"flow-relay-profile-")), root=join(dir,"repo"), linked=join(dir,"repo-feature");
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await mkdir(root);
+  await git(root,["init","-b","main"]);
+  await git(root,["-c","user.name=Flow","-c","user.email=flow@example.invalid","commit","--allow-empty","-m","a"]);
+  await git(root,["worktree","add","-b","feature",linked]);
+  const places:[string,Partial<WorkNode>,string][]=[
+    ["新建工作树",{workspaceId:"",worktree:{base:"refs/heads/main",branchName:"fix/a",projectId:"project"}},root],
+    ["选择工作树",{workspaceId:"",checkout:{projectId:"project",path:linked}},linked],
+    ["选择工作区",{workspaceId:"wt"},linked],
+  ];
+  for(const [name,place,folder] of places)await t.test(name,async t=>{
+    const workspaces=new Map([["ws",{directory:root,projectId:"project"}],["wt",{directory:linked,projectId:"project"}]]);
+    // A profile without a model gets its provider's default for the folder, so the model shows which folder was asked.
+    const host=native(root,workspaces,cwd=>"default:"+cwd), create=host.api.workspaces.create;
+    host.api.workspaces.create=(async input=>{
+      if(input.source.kind!=="worktree")return create(input);
+      assert(input.source.action==="branch-off"&&input.source.branchName&&input.source.refName);
+      const directory=join(dir,"made");
+      await git(root,["worktree","add","-b",input.source.branchName,directory,input.source.refName]);
+      workspaces.set("made",{directory,projectId:"project"});
+      return {id:"made",directory};
+    }) as typeof create;
+    const runtime=new FlowRuntime(new FlowStore(join(dir,randomUUID()+".json")),0);
+    t.after(()=>runtime.dispose());
+    runtime.attach({...host.api,projects:{list:async()=>({projects:[{projectId:"project",projectRootPath:root,projectKind:"git",projectDisplayName:"Repo"}]})}} as unknown as PaseoApi);
+    const task=(id:string,...next:string[]):WorkNode=>({...work(id,...next),deliverables:[]});
+    const relay=(id:string,source:string,...next:string[]):WorkNode=>({...task(id,...next),workspaceId:"",relay:source});
+    const saved=runtime.save(graph(task("start","plan"),{...task("plan","build"),...place},relay("build","plan","fix"),relay("fix","build")));
+    const id=await runtime.start(saved.id,saved.revision,name);
+    const state=()=>runtime.store.run(id).states;
+    const change=(node:string,patch:Partial<WorkNode>)=>{
+      const before=runNodeSettings(runtime.store.run(id).graph.nodes.find(n=>n.id===node)!);
+      return runtime.applyGraph(id,{request:randomUUID(),nodes:[],links:[],moves:[],updates:[{node,before,after:{...before,...patch} as typeof before}]});
+    };
+    const other=(id:string,model:string)=>host.profiles.push({...host.profiles[0],id,name:id,model});
+    other("strong","vendor/strong");other("plain","");other("added","");other("appended","");
+
+    await change("build",{profileId:"strong"});
+    await change("fix",{profileId:"plain"});
+    await runtime.applyGraph(id,{request:"add",nodes:[{...relay("check","build"),profileId:"added"}],links:[{source:"fix",port:"next",target:"check"}],moves:[]});
+    await runtime.appendNode(id,{source:"check",port:"next"},{...relay("last","plan"),profileId:"appended"});
+    const models=()=>Object.fromEntries(runtime.store.run(id).profiles!.map(p=>[p.id,p.model]));
+    assert.deepEqual(models(),{standard:"vendor/test",strong:"vendor/strong",plain:"default:"+folder,added:"default:"+folder,appended:"default:"+folder});
+
+    // 重置会话 drops the run's copy of a profile, so even a relay that keeps the profile needs a new one.
+    await change("fix",{profileId:"standard"});
+    await runtime.report(state().start.agentId!,1,"旧提示词不允许",{requiredAction:"请换新会话。"});
+    await runtime.resetSession(id,"start",1);
+    await change("fix",{prompt:"核对返工"});
+    await change("fix",{profileId:"plain"});
+
+    for(const node of ["start","plan","build","fix","check"]){
+      await runtime.report(state()[node].agentId!,state()[node].visit,node+" 完成",false);
+      await acceptSummary(runtime,id,node);
+    }
+    assert.deepEqual(host.configs.map(config=>config.provider),["omp/vendor/test","omp/vendor/test","omp/vendor/test","omp/vendor/strong",
+      ...Array(3).fill("omp/default:"+folder)]);
+    for(const node of ["build","fix","check","last"])assert.equal(state()[node].workspaceId,state().plan.workspaceId);
+    assert.match(host.sent.find(m=>m.id===state().fix.agentId)!.text,/核对返工/);
+  });
+});
+
 test("异地主机按当前提交改本次要求，重放旧副本、改图和连续点确认不会退回历史状态",async t=>{
   const [a,b]=await twoHosts(t,"review-revision");
   const initial={id:"paper",name:"说明",des:"",manualReview:true};
