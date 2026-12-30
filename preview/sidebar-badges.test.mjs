@@ -112,6 +112,27 @@ test("Paseo 0.22 renders standalone and project workspaces together and opens th
   assert.deepEqual(opened,workspaces.map(w => w.ref.key));
 });
 
+test("「显示待归档工作区」默认关闭：侧栏画面里没有「待归档」，等 PR 的接力工作区显示「空闲」", async t => {
+  const refs = createEntityRefs(), project = refs.project(host.serverId, "p");
+  const workspaces = ["finished", "waiting"].map(id => ({ ref: refs.workspace(host.serverId, id), id, hostId: host.serverId, project,
+    projectId: project.id, projectKind: "non_git", projectDisplayName: "Preview", indicator: "done", name: id, title: null }));
+  const relay = (workspace, count, extra) => Array.from({ length: count }, (_, i) => ({ agent: workspace + i, node: workspace + i, nodeId: workspace + i, visit: 1,
+    tag: "示例", run: "r", round: i + 1, phase: "done", action: "", workspace, createdFor: workspace + 0, relay: { source: workspace + 0, position: i + 1, summary: "" }, ...extra }));
+  const badges = badgesRpc.output.parse([...relay("finished", 3, { pendingArchive: true }), ...relay("waiting", 2)]);
+  const run = { id: "r", flow: "f", name: "示例", status: "active", started: "2026-12-30T00:00:00Z", completed: 5, total: 9, decisions: 0, pendingArchive: 3 };
+  const client = { paseo: { hosts: { list: async () => ({ self: host }) } }, rpc: async method => {
+    if (method === badgesRpc) return badges;
+    assert.equal(method, listFlows);
+    return listFlows.output.parse({ drawings: [], runs: [run] });
+  } };
+  const { document, render } = await mountSidebar(t, { client, workspaces });
+  render();
+  const text = id => [...document.querySelectorAll(`[data-testid="${id}"]`)].map(el => el.textContent);
+  await t.waitFor(() => assert.deepEqual(text("coco-flow-state"), ["空闲"]));
+  assert.deepEqual(text("coco-workspace-title").map(title => title.replace(/\s+/g, " ")), ["接力 2/2 waiting"]);
+  assert.doesNotMatch(document.body.textContent, /待归档|finished/);
+});
+
 // FlowSidebar joins the workspace title and the badge before it renders SidebarWorkspace.
 async function sidebarTitle(t, title, badge) {
   const refs = createEntityRefs(), ref = refs.workspace(host.serverId, "w"), project = refs.project(host.serverId, "p");

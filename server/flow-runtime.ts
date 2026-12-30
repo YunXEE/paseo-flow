@@ -32,8 +32,8 @@ import type { ExternalDelivery } from "../shared/external-webhook";
 import { ExternalWebhookReceiver, webhookPath } from "./external-webhook";
 import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-decision";
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
-import { archiveChanges, recordView, requireReview, settleArchives } from "./flow-delivery-review";
-import { markRelayBadges, relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
+import { archiveChanges, recordView, requireReview, settleArchives, takenOver } from "./flow-delivery-review";
+import { existingWorkspace, markRelayBadges, relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
 import { maxDeclaredPaths, scopePath, type Claim } from "../shared/flow";
 import { defaultFlowOptions, type FlowOptions } from "../shared/flow-settings";
 import { workspaceTitle } from "../shared/flow-title";
@@ -124,21 +124,17 @@ function createdWorkspace(run: Run, node: WorkNode) {
   const state = run.states[node.id];
   return state.workspaceId && (state.ownWorkspace || (node.worktree && state.worktreeBranch)) ? state.workspaceId : undefined;
 }
-/** Track workspace ownership and actual relay use across the run, including archived sessions. */
-function workspaceHistory(run: Run) {
-  const creators = new Map<string, {name: string; worktree: boolean}>();
-  const relayed = new Set<string>();
+/** Each workspace this run created on this host, with the full name of the node it was created for. */
+function workspaceCreators(run: Run) {
+  const creators = new Map<string, string>();
   for (const node of run.graph.nodes) {
     if (node.kind !== "agent" || !runsHere(run, node)) continue;
     // A host running a task for another host created the workspace it was given.
     const workspace = createdWorkspace(run, node) ??
       (node.workspaceId && node.workspaceId === run.remoteSource?.createdWorkspace ? node.workspaceId : undefined);
-    const state = run.states[node.id];
-    if (node.relay && state.agentId && state.workspaceId) relayed.add(state.workspaceId);
-    if (workspace && !creators.has(workspace))
-      creators.set(workspace, {name:node.name, worktree:!state.ownWorkspace && !!node.worktree && !!state.worktreeBranch});
+    if (workspace && !creators.has(workspace)) creators.set(workspace, node.name);
   }
-  return {creators, relayed};
+  return creators;
 }
 /**
  * What a native question asks, for the sidebar and the 待处理 list. Providers put the question itself in the request's
@@ -278,7 +274,7 @@ export class FlowRuntime {
     this.busy=true;
     try {
       await this.reconcileNativeArchives();
-      // Stores from Flow 1.6.5 and earlier settle 待归档 the way this release does.
+      // Runs stored by an earlier version settle 待归档 the way this one does.
       for (const run of this.store.current.runs)
         if ((run.status==="active"||run.status==="ready") && archiveChanges(run,reachableNodes(run)).length)
           this.store.update(run.id,current=>settleArchives(current,reachableNodes(current)));
@@ -1562,14 +1558,7 @@ export class FlowRuntime {
     const seen=await handle.refresh();
     if (seen?.agent.archivedAt) throw Error("绑定会话已经归档");
     if (!seen) {
-      const previousNode=r.graph.nodes.find(node=>node.id===s.from);
-      const repairInput=previousNode?.kind==="webhook" && previousNode.pullRequest ? pullRequestInput(r.graph.nodes,previousNode) : undefined;
-      const repairOwner=repairInput && ownsNode(r,repairInput.node) && r.states[repairInput.node];
-      // On another host of a run, 沿用 is the existing workspace mode, and 选择工作树 creates one in the chosen project.
-      const reused=n.reuse || (!!r.replica && n.remote?.mode==="existing" && !n.worktree);
-      // 接力 continues in the source node's workspace and 沿用 in the chosen one. Otherwise a PR repair works where the PR was made.
-      let workspaceId=s.workspaceId ?? (n.relay ? relayWorkspace(r,n) : reused && !r.remoteSource ? n.workspaceId :
-        (!n.worktree && repairOwner && repairOwner.workspaceId) || undefined);
+      let workspaceId=existingWorkspace(r,n) ?? (n.relay ? relayWorkspace(r,n) : undefined);
       if (!workspaceId && n.worktree) {
         workspaceId=await this.createWorktree(r,n,n.worktree);
       } else if (!workspaceId && n.checkout && !r.remoteSource) {
@@ -1962,11 +1951,11 @@ export class FlowRuntime {
   badges(): Badge[] {
     const rows: Badge[]=[];
     for(const r of this.store.current.runs){
-      const rounds=deliveryCounts(r),{creators,relayed}=workspaceHistory(r),start=rows.length;
+      const rounds=deliveryCounts(r),creators=workspaceCreators(r),start=rows.length;
       for(const n of r.graph.nodes) {
         const s=r.states[n.id];
         if(n.kind!=="agent"||!runsHere(r,n)||!s.agentId||s.archived)continue;
-        const workspace=s.workspaceId??n.workspaceId,creator=creators.get(workspace);
+        const workspace=existingWorkspace(r,n)??n.workspaceId,createdFor=creators.get(workspace);
         const review=r.remoteSource ? undefined : deliveryReview(r,n.id);
         const pending=review?.archive==="manual";
         if(r.status==="closed" && !pending && review?.archive!=="queued")continue;
@@ -1974,9 +1963,8 @@ export class FlowRuntime {
         const action=gate?"decision":attentionKind(s,n.kind);
         const activity=sessionActivity(s,n.kind);
         rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
-          ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(creator&&{createdFor:creator.name}),
-          ...(creator?.worktree&&{createdWorktree:true,...(relayed.has(workspace)&&{relayedWorktree:true})}),
-          ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&{unviewed:true}),
+          ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(createdFor!==undefined&&{createdFor}),
+          ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&!takenOver(r,n,review.visit)&&{unviewed:true}),
           action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
           ...(action&&action!=="blocked"&&{waitingFor:action}),
           ...((activity==="idle"||activity==="input"||activity==="error")&&{activity})});
@@ -2080,7 +2068,7 @@ export class FlowRuntime {
         if (node.kind !== "agent" || !runsHere(run,node) || (run.states[node.id].workspaceId??node.workspaceId) !== workspace) continue;
         const state = run.states[node.id];
         const review = deliveryReview(run, node.id) ?? state.review;
-        if (review && !review.viewed && review.archive !== "archived" && !state.archived)
+        if (review && !review.viewed && review.archive !== "archived" && !state.archived && !takenOver(run, node, review.visit))
           throw Error("「"+node.name+"」还有未查看的交付，请先打开该节点的交付记录");
         if (run.status === "closed" && review && review.visit < state.visit && !state.archived && state.agentId) {
           const record = (await this.api!.agents.ref(state.agentId).refresh())?.agent;

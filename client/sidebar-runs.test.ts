@@ -40,56 +40,52 @@ test("viewed nodes waiting to be archived leave the sidebar and a run left witho
 
 test("the same Flow running twice shows two groups, the later one marked #2; finished runs sink", () => {
   const groups = sidebarRunGroups([w("a", 0, "done"), w("b", 1, "running"), w("c", 2, "running")],
-    [{ host: "h", badges: [badge("a", "r1", { phase: "done" }), badge("b", "r2"), badge("c", "r3")] }],
-    [{ host: "h", runs: [run("r1", { flow: "same", started: "2026-12-01T00:00:00Z" }), run("r2", { flow: "same", started: "2026-12-02T00:00:00Z" }), run("r3")] }]);
+    [{ host: "h", badges: [badge("a", "r1", { phase: "done", pendingArchive: true }), badge("b", "r2"), badge("c", "r3")] }],
+    [{ host: "h", runs: [run("r1", { flow: "same", status: "ready", started: "2026-12-01T00:00:00Z" }), run("r2", { flow: "same", started: "2026-12-02T00:00:00Z" }), run("r3")] }]);
   assert.deepEqual(groups.map(g => [g.title, g.finished]), [["Run r2 #2", false], ["Run r3", false], ["Run r1", true]]);
 });
 
-test("an individual worktree follows the archive switch while the next node runs in its own worktree", () => {
-  const tree = (name: string, extra: Partial<Badge> = {}) => badge(name, "r", {
-    ownWorkspace: undefined, createdFor: name, createdWorktree: true, ...extra,
-  });
-  const plan = tree("plan", { phase: "done", pendingArchive: true });
-  const render = (archive: boolean, first = plan, indexed = true) => sidebarRunGroups([w("plan", 0), w("task", 1, "running")],
-    [{ host: "h", badges: [first, tree("task")] }], [{ host: "h", runs: indexed ? [run("r")] : [] }], { archive })
-    .map(group => group.rows.map(row => [row.key, row.flowState?.state]));
-  const running = ["h:task", "运行中"];
-  assert.deepEqual(render(false), [[running]]);
-  assert.deepEqual(render(true), [[running, ["h:plan", "待归档"]]]);
-  assert.deepEqual(render(false, plan, false), [[running]]);
-  assert.deepEqual(render(false, { ...plan, unviewed: true }), [[["h:plan", "待查看"], running]]);
+test("待归档 never shows while its switch is off, whatever else a badge says", () => {
+  const flags = [undefined, true] as const;
+  const relay = { source: "source", position: 2, summary: "sent" };
+  let hidden = 0;
+  for (const phase of ["pending", "running", "waiting", "blocked", "done"] as const) for (const pendingArchive of flags) for (const unviewed of flags)
+  for (const waitingFor of [undefined, "decision", "delivery", "reply"] as const) for (const activity of [undefined, "idle"] as const)
+  for (const ownWorkspace of flags) for (const createdFor of [undefined, "task"]) for (const relayed of flags)
+  for (const status of [undefined, "active", "ready", "closing", "closed"] as const) {
+    const one = badge("tree", "r", { phase, pendingArchive, unviewed, waitingFor, activity, ownWorkspace, createdFor, ...(relayed && { relay }) });
+    // The session before it in the relay is over as well.
+    const badges = relayed ? [{ ...one, agent: "before", unviewed: undefined, relay: { ...relay, position: 1 } }, one] : [one];
+    const rows = (archive: boolean) => sidebarRunGroups([w("tree", 0)], [{ host: "h", badges }],
+      [{ host: "h", runs: status ? [run("r", { status })] : [] }], { archive }).flatMap(g => g.rows.map(row => ({ ...row, other: g.other })));
+    const off = rows(false), text = JSON.stringify(one) + status;
+    assert(!off.some(row => row.flowState?.state === "待归档"), text);
+    if (status === "closed" || !pendingArchive || unviewed) continue;
+    hidden++;
+    // It is gone, and on only with the switch. A workspace the user chose goes back to 「其他工作区」 as an ordinary one.
+    assert.deepEqual(off.map(row => [row.other, row.badge]), ownWorkspace || createdFor ? [] : [[true, undefined]], text);
+    assert.deepEqual(rows(true).map(row => row.flowState?.state), ["待归档"], text);
+  }
+  assert(hidden > 500);
 });
 
-test("a viewed relay in a Flow-created worktree stays with its active run until archive", () => {
-  const sessions = [2, 1, 3].map(position => badge("tree", "r", {
-    agent: "agent-" + position, node: "task-" + position, phase: "done", pendingArchive: true,
-    createdFor: "task-1", createdWorktree: true, ownWorkspace: undefined, relay: { source: "source", position, summary: "sent" },
-  }));
-  const here = [w("tree", 1), w("own", 2), w("chosen", 3)];
-  const active = run("r", { completed: 3, pendingArchive: 3, waiting: 1 });
-  const render = (list: Badge[], summary?: RunSummary, archive = false) => sidebarRunGroups(here, [
-    { host: "h", badges: [...list,
-      badge("own", "r", { phase: "done", pendingArchive: true, createdFor: "single" }),
-      badge("chosen", "r", { phase: "done", pendingArchive: true, ownWorkspace: undefined })] }
-  ], [{ host: "h", runs: summary ? [summary] : [] }], { archive });
-  const groups = render(sessions, active);
-  assert.deepEqual(groups.map(g => [g.title, g.rows.map(row => row.key)]),
-    [["Run r", ["h:tree"]], ["其他工作区", ["h:chosen"]]]);
-  assert.equal(groups[0].finished, false);
-  assert.equal(groups[0].rows[0].flowState?.state, "待归档");
-  assert.deepEqual(groups[0].rows[0].relay?.map(b => b.agent), ["agent-1", "agent-2", "agent-3"]);
-  assert.equal(groups[0].rows[0].badge?.agent, "agent-3");
-  // Badges may arrive before the index. A live or unviewed session always wins over a fallback.
-  assert.equal(render(sessions)[0].rows[0].key, "h:tree");
-  assert.equal(render([...sessions, badge("tree", "r2")], active)[0].rows[0].badge?.run, "r2");
-  const unread = [{ ...sessions[0], unviewed: true }, ...sessions.slice(1)];
-  assert.equal(render(unread, active)[0].rows[0].badge?.agent, "agent-2");
-  assert.equal(render(sessions, active, true)[0].rows.length, 3);
-  for (const archive of [true, false]) {
-    const closed = render(sessions, { ...active, status: "closed" }, archive);
-    assert.deepEqual(closed.flatMap(g => g.rows.map(r => r.key)), ["h:chosen"]);
-  }
-  assert.equal(sidebarRunGroups([], [{host:"h", badges:sessions}], [{host:"h",runs:[active]}])[0].rows.length, 0);
+test("a relay row stands at its latest session, and an idle workspace neither folds away nor ends its group", () => {
+  const sessions = (extra: Partial<Badge> = {}) => [2, 1, 3].map(position => badge("tree", "r", {
+    agent: "agent-" + position, node: "task-" + position, phase: "done", createdFor: "task-1", ownWorkspace: undefined,
+    relay: { source: "source", position, summary: "sent" }, ...extra }));
+  const render = (badges: Badge[], archive = false) => sidebarRunGroups([w("tree", 0)], [{ host: "h", badges }], [{ host: "h", runs: [run("r")] }], { archive })[0];
+  const idle = render(sessions());
+  assert.deepEqual([idle.rows[0].badge?.agent, idle.rows[0].flowState?.state, idle.finished], ["agent-3", "空闲", false]);
+  assert.deepEqual(idle.rows[0].relay?.map(b => b.agent), ["agent-1", "agent-2", "agent-3"]);
+  const done: RunGroupRow[] = Array.from({ length: 8 }, (_, i) => ({ key: "d" + i, status: "done", order: i }));
+  assert.ok(visibleGroupRows([...done, idle.rows[0]], { collapsed: false, more: false }).rows.includes(idle.rows[0]));
+  // A session that needs you still comes first, wherever it is in the relay.
+  const [second, ...others] = sessions();
+  assert.equal(render([{ ...second, phase: "waiting", waitingFor: "reply" }, ...others]).rows[0].badge?.agent, "agent-2");
+  // The run goes on without this workspace: its group stays open, with or without a row for it.
+  const over = sessions({ pendingArchive: true });
+  assert.deepEqual([render(over).rows.length, render(over).finished], [0, false]);
+  assert.deepEqual([render(over, true).rows[0].badge?.agent, render(over, true).finished], ["agent-3", false]);
 });
 
 test("a viewed relay in a workspace of an existing checkout follows 「显示待归档工作区」, on one host or several", () => {
@@ -112,11 +108,11 @@ test("a viewed relay in a workspace of an existing checkout follows 「显示待
 test("worktree ownership is scoped to the host and replica home, including after the creator session is archived", () => {
   const atB = { ...w("tree", 1), key: "b:tree", hostId: "b" };
   const shared = run("copy", { replica: { home: "h", hosts: ["h", "b"] } });
-  const pending = badge("tree", "copy", { phase:"done", pendingArchive:true, ownWorkspace:undefined,
-    createdFor:"original", createdWorktree:true, relayedWorktree:true });
-  const groups = sidebarRunGroups([w("tree", 0), atB], [{host:"b", badges:[pending]}],
-    [{host:"b",runs:[shared]},{host:"h",runs:[shared]}]);
-  assert.deepEqual(groups.map(g => [g.host, g.rows.map(row => row.key)]), [["h", ["b:tree"]], [undefined, ["h:tree"]]]);
+  const idle = badge("tree", "copy", { phase:"done", ownWorkspace:undefined, createdFor:"original" });
+  const render = (item: Badge) => sidebarRunGroups([w("tree", 0), atB], [{host:"b", badges:[item]}],
+    [{host:"b",runs:[shared]},{host:"h",runs:[shared]}]).map(g => [g.host, g.rows.map(row => row.key)]);
+  assert.deepEqual(render(idle), [["h", ["b:tree"]], [undefined, ["h:tree"]]]);
+  assert.deepEqual(render({ ...idle, pendingArchive:true }), [["h", []], [undefined, ["h:tree"]]]);
 });
 
 test("a group shows seven rows with every unfinished one, and a folded group keeps the open workspace", () => {

@@ -638,10 +638,6 @@ export const badgesRpc = defineRpc({ name:"flow.badges", input:z.object({}), out
   nodeId:id.optional(), visit:z.number().int().nonnegative().optional(), tag:z.string(), run:z.string(), originHost:id.optional(), round:z.number().int(), phase:executionSchema.shape.phase, action:z.string(), workspace:z.string(), ownWorkspace:z.boolean().optional(), pendingArchive:z.boolean().optional(), unviewed:z.boolean().optional(),
   // The full name of the node this run created the workspace for, which the workspace's title came from.
   createdFor:z.string().optional(),
-  // That workspace is a new Git worktree with its own branch, not a workspace in a checkout that already existed.
-  createdWorktree:z.boolean().optional(),
-  // A relay session used this worktree, even if only one of its conversations remains unarchived.
-  relayedWorktree:z.boolean().optional(),
   // Reachable conversations in an explicit relay. A retry in the same conversation keeps its place.
   relay:z.object({source:id,position:z.number().int().positive(),summary:z.string()}).optional(),
   // What a waiting node waits for: the user's choice at the gate after it, its delivery's acceptance, or a reply.
@@ -707,7 +703,7 @@ export function reachableNodes(run: Run): Set<string> {
     return state && (state.phase === "running" || state.phase === "waiting" || state.phase === "blocked" || state.queued > 0 ||
       Object.values(state.arrivals).some(Boolean));
   }).map(node => node.id));
-  if (run.replica && crossingsInFlight(run)) for (const crossing of run.replica.crossings) for (const target of crossing.targets) live.add(target);
+  for (const {target} of arrivalsInFlight(run)) live.add(target);
   for (const work = [...live]; work.length;) {
     const node = nodes.get(work.pop()!);
     for (const target of node ? outputs(node) : []) if (!live.has(target)) { live.add(target); work.push(target); }
@@ -715,14 +711,18 @@ export function reachableNodes(run: Run): Set<string> {
   return live;
 }
 
-/** Whether a crossing still waits for the host of one of its targets. */
-export function crossingsInFlight(run: Run): boolean {
+/** Each node a crossing has yet to enter because the node's host has not applied it, with the node it comes from. */
+export function arrivalsInFlight(run: Run): {source: string | null; target: string}[] {
   const replica = run.replica;
-  if (!replica) return false;
-  return replica.crossings.some(crossing => crossing.targets.some(target => {
+  if (!replica) return [];
+  return replica.crossings.flatMap(crossing => crossing.targets.filter(target => {
     const owner = replica.owners[target];
     return owner === replica.self ? !replica.applied.includes(crossing.id) : !replica.peers[owner]?.applied?.includes(crossing.id);
-  }));
+  }).map(target => ({source:crossing.source, target})));
+}
+/** Whether a crossing still waits for the host of one of its targets. */
+export function crossingsInFlight(run: Run): boolean {
+  return arrivalsInFlight(run).length > 0;
 }
 
 /**

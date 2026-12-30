@@ -28,12 +28,13 @@ test("Flow labels retain their delivery phase and review state", () => {
   assert.deepEqual(sidebarFlowState({ phase: "running", activity: "idle" }), { status: "idle", state: "空闲" });
   assert.deepEqual(sidebarFlowState({ phase: "running", activity: "input" }), { status: "needs_input", state: "需要输入" });
   assert.deepEqual(sidebarFlowState({ phase: "running", activity: "error" }), { status: "failed", state: "出错" });
-  assert.deepEqual(sidebarFlowState({ phase: "done", activity: "idle" }), { status: "done", state: "已完成" });
+  assert.deepEqual(sidebarFlowState({ phase: "done", activity: "idle" }), { status: "idle", state: "空闲" });
   assert.deepEqual(sidebarFlowState({ phase: "blocked" }), { status: "failed", state: "阻断" });
   assert.deepEqual(sidebarFlowState({ phase: "waiting" }), { status: "needs_input", state: "待回复" });
   assert.deepEqual(sidebarFlowState({ phase: "waiting", waitingFor: "delivery" }), { status: "needs_input", state: "待验收" });
   assert.deepEqual(sidebarFlowState({ phase: "done", waitingFor: "decision", unviewed: true }), { status: "needs_input", state: "待判断" });
-  assert.deepEqual(sidebarFlowState(delivered), { status: "done", state: "已完成" });
+  // Seen, while the run may still come back to its workspace, such as after a PR review.
+  assert.deepEqual(sidebarFlowState(delivered), { status: "idle", state: "空闲" });
   assert.deepEqual(sidebarFlowState(unread), { status: "attention", state: "待查看" });
   assert.deepEqual(sidebarFlowState(pendingArchive), { status: "attention", state: "待查看" });
   assert.deepEqual(sidebarFlowState({ ...pendingArchive, unviewed: false }), { status: "done", state: "待归档" });

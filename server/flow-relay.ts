@@ -1,4 +1,4 @@
-import { relaySource, runsHere, type Badge, type Run, type WorkNode } from "../shared/flow";
+import { ownsNode, pullRequestInput, relaySource, runsHere, type Badge, type Run, type WorkNode } from "../shared/flow";
 
 /** Number real sessions, not visits. Older runs have no workspace rounds, so use their launch order. */
 export function markRelayBadges(run: Run, rows: Badge[]) {
@@ -10,7 +10,8 @@ export function markRelayBadges(run: Run, rows: Badge[]) {
     if (!node || node.kind !== "agent") continue;
     const state = run.states[node.id];
     const source = node.relay ? relaySource(run.graph.nodes, node)?.id : node.id;
-    if (!source || !badge.workspace || (!state.workspaceId && !node.reuse)) continue;
+    // A session counts from the moment it takes over, before Paseo has created it.
+    if (!source || !badge.workspace || !existingWorkspace(run, node)) continue;
     const key = JSON.stringify([source, badge.workspace]);
     const group = groups.get(key) ?? [];
     const round = state.rounds?.find(r => r.workspace === badge.workspace && r.visit >= (state.sessionStartVisit ?? 1))?.round;
@@ -23,19 +24,42 @@ export function markRelayBadges(run: Run, rows: Badge[]) {
   }
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    // A run upgraded while in progress has unnumbered sessions before its first recorded round.
-    group.sort((a, b) => (a.round ?? 0) - (b.round ?? 0) || a.start - b.start);
+    // Sessions without a round are either older than the first one, in a run upgraded while in progress, or still starting.
+    const first = Math.min(...group.filter(item => item.round).map(item => item.start));
+    const order = (item: typeof group[number]) => item.round ?? (item.start < first ? 0 : Infinity);
+    group.sort((a, b) => order(a) - order(b) || a.start - b.start);
     group.forEach(({badge, source, summary}, index) => {
       badge.relay = {source, position: index + 1, summary};
     });
   }
 }
 
-/** The workspace a relay node runs in: the one its source node got, or the workspace the source reuses. */
+/**
+ * The workspace a node runs in when Flow doesn't create one for it: the one it already has, its relay source's, the one it
+ * reuses, or for a task that repairs a PR the one the PR was made in. Launching a node and telling whether a run is done
+ * with a workspace both read it here.
+ */
+export function existingWorkspace(run: Run, node: WorkNode): string | undefined {
+  const state = run.states[node.id];
+  if (state?.workspaceId) return state.workspaceId;
+  if (node.relay) {
+    const source = relaySource(run.graph.nodes, node);
+    return (source && (run.states[source.id]?.workspaceId ?? (source.reuse ? source.workspaceId : ""))) || undefined;
+  }
+  // On another host of a run, 沿用 is the existing workspace mode, and 选择工作树 creates one in the chosen project.
+  const reused = node.reuse || (!!run.replica && node.remote?.mode === "existing" && !node.worktree);
+  if (reused && !run.remoteSource) return node.workspaceId || undefined;
+  if (node.worktree) return;
+  const gate = run.graph.nodes.find(candidate => candidate.id === state?.from);
+  const made = gate?.kind === "webhook" && gate.pullRequest ? pullRequestInput(run.graph.nodes, gate) : undefined;
+  return made && ownsNode(run, made.node) ? run.states[made.node].workspaceId : undefined;
+}
+
+/** The workspace a relay node runs in. Throws while its source has none. */
 export function relayWorkspace(run: Run, node: WorkNode): string {
   const source = relaySource(run.graph.nodes, node);
   if (!source) throw Error("「"+node.name+"」的接力节点已不存在");
-  const workspace = run.states[source.id]?.workspaceId ?? (source.reuse ? source.workspaceId : "");
+  const workspace = existingWorkspace(run, node);
   if (!workspace) throw Error("接力节点「"+source.name+"」还没有工作区。等它开始运行后，重试本节点。");
   return workspace;
 }

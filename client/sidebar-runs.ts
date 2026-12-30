@@ -22,25 +22,23 @@ export const otherGroupKey = "other";
 export const maxGroupRows = 7;
 const rank: Record<RowStatus, number> = { needs_input: 0, failed: 1, attention: 2, running: 3, waiting: 3, pending: 4, idle: 5, done: 5 };
 const finishedRank = rank.done;
-// A Flow node at work whose session went idle has not delivered. It ranks with work not yet started, never as finished.
-const rowRank = (r: Pick<RunGroupRow, "status" | "badge">) => r.status === "idle" && r.badge?.phase === "running" ? rank.pending : rank[r.status];
+// An idle Flow workspace is not over: its node has not delivered, or the run may come back to it. It ranks with work not yet started.
+const rowRank = (r: Pick<RunGroupRow, "status" | "badge">) => r.status === "idle" && r.badge ? rank.pending : rank[r.status];
 const time = (date?: string | null) => date ? Date.parse(date) || 0 : 0;
 const place = (host: string, id: string) => JSON.stringify([host, id]);
 const byUrgency = (a: RunGroupRow, b: RunGroupRow) => rowRank(a) - rowRank(b) || a.order - b.order || a.key.localeCompare(b.key);
 const urgency = (group: RunGroup) => {
-  // A PR listener has no session row. A remaining worktree must not make its active run look finished.
-  const active = group.run?.status === "active";
-  if (!group.rows.length) return active ? rank.running : finishedRank;
-  const watching = active && group.rows.some(row => row.badge?.pendingArchive && row.badge.createdFor !== undefined);
-  return Math.min(watching ? rank.running : finishedRank, ...group.rows.map(rowRank));
+  const rows = Math.min(finishedRank, ...group.rows.map(rowRank));
+  // An active run is not over, even when what it waits for has no row of its own, such as an outside event.
+  return rows === finishedRank && group.run?.status === "active" ? rank.running : rows;
 };
 const latest = (group: RunGroup) => Math.min(Infinity, ...group.rows.map(r => r.order));
 
 /**
- * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node. A node waiting to be
- * archived whose delivery was viewed leaves the sidebar, with the workspace Flow created for it, unless 「显示待归档工作区」
- * is on. A new Git worktree shared by relay sessions remains grouped while the run is active, even when its last
- * conversation is waiting for archive. A run left with no rows keeps only its title.
+ * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node, and a relay stands at its
+ * latest session. The host decides when a run is done with a workspace (`pendingArchive`). From then on, once its last
+ * delivery was viewed, it is 待归档 and shows only while 「显示待归档工作区」 is on. There are no exceptions to that here.
+ * A run left with no rows keeps only its title.
  */
 export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   badges: readonly { host: string; badges: readonly Badge[] }[],
@@ -54,8 +52,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     if (run.replica) shared.set(place(host, run.id), home);
     if (!summaries.has(key) || host === home) summaries.set(key, { host, run });
   }
-  type Match = { badge: Badge; state: RowState; run: string; host: string; list: readonly Badge[] };
-  const flows = new Map<string, Match>(), worktrees = new Map<string, Match>();
+  const flows = new Map<string, { badge: Badge; state: RowState; run: string; host: string; list: readonly Badge[] }>();
   const hidden = new Set<string>();
   for (const { host, badges: list } of badges) for (const badge of list) {
     const home = shared.get(place(host, badge.run));
@@ -64,25 +61,16 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     const state = sidebarFlowState(badge), status = summaries.get(run)?.run.status;
     // ownWorkspace belongs to one session. createdFor also covers worktrees and is present on every relay badge.
     if (badge.ownWorkspace || badge.createdFor !== undefined) hidden.add(workspace);
-    if (status === "closed") continue;
-    if (badge.pendingArchive && !badge.unviewed && !options.archive) {
-      // Older hosts only identify relays while multiple conversations remain.
-      if (badge.createdWorktree && (badge.relayedWorktree || badge.relay) && (status === "active" || status === undefined)) {
-        const previous = worktrees.get(workspace);
-        if (!previous || (badge.relay?.position ?? 0) > (previous.badge.relay?.position ?? 0)) {
-          worktrees.set(workspace, { badge, state, run, host: origin, list });
-        }
-      }
-      continue;
-    }
+    if (status === "closed" || badge.pendingArchive && !badge.unviewed && !options.archive) continue;
     const current = flows.get(workspace);
-    if (!current || rowRank({ status: state.status, badge }) < rowRank({ status: current.state.status, badge: current.badge }))
-      flows.set(workspace, { badge, state, run, host: origin, list });
+    const ahead = !current ? -1 : rowRank({ status: state.status, badge }) - rowRank({ status: current.state.status, badge: current.badge })
+      || (current.badge.relay?.position ?? 0) - (badge.relay?.position ?? 0);
+    if (ahead < 0) flows.set(workspace, { badge, state, run, host: origin, list });
   }
   const groups = new Map<string, RunGroup>();
   const other: RunGroupRow[] = [];
   for (const w of workspaces) {
-    const at = place(w.hostId, w.id), flow = flows.get(at) ?? worktrees.get(at);
+    const at = place(w.hostId, w.id), flow = flows.get(at);
     if (!flow) {
       if (!hidden.has(at)) other.push({ key: w.key, status: w.status, order: w.order });
       continue;
