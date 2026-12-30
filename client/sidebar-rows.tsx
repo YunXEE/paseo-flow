@@ -183,7 +183,7 @@ export function SidebarWorkspace({ name, relay, metadata, icon, status, statusLa
   const body = <>
     <View style={{ ...line, gap: 8 }}>
       <Text testID="coco-workspace-title" numberOfLines={1} ellipsizeMode="tail" style={nameStyle}>
-        {relay && <Text testID="flow-relay-prefix" style={{fontWeight:"500"}}>{relay}{"  "}</Text>}{title}
+        {relay && <><Text testID="flow-relay-prefix" style={{fontWeight:"500"}}>{relay}</Text>-</>}{title}
       </Text>
       {showMenu ? <View style={{ width: touch ? 24 : 44 }}/> : showCounts ? <View style={{ maxWidth: "55%" }}><DiffLabel counts={counts}/></View> :
         display.trailing === "timestamp" && timestamp && <RowTime value={timestamp} color={meta.color} fontSize={meta.fontSize}/>}

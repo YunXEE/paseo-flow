@@ -19,13 +19,13 @@ const light: Colors = { surface0:"#ffffff",surface1:"#fafafa",surface2:"#f4f4f5"
 const dark: Colors = { surface0:"#181b1a",surface1:"#1e2120",surface2:"#272a29",border:"#252b2a",foreground:"#fafafa",foregroundMuted:"#a1a5a4",accent:"#20744a",accentForeground:"#ffffff",statusSuccess:"#6cb17b",statusWarning:"#c09664",statusDanger:"#d8847b" };
 type Sample = { name: string; project: string; status: WorkspaceIndicator; branch: string; identity: string; image?: string;
   native: [number, number]; aggregate: [number, number, number]; service?: string; background?: boolean; host?: string;
-  run?: string; phase?: Badge["phase"]; waitingFor?: Badge["waitingFor"] };
+  run?: string; phase?: Badge["phase"]; waitingFor?: Badge["waitingFor"]; relay?: string };
 const orbit = { project: "Orbit", identity: "remote:github.com/example/orbit", image: orbitIcon, branch: "main" };
 const atlas = { project: "Atlas_VR", identity: "remote:github.com/example/atlas_vr", branch: "main" };
 const samples: Sample[] = [
   {...atlas, name:"迁移玩家存档", status:"needs_input", run:"atlas", phase:"waiting", waitingFor:"delivery", native:[212,18], aggregate:[212,18,1]},
   {...atlas, name:"控制面板原型", status:"failed", run:"atlas", phase:"blocked", native:[0,0], aggregate:[0,0,0]},
-  {...atlas, name:"交互：选择与确认", status:"running", run:"atlas", phase:"running", native:[40,6], aggregate:[40,6,0]},
+  {...atlas, name:"交互：选择与确认", status:"running", run:"atlas", phase:"running", relay:"接力 2/2", native:[40,6], aggregate:[40,6,0]},
   {...atlas, name:"领航员", status:"running", native:[0,0], aggregate:[0,0,0]},
   {...orbit, name:"迁移动画样例", status:"needs_input", run:"montage", phase:"done", waitingFor:"decision", native:[0,0], aggregate:[0,0,0]},
   {...orbit, name:"问题调查", status:"running", run:"input", phase:"running", native:[893,0], aggregate:[893,0,1]},
@@ -117,7 +117,7 @@ function App() {
                     const counts = mode === "aggregate" ? {added:w.aggregate[0],deleted:w.aggregate[1],commits:w.aggregate[2]} :
                       w.native.some(Boolean) ? {added:w.native[0],deleted:w.native[1]} : null;
                     const name = names[w.name] || w.name;
-                    return <SidebarWorkspace key={w.name} name={name} timestamp={new Date(sampleTime - samples.indexOf(w) * 900000).toISOString()}
+                    return <SidebarWorkspace key={w.name} name={name} relay={w.relay} timestamp={new Date(sampleTime - samples.indexOf(w) * 900000).toISOString()}
                       metadata={{ project:w.project, branch:w.branch, host:{label:w.host || "Laptop"},
                       request:w.background ? { number:12, merged:false, closed:false } : undefined, ci:w.background ? { state:"running", label:"2/3" } : undefined,
                       service:w.service ? { name:w.service, health:"healthy" } : null }} icon={<PreviewProjectIcon name={w.project} identity={w.identity} image={w.image}/>} status={w.status} counts={counts}

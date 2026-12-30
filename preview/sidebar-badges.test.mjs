@@ -129,7 +129,7 @@ test("「显示待归档工作区」默认关闭：侧栏画面里没有「待�
   render();
   const text = id => [...document.querySelectorAll(`[data-testid="${id}"]`)].map(el => el.textContent);
   await t.waitFor(() => assert.deepEqual(text("coco-flow-state"), ["空闲"]));
-  assert.deepEqual(text("coco-workspace-title").map(title => title.replace(/\s+/g, " ")), ["接力 2/2 waiting"]);
+  assert.deepEqual(text("coco-workspace-title"), ["接力 2/2-waiting"]);
   assert.doesNotMatch(document.body.textContent, /待归档|finished/);
 });
 
@@ -238,8 +238,9 @@ test("接力标题跟随正在回看的原生会话，工作区名、工作状�
   for (const n of [5,1,3]) {
     render([host],{workspace:ref,agent:refs.agent(host.serverId,"a"+n)});
     await t.waitFor(()=>{
-      assert.equal(document.querySelector('[data-testid="flow-relay-prefix"]')?.textContent.trim(),"接力 "+n+"/5");
-      assert.equal(document.querySelector('[data-testid="coco-workspace-title"]').textContent,"接力 "+n+"/5  Update Figma");
+      // The count stands out from the name. The dash between them doesn't.
+      assert.equal(document.querySelector('[data-testid="flow-relay-prefix"]')?.textContent,"接力 "+n+"/5");
+      assert.equal(document.querySelector('[data-testid="coco-workspace-title"]').textContent,"接力 "+n+"/5-Update Figma");
       assert.equal(document.querySelector('[data-testid="coco-flow-state"]').textContent,"待回复");
     });
   }
