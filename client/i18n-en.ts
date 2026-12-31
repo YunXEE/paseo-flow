@@ -121,7 +121,7 @@ export const en: Readonly<Record<string, string>> = {
   "「{name}」会话出错中断，已叫醒它继续": "「{name}」 stopped on an error and was woken",
   "「{name}」会话反复出错，自动叫醒没有用，等你处理": "「{name}」 keeps failing after being woken. It needs you",
   "「{name}」方向提醒 · {concern}": "「{name}」 direction check · {concern}",
-  "这是 Flow 领航员的自动检查，不是用户的意见，也不是新任务。请对照任务原文、交付要求和用户决策自行核对：确有偏离就先纠正，没有偏离就继续原来的工作，不用回复。": "This is an automatic check by Flow's Navigator, not the user's opinion or a new task. Compare it with the task, the delivery requirements and the user's decisions. Correct any real drift first. Otherwise continue. No reply is needed.",
+  "这是 Flow 领航员的自动检查，不是用户的意见，也不是新任务。请对照任务原文、交付要求、用户决策和你的 Profile 规则自行核对：确有偏离就先纠正，没有偏离就继续原来的工作，不用回复。": "This is an automatic check by Flow's Navigator, not the user's opinion or a new task. Compare it with the task, the delivery requirements, the user's decisions and your profile's rules. Correct any real drift first. Otherwise continue. No reply is needed.",
   "这次没能检查方向：{cause}": "The direction check could not start: {cause}",
   "领航员选择的预设已移除，请在项目设置里重新选择": "Navigator's profile was removed. Choose another in the project settings",
   "本机没有节点的工作区可以参照，等本机的节点开始后再检查": "No node has a workspace on this host yet. The check starts after a node here starts",

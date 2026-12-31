@@ -138,7 +138,7 @@ export function flowAgentTools(withAgent:WithAgent) {
       return {text:"复核汇报已记录。按核对后的理解继续任务。"};
     }});
   const navigatorReport=defineAgentTool({name:"flow_navigator_report",title:"提交领航员汇报",
-    description:"Answer the check Flow sent you, once. status says how the run stands. summary tells the maintainer how far the run is, where it is stuck and what it needs from them. List a node in concerns only when it drifts from its task, delivery requirements or user decisions, or stopped with nobody left to continue it, and say what shows it. Flow passes a concern on to a node that is running. Pass an empty list when there is none.",
+    description:"Answer the check Flow sent you, once. status says how the run stands. summary tells the maintainer how far the run is, where it is stuck and what it needs from them. List a node in concerns only when it drifts from its task, delivery requirements, user decisions or its profile's rules, or stopped with nobody left to continue it, and say what shows it. Flow passes a concern on to a node that is running. Pass an empty list when there is none.",
     // A checking session that was opened before status existed still reports without it.
     input:z.object({check:positive.describe("The check number from the message."),
       status:z.enum(navigatorStatuses).optional().describe("Always pass it. attention: an agent has a problem, such as drifting from its goal. blocked: a node can't move on. normal: everything else, also when a node only waits for the user's answer, review or decision."),

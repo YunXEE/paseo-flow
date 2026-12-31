@@ -341,6 +341,40 @@ test("方向检查用选定预设的单独会话，只读；偏离提醒只送�
   await assert.rejects(call("flow_status", {}), /读取权/);
 });
 
+test("两次检查至少隔一个心跳：休眠提前结束时照常记录，不提前检查", async t => {
+  const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
+  const at = async (minutes: number) => { await f.tick(minutes * minute, profile); return [f.checks().length, f.log().entries[0].kind]; };
+  await at(0);
+  assert.deepEqual(await at(30), [1, "beat"]);
+  await f.runtime.wait(f.id("A"), 1, "用哪个分支？");
+  f.turn("A", false);
+  assert.deepEqual(await at(60), [2, "sleep"]);
+  // The user answers during the rest.
+  f.turn("A", true);
+  assert.deepEqual(await at(65), [2, "beat"]);
+  assert.equal(f.log().entries[0].resumed, true);
+  assert.deepEqual(await at(95), [3, "beat"]);
+  // The interval of the project settings counts, not a fixed half hour.
+  await f.tick(105 * minute, {...profile, navigatorMinutes:10});
+  assert.equal(f.checks().length, 4);
+});
+
+test("检查附上会话 ID、哪些 Profile 有规则，以及用 Paseo 自带工具查询的办法", async t => {
+  const f = await fixture(t, [task("A"), task("B")], ["A", "B"]), profile = {navigatorProfile:"tea"};
+  f.store.update(f.seed, run => {
+    run.profiles = [{id:"strict", name:"Strict", workspaceId:"ws", provider:"claude", model:"opus", systemPrompt:"改测试前先说明。"}, {id:"plain", name:"Plain", workspaceId:"ws", provider:"claude", model:"opus"}];
+    for (const [node, chosen] of [["A", "strict"], ["B", "plain"]]) (run.graph.nodes.find(item => item.id === node) as WorkNode).profileId = chosen;
+  });
+  await f.tick(0, profile);
+  await f.tick(30 * minute, profile);
+  const {text} = f.checks()[0];
+  assert(text.includes("会话 ID：" + f.id("A") + "，Profile「Strict」有自己的规则\n"));
+  assert(text.includes("会话 ID：" + f.id("B") + "\n"));
+  // Flow names the way to the rules and doesn't copy them into every check.
+  assert.doesNotMatch(text, /改测试前先说明/);
+  for (const line of [/get_agent_status\(agentId=会话 ID\).*systemPrompt/, /get_agent_activity\(agentId=会话 ID, limit=50\)/, /用户决策或 Profile 规则/]) assert.match(text, line);
+});
+
 test("领航员的工作区一建好，侧栏就能把它归到所属的运行", async t => {
   const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
   const listed = () => f.listed();
