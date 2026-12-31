@@ -4,6 +4,7 @@ import { test } from "node:test";
 import ts from "typescript";
 import { attachI18n, shortDate, tr, trText } from "./i18n";
 import { en } from "./i18n-en";
+import { runError } from "./run-labels";
 
 const han = /[一-鿿]/;
 const files = [...readdirSync("client").filter(f => /\.tsx?$/.test(f) && !/\.test\./.test(f) && !/^i18n/.test(f)).map(f => "client/" + f), "index.client.tsx"];
@@ -83,11 +84,28 @@ test("daemon messages are translated by template and keep names and unknown caus
     assert.equal(trText("更新运行图 · 新增 2 个节点，新增 1 条连线"), "Run graph updated · added 2 nodes, added 1 connection");
     assert.equal(trText("更新运行图 · 更新 Flow 目标，更新建议子代理"), "Run graph updated · updated the flow goal, updated suggested subagents");
     assert.equal(trText("读取项目失败。工作区目录不可用"), "Couldn't read projects. The workspace folder isn't available");
+    assert.equal(trText("阻断 · 缺少上游交付，请恢复来源"), "Blocked · An upstream delivery is missing. Restore its source");
+    assert.equal(trText("第 2 条缺少实际证据，请提供位置、数据或核对结果"), "Criterion 2 has no actual evidence. Give a location, data or a check result");
     assert.equal(trText("GitHub 合并受阻 · BLOCKED\n未解决的审查线程：2"), "GitHub merge blocked · BLOCKED\nUnresolved review threads: 2");
     assert.equal(trText("connect ECONNREFUSED 127.0.0.1:6767"), "connect ECONNREFUSED 127.0.0.1:6767");
     assert.equal(trText("某个 Agent 写的话，含逗号，也原样保留"), "某个 Agent 写的话，含逗号，也原样保留");
+    assert.equal(trText("测试通过；会话 ID：a1"), "测试通过；会话 ID：a1");
   } finally { english("zh-CN"); }
   assert.equal(trText("新增 2 个节点"), "新增 2 个节点");
+});
+
+test("a run's end error names every failure in English and stays as written in Chinese", () => {
+  const error = "结束运行时有会话或工作区没能归档，Flow 每分钟重试一次：会话 a1：主机尚未确认归档；工作区 w1：The worktree has uncommitted changes；" +
+    "工作区 w2：Stop the terminal first\nThe branch isn't merged；工作区 w3：主机尚未确认归档，请重试；会话 a2：timeout";
+  assert.equal(runError(error), error);
+  english("en");
+  try {
+    assert.equal(runError(error), "Some sessions or workspaces couldn't be archived when the run ended. Flow retries every minute: " +
+      "session a1: The host hasn't confirmed archiving; workspace w1: The worktree has uncommitted changes; " +
+      "workspace w2: Stop the terminal first\nThe branch isn't merged; workspace w3: The host hasn't confirmed archiving. Try again; session a2: timeout");
+    assert.equal(runError("工作区目录不可用"), "The workspace folder isn't available");
+    assert.equal(runError(undefined), "");
+  } finally { english("zh-CN"); }
 });
 
 test("dates follow the app language and show the year only when it differs", () => {

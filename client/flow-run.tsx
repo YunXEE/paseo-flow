@@ -26,6 +26,7 @@ import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
 import { Button, Card, Field, Group, Heading, Label, PaneBar, PaneScroll, RunBar, Tabs, firstLine, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { nodeHost, useHostRpc } from "./owner-rpc";
+import { runError } from "./run-labels";
 import { RunHosts } from "./flow-run-hosts";
 import { tr, trText } from "./i18n";
 
@@ -256,7 +257,7 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
   return <View style={{flex:1,minWidth:0,minHeight:0,backgroundColor:c.surface0}}>
     <View testID="flow-task-column" style={{flex:1,minWidth:0,minHeight:0}}>
       <RunOverview c={c} run={r} attention={attention} open={jump} toggle={kind=>setJump(jump===kind?null:kind)} close={()=>setJump(null)}
-        select={selectNode} error={queryError||r.error}/>
+        select={selectNode} error={queryError||runError(r.error)}/>
       {r.replica&&<RunHosts c={c} run={r} node={n?.id}/>}
       <Tabs c={c} items={tabs} active={attachment?null:view} onSelect={key=>pickView(key as View_)}/>
       {nodePage&&n&&s&&<>

@@ -110,6 +110,6 @@ function ExternalWebhookActions({ c, host, remote, target, source, mode, refresh
       {canCheck && <Button c={c} size="sm" tone="outline" icon="ListChecks" title={tr("核对当前检查")} disabled={check.isPending} onPress={() => check.mutate()}/>}
     </Row>}
     {check.isPending && <Label c={c} muted>{tr("正在从 GitHub 读取结果…")}</Label>}
-    {check.data && <Label c={c} muted>{check.data}</Label>}
+    {check.data && <Label c={c} muted>{trText(check.data)}</Label>}
   </>;
 }

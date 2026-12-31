@@ -115,7 +115,7 @@ export function ProjectSettings({ theme, host }: PluginSurfaceProps) {
           onValueChange={navigator => {draftMinutes("navigatorMinutes");save({navigator,...minutesOf("navigatorMinutes")});}}/>
         {minutesRow("navigatorMinutes", values.navigator, tr("心跳间隔"), tr("心跳间隔（分钟）"), "flow-navigator-minutes")}
         <SettingsSelect label={tr("检查方向的预设")} value={chosen} options={checkers} disabled={!values.navigator}
-          hint={tr("选择后，每次心跳由该预设的一个单独会话汇报进度，并检查节点是否偏离任务。运行中会话最近的输出会发给该预设的 Provider。")}
+          hint={tr("选择后，由该预设的一个单独会话汇报进度，并检查节点是否偏离任务，每个心跳间隔最多一次。进行中节点的会话最近的输出会发给该预设的 Provider。")}
           onValueChange={navigatorProfile => save({ navigatorProfile })}/>
         <SettingsSwitch label={tr("北极燕鸥图标")} value={values.navigatorIcon} disabled={!values.navigator}
           hint={tr("打开后，侧栏里的领航员用北极燕鸥图标。关掉时用所属项目的图标。")}

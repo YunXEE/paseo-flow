@@ -8,7 +8,7 @@ import {Button,Card,Field,Group,Label,useFailure,type Colors} from "./flow-ui";
 import {Deliverables} from "./flow-deliverables";
 import {SubmissionEvidence} from "./flow-node-history";
 import {nodeHost,useHostRpc} from "./owner-rpc";
-import {tr} from "./i18n";
+import {tr,trText} from "./i18n";
 
 type Props={c:Colors;run:Run;node:WorkNode;refresh:()=>Promise<unknown>};
 function useSubmit(refresh:Props["refresh"]){
@@ -92,8 +92,10 @@ function Returned({c,run,node,candidate,note}:Pick<Props,"c"|"run"|"node">&{
   candidate:NonNullable<Run["states"][string]["pendingSubmission"]>;note:string;
 }){
   const [open,toggle]=useState(false);
+  // Flow's own note follows the app language. A reason the user typed stays as it is.
+  const reason=/^交付要求已更新至 v\d+$/.test(note)?trText(note):note;
   return <>
-    <Button c={c} size="sm" tone="ghost" title={tr("退回稿 · {note}",{note})} icon={open?"ChevronUp":"ChevronDown"} onPress={()=>toggle(!open)}/>
+    <Button c={c} size="sm" tone="ghost" title={tr("退回稿 · {note}",{note:reason})} icon={open?"ChevronUp":"ChevronDown"} onPress={()=>toggle(!open)}/>
     {open&&<><Text selectable style={{color:c.foregroundMuted}}>{candidate.summary}</Text>
       <SubmissionEvidence c={c} run={run} node={node} record={{visit:candidate.visit,requirementsVersion:candidate.requirementsVersion,receipts:candidate.receipts??[],artifacts:candidate.artifacts??[]}}/></>}
   </>;

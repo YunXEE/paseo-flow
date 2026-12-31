@@ -1,7 +1,7 @@
 import { attentionLabels, type RunSummary } from "../shared/flow";
 import type { NavigatorStatus } from "../shared/flow-navigator";
 import type { RowState } from "./sidebar-status";
-import { tr, trText } from "./i18n";
+import { chinese, tr, trText } from "./i18n";
 
 /** What holds a run: the one state that holds it, or how many nodes wait or are blocked. Empty when nothing holds it. */
 export function runHold(run: RunSummary) {
@@ -18,6 +18,20 @@ export function runProgress(run: RunSummary) {
   if (run.status === "ready") return tr("路径已走完，等你结束");
   if (run.status === "closing") return tr("正在结束");
   return runHold(run) || tr("运行中");
+}
+
+/**
+ * A run's error. When a run ends, it lists every session and workspace that couldn't be archived, each with a cause
+ * from Flow or from Paseo. A cause can hold any text, so the list is taken apart only where the next failure starts.
+ */
+export function runError(error: string | undefined) {
+  const failures = /^结束运行时有会话或工作区没能归档，Flow 每分钟重试一次：([\s\S]+)$/.exec(error ?? "")?.[1];
+  if (!failures || chinese()) return trText(error);
+  return tr("结束运行时有会话或工作区没能归档，Flow 每分钟重试一次：{v}", {v:failures.replace(
+    /(^|；)(会话|工作区) ([^：；]+)：([\s\S]*?)(?=；(?:会话|工作区) [^：；]+：|$)/g, (_, gap: string, kind: string, v: string, cause: string) => {
+      const values = {v, v2:trText(cause)};
+      return (gap && "; ") + (kind === "会话" ? tr("会话 {v}：{v2}@@end", values) : tr("工作区 {v}：{v2}@@end", values));
+    })});
 }
 
 /** How 领航员 finds a run, with the sidebar status whose color it takes. */
