@@ -15,8 +15,8 @@ type Clocked = Pick<Execution, "reviewClock" | "questions" | "permissions" | "se
 /** The session started a turn. The clock goes on from where the last turn left it. */
 export function turnStarted(state: Execution, now: string) {
   if (state.session?.status !== "running") state.session = {status:"running", since:now};
-  if (state.reviewClock) pauseOrResume(state, now);
-  else state.reviewClock = {from:now, ...(waiting(state) && {paused:now})};
+  state.reviewClock ??= {from:now};
+  pauseOrResume(state, now);
 }
 /** The session ended its turn. Idle time doesn't count as work. */
 export function turnEnded(state: Execution, now: string, failed: boolean) {
@@ -48,11 +48,11 @@ export function pauseOrResume(state: Clocked, now: string) {
   state.reviewClock = {from:new Date(shifted).toISOString()};
 }
 
-export function reviewDue(run: Run, node: WorkNode, state: Execution | undefined, options: FlowOptions, here: boolean, now = Date.now()) {
+export function reviewDue(run: Run, state: Execution | undefined, options: FlowOptions, here: boolean) {
   const clock = state?.reviewClock;
   return !!(state && clock && !clock.paused && options.reviewEnabled && run.status === "active" && here &&
     state.phase === "running" && !state.archived && state.launch === "none" && state.session?.status === "running" &&
-    !waiting(state) && (now - Date.parse(clock.from)) / 60_000 >= options.reviewMinutes);
+    !waiting(state) && (Date.now() - Date.parse(clock.from)) / 60_000 >= options.reviewMinutes);
 }
 
 /** What Flow sends the session. It names itself as automatic so the agent neither restarts nor takes it as the user's. */

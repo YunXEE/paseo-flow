@@ -12,7 +12,7 @@ import { assignRound } from "./flow-contract";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { requireWorkspaceArchive } from "../shared/workspace-archive";
-import { sidebarRunGroups } from "../client/sidebar-runs";
+import { otherGroupKey, sidebarRunGroups } from "../client/sidebar-runs";
 import { currentRelay } from "../client/relay-sessions";
 
 test("workspace cleanup keeps declined archives pending on Paseo 0.22 and accepts older acknowledgements", () => {
@@ -93,7 +93,7 @@ function sidebar(host:Awaited<ReturnType<typeof fixtures>>, ...workspaces:string
     const groups=sidebarRunGroups(workspaces.map((id,order)=>({key:id,id,hostId:"mac",status:"done",order})),
       [{host:"mac",badges:badgesRpc.output.parse(host.runtime.badges())}],
       [{host:"mac",runs:flowIndex(host.runtime.store.current).runs}],{archive});
-    const rows=groups.flatMap(g=>g.rows.map(row=>[row.key,g.other?"其他工作区":row.badge?.nodeId,row.flowState?.state,
+    const rows=groups.flatMap(g=>g.rows.map(row=>[row.key,g.key===otherGroupKey?"其他工作区":row.badge?.nodeId,row.flowState?.state,
       row.relay?"接力 "+currentRelay(row.relay)?.relay?.position+"/"+row.relay.length:""]));
     if(!archive)assert(!rows.some(row=>row.includes("待归档")),"开关关闭时不能出现待归档");
     return rows;

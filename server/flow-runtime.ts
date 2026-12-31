@@ -1,6 +1,6 @@
 import { assignRound, checkCandidate, needsReview, reviewItems } from "./flow-contract";
 import { requireWorkspaceArchive } from "../shared/workspace-archive";
-import { inputsFor, inputGuidance, inputPrompt, materializeInput } from "./flow-inputs";
+import { inputsFor, inputGuidance, inputPrompt } from "./flow-inputs";
 import { validateNodeSettings, type DeliveryItem } from "../shared/flow";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -14,7 +14,7 @@ import {
   type Attachment, type Badge, type Drawing, type FlowNode, type LaunchProfile, type NativeDelivery, type Replica,
   type Message, type NodeGuidance, type Run, type RunGraphEdit, type WorkNode,
 } from "../shared/flow";
-import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, deliveryCounts, finish, makeRun, reachableNodes, recordBlock, requireBlocked, retry, validateCurrent } from "./flow-engine";
+import { alreadyAppliedRunIncrement, append, applyRunIncrement, attachSuccessor, checkSuccessor, deliveryCounts, finish, makeRun, recordBlock, requireBlocked, retry, validateCurrent } from "./flow-engine";
 import { FlowStore } from "./flow-store";
 import { FlowExchange } from "./flow-exchange";
 import { Navigator } from "./flow-navigator";
@@ -32,9 +32,10 @@ import type { ExternalDelivery } from "../shared/external-webhook";
 import { ExternalWebhookReceiver, webhookPath } from "./external-webhook";
 import { decideExternal, type HookNode, type ReadCheck } from "./flow-external-decision";
 import { readGitHubCheck, type GitHubCheck } from "./flow-github";
-import { archiveChanges, recordView, requireReview, settleArchives, takenOver } from "./flow-delivery-review";
+import { archiveChanges, awaitsView, recordView, requireReview, settleArchives } from "./flow-delivery-review";
 import { existingWorkspace, markRelayBadges, relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
 import { maxDeclaredPaths, scopePath, type Claim } from "../shared/flow";
+import { errorText } from "../shared/error-text";
 import { defaultFlowOptions, type FlowOptions } from "../shared/flow-settings";
 import { workspaceTitle } from "../shared/flow-title";
 import { navigatorName } from "../shared/flow-navigator";
@@ -45,7 +46,7 @@ import { autoReviewReportSchema, broadcastTarget, canMentionAll, chatMembers, no
 import { pauseOrResume, recordReviewReport, recordReviewRequest, restartReview, reviewDue, reviewPrompt, turnEnded, turnStarted, typedAt, typedByUser } from "./flow-auto-review";
 import { appendWorkerContext, hasUnrecordedNativeDelivery } from "./flow-worker-context";
 import { evaluatePullRequest, githubPullRequests, type PullRequestService } from "./flow-pr";
-import { addressedTo, appendDecisions, chatAddress, decisionLine, hasHumanGate, pendingMention } from "./flow-collaboration";
+import { addressedTo, appendDecisions, chatAddress, decisionLine, pendingMention } from "./flow-collaboration";
 
 type WorkerStart = { agent: string; job:RemoteJob; source:NonNullable<Run["remoteSource"]> };
 
@@ -62,7 +63,10 @@ function updateWorkerDecisions(run:Run, job:RemoteJob) {
   source.decisionRevision=version;
 }
 
-function errorText(e: unknown) {return e instanceof Error?e.message:String(e);}
+/** Whether a session is this node's by its labels. One without Flow's labels passes: the node's state names it, and nothing says otherwise. */
+function belongsTo(labels: Record<string,string> | undefined, run: string, node: string) {
+  return (!labels?.["flow.run"] || labels["flow.run"]===run) && (!labels?.["flow.node"] || labels["flow.node"]===node);
+}
 function chatReference(message: Message) {
   const local = "#" + message.seq;
   return message.originSeq === undefined ? local : local + "（原群 #" + message.originSeq + "）";
@@ -180,7 +184,7 @@ export class FlowRuntime {
   }
   /** An RPC's client belongs only to its own async call chain, including time spent waiting for a run lock. */
   asCaller<T>(api: PaseoApi, run: () => T): T {
-    if (!this.backgroundApi) this.attach(api);
+    this.attach(api);
     return this.caller.run(api,run);
   }
   dispose() { if (this.timer) clearInterval(this.timer); this.webhook.dispose(); this.exchange.dispose(); }
@@ -262,9 +266,8 @@ export class FlowRuntime {
   private requireHome(run: Run) {
     if (!isHomeCopy(run)) throw Error("请在发起本次运行的主机 "+run.replica!.home+" 上修改运行图");
   }
-  /** Runs a change of 领航员 in turn with everything else that works on the run. */
-  exclusive<T>(id: string, fn:()=>Promise<T>) { return this.locked(id,fn); }
-  private async locked<T>(id: string, fn:()=>Promise<T>): Promise<T> {
+  /** Runs `fn` in turn with everything else that takes the same lock. A run's ID locks the run. */
+  async locked<T>(id: string, fn:()=>Promise<T>): Promise<T> {
     const p=(this.locks.get(id)??Promise.resolve()).catch(()=>{}).then(fn);
     this.locks.set(id,p);
     try { return await p; } finally { if (this.locks.get(id)===p) this.locks.delete(id); }
@@ -276,8 +279,8 @@ export class FlowRuntime {
       await this.reconcileNativeArchives();
       // Runs stored by an earlier version settle 待归档 the way this one does.
       for (const run of this.store.current.runs)
-        if ((run.status==="active"||run.status==="ready") && archiveChanges(run,reachableNodes(run)).length)
-          this.store.update(run.id,current=>settleArchives(current,reachableNodes(current)));
+        if ((run.status==="active"||run.status==="ready") && archiveChanges(run).length)
+          this.store.update(run.id,settleArchives);
       await Promise.all(this.store.current.runs.filter(r=>r.status==="active"||r.status==="closing"||r.messages.some(m=>m.pendingTimelineAgent)||
         r.graph.nodes.some(n=>n.kind==="agent" && r.messages.some(m=>awaitsMention(r,m,n))) ||
         Object.values(r.states).some(state=>state.pullRequest?.cleanup==="pending")||
@@ -859,7 +862,7 @@ export class FlowRuntime {
     });
   }
 
-  /** The node session's answer to a 节点复核. It records a card and counts as a Flow call; the node keeps working. */
+  /** The node session's answer to a 节点复核. It records a card and restarts the review clock. The node keeps working. */
   async reviewReport(agent:string,visit:number,review:number,report:AutoReviewReport) {
     const a=this.required(agent);
     const parsed=autoReviewReportSchema.parse(report);
@@ -889,21 +892,11 @@ export class FlowRuntime {
     throw Error("预览不属于本次运行");
   }
 
-  readOverview(agent:string) {
-    const {run}=this.required(agent);
-    const {goal,suggestedSubagents}=this.store.run(run).graph;
-    return {goal:goal??"",...(suggestedSubagents?.length && {suggestedSubagents:structuredClone(suggestedSubagents)})};
-  }
-
-  private directInputs(agent:string,visit:number) {
+  async readInputs(agent:string,visit:number,key?:string) {
     const a=this.required(agent);
     const run=this.store.run(a.run);
     if (run.states[a.node].visit!==visit || visit<=0) throw Error("当前会话没有其他轮次的交付权，不能读取其直接上游");
-    return {run,inputs:inputsFor(run,a.node)};
-  }
-
-  async readInputs(agent:string,visit:number,key?:string) {
-    const {run,inputs}=this.directInputs(agent,visit);
+    const inputs=inputsFor(run,a.node);
     const selected=key===undefined?inputs:inputs.filter(i=>i.key===key);
     if(!selected.length && key!==undefined)throw Error("交付引用不属于本轮直接上游");
     // Old templates stop at more=false. No cursor is created or consumed.
@@ -916,17 +909,6 @@ export class FlowRuntime {
         unavailable:kind==="lfs"?"仅有 LFS 指针":!local && r.source?"原件在另一台主机":kind==="file"?"缺少原件":undefined,
         receipt:key?r:undefined};
     })};
-  }
-
-  async readInputFile(agent:string,visit:number,fileRef:string) {
-    const {run,inputs}=this.directInputs(agent,visit);
-    const entry=inputs.find(i=>i.key===fileRef);
-    if(!entry)throw Error("交付引用不属于本轮直接上游");
-    if(!runsHere(run,entry.source))throw Error("原件在另一台主机，尚未同步");
-    const base=entry.receipt.source?.kind==="git"?await this.workspaceDirectory(run,entry.source):"";
-    const file=await materializeInput(this.store.evidenceDirectory,base,entry.receipt);
-    if(!this.directInputs(agent,visit).inputs.some(i=>i.key===fileRef))throw Error("上游交付已变化，请重新查询");
-    return file;
   }
 
   async respond(id:string,node:string,visit:number,kind:"answer"|"return",token?:string,note?:string) {
@@ -1191,8 +1173,7 @@ export class FlowRuntime {
       const handle=this.api!.agents.ref(agent),record=(await handle.refresh())?.agent;
       // A node blocked while it was starting may have no session yet.
       if(record && !record.archivedAt){
-        const labels=record.labels??{};
-        if((labels["flow.run"]??id)!==id || (labels["flow.node"]??node)!==node)throw Error("会话的归属与本次运行不符");
+        if(!belongsTo(record.labels,id,node))throw Error("会话的归属与本次运行不符");
         if(!(await handle.archive()).archivedAt)throw Error("主机尚未确认归档，请重试");
       }
       this.store.update(id,r=>{
@@ -1594,7 +1575,7 @@ export class FlowRuntime {
     const seen=await handle.refresh();
     if (seen?.agent.archivedAt) throw Error("绑定会话已经归档");
     if (!seen) {
-      let workspaceId=existingWorkspace(r,n) ?? (n.relay ? relayWorkspace(r,n) : undefined);
+      let workspaceId=n.relay && !s.workspaceId ? relayWorkspace(r,n) : existingWorkspace(r,n);
       if (!workspaceId && n.worktree) {
         workspaceId=await this.createWorktree(r,n,n.worktree);
       } else if (!workspaceId && n.checkout && !r.remoteSource) {
@@ -1780,7 +1761,7 @@ export class FlowRuntime {
     const working=runsHere(r,n) && r.status==="active" && s.phase==="running";
     if(working && !s.lastInteractionAt)this.store.update(id,v=>{v.states[n.id].lastInteractionAt=new Date().toISOString();});
     const scan=working && Date.now()-(this.questionScans.get(s.agentId)??0)>60_000;
-    const overdue=reviewDue(r,n,s,this.runOptions(r),runsHere(r,n));
+    const overdue=reviewDue(r,s,this.runOptions(r),runsHere(r,n));
     if(!messages.length && !overdue && !scan)return;
     const api=this.api!;
     const remote=n.remote && !r.replica ? await api.hosts.client(n.remote.hostId) : undefined;
@@ -1793,7 +1774,7 @@ export class FlowRuntime {
           this.nativeQuestion(s.agentId,q.id,nativeQuestionText(q));
         this.reconcileSession(id,n.id,s.agentId,current.agent);
         const live=this.store.run(id);
-        if(!messages.length && !reviewDue(live,n,live.states[n.id],this.runOptions(live),runsHere(live,n)))return;
+        if(!messages.length && !reviewDue(live,live.states[n.id],this.runOptions(live),runsHere(live,n)))return;
       }
       if(current?.agent.archivedAt){this.noteNativeArchive(s.agentId);if(messages.length)skip(messages);return;}
       if(!current || (!messages.length && !["idle","running"].includes(current.agent.status)))return;
@@ -1831,7 +1812,7 @@ export class FlowRuntime {
         if(typed)this.store.update(id,v=>{if(v.states[n.id].agentId===s.agentId)typedAt(v.states[n.id],typed);},true);
         // A permission request, a user message or a settings change may have arrived while we read the session.
         const live=this.store.run(id),state=live.states[n.id],options=this.runOptions(live);
-        if (!reviewDue(live,n,state,options,runsHere(live,n)) || state.agentId!==s.agentId || state.visit!==s.visit) return;
+        if (!reviewDue(live,state,options,runsHere(live,n)) || state.agentId!==s.agentId || state.visit!==s.visit) return;
         const review=(state.reviews??0)+1;
         await h.send(reviewPrompt(live,n,state,review,options.reviewMinutes),
           {messageId:messageId(id+"/review/"+s.agentId+"/"+s.visit+"/"+review),activeTurnBehavior:"steer"});
@@ -1983,9 +1964,7 @@ export class FlowRuntime {
       try {
         const record = (await this.api!.agents.ref(agent).refresh())?.agent;
         if (!record) this.checkedNativeArchives.delete(agent);
-        else if (record.id === agent && record.archivedAt &&
-            (!record.labels?.["flow.run"] || record.labels["flow.run"] === run.id) &&
-            (!record.labels?.["flow.node"] || record.labels["flow.node"] === node.id)) this.noteNativeArchive(agent);
+        else if (record.id === agent && record.archivedAt && belongsTo(record.labels, run.id, node.id)) this.noteNativeArchive(agent);
       } catch { this.checkedNativeArchives.delete(agent); }
     }
   }
@@ -2005,7 +1984,7 @@ export class FlowRuntime {
         const activity=sessionActivity(s,n.kind);
         rows.push({agent:s.agentId,node:n.name,nodeId:n.id,visit:review?.visit??s.visit,tag:r.graph.name,run:r.remoteSource?.run??r.id,
           ...(r.remoteSource&&{originHost:r.remoteSource.host}),round:s.rounds?.at(-1)?.round??Math.max(1,rounds.get(n.id)??0),phase:s.questions?.length?"waiting":s.phase,workspace,...(s.ownWorkspace&&{ownWorkspace:true}),...(createdFor!==undefined&&{createdFor}),
-          ...(pending&&{pendingArchive:true}), ...(review&&!review.viewed&&review.archive!=="archived"&&!takenOver(r,n,review.visit)&&{unviewed:true}),
+          ...(pending&&{pendingArchive:true}), ...(review&&awaitsView(r,n,review)&&{unviewed:true}),
           action:gate?gate.name:action==="blocked"?"查看阻断":action==="reply"?"请在 Paseo 原会话回复":action?attentionLabels[action]:"",
           ...(action&&action!=="blocked"&&{waitingFor:action}),
           ...((activity==="idle"||activity==="input"||activity==="error")&&{activity})});
@@ -2109,7 +2088,7 @@ export class FlowRuntime {
         if (node.kind !== "agent" || !runsHere(run,node) || (run.states[node.id].workspaceId??node.workspaceId) !== workspace) continue;
         const state = run.states[node.id];
         const review = deliveryReview(run, node.id) ?? state.review;
-        if (review && !review.viewed && review.archive !== "archived" && !state.archived && !takenOver(run, node, review.visit))
+        if (review && !state.archived && awaitsView(run, node, review))
           throw Error("「"+node.name+"」还有未查看的交付，请先打开该节点的交付记录");
         if (run.status === "closed" && review && review.visit < state.visit && !state.archived && state.agentId) {
           const record = (await this.api!.agents.ref(state.agentId).refresh())?.agent;
@@ -2164,8 +2143,7 @@ export class FlowRuntime {
       const handle = this.api!.agents.ref(agent);
       const record = (await handle.refresh())?.agent;
       if (!record) throw Error("主机未返回节点会话，尚未确认归档");
-      if ((record.labels?.["flow.run"] && record.labels["flow.run"] !== id) ||
-          (record.labels?.["flow.node"] && record.labels["flow.node"] !== node)) throw Error("会话的归属与本次运行不符");
+      if (!belongsTo(record.labels, id, node)) throw Error("会话的归属与本次运行不符");
       if (!record.archivedAt) {
         if (record.status === "running" || record.status === "initializing") {
           if (!manual) return;

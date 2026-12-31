@@ -1,4 +1,4 @@
-import { arrivalsInFlight, drawingEntries, deliveryReview, isWaitingForJoin, joinWaitReason, outputTargets, ownsNode, type DeliveryReview, type Execution, type FlowNode, type Handoff, type OutputPort, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
+import { arrivalsInFlight, drawingEntries, deliveryReview, isWaitingForJoin, joinWaitReason, outputTargets, ownsNode, reachableNodes, type DeliveryReview, type Execution, type FlowNode, type Handoff, type OutputPort, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { forwardPredecessors } from "../shared/flow-topology";
 import { existingWorkspace } from "./flow-relay";
 
@@ -76,8 +76,9 @@ function workspacesInUse(run: Run, reachable: ReadonlySet<string>): Set<string> 
  * workspace they worked in, otherwise not. This is the only place that decides it. Sessions stay open until the run ends;
  * the user may archive a 待归档 session earlier.
  */
-export function archiveChanges(run: Run, reachable: ReadonlySet<string>) {
+export function archiveChanges(run: Run) {
   const changes: [string, DeliveryReview][] = [];
+  const reachable = reachableNodes(run);
   const used = workspacesInUse(run, reachable);
   for (const node of run.graph.nodes) {
     if (node.kind !== "agent" || !ownsNode(run, node.id)) continue;
@@ -91,21 +92,25 @@ export function archiveChanges(run: Run, reachable: ReadonlySet<string>) {
   return changes;
 }
 
-export function settleArchives(run: Run, reachable: ReadonlySet<string>) {
-  for (const [id, review] of archiveChanges(run, reachable)) run.states[id].review = review;
+export function settleArchives(run: Run) {
+  for (const [id, review] of archiveChanges(run)) run.states[id].review = review;
 }
 
 /**
  * Whether a later node went on from this delivery in the same workspace. The later node's own delivery is then the one to
  * look at, so a relay asks for one look at its end instead of one per session.
  */
-export function takenOver(run: Run, node: WorkNode, visit: number): boolean {
+function takenOver(run: Run, node: WorkNode, visit: number): boolean {
   const workspace = existingWorkspace(run, node);
   return !!workspace && run.graph.nodes.some(next => {
     const state = run.states[next.id];
     return next.kind === "agent" && next.id !== node.id && !!state.agentId && state.handoff?.agents[node.id] === visit &&
       existingWorkspace(run, next) === workspace;
   });
+}
+/** Whether the user has yet to look at this delivery. Its row reads 待查看 until then, and its workspace can't be archived. */
+export function awaitsView(run: Run, node: WorkNode, review: DeliveryReview): boolean {
+  return !review.viewed && review.archive !== "archived" && !takenOver(run, node, review.visit);
 }
 
 type HistoricalLink = RunGraphEdit["links"][number];

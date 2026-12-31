@@ -6,7 +6,6 @@ import { appendRunNode, applyRunGraph, badgesRpc, catalogRpc, gitBranchesRpc, pr
 import { registerAgentTools } from "./flow-agent-tools";
 import { flowRpc } from "./flow-rpc";
 import { registerExchange } from "./flow-exchange-rpc";
-export { flowChatPage } from "./flow-queries";
 import { FlowRuntime, nativeQuestionText } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { contributeDeveloper } from "./flow-developer-entry";
@@ -80,7 +79,7 @@ export function contributeFlow(server: PluginServerContext, store = new FlowStor
   }));
   const withAgent=(id:string,api:PaseoApi)=>{
     const owner=worker.flow.find(id)||worker.flow.reader(id)?worker.flow:flow;
-    if (!service) owner.attach(api);
+    owner.attach(api);
     return owner;
   };
   rpc(remotePendingRpc,({origin})=>{
@@ -90,19 +89,19 @@ export function contributeFlow(server: PluginServerContext, store = new FlowStor
   rpc(remoteResultRpc,({identity,hostId,result})=>flow.receiveRemoteResult(identity,hostId,result));
   rpc(remoteArtifactRpc,({run,sha,offset})=>worker.artifact(run,sha,offset));
   server.handle(remoteArchiveRpc,(remote,{paseo})=>worker.archive(remote,paseo));
-  rpc(remoteArchiveResultRpc,(remote)=>flow.receiveRemoteArchive(remote));
+  rpc(remoteArchiveResultRpc,remote=>flow.receiveRemoteArchive(remote));
   contributeDeveloper(server,flow);
   rpc(peerInfoRpc,()=>flow.peerInfo());
   rpc(replicaPullRpc,({peers})=>flow.replicaPull(peers));
-  rpc(replicaPushRpc,(payload)=>flow.receiveReplica(payload));
+  rpc(replicaPushRpc,payload=>flow.receiveReplica(payload));
   rpc(replicaAckRpc,({run,peer,hash,journal})=>flow.acknowledgeReplica(run,peer,hash,journal));
   rpc(profilesRpc,(_,paseo)=>profileChoices(paseo));
   rpc(workspaceSkillsRpc,(scope,paseo)=>workspaceSkills(paseo,scope));
   rpc(catalogRpc,(_,paseo)=>workspaceCatalog(paseo));
   rpc(projectWorktreesRpc,({projectId})=>flow.projectWorktrees(projectId));
-  rpc(gitBranchesRpc,(source)=>flow.gitBranches(source));
+  rpc(gitBranchesRpc,source=>flow.gitBranches(source));
   rpc(listFlows,({project,version})=>flowIndex(flow.store.current,project,version??1,run=>flow.navigator.summary(run)));
-  rpc(saveFlow,(graph)=>flow.save(graph));
+  rpc(saveFlow,graph=>flow.save(graph));
   rpc(deleteFlow,({flow:id,revision})=>flow.deleteTemplate(id,revision));
   rpc(clearFlowCache,()=>flow.clearCache());
   rpc(startFlow,async({flow:id,revision,request,hosts})=>({id:await flow.start(id,revision,request,undefined,hosts)}));
@@ -111,22 +110,22 @@ export function contributeFlow(server: PluginServerContext, store = new FlowStor
   rpc(appendRunNode,async({run,source,port,node})=>({node:await flow.appendNode(run,{source,port},node)}));
   rpc(applyRunGraph,async({run,...edit})=>({run:await flow.applyGraph(run,edit)}));
   rpc(artifactRpc,({run,sha,offset})=>flow.artifact(run,sha,offset));
-  rpc(reviseDelivery,async(i)=>{
+  rpc(reviseDelivery,async i=>{
     await flow.revise(i.run,i.node,i.visit,i.version,i.items,i.candidate);
     return true;
   });
-  rpc(humanAction,async(i)=>{
+  rpc(humanAction,async i=>{
     if(i.action==="accept") await flow.confirmSubmission(i.run,i.node,i.visit,i.submissionId);
     else if(i.action==="answer"||i.action==="return")await flow.respond(i.run,i.node,i.visit,i.action,i.submissionId,i.suggestion);
     else if(i.action==="reset")await flow.resetSession(i.run,i.node,i.visit,i.suggestion);
     else await flow.action(i.run,i.node,i.visit,i.action,i.suggestion,i.waitForDispatch);
     return true;
   });
-  rpc(updateDecision,async(i)=>{
+  rpc(updateDecision,async i=>{
     await flow.editDecision(i.run,i.action,i.id,i.text,i.expectedText);
     return true;
   });
-  rpc(setBroadcastPermission,async(i)=>{
+  rpc(setBroadcastPermission,async i=>{
     await flow.setBroadcastPermission(i.run,i.node,i.allowed);
     return true;
   });

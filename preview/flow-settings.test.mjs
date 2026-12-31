@@ -61,8 +61,10 @@ function mount(t,component){
     flushSync(()=>n.dispatchEvent(Object.assign(new window.Event(event,{bubbles:true}),{altKey:false})));
   }
   const input=(name,value)=>{field(name).value=value;fire(name,"input");};
+  // Lets answers from the host arrive, then draws what they changed.
+  async function settle(){for(let i=0;i<3;i++)await new Promise(r=>setImmediate(r));render();}
   render();
-  return {field,render,input,fire,click:name=>fire(name,"click"),doc};
+  return {field,render,settle,input,fire,click:name=>fire(name,"click"),doc};
 }
 test("编辑通用设置后，可按优先级使用建议预设。取消、移除和重开保留各自的用途",t=>{
   let graph={id:"g",name:"Test",entry:null,nodes:[],revision:1};
@@ -109,8 +111,7 @@ test("领航员默认关闭，间隔只收正整数，可选检查方向的预�
   rpc=async()=>[{id:"tea",name:"Lemon Tea",provider:"codex"}];
   settings={status:"ready",values:{...defaultFlowOptions,navigatorProfile:"gone"},revision:1,saving:false,
     async save(values){settings.values=values;settings.revision++;return true;}};
-  const {doc,input,fire,field,render,click}=mount(t,()=>h(ProjectSettings,{theme:{colors:c},host:{id:"local"}}));
-  const settle=async()=>{for(let i=0;i<3;i++)await new Promise(r=>setImmediate(r));render();};
+  const {doc,input,fire,field,settle,click}=mount(t,()=>h(ProjectSettings,{theme:{colors:c},host:{id:"local"}}));
   const name="心跳间隔（分钟）";
   await settle();
   assert.equal(field(name).value,"30");assert(field(name).disabled);
@@ -137,10 +138,9 @@ test("领航日志从新到旧列出心跳、动作和汇报，点节点名可�
     {at,kind:"sleep",done:1,total:3,check:2,missed:1,rest:{kind:"quota",nodes:["a"],until:at},
       nodes:[{id:"a",name:"实现",state:"quota",until:at,error:"You've hit your 5-hour limit"}],quota:[{name:"Claude",window:"5h",remaining:0,resetsAt:at}]},
     {at,kind:"beat",resumed:true,done:1,total:3,nodes:[{id:"b",name:"审查",state:"reply",host:"PC"}],actions:["「实现」额度恢复，已叫醒会话继续"],problem:"这次没能检查方向：主机忙"}];
-  rpc=async(contract,input)=>{asked.push([contract.name,input]);return {entries,more:asked.length===1,enabled:true,minutes:30,checks:false,asleep:{kind:"quota",nodes:["a"],until:at,since:at}};};
+  rpc=async(contract,input)=>{asked.push([contract.name,input]);return {entries,more:asked.length===1,enabled:true,checks:false,asleep:{kind:"quota",nodes:["a"],until:at,since:at}};};
   const run={id:"r",status:"active",navigator:{beatAt:at},graph:{nodes:[{id:"a",name:"实现"},{id:"b",name:"审查"}]}};
-  const {doc,render,click}=mount(t,()=>h(RunNavigator,{c,host:"Mac",run,visible:true,select:id=>picked.push(id)}));
-  const settle=async()=>{for(let i=0;i<3;i++)await new Promise(r=>setImmediate(r));render();};
+  const {doc,settle,click}=mount(t,()=>h(RunNavigator,{c,host:"Mac",run,visible:true,select:id=>picked.push(id)}));
   await settle();
   assert.deepEqual(asked,[["flow.navigator-log",{run:"r",limit:40}]]);
   assert.deepEqual([...doc.querySelectorAll('[data-testid^="flow-navigator-"]')].map(n=>n.getAttribute("data-testid").slice(15)),["report","sleep","beat"]);
@@ -156,11 +156,10 @@ test("领航日志的汇报标明当时的状态；没有偏离但需要注意�
   t.after(()=>{rpc=async()=>[];});
   const report=(check,status,concerns=[])=>({at:"2026-12-30T0"+check+":00:00.000Z",kind:"report",check,status,report:{summary:"进展 "+check,concerns}});
   const entries=[report(5,"blocked",[{node:"a",concern:"停下后没有人会继续"}]),report(4,"blocked"),report(3,"attention"),report(2,"normal"),report(1)];
-  rpc=async()=>({entries,more:false,enabled:true,minutes:30,checks:true});
+  rpc=async()=>({entries,more:false,enabled:true,checks:true});
   const run={id:"r",status:"active",navigator:{},graph:{nodes:[{id:"a",name:"实现"}]}};
-  const {doc,render}=mount(t,()=>h(RunNavigator,{c,host:"Mac",run,visible:true,select(){}}));
-  for(let i=0;i<3;i++)await new Promise(r=>setImmediate(r));
-  render();
+  const {doc,settle}=mount(t,()=>h(RunNavigator,{c,host:"Mac",run,visible:true,select(){}}));
+  await settle();
   const words=[...doc.querySelectorAll('[data-testid="flow-navigator-report"]')].map(card=>
     [/阻断|需要注意|正常/.exec(card.textContent)?.[0],/没有发现偏离/.test(card.textContent)]);
   assert.deepEqual(words,[["阻断",false],["阻断",true],["需要注意",false],["正常",true],[undefined,true]]);
@@ -247,7 +246,7 @@ test("群聊从完整历史检索内容或作者，定位自动展开，返回�
 
 test("模板和运行页共用一行页头：返回库在前，名称居中，操作在同一行末尾",t=>{
   let backs=0;
-  const graph={id:"g",name:"CoCoFlow 0.4.12",revision:29,entry:null,nodes:[]};
+  const graph={id:"g",name:"示例 1.0",revision:29,entry:null,nodes:[]};
   const profiles={choices:[],loading:false,refresh:()=>{}};
   const {doc,click}=mount(t,()=>h(FlowEditor,{c,host:"h",drawing:graph,update:()=>{},workspaces:[],profiles,dirty:false,saving:false,onSave:()=>{},
     onBack:()=>backs++,notices:h("p",{"data-testid":"notice"},"草稿提示"),actions:h("button",{"aria-label":"运行此 Flow"},"运行此 Flow")}));
@@ -255,11 +254,11 @@ test("模板和运行页共用一行页头：返回库在前，名称居中，�
   assert.equal(headers.length,1);
   const order=[...headers[0].querySelectorAll('[aria-label]')].map(n=>n.getAttribute("aria-label"));
   assert.deepEqual(order.filter(l=>["返回库","重命名 Flow","通用设置","运行此 Flow"].includes(l)),["返回库","重命名 Flow","通用设置","运行此 Flow"]);
-  assert.match(headers[0].textContent,/CoCoFlow 0\.4\.12/);
+  assert.match(headers[0].textContent,/示例 1\.0/);
   // The notices sit under the header, and nothing else repeats the name or 返回库.
   assert.equal(headers[0].nextElementSibling.getAttribute("data-testid"),"notice");
   assert.equal(doc.querySelectorAll('[aria-label="返回库"]').length,1);
-  assert.equal(doc.body.textContent.split("CoCoFlow 0.4.12").length,2);
+  assert.equal(doc.body.textContent.split("示例 1.0").length,2);
   click("返回库");assert.equal(backs,1);
 });
 

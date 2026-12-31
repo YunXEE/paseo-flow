@@ -54,8 +54,7 @@ function derive(colors: Colors) {
     hover:native.surfaceSidebarHover ?? surface(sidebar,ink,dim ? 1.11 : 1.15),
     raised:native.surface3 ?? raised ?? surface(page,ink,fill),
     highlight:surface(page,ink,1.11),
-    outline:border(page,ink,dim ? 1.16 : 1.20), focus:border(page,ink,dim ? 1.36 : 1.44),
-    node:colors.statusWarning };
+    outline:border(page,ink,dim ? 1.16 : 1.20), focus:border(page,ink,dim ? 1.36 : 1.44) };
 }
 
 const paletteCache = new WeakMap<Colors, ReturnType<typeof derive>>();

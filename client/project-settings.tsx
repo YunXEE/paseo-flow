@@ -25,7 +25,7 @@ export function ProjectSettings({ theme, host }: PluginSurfaceProps) {
   const toast = useToast(), writing = useRef(false);
   const [drafts, setDrafts] = useState<Partial<Record<MinutesKey, string>>>({});
   const readProfiles = useRpc(profilesRpc);
-  const profiles = useQuery({queryKey:["flow-settings-profiles", host.id], queryFn:() => readProfiles({}), retry:false, staleTime:10_000});
+  const profiles = useQuery({queryKey:["flow-native-profiles", host.id], queryFn:() => readProfiles({}), retry:false, staleTime:10_000});
   const c = theme.colors;
 
   // Blurring the minutes field and pressing a switch can be one gesture. Preserve

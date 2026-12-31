@@ -9,7 +9,7 @@ import { listFlows, type Drawing, type FlowNode, type Replica, type WorkNode } f
 import { replicaPayloadSchema } from "../shared/flow-replica";
 import { defaultFlowOptions, flowOptionsSchema, type FlowOptions } from "../shared/flow-settings";
 import { flowAgentTools, registerAgentTools } from "./flow-agent-tools";
-import { append, flowIndex, makeRun } from "./flow-engine";
+import { flowIndex, makeRun } from "./flow-engine";
 import { navigatorStatus, restFor, spentWindows, stopPlan, watchedNodes } from "./flow-navigator";
 import { receiveReplica, replicaUpdate } from "./flow-replica";
 import { FlowRuntime } from "./flow-runtime";
@@ -92,10 +92,17 @@ async function fixture(t: TestContext, nodes: FlowNode[], entries = [nodes[0].id
   const said = () => run().messages.filter(message => message.by === "领航员").map(message => [message.node, message.text] as const);
   const wakes = () => sent.filter(message => message.text.startsWith("Flow 领航员自动叫醒"));
   const checks = () => sent.filter(message => message.text.startsWith("Flow 领航员 · 第"));
+  /** Calls one of Flow's tools as this session. */
+  const call = async (who: string, name: string, input: unknown) => {
+    const tools = flowAgentTools(() => runtime), tool = [...tools.navigator, ...tools.all].find(item => item.name === name)!;
+    return (await tool.execute(tool.input.parse(input), {agent:{id:who, parentAgentId:null, workspaceId:"workspace-1"}, paseo:api, signal:new AbortController().signal} as unknown as AgentToolContext)).text!;
+  };
   await pump();
   for (const node of nodes) if (run().states[node.id].agentId && run().states[node.id].launch === "none" && run().states[node.id].phase === "running") turn(node.id, true);
-  return {runtime, store, api, run, id, pump, tick, use, listed, log, fail, turn, said, wakes, checks, session, sessions, sent, world, workspaces, opened, granted, archived, start, seed:seed.id, directory};
+  return {runtime, store, api, run, id, pump, tick, use, listed, log, fail, turn, said, wakes, checks, call, session, sent, world, workspaces, opened, granted, archived, start, seed:seed.id, directory};
 }
+/** Host B's copy of a run that host A started: A runs x, B runs y. */
+const onB = (): Replica => ({home:"A", self:"B", hosts:["A", "B"], owners:{x:"A", y:"B"}, graphRevision:0, crossings:[], applied:[], peers:{}});
 
 test("领航员默认关闭：不写日志，也不叫醒会话", async t => {
   assert.equal(defaultFlowOptions.navigator, false);
@@ -296,11 +303,7 @@ test("方向检查用选定预设的单独会话，只读；偏离提醒只送�
   assert.doesNotMatch(asked.text, /旧的输出/);
   assert.equal(f.log().entries[0].check, 1);
 
-  const tools = flowAgentTools(() => f.runtime);
-  const call = async (name: string, input: unknown, who = navigator) => {
-    const tool = [...tools.navigator, ...tools.all].find(item => item.name === name)!;
-    return (await tool.execute(tool.input.parse(input), {agent:{id:who, parentAgentId:null, workspaceId:"workspace-1"}, paseo:f.api, signal:new AbortController().signal} as unknown as AgentToolContext)).text!;
-  };
+  const call = (name: string, input: unknown, who = navigator) => f.call(who, name, input);
   assert.deepEqual(JSON.parse(await call("flow_status", {})).nodes.map((node: {node: string; canSubmit: boolean}) => [node.node, node.canSubmit]), [["A", false], ["B", false]]);
   assert.equal(JSON.parse(await call("flow_read_node", {node:"A"})).task, "完成 A");
   await assert.rejects(call("flow_read_node", {}), /请指定节点/);
@@ -377,7 +380,7 @@ test("检查附上会话 ID、哪些 Profile 有规则，以及用 Paseo 自带�
 
 test("领航员的工作区一建好，侧栏就能把它归到所属的运行", async t => {
   const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
-  const listed = () => f.listed();
+  const {listed} = f;
   await f.tick(0, profile);
   assert.equal(listed(), undefined);
   // Clients read the list again only when told. The session starts after its workspace, so this comes before it.
@@ -452,9 +455,7 @@ test("领航员自己报告状态：偏离至少是需要注意；报告的阻�
   let check = 0;
   const report = async (input: object) => {
     await f.tick(++check * 30 * minute, profile);
-    const tool = flowAgentTools(() => f.runtime).navigator.find(item => item.name === "flow_navigator_report")!;
-    const context = {agent:{id:f.opened[0].agentId, parentAgentId:null, workspaceId:"workspace-1"}, paseo:f.api, signal:new AbortController().signal} as unknown as AgentToolContext;
-    await tool.execute(tool.input.parse({check, summary:"进展", concerns:[], ...input}), context);
+    await f.call(f.opened[0].agentId, "flow_navigator_report", {check, summary:"进展", concerns:[], ...input});
     assert.equal(f.listed()?.checks, check);
     return [status(), f.log().entries[0].status];
   };
@@ -527,8 +528,7 @@ test("领航员自己不能检查时是阻断：会话出错或预设已移除�
 });
 
 test("多主机运行只由发起主机写日志，每台主机只叫醒自己的会话", async t => {
-  const replica: Replica = {home:"A", self:"B", hosts:["A", "B"], owners:{x:"A", y:"B"}, graphRevision:0, crossings:[], applied:[], peers:{}};
-  const f = await fixture(t, [task("x"), task("y")], ["x", "y"], replica);
+  const f = await fixture(t, [task("x"), task("y")], ["x", "y"], onB());
   f.store.update(f.seed, run => {
     Object.assign(run.states.x, {phase:"running", visit:1, launch:"none", agentId:"on-A", session:{status:"error", since:new Date().toISOString()}});
   });
@@ -541,8 +541,7 @@ test("多主机运行只由发起主机写日志，每台主机只叫醒自己�
 });
 
 test("别的主机上的节点额度用完，或反复出错已交给用户时，发起主机同样显示阻断", async t => {
-  const replica: Replica = {home:"A", self:"B", hosts:["A", "B"], owners:{x:"A", y:"B"}, graphRevision:0, crossings:[], applied:[], peers:{}};
-  const f = await fixture(t, [task("x"), task("y")], ["x", "y"], replica);
+  const f = await fixture(t, [task("x"), task("y")], ["x", "y"], onB());
   // A started the run and shows 领航员. Only B plans the wakes of y, so A goes by what B sends.
   const home = structuredClone(f.run());
   home.replica!.self = "A";

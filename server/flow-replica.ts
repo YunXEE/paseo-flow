@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isHomeCopy, ownsNode, type Execution, type FlowDecision, type Handoff, type Message, type Replica, type Run } from "../shared/flow";
+import { isHomeCopy, ownsNode, type Execution, type FlowDecision, type Handoff, type Message, type Run } from "../shared/flow";
 import { flowVersion, replicaProtocol, type ReplicaPayload, type ReplicaUpdate, type WireDecision, type WireMessage, type WireState } from "../shared/flow-replica";
 import { applyCrossing, enterMissedCrossings, fresh, localSeq, messageRef, reachableNodes, rehost, releaseJoin, settleRun } from "./flow-engine";
 
@@ -240,8 +240,4 @@ export function requiredHosts(run: Run): string[] {
   if (run.status === "closing") return replica.hosts;
   const live = reachableNodes(run);
   return [...new Set([replica.home, ...[...live].map(id => replica.owners[id])])].filter(host => replica.hosts.includes(host));
-}
-
-export function peerHosts(replica: Replica) {
-  return replica.hosts.filter(host => host !== replica.self);
 }

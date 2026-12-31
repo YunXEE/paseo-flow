@@ -52,7 +52,7 @@ test("workspace Agent picker follows pagination and filters by workspace identit
         { id: "archived", workspaceId: "mine", title: "Archived", archivedAt: "2026-01-01" }], true, "next");
   }, "mine");
   assert.deepEqual(seen, [undefined, "next"]);
-  assert.deepEqual(result.map((a) => a.id), ["running", "mine"]);
+  assert.deepEqual(result.map((a) => a.id), ["mine", "running"]);
 });
 test("broken pagination reports an error instead of hanging the Agent picker", async () => {
   await assert.rejects(listWorkspaceAgents(async () => page([], true, "repeat"), "mine"), /分页异常/);

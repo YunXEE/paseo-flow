@@ -1,7 +1,7 @@
 import { Text } from "./flow-theme";
 import { Icon } from "./flow-icon";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { Platform, type View } from "react-native";
 import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PluginWorkspaceSnapshot, WorkspaceIndicator } from "@getpaseo/plugin";
 import { Icon as NativeIcon, ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
@@ -22,7 +22,7 @@ import { SidebarFrame, SidebarRunSection, SidebarWorkspace } from "./sidebar-row
 import type { DiffCounts } from "./pill-model";
 import { useDisplayPreferences } from "./sidebar-settings";
 import { defaultSidebarStyle } from "./sidebar-style";
-import type { RowState, SidebarIcon } from "./sidebar-status";
+import type { RowState } from "./sidebar-status";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { useWorkspaceGitRefresh } from "./git-refresh";
 import { changesSummaryKey } from "./lfs-pill";
@@ -31,17 +31,16 @@ import { forgeMetadata } from "./sidebar-metadata";
 import type { HostBadge } from "./host-appearance";
 import { projectCatalog, workspaceGroups, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 import { projectTileSize } from "./sidebar-project-tile";
-import { hostRpcSources } from "./host-rpc";
+import { hostRpcSources, subscribeHosts } from "./host-rpc";
 import { listWorkspaceAgents, showAgentInSidebar } from "./agents";
 import { sidebarRunGroups, type RunGroup, type RunGroupRow, type RunGroupWorkspace } from "./sidebar-runs";
 import { navigatorFinding } from "./run-labels";
 import navigatorIcon from "./assets/sidebar/navigator.svg";
-import { tr, useLocale, trText } from "./i18n";
+import { tr, trError, useLocale } from "./i18n";
 
 type Props = PluginSidebarViewProps & { client: PluginClientContext };
 type HostCommands = NonNullable<ReturnType<typeof hostRpcSources.getCommands>>;
 type Owner = HostCommands | PluginClientContext;
-const subscribeHosts = (listener: () => void) => hostRpcSources.subscribe(listener);
 const emptyAgents: readonly AgentRef[] = [];
 const emptyRuns: readonly RunSummary[] = [];
 const emptyBadges: readonly Badge[] = [];
@@ -49,10 +48,6 @@ const emptyBadges: readonly Badge[] = [];
 const foldsByClient = new WeakMap<PluginClientContext, ReadonlyMap<string, boolean>>();
 const moreByClient = new WeakMap<PluginClientContext, ReadonlySet<string>>();
 const queryData = <T,>(results: readonly {data: T | undefined; error: unknown}[]) => results.map(result => ({ data: result.data, error: !!result.error }));
-
-const SidebarGlyph: SidebarIcon = ({ name, svg, rotate, size, color }) => svg ?
-  <View style={{ transform: [{ rotate: (rotate || 0) + "deg" }] }}><Icon icon={{ svg }} size={size} color={color}/></View> :
-  <Icon name={name || "Circle"} color={color} size={size}/>;
 
 function createActiveSelection(initial: Props["active"]) {
   const listeners = new Set<() => void>();
@@ -202,7 +197,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
       badge={row.badge} flowState={row.flowState} agent={agent} relay={row.relay} navigator={row.navigator}
       hostBadge={hostInfo.get(w.hostId)} raw={directories[w.hostId]?.rows[w.id]}/>;
   };
-  return <SidebarFrame colors={c} Icon={SidebarGlyph} style={defaultSidebarStyle} compact={p.layout.compact}
+  return <SidebarFrame colors={c} Icon={Icon} style={defaultSidebarStyle} compact={p.layout.compact}
     {...preferences}
     projects={projects} hosts={hosts.map(h => ({ key: h.serverId, name: h.label, online: h.status === "online" }))} renderProjectIcon={renderIcon}>
     {!p.layout.compact && <ActiveExplorer active={active} host={host} client={p.client}/>}
@@ -262,7 +257,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
   const toast = useToast();
   const failed = useCallback((message: string) => toast.error(message), [toast]);
   const open = useCallback(() => {
-    const fail = (error: unknown) => failed(trText(error instanceof Error ? error.message : String(error)));
+    const fail = (error: unknown) => failed(trError(error));
     if (!b || !p.agent) { void openSidebarWorkspace(p.navigation, p.w, p.compact, owner).catch(fail); return; }
     // A run that lives on another host opens its records from that host's Flow library.
     const run = b.originHost ? undefined : b.run;
@@ -274,8 +269,10 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
         if (hint) toast.show(hint, { variant: "info" });
       }, fail);
   }, [b, p.agent, p.navigation, p.w, p.compact, p.active, owner, cache, failed, toast]);
+  // 领航员 works in the project's own folder. The branch there, its changes, services and pull request aren't 领航员's.
+  const git = ws.projectKind === "git" && !guide, raw = guide ? undefined : p.raw;
   // Paseo's own line counts; with 「Git LFS 支持」 on that host, the lines outside LFS and 「B: N」 for the LFS files instead.
-  const showLfs = visible && !!owner && p.online && ws.projectKind === "git" && p.trailing === "diff" && !guide;
+  const showLfs = visible && !!owner && p.online && git && p.trailing === "diff";
   const gitInterval = useWorkspaceGitRefresh(p.w.hostId, p.w, showLfs, 15000);
   const changes = useQuery({
     queryKey: changesSummaryKey(p.w.hostId, p.w.id),
@@ -284,19 +281,16 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
     refetchInterval: showLfs ? gitInterval : false, staleTime: 10000, retry: false,
   });
   const split = changes.data?.enabled ? changes.data : undefined;
-  const counts: DiffCounts | null = ws.projectKind !== "git" ? null : split ?
+  const counts: DiffCounts | null = !git ? null : split ?
     (split.git.added || split.git.deleted || split.lfs.files ? { added: split.git.added, deleted: split.git.deleted,
       ...(split.lfs.files ? { lfs: split.lfs.files } : {}) } : null) :
     ws.added != null ? { added: ws.added, deleted: ws.deleted ?? 0 } : null;
   const handle = () => p.client.paseo.workspaces.ref(p.w);
-  // 领航员 works in the project's own folder. The branch there, its changes and its pull request aren't 领航员's.
   return <SidebarWorkspace visibilityRef={ref}
     name={guide && ws.title === navigatorTitle(guide.run) ? tr(navigatorName) : ws.title ? shownWorkspaceTitle(ws.title, b) : ws.name}
     relay={shown?.relay && p.relay ? tr("接力 {n}/{total}", {n:shown.relay.position,total:p.relay.length}) : undefined}
-    metadata={guide ? { project: ws.projectDisplayName, host: p.hostBadge } :
-      { project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null,
-        host: p.hostBadge,
-        service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}
+    metadata={{ project: ws.projectDisplayName, branch: git ? ws.branch : null, host: p.hostBadge,
+      service: raw && selectRunningService(raw.scripts), ...forgeMetadata(raw?.githubRuntime ?? null) }}
     timestamp={ws.statusEnteredAt}
     icon={guide?.icon ? <NativeIcon icon={{ svg: navigatorIcon }} size={projectTileSize}/> :
       p.project ? <ProjectIcon project={p.project} size={projectTileSize} displayName={ws.projectDisplayName ?? undefined}/> :
@@ -304,10 +298,8 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
     status={ws.indicator} statusLabel={ws.indicatorLabel}
     flowState={guide?.checks ? { status: "idle", state: tr("第 {n} 次@@check", { n: guide.checks }) } : p.flowState}
     finding={guide?.status && navigatorFinding(guide.status)}
-    expanded={false} expandable={false}
     selected={p.selected} opening={p.opening} onFailure={failed}
-    counts={guide ? null : counts}
-    onToggle={open} onOpen={open} actions={{
+    counts={counts} onOpen={open} actions={{
       pinned: !!ws.pinnedAt, pin: async () => { await handle().setPinned(!ws.pinnedAt); },
       copy: cwd ? () => copyText(cwd) : undefined, rename: async title => { await handle().setTitle(title || null); },
       archive: async () => {

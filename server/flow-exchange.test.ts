@@ -10,7 +10,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { HostRpcSources } from "../client/host-rpc";
 import { relayDeliveries } from "../client/flow-exchange-relay";
 import { type Drawing, type Replica, type Run, type WorkNode } from "../shared/flow";
-import { exchangeServe, exchangeRequests, envelopeSchema, type Envelope, type Material } from "../shared/flow-exchange";
+import { exchangeServe, envelopeSchema, type Envelope } from "../shared/flow-exchange";
 import { peerInfoRpc } from "../shared/flow-replica";
 import { append,enter,finish,makeRun,recordBlock } from "./flow-engine";
 import { ExchangeChannel } from "./flow-exchange-channel";

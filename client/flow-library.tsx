@@ -17,7 +17,7 @@ import { Popover } from "./popover";
 import { runProgress } from "./run-labels";
 import { draftKey, forgetDraft, type FlowDraft } from "./flow-drafts";
 import { useFlowDrafts } from "./flow-draft-storage";
-import { tr, trText } from "./i18n";
+import { tr, trError, trText } from "./i18n";
 
 type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
 type TemplateTarget = Pick<Drawing, "id" | "name" | "revision"> & { hostId: string; draft: boolean };
@@ -150,7 +150,7 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
       await source.owner.rpc(closeRun, { run: run.id });
       setEnding(null);
     } catch (cause) {
-      setCloseError(trText(cause instanceof Error ? cause.message : String(cause)));
+      setCloseError(trError(cause));
     } finally {
       setClosing(false);
       void cache.invalidateQueries({ queryKey: ["flow-index", source.id] });

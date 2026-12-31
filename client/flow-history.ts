@@ -1,6 +1,6 @@
 import { attentionLabels, type Execution, type Message } from "../shared/flow";
 import { agentColors, identityColor } from "./profile-identity";
-import { tr, trText } from "./i18n";
+import { pad, tr, trText } from "./i18n";
 
 // Keep the daemon prefix out of the body. In particular, never infer delivery status from session housekeeping.
 export function deliveryContent(text:string) {
@@ -30,7 +30,6 @@ export function shownAuthor(by: string) {
 export function formatChatTime(at: string, today: Date): string {
   const time = new Date(at);
   if (!Number.isFinite(time.getTime())) return "—";
-  const pad = (value: number) => String(value).padStart(2, "0");
   const clock = pad(time.getHours()) + ":" + pad(time.getMinutes());
   const date = pad(time.getMonth() + 1) + "-" + pad(time.getDate());
   if (time.getFullYear() !== today.getFullYear()) return time.getFullYear() + "-" + date + " " + clock;
@@ -71,7 +70,7 @@ export function nodeHistory(state:Execution, messages:Message[], nodeId:string) 
   for(const m of messages){
     if(m.node!==nodeId)continue;
     const manifest=m.actor==="system"&&m.text.match(/^已交付清单 · 第 (\d+) 次 · Workspace /);
-    const number=m.visit??(manifest?Number(manifest[1]):m.actor==="system"&&m.text.startsWith("已交付 · ") /* i18n-ignore: daemon text */?manifestVisit:undefined);
+    const number=m.visit??(manifest?Number(manifest[1]):m.actor==="system"&&m.text.startsWith("已交付 · ")?manifestVisit:undefined);
     manifestVisit=manifest?Number(manifest[1]):undefined;
     if(!number){timeline.push(m);continue;}
     const record=visit(number);

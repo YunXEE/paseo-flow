@@ -9,14 +9,13 @@ import { hostRpcSources } from "./host-rpc";
 import { Button, Card, Confirm, Dialog, Group, Heading, Input, Label, ListCard, ListRow, Row, SectionHeader, deliveryTextStyle, shortTime, type Colors } from "./flow-ui";
 import type { useFlowLibraryHosts } from "./flow-library-hosts";
 import { PreviewContent } from "./flow-preview";
-import { tr, trText } from "./i18n";
+import { tr, trError, trText } from "./i18n";
 
 type Source=ReturnType<typeof useFlowLibraryHosts>[number];
 export type DeliveryTarget={viewer:string;host:string;run:string;name:string;sharing?:boolean};
 type DialogProps={c:Colors;target:DeliveryTarget;sources:Source[];close:()=>void};
 const exchangeKey=(id:string)=>["flow-shares",id] as const;
 const hostName=(sources:Source[],id:string)=>sources.find(s=>s.id===id)?.label??id;
-const message=(cause:unknown)=>trText(cause instanceof Error?cause.message:String(cause));
 const exchangeInstalled=(source:Source)=>source.owner && hostRpcSources.getCommands(source.id)?.exchange;
 
 export function ReceivedPackages({c,sources,visible,open}:{c:Colors;sources:Source[];visible:boolean;open:(target:DeliveryTarget)=>void}) {
@@ -54,13 +53,13 @@ export function ShareDialog({c,target,sources,close}:DialogProps) {
       revoke("");
       await cache.invalidateQueries({queryKey:["flow-shares"]});
       await cache.invalidateQueries({queryKey:["flow-package",to,target.host,target.run]});
-    } catch(cause){setError(message(cause));}
+    } catch(cause){setError(trError(cause));}
     finally {setBusy(false);lock.current=false;}
   }
   if (revoking) return <Confirm c={c} title={tr("撤销共享？")} action={tr("撤销共享")} busy={busy} error={error}
     message={tr("停止向 {host} 共享「{name}」。离线主机将在重连后收到撤销。已经取走的副本无法收回。",{host:hostName(sources,revoking),name:target.name})}
     onConfirm={()=>void change(revoking,false)} onCancel={()=>{revoke("");setError("");}}/>;
-  return <Dialog c={c} title={tr("共享交付物")} busy={busy} onClose={close} error={error || (q.error?message(q.error):"")}
+  return <Dialog c={c} title={tr("共享交付物")} busy={busy} onClose={close} error={error || (q.error?trError(q.error):"")}
     actions={[{title:tr("完成"),tone:"outline",onPress:close}]} message={<View style={{gap:12}}>
       <Heading c={c}>{target.name}</Heading>
       <Label c={c} muted>{hostName(sources,target.host)} · {tr("本次运行")}</Label>
@@ -146,7 +145,7 @@ export function DeliveryBrowser({c,target,sources,close}:DialogProps) {
           onChangeText={text=>{change(text);if (!text.trim())search("");}} maxLength={500} style={{flex:1}}
           returnKeyType="search" onSubmitEditing={submit}/>
           <Button c={c} title={tr("搜索")} iconOnly icon="Search" tone="outline" onPress={submit} disabled={!canRead||q.isFetching}/></Group>
-      {!source?.owner?<Label c={c} muted>{tr("主机未连接")}</Label>:q.error?<><Label c={c}>{message(q.error)}</Label>
+      {!source?.owner?<Label c={c} muted>{tr("主机未连接")}</Label>:q.error?<><Label c={c}>{trError(q.error)}</Label>
         <Button c={c} title={tr("重试")} tone="outline" onPress={()=>void q.refetch()}/></>:q.isLoading?<Label c={c} muted>{tr("正在读取交付物…")}</Label>:
         <ScrollView key={keyword} style={{maxHeight:Math.max(160,height*0.56)}} contentContainerStyle={{gap:12}}>
             {q.data?.truncated&&<Label c={c} muted>{tr("匹配过多，请缩小搜索范围。")}</Label>}

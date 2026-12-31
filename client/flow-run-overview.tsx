@@ -2,7 +2,7 @@ import { Text } from "./flow-theme";
 import { useRef } from "react";
 import { View } from "react-native";
 import { attentionKind, unreachableNodes, type Execution, type FlowNode, type Run } from "../shared/flow";
-import { DropdownTrigger, MenuItem, nodeStatusLabel, phaseKey, phaseTone, type Colors, type PhaseKey } from "./flow-ui";
+import { DropdownTrigger, MenuItem, firstLine, nodeStatusLabel, phaseKey, phaseTone, type Colors, type PhaseKey } from "./flow-ui";
 import { RunProgressBar } from "./run-progress";
 import { StatusMark } from "./status-mark";
 import { Popover } from "./popover";
@@ -31,7 +31,6 @@ function elapsed(from: string | undefined, now: number) {
   if (minutes < 60 * 24) return tr("{v} 小时",{v:Math.floor(minutes / 60)});
   return tr("{v} 天",{v:Math.floor(minutes / 60 / 24)});
 }
-const firstLine = (text: string) => text.split(/\r?\n/).find(line => line.trim())?.trim() ?? "";
 
 /** Preview the current request shown in records. A previous question must not override a block. */
 export function actionText(node: FlowNode, state: Execution) {

@@ -3,7 +3,7 @@ import { Icon } from "./flow-icon";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc, type PluginHostNavigationActions } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { getRun, humanAction, deliveryReview, isWaitingForJoin, profilesRpc, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
 import { DeliveryDetails } from "./flow-review";
 import { RunCrop } from "./flow-run-crop";
@@ -23,7 +23,7 @@ import { RunNavigator } from "./flow-run-navigator";
 import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
-import { Button, Card, Field, Group, Heading, Label, PaneBar, PaneScroll, Tabs, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
+import { Button, Card, Field, Group, Heading, Label, PaneBar, PaneScroll, RunBar, Tabs, firstLine, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { nodeHost, useHostRpc } from "./owner-rpc";
 import { RunHosts } from "./flow-run-hosts";
@@ -80,7 +80,6 @@ function HumanDecision({c,run,node,visit,owner,refresh}:{c:Colors;run:string;nod
 }
 interface Props {
   c:Colors; runId:string; host:string; taskWorkspace?:string; initialAgent?:string; initialView?:TaskTarget["view"]; request?:TaskTarget;
-  compact?:boolean; openAgent?:PluginHostNavigationActions["openAgent"];
   // The run page shows the whole graph beside the task, so the node's preview starts folded there.
   graphBeside?:boolean;
   // Takes a panel beside a session on to the one that replaced it.
@@ -121,7 +120,6 @@ function ActionCard({c,tone,icon,title,actions,children}:{c:Colors;tone:string;i
 }
 type View_="records"|"inspector"|"changes"|"chat"|"decisions"|"navigator";
 const nodePages:readonly View_[]=["records","inspector","changes"];
-const firstLine=(text:string)=>text.split(/\r?\n/).find(line=>line.trim())?.trim()??text;
 
 function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,graphBeside=false,follow}:Props & {
   run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<{data?:Run}>; refreshDecision:()=>Promise<unknown>;
@@ -185,9 +183,9 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
   function readingTarget(id:string){return deliveryReview(r,id)?.visit??Math.max(1,r.states[id].visit);}
   // Choosing a node keeps the tab, except the chat, the decisions and the log, which belong to the whole run.
   function selectNode(id:string){select(id);pickView(nodePages.includes(view)?view:"records",id);}
-  function pickView(next:View_,selected=nodeId,canRead=true){
+  function pickView(next:View_,selected=nodeId){
     if(next==="chat") setChatVisit(visit=>visit+1);
-    read(canRead&&next==="records"&&selected&&r.states[selected]?{node:selected,visit:readingTarget(selected)}:null);
+    read(next==="records"&&selected&&r.states[selected]?{node:selected,visit:readingTarget(selected)}:null);
     setAttachment(null);switchView(next);setFinding(false);setJump(null);
   }
   async function command<T,>(fn:()=>Promise<T>,after?:(value:T,run?:Run)=>void){
@@ -236,8 +234,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     view==="inspector"?nodeId?<NodeInspector key={nodeId} c={c} host={host} run={r} nodeId={nodeId} select={selectNode} refresh={refresh}/>:records:
     view==="changes"?showChanges&&n?<NodeChanges key={host+":"+r.id+":"+n.id} c={c} host={host} run={r} node={n} visible={visible}/>:
       <View style={{padding:16}}><Label c={c} muted>{changesNote}</Label></View>:
-    view==="chat"?<><PaneBar c={c} testID="flow-run-bar" leading={<Icon name="Route" size={16} color={c.foregroundMuted}/>} title={tr("本次运行")}
-      detail={tr("{n} 条消息",{n:r.messages.length})} trailing={<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title={tr("搜索群聊")}
+    view==="chat"?<><RunBar c={c} detail={tr("{n} 条消息",{n:r.messages.length})}
+      trailing={<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title={tr("搜索群聊")}
         active={finding} onPress={()=>setFinding(!finding)}/>}/>
     <RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} states={r.states} profiles={chatProfiles} nodes={r.graph.nodes} all={all} showAll={showAll}
       finding={finding} closeSearch={()=>setFinding(false)} header={<>

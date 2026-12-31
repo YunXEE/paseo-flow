@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
 import { humanAction, reviseDelivery, sessionActivity, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { append, enter, makeRun } from "./flow-engine";
-import { flowChatPage } from "./flow-plugin";
+import { flowChatPage } from "./flow-queries";
 import { FlowRuntime, nativeQuestionText } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { defaultFlowOptions, flowOptionsSchema, reviewMinutesValue } from "../shared/flow-settings";
@@ -425,24 +425,19 @@ test("直接应用本轮交付要求，无需填写原因，旧候选和旧版�
   assert.equal(f.run().states.B.visit,1);
 });
 
-test("Flow 目标写在每个任务说明最前面，按需读取当次快照，不进入群聊上下文",async t=>{
+test("Flow 目标写在每个任务说明最前面，不进入群聊上下文",async t=>{
   const f=await fixture(t,[agentNode("A"),agentNode("B")],["A","B"]);
   const goal="验证所有动画替换后的行为保持一致";
-  const a=f.id("A");
-  assert.deepEqual(f.runtime.readOverview(a),{goal:""});
   f.runtime.store.update(f.seed,run=>{run.graph.goal=goal;});
   const rt=f.reopen();
   await rt.tick();
-  assert.deepEqual(rt.readOverview(a),{goal});
-  assert.throws(()=>rt.readOverview("unbound"),/绑定/);
   assert(!JSON.stringify(flowChatPage(f.run(),"A",0)).includes(goal));
-  assert.deepEqual(rt.readOverview(f.id("B")),{goal});
-  for(const id of [a,f.id("B")])assert.match(f.sent.find(m=>m.agent===id)!.text,new RegExp("^Flow 目标：\\n"+goal+"\\n流程触发 · "));
+  for(const id of [f.id("A"),f.id("B")])assert.match(f.sent.find(m=>m.agent===id)!.text,new RegExp("^Flow 目标：\\n"+goal+"\\n流程触发 · "));
   // Only the opening brief carries it, once per task.
   assert.equal(f.sent.filter(m=>m.text.includes(goal)).length,2);
 });
 
-test("直接上游一次列清单，原件按需取回，重试、旧游标和未读均不影响交付",async t=>{
+test("直接上游一次列清单，不含原件内容，重开后再读一致，未读不影响交付",async t=>{
   const nodes=[agentNode("A",["B","C"]),agentNode("B",["D"]),agentNode("C",["D"]),agentNode("D")];
   for(const n of nodes)n.deliverables=[{id:"plan",name:"报告",des:"",manualReview:false}];
   nodes[0].deliverables![0].check={type:"file",text:true};
@@ -452,10 +447,8 @@ test("直接上游一次列清单，原件按需取回，重试、旧游标和�
   let rt=f.runtime;
   await rt.tick();
   const send=(n:string)=>rt.report(f.id(n),1,"交付",false,[],[],[{itemId:"plan",value:n==="A"?"report.txt":"正文 "+n}]);
-  const original="x".repeat(12287)+"中文原件".repeat(15000);
-  await writeFile(join(f.directory,"report.txt"),original);
+  await writeFile(join(f.directory,"report.txt"),"中文原件".repeat(15000));
   await send("A");
-  await writeFile(join(f.directory,"report.txt"),"replace");
   const brief=f.sent.find(m=>m.agent===f.id("B"))!.text;
   assert.match(brief,/flow_read_file/);
   assert.match(brief,/保留所有反例/);
@@ -469,17 +462,10 @@ test("直接上游一次列清单，原件按需取回，重试、旧游标和�
   assert.equal(input.kind,"snapshot");
   assert(input.fileRef);
   assert(JSON.stringify(first).length<1024);
-  rt.store.update(f.seed,r=>{r.states.B.inputReads={[input.key]:"done"};});
   rt=f.reopen();
   const before=rt.store.current;
   assert.deepEqual(await rt.readInputs(f.id("B"),1),first);
-  await assert.rejects(rt.readInputFile(f.id("C"),1,input.fileRef),/不属于/);
-  await assert.rejects(rt.readInputFile(f.id("B"),2,input.fileRef),/交付权/);
-  await assert.rejects(rt.readInputFile(f.id("B"),1,"../state.json"),/不属于/);
-  const file=await rt.readInputFile(f.id("B"),1,input.fileRef);
-  assert.equal(await readFile(file.path,"utf8"),original);
-  assert.equal(file.sha256,input.sha256);
-  assert.deepEqual(await rt.readInputFile(f.id("B"),1,input.fileRef),file);
+  await assert.rejects(rt.readInputs(f.id("B"),2),/交付权/);
   assert.equal(rt.store.current,before);
   await send("B");
   assert.equal(f.run().states.D.visit,0);
@@ -646,7 +632,8 @@ test("Flow 简介只保留有序的预设引用，节点鼓励与主执行预设
   const f=await fixture(t,[a,b],["A","B"]);
   f.runtime.store.update(f.seed,r=>{r.graph.goal=raw.goal;r.graph.suggestedSubagents=selected;});
   const rt=f.reopen();await rt.tick();
-  assert.deepEqual(rt.readOverview(f.id("A")),{goal:raw.goal,suggestedSubagents:selected});
+  const {goal,suggestedSubagents}=f.run().graph;
+  assert.deepEqual({goal,suggestedSubagents},{goal:raw.goal,suggestedSubagents:selected});
   assert(f.sent.every(m=>!/收集证据|子代理|missing/.test(m.text)));
   assert.equal(f.sent.length,2);
 });

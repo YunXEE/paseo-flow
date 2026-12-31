@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Badge, RunSummary } from "../shared/flow";
-import { sidebarRunGroups, visibleGroupRows, type RunGroupRow, type RunGroupWorkspace } from "./sidebar-runs";
+import { otherGroupKey, sidebarRunGroups, visibleGroupRows, type RunGroupRow, type RunGroupWorkspace } from "./sidebar-runs";
 import { runGroupDetail } from "./run-labels";
 
 const w = (id: string, order: number, status: RunGroupWorkspace["status"] = "done"): RunGroupWorkspace => ({ key: "h:" + id, hostId: "h", id, status, order });
@@ -57,13 +57,13 @@ test("待归档 never shows while its switch is off, whatever else a badge says"
     // The session before it in the relay is over as well.
     const badges = relayed ? [{ ...one, agent: "before", unviewed: undefined, relay: { ...relay, position: 1 } }, one] : [one];
     const rows = (archive: boolean) => sidebarRunGroups([w("tree", 0)], [{ host: "h", badges }],
-      [{ host: "h", runs: status ? [run("r", { status })] : [] }], { archive }).flatMap(g => g.rows.map(row => ({ ...row, other: g.other })));
+      [{ host: "h", runs: status ? [run("r", { status })] : [] }], { archive }).flatMap(g => g.rows.map(row => ({ ...row, group: g.key })));
     const off = rows(false), text = JSON.stringify(one) + status;
     assert(!off.some(row => row.flowState?.state === "待归档"), text);
     if (status === "closed" || !pendingArchive || unviewed) continue;
     hidden++;
     // It is gone, and on only with the switch. A workspace the user chose goes back to 「其他工作区」 as an ordinary one.
-    assert.deepEqual(off.map(row => [row.other, row.badge]), ownWorkspace || createdFor ? [] : [[true, undefined]], text);
+    assert.deepEqual(off.map(row => [row.group, row.badge]), ownWorkspace || createdFor ? [] : [[otherGroupKey, undefined]], text);
     assert.deepEqual(rows(true).map(row => row.flowState?.state), ["待归档"], text);
   }
   assert(hidden > 500);

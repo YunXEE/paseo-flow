@@ -23,7 +23,7 @@ export function runProgress(run: RunSummary) {
 /** How 领航员 finds a run, with the sidebar status whose color it takes. */
 export function navigatorFinding(status: NavigatorStatus): RowState {
   switch (status) {
-    case "blocked": return { status: "failed", state: tr("阻断") };
+    case "blocked": return { status: "failed", state: tr(attentionLabels.blocked) };
     case "attention": return { status: "needs_input", state: tr("需要注意") };
     case "normal": return { status: "idle", state: tr("正常@@run") };
   }

@@ -27,13 +27,13 @@ export function forgeMetadata(runtime: PaseoWorkspace["githubRuntime"]): Pick<Wo
     { state: "running", label: checks.length ? completed + "/" + checks.length : tr("检查中") } : { state: "passed", label: tr("检查通过") } };
 }
 
-export function WorkspaceMetaLine({ data, display, inProject, colors, size, Icon }: {
-  data: WorkspaceMetadata; display: SidebarDisplay; inProject: boolean; colors: PluginTheme["colors"]; size: number; Icon: SidebarIcon;
+export function WorkspaceMetaLine({ data, display, colors, size, Icon }: {
+  data: WorkspaceMetadata; display: SidebarDisplay; colors: PluginTheme["colors"]; size: number; Icon: SidebarIcon;
 }) {
   const muted = colors.foregroundMuted;
   const items: { key: string; icon: SidebarIconName; text?: string; color: string; iconOnly?: boolean }[] = [];
   if (display.branch && display.title !== "branch" && data.branch) items.push({ key: "GitBranch", icon: "GitBranch", text: data.branch, color: muted });
-  if (display.project && !inProject && data.project) items.push({ key: "Folder", icon: "Folder", text: data.project, color: muted });
+  if (display.project && data.project) items.push({ key: "Folder", icon: "Folder", text: data.project, color: muted });
   if (display.host && data.host) items.push({ key: "Server", icon: "Server", text: data.host.label, color: muted });
   if (display.changeRequest && data.request) items.push({ key: "request", icon: data.request.merged ? "GitMerge" : "GitPullRequest",
     text: "#" + data.request.number, color: data.request.closed ? muted : colors.accent });

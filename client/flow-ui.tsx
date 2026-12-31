@@ -12,7 +12,7 @@ import { phaseTones } from "./run-progress";
 import { StatusMark, type StatusTone } from "./status-mark";
 import { profileIcon } from "./profile-identity";
 import { MenuRow } from "./popover";
-import { shortDate, tr, trText } from "./i18n";
+import { shortDate, tr, trError } from "./i18n";
 
 export type Colors=PluginTheme["colors"];
 export type { StatusTone };
@@ -69,14 +69,6 @@ export function Row({children}:{children:ReactNode}){return <View style={{flexDi
 /** Growing actions fill each row, even when a larger font forces a line break. */
 export const Group=Row;
 export function Label({c,children,muted=false}:{c:Colors;children:ReactNode;muted?:boolean}){return <Text style={{color:muted?c.foregroundMuted:c.foreground,fontSize:muted?12:14,fontWeight:muted?"400":"500"}}>{children}</Text>}
-// A pill tinted by `tone`: the text takes the color and the fill takes a faint wash of it.
-export function Badge({tone,children,dot=false}:{tone:string;children:ReactNode;dot?:boolean}) {
-  return <View style={{flexDirection:"row",alignItems:"center",gap:4,paddingHorizontal:8,paddingVertical:2,borderRadius:9999,overflow:"hidden"}}>
-    <View style={[fill,{backgroundColor:tone,opacity:.16}]}/>
-    {dot&&<View style={{width:6,height:6,borderRadius:9999,backgroundColor:tone}}/>}
-    <Text numberOfLines={1} style={{color:tone,fontSize:12,lineHeight:20}}>{children}</Text>
-  </View>;
-}
 /** Paseo's status pill: a neutral shell, the status mark in front and the words in muted text. */
 export function StatusBadge({c,tone,children}:{c:Colors;tone:StatusTone;children:ReactNode}) {
   return <View style={{flexDirection:"row",alignItems:"center",gap:4,minHeight:22,paddingLeft:4,paddingRight:8,borderRadius:9999,borderWidth:1,borderColor:c.border,backgroundColor:tokens(c).raised}}>
@@ -90,8 +82,8 @@ export const deliveryTextStyle:ViewStyle = Platform.OS==="web"
 export function Card({c,children,style}:{c:Colors;children:ReactNode;style?:StyleProp<ViewStyle>}) {
   return <View style={[{gap:12,padding:16,borderRadius:8,borderWidth:1,borderColor:c.border,backgroundColor:c.surface1,overflow:"hidden"},style]}>{children}</View>;
 }
-export function Heading({c,children,size=14}:{c:Colors;children:ReactNode;size?:14|16}) {
-  return <Text accessibilityRole="header" style={{color:c.foreground,fontSize:size,lineHeight:Math.round(size*1.45),fontWeight:"500"}}>{children}</Text>;
+export function Heading({c,children}:{c:Colors;children:ReactNode}) {
+  return <Text accessibilityRole="header" style={{color:c.foreground,fontSize:14,lineHeight:20,fontWeight:"500"}}>{children}</Text>;
 }
 /** A section title with its actions on the same line, so a section never opens with a lone button. */
 export function SectionHeader({c,title,detail,trailing}:{c:Colors;title:string;detail?:string;trailing?:ReactNode}) {
@@ -126,10 +118,10 @@ export function ListRow({c,leading,title,detail,onPress,trailing,label}:{c:Color
   </View>;
 }
 /** A row that opens and closes the part below it. Its chevron turns down while open. */
-export function Disclosure({c,title,detail,open,onToggle,inset=16}:{c:Colors;title:string;detail?:string;open:boolean;onToggle:()=>void;inset?:number}) {
+export function Disclosure({c,title,detail,open,onToggle}:{c:Colors;title:string;detail?:string;open:boolean;onToggle:()=>void}) {
   const height=controlHeight("md",useFlowTheme().touch);
   return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{expanded:open}} aria-expanded={open} onPress={onToggle}
-    style={state=>({flexDirection:"row",alignItems:"center",gap:8,minHeight:height,paddingHorizontal:inset,
+    style={state=>({flexDirection:"row",alignItems:"center",gap:8,minHeight:height,paddingHorizontal:16,
       backgroundColor:state.pressed||(state as Interaction).hovered?tokens(c).highlight:"transparent"})}>
     {state=><>
       <Text style={{flex:1,color:c.foreground,fontSize:14,lineHeight:20}}>{title}</Text>
@@ -204,21 +196,17 @@ export function Dialog({c,title,message,actions,busy=false,error,onClose}:{c:Col
   if(Shell)return <Shell title={title} open onOpenChange={open=>{if(!open&&!busy)onClose();}}><Shell.Content>{body}</Shell.Content></Shell>;
   return <Card c={c}><Heading c={c}>{title}</Heading>{body}</Card>;
 }
-/** A dialog that asks before an action: 取消, then the action in red, or in the accent where nothing is lost. */
-export function Confirm({c,title,message,action,busy=false,error,danger=true,onConfirm,onCancel}:{c:Colors;title:string;message:ReactNode;action:string;
-  busy?:boolean;error?:string;danger?:boolean;onConfirm:()=>void;onCancel:()=>void}) {
+/** A dialog that asks before an action: 取消, then the action in red. */
+export function Confirm({c,title,message,action,busy=false,error,onConfirm,onCancel}:{c:Colors;title:string;message:ReactNode;action:string;
+  busy?:boolean;error?:string;onConfirm:()=>void;onCancel:()=>void}) {
   return <Dialog c={c} title={title} message={message} busy={busy} error={error} onClose={onCancel}
-    actions={[{title:tr("取消"),onPress:onCancel},{title:action,tone:danger?"danger":"primary",onPress:onConfirm}]}/>;
+    actions={[{title:tr("取消"),onPress:onCancel},{title:action,tone:"danger",onPress:onConfirm}]}/>;
 }
 /** Paseo's toast for an action that failed. A field's own validation stays under the field. */
 export function useFailure() {
   const toast=useToast();
-  return useCallback((cause:unknown)=>{toast.error(trText(cause instanceof Error?cause.message:String(cause)));},[toast]);
+  return useCallback((cause:unknown)=>{toast.error(trError(cause));},[toast]);
 }
-/**
- * Paseo's menu card, for a list that stays put, such as the @ list over the chat box. Menus that open from a button
- * use Popover, which draws the same card.
- */
 /**
  * The top of a Flow opened from the library, a template and a run alike: 「返回库」 first, then the Flow's name and what
  * follows it, and the page's actions at the end of the same row.
@@ -234,6 +222,10 @@ export function PageHeader({c,title,onBack,titleTrailing,actions}:{c:Colors;titl
     {actions&&<View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8,marginLeft:"auto",maxWidth:"100%"}}>{actions}</View>}
   </View>;
 }
+/**
+ * Paseo's menu card, for a list that stays put, such as the @ list over the chat box. Menus that open from a button
+ * use Popover, which draws the same card.
+ */
 export function Menu({c,children,label,style}:{c:Colors;children:ReactNode;label?:string;style?:StyleProp<ViewStyle>}) {
   const dim=tokens(c).dim;
   return <View accessibilityRole="menu" accessibilityLabel={label} style={[{paddingVertical:4,borderRadius:8,borderWidth:1,borderColor:tokens(c).outline,
@@ -279,7 +271,7 @@ export function ProfileAvatar({c,source,icon,color}:{c:Colors;source:"profile"|"
 }
 // The tabs split the bar evenly: five tabs take a fifth each, four a quarter. A tab shows its `short` title only when the
 // widest full title does not fit its share. Assistive tech always reads the full title.
-export interface TabItem { key:string; title:string; short?:string; disabled?:boolean }
+export interface TabItem { key:string; title:string; short?:string }
 const tabInset=16;
 export function Tabs({c,items,active,onSelect}:{c:Colors;items:readonly TabItem[];active:string|null;onSelect:(key:string)=>void}) {
   const {fontSize}=useFlowTheme();
@@ -289,10 +281,10 @@ export function Tabs({c,items,active,onSelect}:{c:Colors;items:readonly TabItem[
     style={{flexDirection:"row",paddingHorizontal:tabInset,minHeight:42,borderBottomWidth:1,borderColor:c.border}}>
     {items.map(item=>{
       const selected=item.key===active;
-      return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.title} accessibilityState={{selected,disabled:item.disabled}}
-        disabled={item.disabled} onPress={()=>onSelect(item.key)}
+      return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.title} accessibilityState={{selected}}
+        onPress={()=>onSelect(item.key)}
         style={{flex:1,flexBasis:0,minWidth:0,minHeight:42,alignItems:"center",justifyContent:"center",paddingHorizontal:tabPadding,
-          borderBottomWidth:2,marginBottom:-1,borderColor:selected?c.accent:"transparent",opacity:item.disabled?.5:1}}>
+          borderBottomWidth:2,marginBottom:-1,borderColor:selected?c.accent:"transparent"}}>
         {state=><Text numberOfLines={1} style={{maxWidth:"100%",fontSize:14,fontWeight:"500",textAlign:"center",
           color:selected||(state as Interaction).hovered?c.foreground:c.foregroundMuted}}>{short?item.short??item.title:item.title}</Text>}
       </Pressable>;
@@ -324,6 +316,10 @@ export function PaneBar({c,leading,title,detail,trailing,toggle,testID}:{c:Color
     style={state=>[style,{backgroundColor:state.pressed||(state as Interaction).hovered?tokens(c).highlight:"transparent"}]}>
     {state=>body(!!(state as Interaction).hovered)}
   </Pressable>;
+}
+/** The bar of a page about the whole run: its chat, its decisions and its log. */
+export function RunBar({c,detail,trailing}:{c:Colors;detail?:string;trailing?:ReactNode}) {
+  return <PaneBar c={c} testID="flow-run-bar" leading={<Icon name="Route" size={16} color={c.foregroundMuted}/>} title={tr("本次运行")} detail={detail} trailing={trailing}/>;
 }
 /** The space between the blocks of a task page; a block's own lines sit closer, at 8. */
 export const paneGap=16;
@@ -449,6 +445,8 @@ export const runLabels={active:"运行中",ready:"待你结束",closing:"正在�
 export function runStatusLabel(status:keyof typeof runLabels,pendingArchive=0) {
   return pendingArchive > 0 ? tr("{v} · {pendingArchive} 个会话待归档",{v:tr(runLabels[status]),pendingArchive}) : tr(runLabels[status]);
 }
+/** The first line of a text that isn't blank, without the spaces around it, such as a node's name in one row. */
+export const firstLine=(text:string)=>text.split(/\r?\n/).find(line=>line.trim())?.trim()??"";
 /** "12月3日 23:32", with the year once it is not this year's. */
 export function shortTime(value:string|number) {
   const at=new Date(value), now=new Date();

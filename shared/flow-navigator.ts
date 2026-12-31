@@ -20,7 +20,7 @@ const stopSchema = z.object({
 });
 export type NavigatorStop = z.infer<typeof stopSchema>;
 
-export const restSchema = z.object({ kind:z.enum(["user", "quota", "quiet"]), nodes:z.array(id), until:z.string().optional() });
+const restSchema = z.object({ kind:z.enum(["user", "quota", "quiet"]), nodes:z.array(id), until:z.string().optional() });
 export type NavigatorRest = z.infer<typeof restSchema>;
 
 /**
@@ -31,7 +31,7 @@ export const navigatorStatuses = ["normal", "attention", "blocked"] as const;
 export type NavigatorStatus = typeof navigatorStatuses[number];
 
 export const navigatorStateSchema = z.object({
-  beats:z.number().int().nonnegative().default(0), beatAt:z.string().optional(),
+  beatAt:z.string().optional(),
   /** What the run looked like at the last heartbeat, how many heartbeats found it unchanged, and the last chat message they covered. */
   signature:z.string().optional(), quiet:z.number().int().nonnegative().default(0), seq:z.number().int().nonnegative().default(0),
   asleep:restSchema.extend({since:z.string()}).optional(),
@@ -47,7 +47,7 @@ export const navigatorStateSchema = z.object({
 export type NavigatorState = z.infer<typeof navigatorStateSchema>;
 
 /** What a node in progress is doing, for the log. */
-export const watchedStates = ["starting", "running", "idle", "error", "quota", "reply", "input", "delivery", "decision", "blocked", "event"] as const;
+const watchedStates = ["starting", "running", "idle", "error", "quota", "reply", "input", "delivery", "decision", "blocked", "event"] as const;
 export type WatchedState = typeof watchedStates[number];
 
 export const navigatorReportSchema = z.object({
@@ -81,5 +81,5 @@ export type NavigatorEntry = z.infer<typeof navigatorEntrySchema>;
 /** The log of the host that started the run, newest first. */
 export const navigatorLogRpc = defineRpc({ name:"flow.navigator-log",
   input:z.object({ run:id, limit:z.number().int().min(1).max(2000) }).strict(),
-  output:z.object({ entries:z.array(navigatorEntrySchema), more:z.boolean(), enabled:z.boolean(), minutes:z.number(), next:z.string().optional(),
+  output:z.object({ entries:z.array(navigatorEntrySchema), more:z.boolean(), enabled:z.boolean(), next:z.string().optional(),
     asleep:navigatorStateSchema.shape.asleep, checks:z.boolean() }) });

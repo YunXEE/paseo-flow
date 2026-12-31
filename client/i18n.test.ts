@@ -61,14 +61,14 @@ test("English text fills values, plurals and the meaning of a repeated Chinese w
   english("en");
   try {
     assert.equal(tr("新建工作树"), "New worktree");
-    assert.equal(tr("未推送 {commits} 个提交", { commits: 1 }), "1 unpushed commit");
-    assert.equal(tr("未推送 {commits} 个提交", { commits: 3 }), "3 unpushed commits");
+    assert.equal(tr("{count} 个文件", { count: 1 }), "1 file");
+    assert.equal(tr("{count} 个文件", { count: 3 }), "3 files");
     assert.equal(tr("删除"), "Delete");
     assert.equal(tr("删除@@status"), "Deleted");
     assert.equal(tr("一段还没有英文的话"), "一段还没有英文的话");
   } finally { english("zh-CN"); }
   assert.equal(tr("删除@@status"), "删除");
-  assert.equal(tr("未推送 {commits} 个提交", { commits: 3 }), "未推送 3 个提交");
+  assert.equal(tr("{count} 个文件", { count: 3 }), "3 个文件");
 });
 
 test("daemon messages are translated by template and keep names and unknown causes", () => {

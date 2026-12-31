@@ -103,7 +103,7 @@ function VisitRecord({c,host,run,node,record,current,active,requestShown,reading
   const expanded=open??(readingVisit!==undefined?readingVisit===record.visit:current), state=run.states[node.id];
   const latest=deliveryReview(run,node.id);
   const review=latest?.visit===record.visit?latest:undefined;
-  const delivery=review?record.events.findLast(m=>m.actor==="system"&&m.text.startsWith("已交付 · ") /* i18n-ignore: daemon text */):undefined;
+  const delivery=review?record.events.findLast(m=>m.actor==="system"&&m.text.startsWith("已交付 · ")):undefined;
   const items=node.kind==="agent"?node.deliverables??[]:[];
   const remaining=current&&!state.pendingSubmission?items.filter(item=>!record.receipts.some(r=>r.itemId===item.id)):[];
   return <View style={{gap:12}}>

@@ -376,7 +376,7 @@ test("a workspace host badge names the host beside the Server icon", () => {
     Icon: ({ name }) => h("svg", { "data-icon": name }),
     style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [],
   }, h(SidebarWorkspace, { name: "工作区", metadata: { project: "项目", host: { label: "主机" } },
-    identity: "project", status: "running", expanded: false, expandable: false })));
+    identity: "project", status: "running" })));
   const { document } = parseHTML(html);
   const badge = document.querySelector('[data-testid="coco-meta-Server"]');
   assert.ok(badge.querySelector('[data-icon="Server"]'));
@@ -407,7 +407,7 @@ test("a run's group shows the shared progress bar, done/total with what holds th
     Icon: ({ name }) => h("svg", { "data-icon": name }), style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [],
   }, h(SidebarRunSection, { group, collapsed: false, more: false, onFold() {}, onMore() {},
     renderRow: row => h(SidebarWorkspace, { key: row.key, name: "迁移玩家存档", metadata: { project: "Atlas_VR", branch: "main" }, identity: "atlas",
-      status: row.status, flowState: row.flowState, selected: false, expanded: false, expandable: false }) })));
+      status: row.status, flowState: row.flowState, selected: false }) })));
   const { document } = parseHTML(html);
   const header = document.querySelector('[aria-label="Atlas | 头显试玩评审分组"]');
   assert.equal(header.querySelector("svg").getAttribute("data-icon"), "ChevronDown");
@@ -424,8 +424,8 @@ for (const surface0 of ["#181b1a", "#ffffff"]) {
   test("workspace avatar badges show each status on " + surface0, () => {
     const Icon = ({ name }) => h("svg", { "data-icon": name });
     const rows = Object.keys(groupIcons).map(status => h("div", { key: status, "data-status": status },
-      h(SidebarWorkspace, { name: "Flow工作台开发", metadata: { project: "CoCoWorkBench" }, identity: "workbench",
-        selected: true, status, expanded: false, expandable: false })));
+      h(SidebarWorkspace, { name: "示例工作区", metadata: { project: "Preview" }, identity: "preview",
+        selected: true, status })));
     const html = renderToStaticMarkup(h(SidebarFrame, {
       colors: { surface0, surface2: "#888888", foregroundMuted: "#999999" },
       Icon, style: defaultSidebarStyle, display: defaultDisplay, hosts: [], projects: [],

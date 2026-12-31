@@ -4,31 +4,18 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useHosts } from "@getpaseo/plugin/client";
-import type { Run } from "../shared/flow";
+import { attentionLabels, sessionLabels, type Run } from "../shared/flow";
 import { navigatorLogRpc, type NavigatorEntry, type NavigatorRest, type WatchedState } from "../shared/flow-navigator";
+import { hostLabel } from "./host-appearance";
 import { homeHost, useHostRpc } from "./owner-rpc";
-import { Button, Card, Label, PaneBar, PaneScroll, shortTime, type Colors, type Interaction } from "./flow-ui";
+import { Button, Card, Label, PaneScroll, RunBar, firstLine, shortTime, type Colors, type Interaction } from "./flow-ui";
 import { navigatorFinding } from "./run-labels";
 import { statusPalette } from "./status-colors";
-import { tr, trText } from "./i18n";
+import { tr, trError, trText } from "./i18n";
 
 const page = 40, most = 2000;
 
-function stateLabel(state: WatchedState) {
-  switch (state) {
-    case "starting": return tr("正在启动");
-    case "running": return tr("运行中");
-    case "idle": return tr("空闲");
-    case "error": return tr("出错");
-    case "quota": return tr("等待额度恢复");
-    case "reply": return tr("待回复");
-    case "input": return tr("需要输入");
-    case "delivery": return tr("待验收");
-    case "decision": return tr("待判断");
-    case "blocked": return tr("阻断");
-    case "event": return tr("等待外部事件");
-  }
-}
+const stateLabels = {...sessionLabels, ...attentionLabels, starting:"正在启动", quota:"等待额度恢复", event:"等待外部事件"} as const satisfies Record<WatchedState, string>;
 function stateColor(c: Colors, state: WatchedState) {
   if (state === "running" || state === "starting") return c.accent;
   if (state === "error" || state === "blocked") return c.statusDanger;
@@ -55,21 +42,21 @@ export function RunNavigator({c, host, run, visible, select}: {c: Colors; host: 
   const log = useQuery({queryKey:["flow-navigator-log", home ?? host, run.id, limit, run.status, ...(home ? [] : [beatAt, check?.number, check?.reported])],
     queryFn:() => read({run:run.id, limit}), enabled:visible, retry:false, refetchInterval:home ? 60_000 : false, placeholderData:previous => previous});
   const {data} = log, entries = data?.entries ?? [];
-  const names = new Map(run.graph.nodes.map(node => [node.id, node.name.split("\n")[0]]));
+  const names = new Map(run.graph.nodes.map(node => [node.id, firstLine(node.name)]));
   const muted = {color:c.foregroundMuted, fontSize:12, lineHeight:18} as const, plain = {color:c.foreground, fontSize:14, lineHeight:21} as const;
   function nodeName(id: string, name = names.get(id) ?? id) {
     const known = names.has(id);
     return <Pressable accessibilityRole={known ? "button" : undefined} accessibilityLabel={name} disabled={!known} onPress={() => select(id)} style={{flexShrink:1, minWidth:0}}>
-      {state => <Text numberOfLines={1} style={{...plain, textDecorationLine:known && (state as Interaction).hovered ? "underline" : "none"}}>{name.split("\n")[0]}</Text>}
+      {state => <Text numberOfLines={1} style={{...plain, textDecorationLine:known && (state as Interaction).hovered ? "underline" : "none"}}>{firstLine(name)}</Text>}
     </Pressable>;
   }
   function node(item: NonNullable<NavigatorEntry["nodes"]>[number]) {
     const at = item.until ? tr("预计 {time} 叫醒", {time:shortTime(item.until)}) : item.since ? tr("自 {time}", {time:shortTime(item.since)}) : "";
-    const where = item.host && (hosts.find(entry => entry.serverId === item.host)?.label || item.host);
+    const where = item.host && hostLabel(hosts, item.host);
     return <View key={item.id} style={{gap:2}}>
       <View style={{flexDirection:"row", alignItems:"center", gap:8}}>
         {nodeName(item.id, item.name)}
-        <Text numberOfLines={1} style={{flexShrink:0, color:stateColor(c, item.state), fontSize:12, lineHeight:18}}>{stateLabel(item.state)}</Text>
+        <Text numberOfLines={1} style={{flexShrink:0, color:stateColor(c, item.state), fontSize:12, lineHeight:18}}>{tr(stateLabels[item.state])}</Text>
         <Text numberOfLines={1} style={{...muted, flexShrink:1}}>{[at, where].filter(Boolean).join(" · ")}</Text>
       </View>
       {!!item.error && <Text selectable style={muted}>{item.error}</Text>}
@@ -106,9 +93,9 @@ export function RunNavigator({c, host, run, visible, select}: {c: Colors; host: 
   const now = !data ? "" : ended ? tr("本次运行已结束") : !data.enabled ? tr("领航员已关闭") : data.asleep ? tr("休眠中") + " · " + restText(data.asleep) :
     data.next ? tr("下次心跳 {time}", {time:shortTime(data.next)}) : "";
   return <View style={{flex:1, minHeight:0}}>
-    <PaneBar c={c} testID="flow-run-bar" leading={<Icon name="Route" size={16} color={c.foregroundMuted}/>} title={tr("本次运行")} detail={now}/>
+    <RunBar c={c} detail={now}/>
     <PaneScroll gap={8}>
-      {log.isError && <Text style={{...muted, color:c.statusDanger}}>{trText(log.error instanceof Error ? log.error.message : String(log.error))}</Text>}
+      {log.isError && <Text style={{...muted, color:c.statusDanger}}>{trError(log.error)}</Text>}
       {data?.enabled && !data.checks && <Label c={c} muted>{tr("没有选择检查方向的预设，只记录和叫醒。可在项目设置里选择。")}</Label>}
       {data && !entries.length && <Label c={c} muted>{tr("还没有日志。第一次心跳后显示在这里。")}</Label>}
       {entries.map(row)}

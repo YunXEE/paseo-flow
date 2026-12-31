@@ -28,8 +28,8 @@ export function WebhookControls({ c, host, remote, run, node, visit, waiting, re
   if (node.pullRequest) return <PullRequestControls c={c} remote={remote} target={target} tracking={tracking} autoMerge={node.pullRequest.autoMerge} waiting={waiting} refresh={refresh}/>;
   if (!source) return null;
   return <View style={{ gap: 8 }}>
-    {source && <SourceDetails c={c} source={source} mode={event}/>}
-    <Label c={c}>{source ? tr("所属主机") : tr("运行主机上的测试页")} · {owner?.label || runsOn}</Label>
+    <SourceDetails c={c} source={source} mode={event}/>
+    <Label c={c}>{tr("所属主机")} · {owner?.label || runsOn}</Label>
     {waiting && (owner && owner.status !== "online"
       ? <Text style={{ color: c.statusWarning }}>{owner.status === "connecting" ? tr("正在连接运行主机…") : tr("运行主机未连接，恢复连接后可继续。")}</Text>
       : <ExternalWebhookActions c={c} host={runsOn} remote={remote} target={target} mode={event} refresh={refresh} source={source}/>)}

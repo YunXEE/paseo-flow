@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Archive, Captions, Check, ChevronDown, ChevronRight, ChevronLeft, CircleAlert, CircleCheck, CircleDashed, CircleDot,
-  CircleX, Clock, Diff, EllipsisVertical, EyeOff, Circle, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Plus, Server, Settings, Settings2, Type,
-  Cloud, Computer, Container, Cpu, ExternalLink, Laptop, Monitor, PcCase, Terminal, Trash2, ChevronUp, SlidersHorizontal, Route, Copy, Pencil, PinOff } from "lucide-react";
+  CircleX, Clock, Diff, EllipsisVertical, EyeOff, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Server, Type,
+  ChevronUp, SlidersHorizontal, Route, Copy, Pencil, PinOff } from "lucide-react";
 import type { PluginTheme, WorkspaceIndicator } from "@getpaseo/plugin";
 import { SidebarFrame, SidebarRunSection, SidebarWorkspace } from "../client/sidebar-rows";
 import { PreviewProjectIcon } from "./project-icon";
@@ -20,24 +20,24 @@ type Colors = PluginTheme["colors"];
 const light: Colors = { surface0:"#ffffff",surface1:"#fafafa",surface2:"#f4f4f5",border:"#e4e4e7",foreground:"#1a1a1e",foregroundMuted:"#71717a",accent:"#20744a",accentForeground:"#ffffff",statusSuccess:"#3e704a",statusWarning:"#7b5d39",statusDanger:"#9d433b" };
 const dark: Colors = { surface0:"#181b1a",surface1:"#1e2120",surface2:"#272a29",border:"#252b2a",foreground:"#fafafa",foregroundMuted:"#a1a5a4",accent:"#20744a",accentForeground:"#ffffff",statusSuccess:"#6cb17b",statusWarning:"#c09664",statusDanger:"#d8847b" };
 type Sample = { name: string; project: string; status: WorkspaceIndicator; branch: string; identity: string; image?: string;
-  native: [number, number]; aggregate: [number, number, number]; service?: string; background?: boolean; host?: string;
+  native: [number, number]; service?: string; background?: boolean; host?: string;
   run?: string; phase?: Badge["phase"]; waitingFor?: Badge["waitingFor"]; relay?: string };
 const orbit = { project: "Orbit", identity: "remote:github.com/example/orbit", image: orbitIcon, branch: "main" };
 const atlas = { project: "Atlas_VR", identity: "remote:github.com/example/atlas_vr", branch: "main" };
 const samples: Sample[] = [
-  {...atlas, name:"迁移玩家存档", status:"needs_input", run:"atlas", phase:"waiting", waitingFor:"delivery", native:[212,18], aggregate:[212,18,1]},
-  {...atlas, name:"控制面板原型", status:"failed", run:"atlas", phase:"blocked", native:[0,0], aggregate:[0,0,0]},
-  {...atlas, name:"交互：选择与确认", status:"running", run:"atlas", phase:"running", relay:"接力 2/2", native:[40,6], aggregate:[40,6,0]},
-  {...atlas, name:"领航员", status:"running", native:[0,0], aggregate:[0,0,0]},
-  {...orbit, name:"迁移动画样例", status:"needs_input", run:"montage", phase:"done", waitingFor:"decision", native:[0,0], aggregate:[0,0,0]},
-  {...orbit, name:"问题调查", status:"running", run:"input", phase:"running", native:[893,0], aggregate:[893,0,1]},
+  {...atlas, name:"迁移玩家存档", status:"needs_input", run:"atlas", phase:"waiting", waitingFor:"delivery", native:[212,18]},
+  {...atlas, name:"控制面板原型", status:"failed", run:"atlas", phase:"blocked", native:[0,0]},
+  {...atlas, name:"交互：选择与确认", status:"running", run:"atlas", phase:"running", relay:"接力 2/2", native:[40,6]},
+  {...atlas, name:"领航员", status:"running", native:[0,0]},
+  {...orbit, name:"迁移动画样例", status:"needs_input", run:"montage", phase:"done", waitingFor:"decision", native:[0,0]},
+  {...orbit, name:"问题调查", status:"running", run:"input", phase:"running", native:[893,0]},
   {name:"Continue the Flow sidebar work", project:"Flow", branch:"main", service:"sidebar-preview",
-    identity:"host:srv_demo:d:\\dev\\flow", status:"running", native:[0,0], aggregate:[0,0,0]},
-  {...orbit, name:"整理依赖并清理旧脚本", status:"done", native:[55700,939], aggregate:[55700,939,0]},
-  {name:"Investigate slow session startup", project:"Notes", identity:"host:srv_demo:d:\\notes", branch:"", status:"done", native:[0,0], aggregate:[0,0,0]},
+    identity:"host:srv_demo:d:\\dev\\flow", status:"running", native:[0,0]},
+  {...orbit, name:"整理依赖并清理旧脚本", status:"done", native:[55700,939]},
+  {name:"Investigate slow session startup", project:"Notes", identity:"host:srv_demo:d:\\notes", branch:"", status:"done", native:[0,0]},
   ...["3D美术", "框架开发", "地图", "Editor工具", "视觉特效", "UI & UX", "QA", "性能优化"].map((label): Sample =>
-    ({...orbit, name: "【" + label + "】", status: "done", native: [0, 0], aggregate: [0, 0, 0]})),
-  {...orbit, name:"后台验证", branch:"ci/check", status:"running", host:"Mac", background:true, native:[3,1], aggregate:[0,0,0]},
+    ({...orbit, name: "【" + label + "】", status: "done", native: [0, 0]})),
+  {...orbit, name:"后台验证", branch:"ci/check", status:"running", host:"Mac", background:true, native:[3,1]},
 ];
 const started = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
 const progress = (done: number, running = 0, waiting = 0, blocked = 0) => ({ done, running, waiting, joining: 0, blocked });
@@ -56,10 +56,10 @@ const placements = [...new Map(samples.map(w => {
 })).values(), { key:"Laptop/Ridge", name:"Ridge", hostId:"Laptop", identity:"ridge" }];
 const renderProjectIcon = (p: SidebarProject, size?: number) => <PreviewProjectIcon name={p.name} identity={p.placements[0].identity!} image={p.name === "Orbit" ? orbitIcon : null} size={size}/>;
 const icons = { Archive, Captions, Check, ChevronDown, ChevronRight, ChevronLeft, CircleAlert, CircleCheck, CircleDashed, CircleDot,
-  CircleX, Clock, Diff, EllipsisVertical, EyeOff, Circle, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Plus, Server, Settings, Settings2, Type,
-  Cloud, Computer, Container, Cpu, ExternalLink, Laptop, Monitor, PcCase, Terminal, Trash2, ChevronUp, SlidersHorizontal, Route, Copy, Pencil, PinOff };
+  CircleX, Clock, Diff, EllipsisVertical, EyeOff, Folder, GitBranch, GitMerge, GitPullRequest, Globe, Pin, Server, Type,
+  ChevronUp, SlidersHorizontal, Route, Copy, Pencil, PinOff };
 const PreviewIcon: SidebarIcon = ({name, size, color}) => {
-  const Glyph = icons[name || "Circle"];
+  const Glyph = icons[name];
   return <Glyph size={size} color={color} aria-hidden="true"/>;
 };
 const displayKey = "coco.sidebar.preview.display.v1";
@@ -74,7 +74,7 @@ function Slider({ name, value, min, max, change }: {name:string;value:number;min
 }
 function App() {
   const [width, setWidth] = useState(402);
-  const [theme, setTheme] = useState("dark"), [mode, setMode] = useState("aggregate");
+  const [theme, setTheme] = useState("dark");
   const [display, setDisplay] = useState(readDisplay);
   const changeDisplay = (patch: Partial<SidebarDisplay>) => setDisplay(prev => ({ ...prev, ...patch }));
   useEffect(() => { try { localStorage.setItem(displayKey, JSON.stringify(display)); } catch { /* File preview can run without persistence. */ } }, [display]);
@@ -116,8 +116,7 @@ function App() {
                   onMore={() => setMore(old => old.includes(group.key) ? old.filter(k => k !== group.key) : [...old, group.key])}
                   renderRow={(row: RunGroupRow) => {
                     const w = samples.find(s => s.name === row.key)!, guide = row.navigator;
-                    const counts = guide ? null : mode === "aggregate" ? {added:w.aggregate[0],deleted:w.aggregate[1],commits:w.aggregate[2]} :
-                      w.native.some(Boolean) ? {added:w.native[0],deleted:w.native[1]} : null;
+                    const counts = !guide && w.native.some(Boolean) ? {added:w.native[0],deleted:w.native[1]} : null;
                     const name = names[w.name] || w.name;
                     return <SidebarWorkspace key={w.name} name={name} relay={w.relay} timestamp={new Date(sampleTime - samples.indexOf(w) * 900000).toISOString()}
                       metadata={guide ? { project:w.project, host:{label:w.host || "Laptop"} } : { project:w.project, branch:w.branch, host:{label:w.host || "Laptop"},
@@ -126,8 +125,8 @@ function App() {
                       icon={guide?.icon ? <span style={{display:"flex"}} dangerouslySetInnerHTML={{__html:navigatorIcon.replace('width="64" height="64"', 'width="16" height="16"')}}/> :
                         <PreviewProjectIcon name={w.project} identity={w.identity} image={w.image}/>} status={w.status} counts={counts}
                       flowState={guide?.checks ? { status:"idle", state:"第 " + guide.checks + " 次" } : row.flowState}
-                      finding={guide?.status && navigatorFinding(guide.status)} expandable={false} expanded={false} selected={selected===w.name}
-                      onToggle={()=>select(w.name)} onOpen={()=>{ select(w.name); setMessage("示例工作区 · "+name+(row.badge?" · 节点 Agent 与 Flow 任务":"")); }}
+                      finding={guide?.status && navigatorFinding(guide.status)} selected={selected===w.name}
+                      onOpen={()=>{ select(w.name); setMessage("示例工作区 · "+name+(row.badge?" · 节点 Agent 与 Flow 任务":"")); }}
                       actions={{pinned:pinned.includes(w.name), pin:async()=>setPinned(prev=>prev.includes(w.name)?prev.filter(v=>v!==w.name):[...prev,w.name]),
                         rename:async title=>setNames(prev=>({...prev,[w.name]:title})), copy:async()=>{await navigator.clipboard.writeText(w.project);},
                         archive:async()=>setArchived(prev=>[...prev,w.name])}}/>;
@@ -139,8 +138,6 @@ function App() {
         </section>
         <aside className="inspector" aria-label="预览条件">
           <div className="scenario"><h3>预览条件</h3>
-            <label className="mode-select">仓库配置<select value={mode} onChange={e=>{setMode(e.currentTarget.value);setMessage("");}}>
-              <option value="aggregate">COCO.json · 聚合 Commit</option><option value="native">无配置 · Paseo 原生 diff</option></select></label>
             <Slider name="预览宽度" min={250} max={480} value={width} change={setWidth}/>
           </div>
         </aside>

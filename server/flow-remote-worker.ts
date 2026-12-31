@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PaseoApi } from "./paseo-types";
+import { errorText } from "../shared/error-text";
 import type { RemoteArchive, RemoteJob, RemoteResult } from "../shared/flow-remote";
 import type { Run } from "../shared/flow";
 import { workspaceTitle } from "../shared/flow-title";
@@ -48,7 +49,7 @@ export class RemoteFlowWorker {
       await this.flow.syncWorkerContext(runId,job);
       return this.result(this.flow.store.run(runId),job);
     } catch (e) {
-      return {phase:"blocked",reason:e instanceof Error ? e.message : String(e)};
+      return {phase:"blocked",reason:errorText(e)};
     } finally {
       if (this.starting.get(key)===promise) this.starting.delete(key);
     }

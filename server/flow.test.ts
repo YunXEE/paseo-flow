@@ -15,8 +15,8 @@ import { FlowRuntime } from "./flow-runtime";
 import { relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { defaultFlowOptions } from "../shared/flow-settings";
-import { contributeFlow, flowChatPage, workspaceCatalog } from "./flow-plugin";
-import { chatLog } from "./flow-queries";
+import { contributeFlow, workspaceCatalog } from "./flow-plugin";
+import { chatLog, flowChatPage } from "./flow-queries";
 import { RemoteFlowWorker } from "./flow-remote-worker";
 import { remoteWorkerRpc } from "../shared/flow-remote";
 import { git, inGitWorkTree } from "./git";
@@ -320,7 +320,6 @@ test("Flow 目标放在每个任务说明最前面，运行中改通用设置只
   // A task that starts after the edit opens with the new goal; the running one is not sent it again.
   assert.match(briefs(run.states.check.agentId!)[0],/^Flow 目标：\n只核对接线\n流程触发 · /);
   assert.deepEqual(briefs(first).filter(text=>text.includes("Flow 目标")),[briefs(first)[0]]);
-  assert.equal(runtime.readOverview(first).goal,"只核对接线");
   // An empty goal leaves the brief as it was.
   await runtime.applyGraph(id,{request:"clear",nodes:[{...work("plain"),deliverables:[]}],links:[],moves:[],overview:{before:after,after:{}}});
   await runtime.tick();
@@ -569,7 +568,7 @@ test("Paseo 0.23 keeps simultaneous RPCs separate and runs the next Navigator he
   await invoke(getRun.name,{run:one.id},second.api);
   await tick();
   assert.equal(reads.mock.callCount(),1);
-  assert.deepEqual(store.current.runs.map(r=>r.navigator?.beats),[1,1]);
+  assert.deepEqual(store.current.runs.map(r=>!!r.navigator?.beatAt),[true,true]);
 });
 
 test("重置会话经插件接口执行，说明可以不填，重试仍须填写",async t=>{
@@ -898,7 +897,8 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert(target.sent.every(message=>!/用户指定在原工作区检查|相邻节点|提取证据/.test(message.text)));
   // The executing host opens the task with the goal the job carried.
   assert.match(target.sent[0].text,/^Flow 目标：\n只读查询目标\n流程触发 · /);
-  assert.deepEqual(worker.flow.readOverview(first.agent),{goal:"只读查询目标",suggestedSubagents:saved.suggestedSubagents});
+  const {goal,suggestedSubagents}=worker.flow.store.run(parallel[0].binding!.workerRun).graph;
+  assert.deepEqual({goal,suggestedSubagents},{goal:"只读查询目标",suggestedSubagents:saved.suggestedSubagents});
   assert(worker.flow.store.run(parallel[0].binding!.workerRun).decisions?.some(d=>d.text==="用户指定在原工作区检查"));
   assert(target.sent.every(message=>!message.text.includes("开工前请对齐范围")));
   assert.equal(await origin.receiveRemoteResult(first,"wrong-host",parallel[0]),false);
@@ -1486,9 +1486,8 @@ async function blockedRelay(t:TestContext) {
   const id=await runtime.start(saved.id,saved.revision,"reset");
   const read=()=>runtime.store.run(id),state=()=>read().states;
   const deliver=async(node:string)=>{
-    const {agentId,visit}=state()[node];
-    await runtime.report(agentId!,visit,node+" 完成",false);
-    await runtime.confirmSubmission(id,node,visit,state()[node].pendingSubmission!.id!);
+    await runtime.report(state()[node].agentId!,state()[node].visit,node+" 完成",false);
+    await acceptSummary(runtime,id,node);
   };
   await deliver("plan");
   const old=state().build.agentId!;
@@ -1617,10 +1616,10 @@ test("远端节点按工作区模式提示缺项，新建模式只需要项目�
   const draft:WorkNode={...node,remote:{hostId:"mac",mode:"new"}};
   validateDrawing(graph(draft));
   assert.throws(()=>validateDrawing(graph(draft),true),{message:/选择新建工作区所在的工作树$/});
-  const configured:WorkNode={...draft,remote:{hostId:"mac",mode:"new",projectId:"cocoflow"}};
+  const configured:WorkNode={...draft,remote:{hostId:"mac",mode:"new",projectId:"project-1"}};
   validateDrawing(graph(configured),true);
   // Flow 1.6.3 stores the chosen checkout instead of the project alone.
-  validateDrawing(graph({...draft,checkout:{projectId:"cocoflow",path:"/Users/me/cocoflow"}}),true);
+  validateDrawing(graph({...draft,checkout:{projectId:"project-1",path:"/Users/me/project"}}),true);
   assert.throws(()=>validateDrawing(graph({...configured,profileId:undefined}),true),{message:/选择 Paseo Agent Profile$/});
 });
 test("接力只接同一主机上、排在前面的任务节点；沿用须选工作区；运行前接力节点取来源的工作区",()=>{
@@ -1954,7 +1953,7 @@ async function linkedHosts(t:{after:(fn:()=>Promise<void>)=>void}, name:string, 
 }
 const twoHosts=async(t:Parameters<typeof linkedHosts>[0],name:string)=>await linkedHosts(t,name,["A","B"]) as [Host,Host];
 // Waits for the work a host scheduled after it took a peer's copy.
-const settled=(runtime:FlowRuntime,run:string)=>(runtime as unknown as {locked:(id:string,fn:()=>Promise<void>)=>Promise<void>}).locked(run,async()=>{});
+const settled=(runtime:FlowRuntime,run:string)=>runtime.locked(run,async()=>{});
 // What a Paseo client connected to both hosts relays between them.
 async function relay(...hosts:Host[]) {
   for (let round=0; round<12; round++) {
@@ -1973,7 +1972,8 @@ async function relay(...hosts:Host[]) {
   throw Error("两台主机的副本没有收敛");
 }
 const task=(id:string,...next:string[]):WorkNode=>({...work(id,...next),workspaceId:"wsA",deliverables:[]});
-const onB=(node:WorkNode):WorkNode=>({...node,workspaceId:"wsB",remote:{hostId:"B",mode:"existing"}});
+const place=(node:FlowNode,host:string)=>({...node,workspaceId:"ws"+host,remote:host==="A"?undefined:{hostId:host,mode:"existing" as const}}) as WorkNode;
+const onB=(node:WorkNode)=>place(node,"B");
 
 test("多主机运行：每台主机只推进自己的节点，跨主机交接、群聊点名和决策在副本间同步",async t=>{
   const [a,b]=await twoHosts(t,"advance");
@@ -2113,7 +2113,6 @@ test("多主机运行：运行图只在发起主机修改，新节点只能放�
 });
 
 // Changes the host of a node in the running graph, as 执行主机 does in the node's settings.
-const place=(node:FlowNode,host:string)=>({...node,workspaceId:"ws"+host,remote:host==="A"?undefined:{hostId:host,mode:"existing" as const}}) as WorkNode;
 async function moveNode(home:Host,run:string,node:string,host:string) {
   const current=home.runtime.store.run(run).graph.nodes.find(n=>n.id===node)!;
   await home.runtime.applyGraph(run,{request:randomUUID(),nodes:[],links:[],moves:[],
@@ -2123,7 +2122,7 @@ async function deliverNode(host:Host,run:string,node:string) {
   const state=()=>host.runtime.store.run(run).states[node];
   await host.runtime.report(state().agentId!,state().visit,node+" 完成",false);
   // A human gate after the node reviews its delivery instead.
-  if (state().pendingSubmission) await host.runtime.confirmSubmission(run,node,state().visit,state().pendingSubmission!.id!);
+  if (state().pendingSubmission) await acceptSummary(host.runtime,run,node);
 }
 
 test("更换执行主机：未开始的节点可以在参与主机间来回换，后面的判断随它走，开始后固定",async t=>{

@@ -269,7 +269,7 @@ export function recoverJoinWaits(run: Run) {
   }
 }
 function activate(s: Execution, n: FlowNode, from: string | null, delivery:number, handoff?: Handoff) {
-  delete s.inputReads;delete s.questionId;delete s.questions;delete s.resolvedQuestions;
+  delete s.questionId;delete s.questions;delete s.resolvedQuestions;
   delete s.lastExit;
   delete s.retryNote;
   delete s.requiredAction;
@@ -319,7 +319,7 @@ export function finish(r: Run, id: string, visit: number, summary: string, choic
  * nodes every host runs, and the crossings still on their way. Only the starting host notes that the run is ready.
  */
 export function settleRun(run: Run) {
-  if (run.status === "active" || run.status === "ready") settleArchives(run, reachableNodes(run));
+  if (run.status === "active" || run.status === "ready") settleArchives(run);
   if (Object.values(run.states).some(s => s.phase === "running" || s.phase==="waiting" || (s.phase === "blocked" && !isWaitingForJoin(s))) ||
       crossingsInFlight(run)) {
     if (run.replica && run.status === "ready") run.status = "active";
@@ -505,7 +505,7 @@ export function applyRunIncrement(run: Run, input: RunGraphEdit): void {
   if (overview && JSON.stringify(overview[0].suggestedSubagents) !== JSON.stringify(overview[1].suggestedSubagents)) changes.push("更新建议子代理");
   if (changes.length) append(run, "system", "Flow", "更新运行图 · " + changes.join("，"));
   // A new link back to a delivered task makes it reachable again.
-  settleArchives(run, reachableNodes(run));
+  settleArchives(run);
   if (!roots.length && !handoffs.length && !releaseArrivals.length) return;
   run.status = "active";
   // Another host releases the joins it runs when it adopts this graph.
@@ -576,7 +576,7 @@ export function retry(r: Run, n: FlowNode, visit: number, note?: string, reset=f
   if (reset) s.archived=true;
   nextAgentSession(s);
   s.agentId??=randomUUID();
-  delete s.inputReads;delete s.questionId;delete s.questions;
+  delete s.questionId;delete s.questions;
   s.visit++; s.phase="running"; s.launch="needed"; s.reason="";
   delete s.requiredAction;delete s.declaration;delete s.claimNotice;
   s.delivery=r.messages.length;delete s.replyTo;delete s.lastInteractionAt;delete s.reviewClock;delete s.reviews;

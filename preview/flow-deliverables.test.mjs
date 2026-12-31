@@ -80,28 +80,27 @@ test("待处理菜单与记录卡片共用本轮的状态和内容，阻断不�
 
 const c = { surface0: "#fff", surface1: "#fafafa", surface2: "#eee", foreground: "#222",
   foregroundMuted: "#777", border: "#ddd", accent: "#20744a", statusSuccess: "#20744a" };
-test("来源分支 A 可手填尚不存在的远端分支，连线不影响固定值",t=>{
-  const {window}=parseHTML("<html><body><main></main></body></html>"),previous=globalThis.window;
-  globalThis.window=window;
-  const cache=new QueryClient(),doc=window.document,root=createRoot(doc.querySelector("main")),originalEvent=globalThis.Event;
-  const previousDocument=globalThis.document;
-  globalThis.Event=window.Event;
-  globalThis.document=doc;
+// A page of its own for a node's form, whose controls are found by their accessible names.
+function formPage(t){
+  const {window}=parseHTML("<html><body><main></main></body></html>"),doc=window.document;
+  const previous={window:globalThis.window,document:globalThis.document,Event:globalThis.Event};
+  Object.assign(globalThis,{window,document:doc,Event:window.Event});
+  const cache=new QueryClient(),root=createRoot(doc.querySelector("main"));
   t.after(()=>{
-    root.unmount();cache.clear();globalThis.Event=originalEvent;
-    if(previousDocument)globalThis.document=previousDocument;else delete globalThis.document;
-    if(previous)globalThis.window=previous;else delete globalThis.window;
+    root.unmount();cache.clear();
+    for(const [key,value] of Object.entries(previous))if(value)globalThis[key]=value;else delete globalThis[key];
   });
+  const show=props=>flushSync(()=>root.render(h(QueryClientProvider,{client:cache},h(WorkFields,{c,profiles:{choices:[]},workspaces:[],...props}))));
+  const field=name=>doc.querySelector('[aria-label="'+name+'"]');
+  const click=name=>flushSync(()=>field(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false})));
+  return {window,doc,cache,show,field,click};
+}
+test("来源分支 A 可手填尚不存在的远端分支，连线不影响固定值",t=>{
+  const {window,doc,cache,show,field,click}=formPage(t);
   const plan={kind:"agent",name:"方案",id:"plan",next:["ui"],worktree:{base:"main",branchName:"dev/0.4.12"}};
   let node={kind:"agent",name:"界面",id:"ui",next:[],workspaceId:"",prompt:"",worktree:{projectId:"p",base:"main",branchName:"feat/ui"}};
   cache.setQueryData(["flow-git-branches","local",{projectId:"p"}],{git:true,local:[{name:"main",ref:"main"}],remote:[]});
-  function render(){
-    flushSync(()=>root.render(h(QueryClientProvider,{client:cache},h(WorkFields,{
-      c,nodes:[plan,node],node,hostId:"local",profiles:{choices:[]},workspaces:[],edit:patch=>{node={...node,...patch};},
-    }))));
-  }
-  const field=name=>doc.querySelector('[aria-label="'+name+'"]');
-  const click=name=>flushSync(()=>field(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false})));
+  const render=()=>show({nodes:[plan,node],node,hostId:"local",edit:patch=>{node={...node,...patch};}});
   render();
   const input=field("来源分支 A");
   assert.equal(input.value,"main");
@@ -126,24 +125,14 @@ test("来源分支 A 可手填尚不存在的远端分支，连线不影响固�
 test("运行中未开始的节点可换到其他参与主机，可能已开始的只留所在主机并说明原因",t=>{
   hosts=[{serverId:"mac",label:"Macbook",status:"online"},{serverId:"lap",label:"Laptop",status:"online"},{serverId:"other",label:"未参与",status:"online"}];
   t.after(()=>{hosts=[];});
-  const {window}=parseHTML("<html><body><main></main></body></html>"),doc=window.document,root=createRoot(doc.querySelector("main"));
-  const previous={window:globalThis.window,document:globalThis.document,Event:globalThis.Event};
-  Object.assign(globalThis,{window,document:doc,Event:window.Event});
-  const cache=new QueryClient();
-  t.after(()=>{
-    root.unmount();cache.clear();
-    for(const [key,value] of Object.entries(previous))if(value)globalThis[key]=value;else delete globalThis[key];
-  });
+  const {doc,show:draw,field,click}=formPage(t);
   const idle={phase:"pending",visit:0,agentId:null,arrivals:{}};
   const work=(id,next,remote)=>({kind:"agent",id,name:id,next,prompt:"",workspaceId:"",profileId:"p",...(remote&&{remote:{hostId:remote,mode:"new"}})});
   const nodes=[work("u",["n"],"lap"),work("n",[],"lap"),work("m",[])];
   const run={graph:{nodes},states:{u:{...idle,phase:"running",visit:1,agentId:"x"},n:idle,m:idle},
     replica:{home:"mac",self:"mac",hosts:["mac","lap"],owners:{u:"lap",n:"lap",m:"mac"},crossings:[],applied:[],peers:{}}};
   const patches=[];
-  const show=(node,shown=run)=>flushSync(()=>root.render(h(QueryClientProvider,{client:cache},h(WorkFields,{key:node.id+!!shown.replica,
-    c,nodes,node,hostId:"mac",run:shown,profiles:{choices:[]},workspaces:[],edit:patch=>patches.push(patch)}))));
-  const field=name=>doc.querySelector('[aria-label="'+name+'"]');
-  const click=name=>flushSync(()=>field(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false})));
+  const show=(node,shown=run)=>draw({key:node.id+!!shown.replica,nodes,node,hostId:"mac",run:shown,edit:patch=>patches.push(patch)});
   show(nodes[2]);
   click("选择执行主机");
   assert(field("Macbook")&&field("Laptop"));

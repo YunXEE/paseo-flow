@@ -127,7 +127,7 @@ const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,
   state?:Execution;tones:Record<PhaseKey,string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>;run:boolean;dim?:boolean;relay?:boolean}){
   useLocale();
   const {fontSize}=useFlowTheme();
-  const phase=state?.phase, key=phaseKey(state,n.kind);
+  const key=phaseKey(state,n.kind);
   const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
   const live=run&&key!=="pending"&&key!=="done", idle=run&&key==="pending";
   // A node at work takes the color of what its session does: idle, waiting on the user, or failed.

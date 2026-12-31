@@ -13,7 +13,7 @@ import { tr, trText } from "./i18n";
 /** Where an opened file reads its diff and history: a node's RPC in 节点更改, a workspace's in Flow 更改. */
 export type DetailSource = { key: (path: string, commit: string | null) => readonly unknown[]; read: (path: string, commit: string | null) => Promise<Detail> };
 export type FileScope = { c: Colors; lfs: boolean; visible: boolean; interval: number; detail: DetailSource };
-type Scope = FileScope & { owner: string | undefined; rpcHost: string; workspace: string; run: string; node: string };
+type Scope = FileScope & { owner: string | undefined; rpcHost: string; run: string; node: string };
 export type Opened = { key: string | null; toggle: (key: string) => void };
 
 const statusWords: Record<ChangedFile["status"], string> = { added: "新增", modified: "修改", deleted: "删除@@status", renamed: "重命名@@status",
@@ -41,7 +41,7 @@ export function NodeChanges({ c, host, run, node, visible }: { c: Colors; host: 
   if (!data) return <View style={{ padding: 16 }}><Label c={c} muted>{trText(query.error?.message) || tr("正在读取节点更改…")}</Label></View>;
   const detail: DetailSource = { key: (path, commit) => ["flow-file-detail", rpcHost, workspace, { run: run.id, node: node.id, path, commit }],
     read: (path, commit) => readDetail({ run: run.id, node: node.id, path, commit }) };
-  const scope: Scope = { c, owner, rpcHost, workspace, run: run.id, node: node.id, lfs: data.lfs, visible, interval, detail };
+  const scope: Scope = { c, owner, rpcHost, run: run.id, node: node.id, lfs: data.lfs, visible, interval, detail };
   return <PaneScroll>
     {!!query.error && <Text selectable style={{ color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{trText(query.error.message)}</Text>}
     {!!data.error && <Text selectable style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{trText(data.error)}</Text>}

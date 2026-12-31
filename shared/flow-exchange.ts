@@ -56,7 +56,6 @@ export const searchResultSchema=z.object({
 export type SearchResult=z.infer<typeof searchResultSchema>;
 
 export const packageLabel=z.object({host,run:id,name:z.string(),started:z.string(),home:host.optional()}).strict();
-export type PackageLabel=z.infer<typeof packageLabel>;
 // This is an operator-only channel. Tokens never appear on a Run, in a user-facing catalog or in an Agent tool.
 export const grantSchema=packageLabel.extend({to:host,token:z.string().uuid()});
 export type Grant=z.infer<typeof grantSchema>;

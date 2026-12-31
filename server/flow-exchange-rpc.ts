@@ -27,9 +27,9 @@ export function registerExchange(server:PluginServerContext,flow:FlowRuntime) {
     send(true);
   }));
   rpc(exchangePublish,({to})=>flow.exchange.publish(to));
-  rpc(exchangeImport,(packet)=>flow.exchange.receive(packet));
+  rpc(exchangeImport,packet=>flow.exchange.receive(packet));
   rpc(exchangeRequests,({peers})=>channel.list(peers));
-  rpc(exchangeServe,(message)=>flow.exchange.serve(message));
+  rpc(exchangeServe,message=>flow.exchange.serve(message));
   rpc(exchangeAnswer,answer=>channel.answer(answer));
   rpc(shareDelivery,async({run,to,enabled})=>{await flow.exchange.share(run,to,enabled);return true;});
   rpc(sharedDeliveries,()=>flow.exchange.catalog());

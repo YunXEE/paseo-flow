@@ -4,7 +4,7 @@ import { View } from "react-native";
 import { canEditPendingNode, type FlowNode, type Run } from "../shared/flow";
 import { links } from "./flow-geometry";
 import { outletName } from "./flow-surface";
-import { Field, Heading, Label, ListCard, ListRow, PaneScroll, Segmented, type Colors } from "./flow-ui";
+import { Field, Heading, Label, ListCard, ListRow, PaneScroll, Segmented, firstLine, type Colors } from "./flow-ui";
 import { WorkFields } from "./flow-node-form";
 import { GuidanceFields } from "./flow-guidance-fields";
 import { WebhookFields } from "./flow-webhook-fields";
@@ -12,7 +12,6 @@ import { useRunGraphDraft } from "./flow-run-editor";
 import { tr } from "./i18n";
 
 const joinNames = {any:"分别启动", all:"等待汇合"} as const;
-const firstLine = (text: string) => text.split(/\r?\n/).find(line => line.trim())?.trim() ?? text;
 
 /** Where a node's outlets lead, one row each, in the list style the other task pages use. Pressing a row selects that node. */
 export function NodeSuccessors({c, nodes, node, select}: {c: Colors; nodes: readonly FlowNode[]; node: FlowNode; select: (id: string) => void}) {

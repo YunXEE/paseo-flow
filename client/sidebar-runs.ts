@@ -17,7 +17,6 @@ export type RunGroup = {
   key: string; title: string; host?: string; run?: RunSummary; rows: RunGroupRow[];
   /** Every node has finished: the group sinks and starts folded. */
   finished: boolean;
-  other?: true;
 };
 
 export const otherGroupKey = "other";
@@ -52,17 +51,16 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   // A run shared by several hosts is one group under the host that started it, opened from that host's copy when it's here.
   const summaries = new Map<string, { host: string; run: RunSummary }>();
   const shared = new Map<string, string>();
+  const hidden = new Set<string>(), navigators = new Map<string, { group: string; host: string; run: RunSummary }>();
   for (const { host, runs } of indexes) for (const run of runs) {
     const home = run.replica?.home ?? host, key = place(home, run.id);
     if (run.replica) shared.set(place(host, run.id), home);
     if (!summaries.has(key) || host === home) summaries.set(key, { host, run });
+    if (!run.navigator) continue;
+    const workspace = place(host, run.navigator.workspace);
+    if (run.status === "closed") hidden.add(workspace); else navigators.set(workspace, { group: key, host, run });
   }
   const flows = new Map<string, { badge: Badge; state: RowState; run: string; host: string; list: readonly Badge[] }>();
-  const hidden = new Set<string>(), navigators = new Map<string, { group: string; host: string; run: RunSummary }>();
-  for (const { host, runs } of indexes) for (const run of runs) if (run.navigator) {
-    const workspace = place(host, run.navigator.workspace);
-    if (run.status === "closed") hidden.add(workspace); else navigators.set(workspace, { group: place(run.replica?.home ?? host, run.id), host, run });
-  }
   for (const { host, badges: list } of badges) for (const badge of list) {
     const home = shared.get(place(host, badge.run));
     const workspace = place(host, badge.workspace), run = place(badge.originHost ?? home ?? host, badge.run);
@@ -70,7 +68,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     const state = sidebarFlowState(badge), status = summaries.get(run)?.run.status;
     // ownWorkspace belongs to one session. createdFor also covers worktrees and is present on every relay badge.
     if (badge.ownWorkspace || badge.createdFor !== undefined) hidden.add(workspace);
-    if (status === "closed" || badge.pendingArchive && !badge.unviewed && !options.archive) continue;
+    if (status === "closed" || state.status === "done" && !options.archive) continue;
     const current = flows.get(workspace);
     const ahead = !current ? -1 : rowRank({ status: state.status, badge }) - rowRank({ status: current.state.status, badge: current.badge })
       || (current.badge.relay?.position ?? 0) - (badge.relay?.position ?? 0);
@@ -117,7 +115,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   }
   runs.sort((a, b) => urgency(a) - urgency(b) || latest(a) - latest(b)
     || time(b.run?.started) - time(a.run?.started) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
-  if (other.length) runs.push({ key: otherGroupKey, title: tr("其他工作区"), rows: other.sort(byUrgency), finished: false, other: true });
+  if (other.length) runs.push({ key: otherGroupKey, title: tr("其他工作区"), rows: other.sort(byUrgency), finished: false });
   return runs;
 }
 

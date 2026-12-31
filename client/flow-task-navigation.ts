@@ -71,9 +71,6 @@ export function currentTaskRequest(host: string, workspace: string) {
   const target=taskSelection(host,workspace);
   return target===state.requested?target:undefined;
 }
-export function sidebarAgent(host: string, workspace: string) {
-  return sidebar.get(workspaceKey(host, workspace));
-}
 export function resumeTaskSelection(host: string, workspace: string, agent: string) {
   const key = workspaceKey(host, workspace);
   if (!sidebar.has(key)) { sidebar.set(key, agent); notify(); }
@@ -81,13 +78,6 @@ export function resumeTaskSelection(host: string, workspace: string, agent: stri
 export function subscribeTaskSelection(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
-}
-
-export function openSidebarWorkbench(sidebarClient: Pick<PluginClientContext, "openScreen">,
-  workspace: WorkspaceRef | null, owner?: Pick<PluginClientContext, "openScreen">) {
-  begin();notify();
-  if (workspace && owner) owner.openScreen({ screenId: "flow", params: { workspace: workspace.id, workspaceHost: workspace.hostId } });
-  else sidebarClient.openScreen({ screenId: "flow", params: {} });
 }
 
 export function openLibraryEntry(selectedHost: string, client: Pick<PluginClientContext, "openScreen">,

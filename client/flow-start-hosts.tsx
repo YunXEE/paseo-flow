@@ -3,16 +3,14 @@ import { useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { useHosts } from "@getpaseo/plugin/client";
 import { canSync, flowVersion, peerInfoRpc } from "../shared/flow-replica";
-import { hostRpcSources } from "./host-rpc";
+import { hostLabel } from "./host-appearance";
+import { connectedHosts, hostRpcSources, subscribeHosts } from "./host-rpc";
 import { Dialog, ToggleRow, type Colors } from "./flow-ui";
-import { tr, trText } from "./i18n";
-
-const subscribe = (listener: () => void) => hostRpcSources.subscribe(listener);
-const connected = () => hostRpcSources.list().sort().join("\n");
+import { tr, trError } from "./i18n";
 
 /** The connected hosts with Flow other than this one, or none. A run on this host alone needs no choice. */
 export function useFlowPeers(self: string): string[] {
-  const list = useSyncExternalStore(subscribe, connected, connected);
+  const list = useSyncExternalStore(subscribeHosts, connectedHosts, connectedHosts);
   return list ? list.split("\n").filter(id => id !== self) : [];
 }
 
@@ -40,7 +38,7 @@ export function StartHostsDialog({c, self, needed, onStart, onClose}: {
   const peers = useFlowPeers(self);
   const [extra, setExtra] = useState<string[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const label = (id: string) => hosts.find(host => host.serverId === id)?.label || id;
+  const label = (id: string) => hostLabel(hosts, id);
   const rows = [...new Set([...needed, ...peers])].filter(id => id !== self);
   const chosen = rows.filter(id => needed.includes(id) || extra.includes(id));
   const missing = needed.filter(id => !peers.includes(id));
@@ -50,7 +48,7 @@ export function StartHostsDialog({c, self, needed, onStart, onClose}: {
       await checkPeers(self, chosen, label);
       onStart([self, ...chosen]);
     } catch (cause) {
-      setError(trText(cause instanceof Error ? cause.message : String(cause)));
+      setError(trError(cause));
     } finally { setBusy(false); }
   }
   return <Dialog c={c} title={tr("选择参与主机")} busy={busy} error={error || (missing.length ? tr("请先连接 {v}，并确认它运行着 Flow。",{v:missing.map(label).join("、")}) : "")}

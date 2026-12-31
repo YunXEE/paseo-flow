@@ -6,7 +6,7 @@ import { chatAuthorColors, deliveryContent, formatChatTime, nodeHistory, shownTe
 import { runHold } from "./run-labels";
 import { ChatScrollPosition, findChatReference } from "./flow-chat-scroll";
 import { prepareChatMessage, recipientLabel } from "./flow-chat-target";
-import { currentTaskRequest, openLibraryEntry, openSidebarConversation, openSidebarWorkspace, requestsCurrentVisit, sidebarAgent, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
+import { currentTaskRequest, openLibraryEntry, openSidebarConversation, openSidebarWorkspace, requestsCurrentVisit, taskPanelRequest, taskSelection, taskTargetSchema, type TaskTarget } from "./flow-task-navigation";
 import { deliveryIsVisible, observeRunVisibility } from "./web";
 import { hostRpcSources } from "./host-rpc";
 import { parseHTML } from "linkedom";
@@ -299,17 +299,16 @@ test("群聊按节点识别同名 Agent，新增成员和折叠历史不会改�
   }
 });
 
-test("没有 Flow 插件的主机只打开原生会话，回到父级时清除选中",async()=>{
+test("没有 Flow 插件的主机只打开原生会话和工作区，不留下任务请求",async()=>{
   const ws:WorkspaceRef={kind:"workspace",id:"w",key:"Laptop:w",hostId:"Laptop"};
   const agent:AgentRef={kind:"agent",id:"a",key:"Laptop:a",hostId:"Laptop"};
   const calls:unknown[]=[];
   const nav={openAgent:(ref:AgentRef)=>{calls.push(ref.id);},openWorkspace:(ref:WorkspaceRef)=>{calls.push(ref.id);}};
   assert.equal(await openSidebarConversation(nav,undefined,ws,agent),undefined);
-  assert.equal(sidebarAgent("Laptop","w"),"a");
   assert.match(await openSidebarConversation(nav,undefined,ws,agent,"r")??"",/Flow 插件/);
   assert.equal(currentTaskRequest("Laptop","w"),undefined);assert.equal(taskSelection("Laptop","w"),undefined);
   await openSidebarWorkspace(nav,ws);
-  assert.deepEqual(calls,["a","a","w"]);assert.equal(sidebarAgent("Laptop","w"),null);
+  assert.deepEqual(calls,["a","a","w"]);
   assert.equal(taskSelection("Mac","w"),undefined);assert(!taskTargetSchema.safeParse({run:"s"}).success);
 });
 

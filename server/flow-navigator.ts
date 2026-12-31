@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  isHomeCopy, isWaitingForJoin, progressKey, runsHere, sessionActivity,
+  attentionKind, isHomeCopy, isWaitingForJoin, ownsNode, progressKey, runsHere, sessionActivity,
   type Execution, type FlowNode, type Run, type RunSummary, type WorkNode,
 } from "../shared/flow";
+import { errorText } from "../shared/error-text";
 import {
   navigatorEntrySchema, navigatorName, navigatorReportSchema, navigatorStateSchema,
   type NavigatorEntry, type NavigatorReport, type NavigatorRest, type NavigatorState, type NavigatorStatus, type NavigatorStop, type WatchedState,
@@ -42,7 +43,6 @@ const limitError = new RegExp([
   "\\b429\\b", "额度", "余额不足", "用量上限",
 ].join("|"), "i");
 
-const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const clip = (text: string, length: number) => text.length > length ? text.slice(0, length) + "…" : text;
 const iso = (at: number) => new Date(at).toISOString();
 const agentNodes = (run: Run) => run.graph.nodes.filter((node): node is WorkNode => node.kind === "agent");
@@ -57,12 +57,14 @@ function keepStop(run: Run, node: string, stop: NavigatorStop) {
   if (stop.held) session.stuck = "held"; else if (stop.quota) session.stuck = "quota"; else delete session.stuck;
 }
 
+/** Percent of a usage window that is left, when the provider says. */
+const remaining = (window: Usage["windows"][number]) => window.remainingPct ?? (window.usedPct == null ? undefined : 100 - window.usedPct);
 /** The windows of a provider that limit this model and are used up. A window whose reset time has passed has recovered. */
 export function spentWindows(usage: Usage | undefined, model: string, now: number) {
   return (usage?.windows ?? []).filter(window => {
     const only = /_model_(.+)$/.exec(window.id)?.[1];
     if (only && !model.toLowerCase().includes(only.toLowerCase())) return false;
-    const left = window.remainingPct ?? (window.usedPct == null ? undefined : 100 - window.usedPct);
+    const left = remaining(window);
     return left !== undefined && left <= 0 && !(window.resetsAt && Date.parse(window.resetsAt) <= now);
   });
 }
@@ -87,12 +89,11 @@ function stuckOn(run: Run, node: string) {
 function watchedState(node: FlowNode, run: Run): WatchedState | undefined {
   const state = run.states[node.id];
   if (!state || state.visit < 1 || state.archived || isWaitingForJoin(state)) return;
-  const progress = progressKey(state, node.kind);
-  if (node.kind === "webhook") return progress === "waiting" || progress === "running" ? "event" : undefined;
-  if (node.kind === "human") return progress === "waiting" ? "decision" : undefined;
-  if (state.phase === "blocked") return "blocked";
-  if (state.phase === "waiting") return state.pendingSubmission ? "delivery" : "reply";
-  if (state.phase !== "running") return;
+  if (node.kind === "webhook") {
+    const progress = progressKey(state, node.kind);
+    return progress === "waiting" || progress === "running" ? "event" : undefined;
+  }
+  if (node.kind === "human" || state.phase !== "running") return attentionKind(state, node.kind);
   if (state.launch !== "none") return "starting";
   const activity = sessionActivity(state);
   return activity === "error" && stuckOn(run, node.id) === "quota" ? "quota" : activity;
@@ -102,7 +103,7 @@ export function watchedNodes(run: Run): Watched[] {
     const kind = watchedState(node, run), state = run.states[node.id], stop = run.navigator?.stops[node.id];
     if (!kind) return [];
     const failed = kind === "quota" || kind === "error" ? stop : undefined;
-    const host = run.replica && run.replica.owners[node.id] !== run.replica.self ? run.replica.owners[node.id] : undefined;
+    const host = ownsNode(run, node.id) ? undefined : run.replica?.owners[node.id];
     return [{id:node.id, name:node.name, state:kind, ...(host && {host}),
       ...(node.kind === "agent" && state.session && {since:state.session.since}),
       ...(failed && !failed.held && {until:failed.until}), ...(failed?.error && {error:clip(failed.error, 300)})}];
@@ -110,7 +111,7 @@ export function watchedNodes(run: Run): Watched[] {
 }
 
 /** Changes whenever the run moved on, by anyone but 领航员. */
-export function signature(run: Run) {
+function signature(run: Run) {
   const states = run.graph.nodes.map(({id}) => {
     const state = run.states[id];
     return [id, state.phase, state.visit, state.launch, state.session?.status, state.turns.length, state.reason, state.pendingSubmission?.id,
@@ -153,7 +154,7 @@ export function restFor(run: Run, nodes: readonly Watched[], quiet: number): Nav
   return quiet >= quietBeats ? {kind:"quiet", nodes:ids(nodes)} : undefined;
 }
 
-export function wakeText(run: Run, node: WorkNode, quota: boolean) {
+function wakeText(run: Run, node: WorkNode, quota: boolean) {
   const state = run.states[node.id];
   return ["Flow 领航员自动叫醒 · Flow「" + run.graph.name + "」 / " + node.name + " / 第 " + state.visit + " 次进入",
     quota ? "你的上一轮因为额度用完而中断。额度现在应当已经恢复。" : "你的上一轮因为出错而中断，本节点还没有交付。",
@@ -161,7 +162,7 @@ export function wakeText(run: Run, node: WorkNode, quota: boolean) {
       "不要重新开始，也不要重复已经完成的操作。需要时用 flow_read_node 和 flow_status 核对任务和进度。"].join("\n");
 }
 const reminder = /^「[\s\S]*?」方向提醒 · /;
-export function concernText(name: string, concern: string) {
+function concernText(name: string, concern: string) {
   return "「" + name + "」方向提醒 · " + concern + "\n这是 Flow 领航员的自动检查，不是用户的意见，也不是新任务。请对照任务原文、交付要求、用户决策和你的 Profile 规则自行核对：确有偏离就先纠正，没有偏离就继续原来的工作，不用回复。";
 }
 
@@ -193,10 +194,10 @@ class NavigatorLog {
 }
 
 /**
- * 领航员 watches active runs on a timer of its own. Flow does everything that needs no judgement: each host wakes the
- * sessions of its own nodes that stopped on a limit or an error, and the host that started the run writes the heartbeat
- * log and decides when to rest. A session made from the profile the user picked reads the run and reports. It has no
- * Flow tool that changes the run.
+ * 领航员 watches active runs. Flow does everything that needs no judgement: each host wakes the sessions of its own nodes
+ * that stopped on a limit or an error, and the host that started the run writes the heartbeat log and decides when to
+ * rest. A session made from the profile the user picked reads the run and reports. It has no Flow tool that changes the
+ * run.
  */
 export class Navigator {
   readonly log: NavigatorLog;
@@ -211,7 +212,7 @@ export class Navigator {
     if (this.busy) return;
     this.busy = true;
     try {
-      for (const {id} of [...this.flow.store.current.runs]) {
+      for (const {id} of this.flow.store.current.runs) {
         const watched = () => {
           const run = this.flow.store.current.runs.find(candidate => candidate.id === id);
           if (!run || run.remoteSource || (run.status !== "active" && run.status !== "ready")) return;
@@ -250,8 +251,9 @@ export class Navigator {
       if (!runsHere(run, node)) continue;
       const failed = this.stopped(run, node);
       if (!failed) {
-        const session = state.session, working = session?.status === "running" && now - Date.parse(session.since) >= recovered;
-        if (known && (working || session?.status !== "running" || known.visit !== state.visit || state.phase !== "running"))
+        // The record stays until a woken session has worked for a while, so a quick relapse counts as another try.
+        const {session} = state, trying = session?.status === "running" && now - Date.parse(session.since) < recovered;
+        if (known && !(trying && known.visit === state.visit && state.phase === "running"))
           this.remember(id, navigator => { delete navigator.stops[node.id]; });
         continue;
       }
@@ -266,7 +268,7 @@ export class Navigator {
     // A session that already runs again, or that the user archived, reaches Flow through its own hooks.
     if (!agent || agent.archivedAt || agent.status === "running" || agent.status === "initializing") return;
     const usage = await this.usageOf(api, agent.provider, now);
-    await this.flow.exclusive(id, async () => {
+    await this.flow.locked(id, async () => {
       const run = this.flow.store.run(id), state = this.stopped(run, node);
       if (!state || state.agentId !== before.agentId || state.session!.since !== before.session!.since) return;
       const known = run.navigator?.stops[node.id], same = sameStop(known, state), at = state.session!.since, turns = state.turns.length;
@@ -313,18 +315,18 @@ export class Navigator {
     const entry: NavigatorEntry = {at:iso(now), kind:rest ? "sleep" : "beat", ...(before.asleep && {resumed:true}),
       done:runProgress(run).done, total:run.graph.nodes.length, nodes, ...(rest && {rest}), ...(actions.length && {actions}),
       ...(usage && {quota:usage.filter(item => item.status === "available").flatMap(item => item.windows.flatMap(window => {
-        const left = window.remainingPct ?? (window.usedPct == null ? undefined : 100 - window.usedPct);
+        const left = remaining(window);
         return left === undefined ? [] : [{name:item.displayName, window:window.label, remaining:Math.round(left), ...(window.resetsAt && {resetsAt:window.resetsAt})}];
       }))})};
     // The heartbeat is recorded first, so a check that fails to start doesn't repeat it every few seconds.
     this.remember(id, navigator => {
-      Object.assign(navigator, {beats:navigator.beats + 1, beatAt:entry.at, signature:seen, quiet, seq:run.messages.length});
+      Object.assign(navigator, {beatAt:entry.at, signature:seen, quiet, seq:run.messages.length});
       if (rest) navigator.asleep = {...rest, since:entry.at}; else delete navigator.asleep;
     });
     const running = nodes.some(node => node.state === "running");
     // A change ends a rest early. The next check still waits until the last one is an interval old.
     const spaced = !before.check || now - Date.parse(before.check.at) >= options.navigatorMinutes * minute;
-    if (options.navigatorProfile && before.beats && run.status === "active" && spaced && (running || before.check?.signature !== seen)) {
+    if (options.navigatorProfile && before.beatAt && run.status === "active" && spaced && (running || before.check?.signature !== seen)) {
       try { Object.assign(entry, await this.check(api, id, options.navigatorProfile, nodes, actions, before.check, now)); }
       catch (cause) {
         entry.problem = "这次没能检查方向：" + errorText(cause);
@@ -340,15 +342,15 @@ export class Navigator {
     return Promise.all(watchedNodes(run).map(async node => {
       const agent = run.states[node.id].agentId;
       if (node.state !== "running" || node.host || !agent) return node;
-      const status = await Promise.resolve().then(() => api.agents.ref(agent).refresh()).then(seen => seen?.agent.status).catch(() => undefined);
-      return status === "closed" ? {...node, state:"idle" as const} : node;
+      const seen = await api.agents.ref(agent).refresh().catch(() => null);
+      return seen?.agent.status === "closed" ? {...node, state:"idle" as const} : node;
     }));
   }
 
   /** Has the checking session look at the run. Returns the check's number, or nothing while it still works on the last one. */
   private async check(api: PaseoApi, id: string, profileId: string, nodes: Watched[], actions: string[],
       last: NavigatorState["check"], now: number): Promise<Partial<NavigatorEntry>> {
-    return this.flow.exclusive(id, async () => {
+    return this.flow.locked(id, async () => {
       if (this.flow.store.run(id).status !== "active") return {};
       const {handle, busy} = await this.session(api, id, profileId);
       if (busy) return {};
@@ -416,20 +418,21 @@ export class Navigator {
   private async checkText(api: PaseoApi, run: Run, number: number, nodes: Watched[], actions: string[], seq: number) {
     const words: Record<WatchedState, string> = {starting:"正在启动", running:"运行中", idle:"会话空闲，还没有交付", error:"会话出错中断", quota:"额度用完，等待恢复",
       reply:"等用户回复", input:"等用户处理权限", delivery:"等用户验收", decision:"等用户判断", blocked:"阻断，等用户处理", event:"等外部事件"};
-    const lines: string[] = [];
     let quoted = 0;
-    for (const node of nodes) {
+    // The run is locked meanwhile, so its sessions are read at once.
+    const lines = (await Promise.all(nodes.map(async node => {
       const state = run.states[node.id], agent = state.agentId;
-      lines.push("- " + node.id + "「" + node.name + "」 · " + words[node.state] + (node.host ? " · 在主机 " + node.host + " 上" : ""));
-      if (!agent || node.host || !["running", "idle", "error"].includes(node.state) || quoted >= excerptNodes) continue;
+      const own = ["- " + node.id + "「" + node.name + "」 · " + words[node.state] + (node.host ? " · 在主机 " + node.host + " 上" : "")];
+      if (!agent || node.host || !["running", "idle", "error"].includes(node.state) || quoted >= excerptNodes) return own;
       quoted++;
       const workspace = state.workspaceId && api.workspaces.ref(state.workspaceId);
-      if (workspace) await Promise.resolve().then(() => workspace.refresh()).catch(() => {});
-      if (workspace && workspace.directory) lines.push("  工作区目录：" + workspace.directory);
+      if (workspace) await workspace.refresh().catch(() => {});
+      if (workspace && workspace.directory) own.push("  工作区目录：" + workspace.directory);
       const profile = findLaunchProfile(run.profiles, agentNodes(run).find(item => item.id === node.id)!);
-      lines.push("  会话 ID：" + agent + (profile?.systemPrompt?.trim() ? "，Profile「" + profile.name + "」有自己的规则" : ""));
-      for (const text of await this.excerpts(api, agent)) lines.push("  会话最近的输出：", ...text.split("\n").map(line => "  > " + line));
-    }
+      own.push("  会话 ID：" + agent + (profile?.systemPrompt?.trim() ? "，Profile「" + profile.name + "」有自己的规则" : ""));
+      for (const text of await this.excerpts(api, agent)) own.push("  会话最近的输出：", ...text.split("\n").map(line => "  > " + line));
+      return own;
+    }))).flat();
     const goal = run.graph.goal?.trim();
     return ["Flow 领航员 · 第 " + number + " 次检查 · Flow「" + run.graph.name + "」",
       "这是 Flow 按项目设置自动发出的例行检查，不是用户的消息。你只读取和汇报：不要修改文件、提交、推送、操作其他会话或工作区，也不要代替用户作决定或验收。" +
@@ -477,7 +480,7 @@ export class Navigator {
   async report(agent: string, check: number, raw: NavigatorReport, stands: NavigatorStatus = "normal") {
     const id = this.watching(agent)?.id, report = navigatorReportSchema.parse(raw);
     if (!id) throw Error("当前会话不是进行中 Flow 的领航员");
-    return this.flow.exclusive(id, async () => {
+    return this.flow.locked(id, async () => {
       const run = this.watching(agent), current = run?.navigator?.check;
       if (!run || !current || current.number !== check) throw Error("这不是当前的检查编号");
       if (current.reported) return false;
@@ -488,7 +491,7 @@ export class Navigator {
       const still = Object.entries(stillNodes(run)), named = still.filter(([node]) => report.concerns.some(item => item.node === node));
       const found = {status, ...(status === "blocked" && {still:Object.fromEntries(named.length ? named : still)})};
       this.log.add(id, {at:iso(Date.now()), kind:"report", check, report,
-        status:run.status === "active" ? navigatorStatus({...run, navigator:{...run.navigator!, found, down:undefined}}, "") : status});
+        status:run.status === "active" ? navigatorStatus({...run, navigator:{...run.navigator!, found}}, "") : status});
       this.flow.store.update(id, draft => {
         draft.navigator!.check!.reported = true;
         draft.navigator!.found = found;
@@ -503,7 +506,7 @@ export class Navigator {
   read(id: string, limit: number) {
     const run = this.flow.store.run(id), options = this.flow.runOptions(run), {asleep, beatAt} = stateOf(run);
     const enabled = options.navigator && (run.status === "active" || run.status === "ready");
-    return {...this.log.read(id, limit), enabled, minutes:options.navigatorMinutes, checks:!!options.navigatorProfile,
+    return {...this.log.read(id, limit), enabled, checks:!!options.navigatorProfile,
       ...(enabled && asleep && {asleep}), ...(enabled && !asleep && beatAt && {next:iso(Date.parse(beatAt) + options.navigatorMinutes * minute)})};
   }
   private remember(id: string, change: (navigator: NavigatorState) => void) {

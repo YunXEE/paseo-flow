@@ -1,5 +1,6 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { errorText } from "./error-text";
 import { repoPattern, validateWebhookSource, webhookSourceSchema } from "./external-webhook";
 import { flowOptionsSchema } from "./flow-settings";
 import { navigatorStateSchema, navigatorStatuses } from "./flow-navigator";
@@ -151,7 +152,7 @@ export const localWebhookEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("comment"), body: z.string().trim().min(1).max(500) }).strict(),
 ]);
 export type LocalWebhookEvent = z.infer<typeof localWebhookEventSchema>;
-export const webhookReplySchema = z.object({ result: z.enum(["yes", "no", "ignored"]), detail: z.string(), nextNode:z.string().nullable().optional() });
+export const webhookReplySchema = z.object({ result: z.enum(["yes", "no", "ignored"]), detail: z.string() });
 export type WebhookReply = z.infer<typeof webhookReplySchema>;
 const decisionSettings = {name:common.name, join:decision.join};
 const humanSettings = {...decisionSettings, kind:z.literal("human")};
@@ -245,7 +246,6 @@ const autoReviewSchema = z.object({
   visit:z.number().int().positive(), review:z.number().int().positive(), minutes:z.number().int().positive().optional(),
   report:autoReviewReportSchema.optional(),
 }).strict();
-export type AutoReview = z.infer<typeof autoReviewSchema>;
 const messageSchema = z.object({ seq: z.number().int(), originSeq: z.number().int().positive().optional(), at: z.string(), by: z.string(), actor: messageActorSchema, text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional(), suggestion:z.string().optional(),
   target:chatTargetSchema.optional(), replyTo:z.number().int().positive().optional(), deliveredTo:z.record(z.string(),z.number().int().positive()).optional(),
   sourceAgentId:z.string().optional(), sourceAgentServerId:z.string().optional(), originRoutesMention:z.literal(true).optional(),
@@ -316,7 +316,6 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   returned:z.array(z.object({candidate:pendingSubmissionSchema,note:z.string()})).optional(),
   approvals:z.array(z.object({visit:z.number().int(),id:z.string(),items:z.array(id).optional(),version:z.number().int().positive().optional(),at:z.string()})).optional(),
   rounds:z.array(z.object({visit:z.number().int(),workspace:z.string(),round:z.number().int()})).optional(),
-  inputReads:z.record(z.string(),z.string()).optional(),
   managedTitle:z.string().optional(),
   requirementsVersion:z.number().int().positive().optional(),
   // Only the host executing this node advances this counter. A delayed replica cannot restore a retired candidate.
@@ -832,7 +831,7 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
   if(incomplete)throw Error("请填写交付项「"+incomplete.name+"」的校验命令");
   for(const item of items)if(item.check?.type==="commit")for(const path of item.check.paths??[]){
-    try{scopePath(path);}catch(error){throw Error("交付项「"+item.name+"」："+(error instanceof Error?error.message:String(error)));}
+    try{scopePath(path);}catch(error){throw Error("交付项「"+item.name+"」："+errorText(error));}
   }
   const legacyProvider=existing?.kind==="agent" && !existing.profileId && existing.provider;
   if (n.remote?.mode==="new" && !n.remote.projectId && !n.checkout) throw Error("请为「"+n.name+"」选择新建工作区所在的工作树");

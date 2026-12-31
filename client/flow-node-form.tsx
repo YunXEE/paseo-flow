@@ -214,11 +214,8 @@ function NodeWorkTabs({c,node,hostId,edit,cwd,provider}:{c:Colors;node:WorkNode;
 }
 /**
  * A node's host, workspace, and Agent Profile. 「新建工作区」 creates the node's own workspace, in a checkout it picks or in a
- * new worktree. 「沿用工作区」 runs in an existing workspace, or with 接力 in the workspace of a node before it.
- */
-/**
- * A task's host, workspace and profile. In a running run the node picks among the run's hosts, and keeps its own once
- * it may have started there.
+ * new worktree. 「沿用工作区」 runs in an existing workspace, or with 接力 in the workspace of a node before it. In a running
+ * run the node picks among the run's hosts, and keeps its own once it may have started there.
  */
 export function WorkFields({c,nodes,node,hostId,run,edit,profiles:localProfiles,workspaces:localWorkspaces}:{c:Colors;nodes:readonly FlowNode[];node:WorkNode;hostId:string;
   run?:Run;edit:(n:Partial<WorkNode>)=>void;profiles:ProfileList;workspaces:WorkspaceChoice[]}) {
