@@ -122,10 +122,13 @@ function signature(run: Run) {
     run.decisionRevision ?? 0, said, states])).digest("hex").slice(0, 32);
 }
 
-/** The nodes that stand still without waiting on an answer or a review: the visit and what it stopped on, by node. */
+/**
+ * The nodes that stand still without waiting on an answer or a review, by node: the visit, what it stopped on and since
+ * when. A session that ran again and stopped once more has a later time.
+ */
 function stillNodes(run: Run): Record<string, string> {
   return Object.fromEntries(watchedNodes(run).filter(({state}) => state === "idle" || state === "error" || state === "quota" || state === "blocked")
-    .map(({id, state}) => [id, run.states[id].visit + " " + state]));
+    .map(({id, state, since}) => [id, [run.states[id].visit, state, since].join(" ")]));
 }
 /**
  * How the run stands for 领航员 checking with `profile`: the most serious of whether it can check at all, what Flow sees
@@ -327,7 +330,7 @@ export class Navigator {
     // A change ends a rest early. The next check still waits until the last one is an interval old.
     const spaced = !before.check || now - Date.parse(before.check.at) >= options.navigatorMinutes * minute;
     if (options.navigatorProfile && before.beatAt && run.status === "active" && spaced && (running || before.check?.signature !== seen)) {
-      try { Object.assign(entry, await this.check(api, id, options.navigatorProfile, nodes, actions, before.check, now)); }
+      try { Object.assign(entry, await this.check(api, id, options.navigatorProfile, nodes, actions, now)); }
       catch (cause) {
         entry.problem = "这次没能检查方向：" + errorText(cause);
         this.remember(id, navigator => { navigator.down = options.navigatorProfile; });
@@ -348,13 +351,13 @@ export class Navigator {
   }
 
   /** Has the checking session look at the run. Returns the check's number, or nothing while it still works on the last one. */
-  private async check(api: PaseoApi, id: string, profileId: string, nodes: Watched[], actions: string[],
-      last: NavigatorState["check"], now: number): Promise<Partial<NavigatorEntry>> {
+  private async check(api: PaseoApi, id: string, profileId: string, nodes: Watched[], actions: string[], now: number): Promise<Partial<NavigatorEntry>> {
     return this.flow.locked(id, async () => {
       if (this.flow.store.run(id).status !== "active") return {};
       const {handle, busy} = await this.session(api, id, profileId);
       if (busy) return {};
-      const run = this.flow.store.run(id), number = (last?.number ?? 0) + 1;
+      // The session may have reported on its last check since the heartbeat began. It is idle and the run is locked now.
+      const run = this.flow.store.run(id), last = stateOf(run).check, number = (last?.number ?? 0) + 1;
       const prompt = await this.checkText(api, run, number, nodes, actions, last?.seq ?? 0);
       // Recorded before it is sent: the session may report before the host confirms the message.
       this.remember(id, navigator => {

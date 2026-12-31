@@ -39,7 +39,7 @@ export const navigatorStateSchema = z.object({
   /** The session that checks direction, the profile it was made from, and the last check it was given. */
   profileId:z.string().optional(), agentId:z.string().optional(), workspaceId:z.string().optional(), sessions:z.number().int().nonnegative().default(0),
   check:z.object({ number:z.number().int().positive(), at:z.string(), seq:z.number().int().nonnegative(), signature:z.string(), reported:z.boolean() }).optional(),
-  /** What the last report found. A block rests on the nodes in `still` and is out of date once they have all moved. */
+  /** What the last report found. A block rests on the nodes in `still` and is out of date once each of them has run again. */
   found:z.object({ status:z.enum(navigatorStatuses), still:z.record(z.string(), z.string()).optional() }).optional(),
   /** The profile 领航员 can't check with: its session's last turn failed, or a check could not start. */
   down:z.string().optional(),

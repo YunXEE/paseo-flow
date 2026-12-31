@@ -4,6 +4,7 @@ import { appendFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { AgentToolContext, AgentToolDefinition, PluginServerContext } from "@getpaseo/plugin/server";
 import { listFlows, type Drawing, type FlowNode, type Replica, type WorkNode } from "../shared/flow";
 import { replicaPayloadSchema } from "../shared/flow-replica";
@@ -485,6 +486,42 @@ test("领航员自己报告状态：偏离至少是需要注意；报告的阻�
   f.turn("C", true);
   assert.equal(status(), "normal");
   await assert.rejects(report({status:"fine"}));
+});
+
+test("报告说无法推进的节点再次运行后，同一轮又停下也不再算阻断", async t => {
+  const f = await fixture(t, [task("A"), task("B")], ["A", "B"]), profile = {navigatorProfile:"tea"};
+  f.turn("B", false);
+  await f.tick(0, profile);
+  await f.tick(30 * minute, profile);
+  await f.call(f.opened[0].agentId, "flow_navigator_report", {check:1, summary:"进展", concerns:[{node:"B", concern:"停下后没有人会继续"}], status:"blocked"});
+  assert.equal(f.listed()?.status, "blocked");
+  f.turn("B", true);
+  assert.equal(f.listed()?.status, "normal");
+  // Flow tells two stops apart by their time.
+  await delay(5);
+  f.turn("B", false);
+  assert.equal(f.run().states.B.visit, 1);
+  assert.equal(f.listed()?.status, "normal");
+});
+
+test("心跳等待期间才汇报的检查，日志不说它没有汇报", async t => {
+  const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
+  await f.tick(0, profile);
+  await f.tick(30 * minute, profile);
+  const navigator = f.opened[0].agentId, node = f.id("A"), {agents} = f.api, {ref} = agents;
+  f.session(navigator).status = "running";
+  // The heartbeat has read the run and now reads A's session. The report comes in and the checking session's turn ends.
+  agents.ref = id => {
+    const handle = ref(id);
+    return id !== node ? handle : {...handle, refresh:async () => {
+      agents.ref = ref;
+      await f.call(navigator, "flow_navigator_report", {check:1, summary:"进展", concerns:[]});
+      f.session(navigator).status = "idle";
+      return handle.refresh();
+    }};
+  };
+  await f.tick(60 * minute, profile);
+  assert.deepEqual(f.log().entries.slice(0, 2).map(({kind, check, missed}) => [kind, check, missed]), [["beat", 2, undefined], ["report", 1, undefined]]);
 });
 
 test("领航员自己不能检查时是阻断：会话出错或预设已移除，恢复或换预设后解除；关闭后不给状态", async t => {

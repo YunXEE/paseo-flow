@@ -6,6 +6,8 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { FlowChangeFeed } from "../client/flow-change-feed.ts";
+import { hostRpcSources } from "../client/host-rpc.ts";
 import { drawingSchema } from "../shared/flow.ts";
 import { defaultFlowOptions } from "../shared/flow-settings.ts";
 
@@ -164,6 +166,20 @@ test("领航日志的汇报标明当时的状态；没有偏离但需要注意�
     [/阻断|需要注意|正常/.exec(card.textContent)?.[0],/没有发现偏离/.test(card.textContent)]);
   assert.deepEqual(words,[["阻断",false],["阻断",true],["需要注意",false],["正常",true],[undefined,true]]);
 });
+test("另一台主机发起的运行在那台主机上有变化时，打开的领航日志立即重读",async t=>{
+  let summary="第一次汇报";
+  const feed=new FlowChangeFeed("PC"),off=hostRpcSources.register("PC",{flowChanges:feed,rpc:async()=>({more:false,enabled:true,checks:true,
+    entries:[{at:"2026-12-30T01:00:00.000Z",kind:"report",check:1,status:"normal",report:{summary,concerns:[]}}]})});
+  t.after(()=>{off();feed.dispose();});
+  const run={id:"r",status:"active",graph:{nodes:[]},replica:{home:"PC",self:"Mac",hosts:["Mac","PC"],owners:{}}};
+  const {doc,settle}=mount(t,()=>h(RunNavigator,{c,host:"Mac",run,visible:true,select(){}}));
+  await settle();
+  assert.match(doc.body.textContent,/第一次汇报/);
+  summary="第二次汇报";feed.changed({run:"r"});
+  // The feed gathers changes for 100 ms.
+  await new Promise(r=>setTimeout(r,150));await settle();
+  assert.match(doc.body.textContent,/第二次汇报/);
+});
 test("旧节点的鼓励开关默认关闭，已有的鼓励内容独立保留",t=>{
   const node={id:"a",name:"A",workspaceId:"ws",encouragements:[{kind:"text",value:"解释缺口"}]};
   let saved;
@@ -197,6 +213,23 @@ test("约束和鼓励共用行尾菜单，编辑和移除只作用于选中的�
   click("鼓励 1 的操作");click("移除鼓励 1");
   assert.equal(node.encouragements.length,0);assert.equal(node.constraints.length,2);
   assert.ok(field("添加鼓励"));click("约束");assert.ok(field("添加约束"));
+});
+
+test("输入 / 后，没有可用或匹配的 Skill 时有说明，读取失败时显示原因并可重试",async t=>{
+  t.after(()=>{rpc=async()=>[];});
+  rpc=async()=>{throw Error("主机忙");};
+  const {doc,input,click,settle}=mount(t,()=>{
+    const [node,set]=useState({id:"a",name:"A",workspaceId:"ws"});
+    return h(GuidanceFields,{c,node,hostId:"local",cwd:"/repo",only:"constraints",edit:patch=>set(old=>({...old,...patch}))});
+  });
+  const name="编辑第 1 条约束";
+  click("添加约束");input(name,"/");await settle();
+  assert.match(doc.body.textContent,/主机忙/);
+  rpc=async()=>[];
+  click("重新读取 Skill");await settle();
+  assert.match(doc.body.textContent,/当前 Workspace 没有可用的 Skill。/);
+  input(name,"/审查");
+  assert.match(doc.body.textContent,/没有匹配的 Skill。/);
 });
 
 test("复核分钟保存尚未完成时关掉复核，不丢开关也不覆盖并行设置",async t=>{

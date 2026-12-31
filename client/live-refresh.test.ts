@@ -23,6 +23,22 @@ test("two panels share one host feed, peer writes refresh badges, and other host
   feed.dispose();cache.clear();
 });
 
+test("a change of a run marks its 领航日志 stale at every length, and leaves other runs and hosts alone",t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const cache=new QueryClient(),feed=new FlowChangeFeed("win"),detach=feed.attach(cache);
+  t.after(()=>{detach();feed.dispose();cache.clear();});
+  const log=(host:string,run:string,limit=40)=>["flow-navigator-log",host,run,limit,"active","2026-12-30T01:00:00.000Z",2,true];
+  const keys=[log("win","one"),log("win","one",160),log("win","two"),log("mac","one")];
+  const stale=(event:Parameters<FlowChangeFeed["changed"]>[0])=>{
+    keys.forEach(key=>cache.setQueryData(key,1));
+    feed.changed(event);t.mock.timers.tick(100);
+    return keys.map(key=>cache.getQueryState(key)?.isInvalidated);
+  };
+  assert.deepEqual(stale({run:"one"}),[true,true,false,false]);
+  assert.deepEqual(stale({run:"one",worker:true}),[false,false,false,false]);
+  assert.deepEqual(stale({}),[true,true,true,false]);
+});
+
 test("a Flow edit during the first fetch triggers one follow-up read of the edited run",async t=>{
   t.mock.timers.enable({apis:["setTimeout"]});
   const cache=new QueryClient(),feed=new FlowChangeFeed("host"),key=["flow-room","host","r"];

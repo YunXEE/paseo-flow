@@ -26,7 +26,7 @@ export function useWorkspaceSkills({ hostId, workspaceId, cwd, provider, profile
     // Skills come from a conversation in the workspace; null means it has none to ask yet.
     noConversation: query.data === null,
     isLoading: enabled && available && query.isLoading,
-    error: trText(query.error?.message) ?? null,
+    error: trText(query.error?.message) || null,
     retry: () => { if (available) void query.refetch(); },
   };
 }

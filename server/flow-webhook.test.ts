@@ -166,7 +166,8 @@ test("两个起点各交一条 PR，阻断派修复，手动和自动合并都�
 test("签名外部投递按运行和轮次交接，回路和主机重启后旧事件仍然只生效一次", async t => {
   const node:FlowNode = {id:"hook", name:"部署判断", kind:"webhook", event:"check", source:{kind:"custom", topic:"build"}, yes:"hook", no:null, x:0,y:0};
   const {runtime,run,file,url} = await fixture(t,[node],0);
-  assert.equal((await fetch(new URL("/webhook/removed",url))).status,404);
+  const unknown = await fetch(new URL("/webhook/removed",url));
+  assert.deepEqual([unknown.status,await unknown.json()],[404,{error:"找不到这个 Webhook"}]);
   const key = (await runtime.externalWebhook(run,"hook",1,"secret")).secret!;
   const send = (address:string, body:string, id:string) => fetch(address,{method:"POST",body,headers:{
     "content-type":"application/json", "x-coco-delivery":id, "x-coco-signature-256":"sha256="+createHmac("sha256",key).update(body).digest("hex"),
@@ -187,6 +188,26 @@ test("签名外部投递按运行和轮次交接，回路和主机重启后旧�
   assert.equal(restored.store.run(run).status,"ready");
   assert.equal(restored.store.run(run).states.hook.lastExit,"no");
   assert.equal(restored.store.run(run).webhookReceipts?.length,2);
+});
+
+test("监听由调用者的请求启动时，之后到达的投递仍用插件自己的 client", async t => {
+  const node:FlowNode = {id:"hook", name:"部署判断", kind:"webhook", event:"check", source:{kind:"custom", topic:"build"}, yes:null, no:null, x:0,y:0};
+  const {runtime,run,file} = await fixture(t,[node],0);
+  // The fixture started its listener without a caller. After a restart, the caller's request is the first to need one.
+  runtime.dispose();
+  const restored = new FlowRuntime(new FlowStore(file),0), plugin = {} as PaseoApi, caller = {} as PaseoApi;
+  t.after(()=>restored.dispose());
+  restored.attach(plugin);
+  const {url,secret} = await restored.asCaller(caller,()=>restored.externalWebhook(run,"hook",1,"secret"));
+  const used:unknown[] = [];
+  restored.store.subscribe(()=>used.push(restored["api"]));
+  const body = JSON.stringify({...success,at:new Date().toISOString()});
+  const reply = await fetch(url,{method:"POST",body,headers:{
+    "content-type":"application/json", "x-coco-delivery":randomUUID(), "x-coco-signature-256":"sha256="+createHmac("sha256",secret!).update(body).digest("hex"),
+  }});
+  assert.equal(reply.status,200);
+  assert.equal(restored.store.run(run).states.hook.lastExit,"yes");
+  assert.equal(used[0],plugin);
 });
 
 test("核对已开展的 GitHub Actions 只读真实来源状态，进行中留在原处，完成才交接", async t => {

@@ -170,7 +170,8 @@ export class FlowRuntime {
     this.navigator=new Navigator(this);
     const keyDirectory = join(dirname(store.evidenceDirectory), "webhook-keys");
     this.external = new ExternalWebhookReceiver(keyDirectory, event => this.receiveExternal(event));
-    this.webhook = new ExternalWebhookServer(webhookPort, (req,res)=>this.external.handle(req,res));
+    // The server keeps the async context it was started in, but a request from outside belongs to no RPC.
+    this.webhook = new ExternalWebhookServer(webhookPort, (req,res)=>this.caller.exit(()=>this.external.handle(req,res)));
     if (existsSync(keyDirectory)) {
       void this.webhook.start().catch(e=>console.error("Webhook",errorText(e)));
     }
@@ -1201,7 +1202,7 @@ export class FlowRuntime {
       return target.node.source;
     };
     const source = lookup();
-    const url = await this.caller.exit(() => this.webhook.start()) + webhookPath(source);
+    const url = await this.webhook.start() + webhookPath(source);
     if (action === "details") return {url};
     if (action === "secret") return {url, secret: await this.external.secret(source)};
     if (source.kind !== "github" || this.webhookGate({run:id,node,visit}).node.event === "comment") throw Error("请选择接收检查的 GitHub 节点");
@@ -1524,7 +1525,7 @@ export class FlowRuntime {
     }
     const run = this.store.run(id);
     if (run.status === "active" && run.graph.nodes.some(n => n.kind === "webhook" && n.source && ownsNode(run, n.id) && run.states[n.id].phase === "blocked" && !isWaitingForJoin(run.states[n.id]))) {
-      await this.caller.exit(() => this.webhook.start());
+      await this.webhook.start();
     }
     await this.deliver(id);
     await this.publishDeliveryRecords(id);

@@ -7,6 +7,7 @@ import { useHosts } from "@getpaseo/plugin/client";
 import { attentionLabels, sessionLabels, type Run } from "../shared/flow";
 import { navigatorLogRpc, type NavigatorEntry, type NavigatorRest, type WatchedState } from "../shared/flow-navigator";
 import { hostLabel } from "./host-appearance";
+import { useFlowUpdates } from "./flow-room-query";
 import { homeHost, useHostRpc } from "./owner-rpc";
 import { Button, Card, Label, PaneScroll, RunBar, firstLine, shortTime, type Colors, type Interaction } from "./flow-ui";
 import { navigatorFinding } from "./run-labels";
@@ -17,7 +18,7 @@ const page = 40, most = 2000;
 
 const stateLabels = {...sessionLabels, ...attentionLabels, starting:"正在启动", quota:"等待额度恢复", event:"等待外部事件"} as const satisfies Record<WatchedState, string>;
 function stateColor(c: Colors, state: WatchedState) {
-  if (state === "running" || state === "starting") return c.accent;
+  if (state === "running" || state === "starting") return statusPalette(c).running;
   if (state === "error" || state === "blocked") return c.statusDanger;
   if (state === "idle" || state === "event") return c.foregroundMuted;
   return c.statusWarning;
@@ -36,11 +37,13 @@ function entryTitle(entry: NavigatorEntry) {
 /** 领航日志: what 领航员 saw at each heartbeat, what it did and what its checks reported, newest first. */
 export function RunNavigator({c, host, run, visible, select}: {c: Colors; host: string; run: Run; visible: boolean; select: (node: string) => void}) {
   const [limit, setLimit] = useState(page);
-  // The host that started the run keeps the log. Its copy of the run says when the log changed; another copy asks again.
-  const home = homeHost(run), read = useHostRpc(navigatorLogRpc, home), hosts = useHosts();
+  // The host that started the run keeps the log, and its change stream marks it stale. Without one, its copy of the run
+  // says when the log changed; another copy asks again every minute.
+  const home = homeHost(run), keeper = home ?? host, read = useHostRpc(navigatorLogRpc, home), hosts = useHosts();
+  const live = useFlowUpdates(visible ? [keeper] : []).has(keeper);
   const {beatAt, check} = run.navigator ?? {};
-  const log = useQuery({queryKey:["flow-navigator-log", home ?? host, run.id, limit, run.status, ...(home ? [] : [beatAt, check?.number, check?.reported])],
-    queryFn:() => read({run:run.id, limit}), enabled:visible, retry:false, refetchInterval:home ? 60_000 : false, placeholderData:previous => previous});
+  const log = useQuery({queryKey:["flow-navigator-log", keeper, run.id, limit, run.status, ...(home ? [] : [beatAt, check?.number, check?.reported])],
+    queryFn:() => read({run:run.id, limit}), enabled:visible, retry:false, refetchInterval:home && !live ? 60_000 : false, placeholderData:previous => previous});
   const {data} = log, entries = data?.entries ?? [];
   const names = new Map(run.graph.nodes.map(node => [node.id, firstLine(node.name)]));
   const muted = {color:c.foregroundMuted, fontSize:12, lineHeight:18} as const, plain = {color:c.foreground, fontSize:14, lineHeight:21} as const;

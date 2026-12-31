@@ -70,6 +70,6 @@ export class ExternalWebhookServer {
     this.server?.closeAllConnections();
   }
   private async handle(request: IncomingMessage, response: ServerResponse) {
-    if (!await this.external(request,response)) throw new WebhookError(404,"????? Webhook");
+    if (!await this.external(request,response)) throw new WebhookError(404,"找不到这个 Webhook");
   }
 }
