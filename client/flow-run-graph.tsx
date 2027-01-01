@@ -13,7 +13,7 @@ import { flowPluginId } from "./flow-native-layout";
 import { jumpToNode, runGraphPanelId } from "./flow-run-jump";
 import { selectRunNode } from "./flow-run-selection";
 import { Label, type Colors } from "./flow-ui";
-import { tr, useLocale, trText } from "./i18n";
+import { tr, useLocale, trError, trText } from "./i18n";
 
 export { runGraphPanelId };
 // A jump from another workspace's graph names the node to select and the conversation 「返回对话」 goes back to.
@@ -119,7 +119,7 @@ export function RunGraphPanel({client, workspaceId, params, host, theme, tab, na
   const open = useMemo(() => navigation && !layout.compact ? (run: Run, node: string) => {
     void jumpToNode({client, navigation, known:known.current, notify:message => toast.show(message, {variant:"info"}),
       here:{host:host.id, workspace:workspaceId}, point:agent => pointRunGraphButton(workspaceId, agent)}, run, node)
-      .catch(error => toast.error(trText(error instanceof Error ? error.message : String(error))));
+      .catch(error => toast.error(trError(error)));
   } : undefined, [client, navigation, layout.compact, toast, host.id, workspaceId]);
   return <RunGraphPane c={theme.colors} host={host.id} runId={params.run} open={open}/>;
 }

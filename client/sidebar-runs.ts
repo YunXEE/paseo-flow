@@ -10,36 +10,39 @@ import { tr } from "./i18n";
  * when it entered its status, newest first.
  */
 export type RunGroupWorkspace = { key: string; hostId: string; id: string; status: WorkspaceIndicator; order: number };
-export type RunGroupRow = { key: string; status: RowStatus; order: number; badge?: Badge; flowState?: RowState; relay?: Badge[] };
+export type RunGroupRow = { key: string; status: RowStatus; order: number; badge?: Badge; flowState?: RowState; relay?: Badge[];
+  /** On the row of the run's 领航员: the run's name, and what the host says about 领航员. */
+  navigator?: { run: string } & Omit<NonNullable<RunSummary["navigator"]>, "workspace"> };
 export type RunGroup = {
   key: string; title: string; host?: string; run?: RunSummary; rows: RunGroupRow[];
   /** Every node has finished: the group sinks and starts folded. */
   finished: boolean;
-  other?: true;
 };
 
 export const otherGroupKey = "other";
 export const maxGroupRows = 7;
 const rank: Record<RowStatus, number> = { needs_input: 0, failed: 1, attention: 2, running: 3, waiting: 3, pending: 4, idle: 5, done: 5 };
 const finishedRank = rank.done;
-// A Flow node at work whose session went idle has not delivered. It ranks with work not yet started, never as finished.
-const rowRank = (r: Pick<RunGroupRow, "status" | "badge">) => r.status === "idle" && r.badge?.phase === "running" ? rank.pending : rank[r.status];
+// 领航员 is no task. Its session starts and ends a check every so often, and only one that needs you moves its row or its group.
+const aside = (r: Pick<RunGroupRow, "status" | "navigator">) => r.navigator !== undefined && rank[r.status] > rank.failed;
+// An idle Flow workspace is not over: its node has not delivered, or the run may come back to it. It ranks with work not yet started.
+const rowRank = (r: Pick<RunGroupRow, "status" | "badge" | "navigator">) =>
+  aside(r) ? rank.pending + .5 : r.status === "idle" && r.badge ? rank.pending : rank[r.status];
 const time = (date?: string | null) => date ? Date.parse(date) || 0 : 0;
 const place = (host: string, id: string) => JSON.stringify([host, id]);
 const byUrgency = (a: RunGroupRow, b: RunGroupRow) => rowRank(a) - rowRank(b) || a.order - b.order || a.key.localeCompare(b.key);
 const urgency = (group: RunGroup) => {
-  // A PR listener has no session row. A remaining worktree must not make its active run look finished.
-  const active = group.run?.status === "active";
-  if (!group.rows.length) return active ? rank.running : finishedRank;
-  const watching = active && group.rows.some(row => row.badge?.pendingArchive && row.badge.createdFor !== undefined);
-  return Math.min(watching ? rank.running : finishedRank, ...group.rows.map(rowRank));
+  const rows = Math.min(finishedRank, ...group.rows.filter(r => !aside(r)).map(rowRank));
+  // An active run is not over, even when what it waits for has no row of its own, such as an outside event.
+  return rows === finishedRank && group.run?.status === "active" ? rank.running : rows;
 };
-const latest = (group: RunGroup) => Math.min(Infinity, ...group.rows.map(r => r.order));
+const latest = (group: RunGroup) => Math.min(Infinity, ...group.rows.filter(r => !aside(r)).map(r => r.order));
 
 /**
- * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node. A node waiting to be
- * archived whose delivery was viewed leaves the sidebar, with the workspace it owns, unless 「显示待归档工作区」 is on. A Flow-created worktree remains grouped while the run is active, even when its last
- * conversation is waiting for archive. A run left with no rows keeps only its title.
+ * One group per Flow run, then 「其他工作区」. A workspace joins the run of its most urgent node, and a relay stands at its
+ * latest session. The host decides when a run is done with a workspace (`pendingArchive`). From then on, once its last
+ * delivery was viewed, it is 待归档 and shows only while 「显示待归档工作区」 is on. There are no exceptions to that here.
+ * The run's 领航员 stands after its open nodes until the run ends. A run left with no rows keeps only its title.
  */
 export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   badges: readonly { host: string; badges: readonly Badge[] }[],
@@ -48,14 +51,16 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   // A run shared by several hosts is one group under the host that started it, opened from that host's copy when it's here.
   const summaries = new Map<string, { host: string; run: RunSummary }>();
   const shared = new Map<string, string>();
+  const hidden = new Set<string>(), navigators = new Map<string, { group: string; host: string; run: RunSummary }>();
   for (const { host, runs } of indexes) for (const run of runs) {
     const home = run.replica?.home ?? host, key = place(home, run.id);
     if (run.replica) shared.set(place(host, run.id), home);
     if (!summaries.has(key) || host === home) summaries.set(key, { host, run });
+    if (!run.navigator) continue;
+    const workspace = place(host, run.navigator.workspace);
+    if (run.status === "closed") hidden.add(workspace); else navigators.set(workspace, { group: key, host, run });
   }
-  type Match = { badge: Badge; state: RowState; run: string; host: string; list: readonly Badge[] };
-  const flows = new Map<string, Match>(), worktrees = new Map<string, Match>();
-  const hidden = new Set<string>();
+  const flows = new Map<string, { badge: Badge; state: RowState; run: string; host: string; list: readonly Badge[] }>();
   for (const { host, badges: list } of badges) for (const badge of list) {
     const home = shared.get(place(host, badge.run));
     const workspace = place(host, badge.workspace), run = place(badge.originHost ?? home ?? host, badge.run);
@@ -63,40 +68,36 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
     const state = sidebarFlowState(badge), status = summaries.get(run)?.run.status;
     // ownWorkspace belongs to one session. createdFor also covers worktrees and is present on every relay badge.
     if (badge.ownWorkspace || badge.createdFor !== undefined) hidden.add(workspace);
-    if (status === "closed") continue;
-    if (badge.pendingArchive && !badge.unviewed && !options.archive) {
-      if (badge.createdFor !== undefined && !badge.ownWorkspace && (status === "active" || status === undefined)) {
-        const previous = worktrees.get(workspace);
-        if (!previous || (badge.relay?.position ?? 0) > (previous.badge.relay?.position ?? 0)) {
-          worktrees.set(workspace, { badge, state, run, host: origin, list });
-        }
-      }
-      continue;
-    }
+    if (status === "closed" || state.status === "done" && !options.archive) continue;
     const current = flows.get(workspace);
-    if (!current || rowRank({ status: state.status, badge }) < rowRank({ status: current.state.status, badge: current.badge }))
-      flows.set(workspace, { badge, state, run, host: origin, list });
+    const ahead = !current ? -1 : rowRank({ status: state.status, badge }) - rowRank({ status: current.state.status, badge: current.badge })
+      || (current.badge.relay?.position ?? 0) - (badge.relay?.position ?? 0);
+    if (ahead < 0) flows.set(workspace, { badge, state, run, host: origin, list });
   }
   const groups = new Map<string, RunGroup>();
   const other: RunGroupRow[] = [];
-  for (const w of workspaces) {
-    const at = place(w.hostId, w.id), flow = flows.get(at) ?? worktrees.get(at);
-    if (!flow) {
-      if (!hidden.has(at)) other.push({ key: w.key, status: w.status, order: w.order });
-      continue;
-    }
-    let group = groups.get(flow.run);
+  function groupOf(key: string, title: string, host: string) {
+    let group = groups.get(key);
     if (!group) {
-      const summary = summaries.get(flow.run)?.run;
-      groups.set(flow.run, group = { key: flow.run, title: summary?.name ?? flow.badge.tag, host: flow.host, run: summary, rows: [], finished: false });
+      const summary = summaries.get(key)?.run;
+      groups.set(key, group = { key, title: summary?.name ?? title, host, run: summary, rows: [], finished: false });
     }
-    const relay = relaySessions(flow.list, flow.badge);
-    group.rows.push({ key: w.key, status: flow.state.status, order: w.order, badge: flow.badge, flowState: flow.state,
-      ...(relay.length > 1 && {relay}) });
+    return group;
   }
-  if (options.titleOnly !== false) for (const [key, { host, run }] of summaries) {
-    if (run.status !== "closed" && !groups.has(key)) groups.set(key, { key, title: run.name, host, run, rows: [], finished: false });
+  for (const w of workspaces) {
+    const at = place(w.hostId, w.id), flow = flows.get(at), watched = navigators.get(at);
+    if (flow) {
+      const relay = relaySessions(flow.list, flow.badge);
+      groupOf(flow.run, flow.badge.tag, flow.host).rows.push({ key: w.key, status: flow.state.status, order: w.order, badge: flow.badge, flowState: flow.state,
+        ...(relay.length > 1 && {relay}) });
+    } else if (watched) {
+      const { run } = watched, { workspace, ...seen } = run.navigator!;
+      // Until you answer what its own session asks, it can't check.
+      groupOf(watched.group, run.name, watched.host).rows.push({ key: w.key, status: w.status, order: w.order,
+        navigator: { run: run.name, ...seen, ...(seen.status && w.status === "needs_input" && { status: "blocked" }) } });
+    } else if (!hidden.has(at)) other.push({ key: w.key, status: w.status, order: w.order });
   }
+  if (options.titleOnly !== false) for (const [key, { host, run }] of summaries) if (run.status !== "closed") groupOf(key, run.name, host);
   const runs = [...groups.values()];
   for (const group of runs) {
     group.rows.sort(byUrgency);
@@ -114,7 +115,7 @@ export function sidebarRunGroups(workspaces: readonly RunGroupWorkspace[],
   }
   runs.sort((a, b) => urgency(a) - urgency(b) || latest(a) - latest(b)
     || time(b.run?.started) - time(a.run?.started) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
-  if (other.length) runs.push({ key: otherGroupKey, title: tr("其他工作区"), rows: other.sort(byUrgency), finished: false, other: true });
+  if (other.length) runs.push({ key: otherGroupKey, title: tr("其他工作区"), rows: other.sort(byUrgency), finished: false });
   return runs;
 }
 

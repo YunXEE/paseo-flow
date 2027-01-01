@@ -1,4 +1,5 @@
 import { defineTranslations, useTranslation, type PluginClientContext, type PluginText } from "@getpaseo/plugin/client";
+import { errorText } from "../shared/error-text";
 import { en } from "./i18n-en";
 
 /**
@@ -93,6 +94,8 @@ export function trText(text: string | null | undefined): string {
   if (split && en[split[1]] !== undefined) return en[split[1]] + " " + trText(split[2]);
   return text;
 }
+/** What went wrong, for the user. */
+export const trError = (error: unknown) => trText(errorText(error));
 
 const labels = typeof defineTranslations === "function" ? defineTranslations({ resources: {
   en: { developer:"Developer", library: "Flow library", projectSettings: "Project settings", flowData: "Flow data",
@@ -115,10 +118,11 @@ export function useLocale() {
   return locale();
 }
 
+/** A part of a date or time in two digits. */
+export const pad = (n: number) => String(n).padStart(2, "0");
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "12月3日 23:32" or "Dec 3 23:32", with the year once it is not this year's. */
 export function shortDate(at: Date, time = false, now = new Date()) {
-  const pad = (n: number) => String(n).padStart(2, "0");
   const year = at.getFullYear() !== now.getFullYear();
   const clock = time ? " " + pad(at.getHours()) + ":" + pad(at.getMinutes()) : "";
   if (chinese()) return (year ? at.getFullYear() + "年" : "") + (at.getMonth() + 1) + "月" + at.getDate() + "日" + clock;

@@ -9,7 +9,6 @@ const status=z.object({
   host:z.string(), version:z.string(), revision:revision.optional(),
   updating:revision.optional(), failed:revision.optional(),
 });
-export type DevStatus=z.infer<typeof status>;
 
 export const devStatusRpc=defineRpc({name:"flow.dev-status",input:empty,output:status});
 export const devLatestRpc=defineRpc({name:"flow.dev-latest",input:empty,output:target});

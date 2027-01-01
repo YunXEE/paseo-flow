@@ -4,7 +4,7 @@ import { crossingSchema, decisionSchema, drawingSchema, executionSchema, message
 
 /** Protocol compatibility is mandatory even when the Git installation permits different releases. */
 export const replicaProtocol = 1;
-export const flowVersion = "1.8.0";
+export const flowVersion = "1.8.1";
 
 const host = z.string().min(1).max(160);
 const run = z.string().min(1).max(120);
@@ -32,6 +32,8 @@ const headSchema = z.object({
 export const replicaPayloadSchema = z.object({
   protocol:z.number().int(), version:z.string(), run, from:host,
   head:headSchema.optional(),
+  // The graph the sending host works by. A copy with an earlier graph waits for the starting host's before it takes this.
+  graphRevision:z.number().int().nonnegative().optional(),
   status:runSchema.shape.status, ended:z.string().nullable(),
   // The states of the nodes the sending host runs, its crossings, and the crossings it has applied.
   states:z.record(z.string(),wireStateSchema), crossings:z.array(crossingSchema), applied:z.array(z.string()),
@@ -63,10 +65,13 @@ export function canSync(peer:Pick<PeerInfo,"version"|"protocol">,development=fal
 
 export function payloadForPeer(payload:ReplicaPayload,peer:PeerInfo,development:boolean):ReplicaPayload {
   if(!canSync(peer,development))throw Error("Incompatible Flow version or protocol");
-  if(peer.version===flowVersion || peer.development)return payload;
+  if(peer.version===flowVersion)return payload;
+  // Releases before 1.8.1 parse the payload strictly and don't know the sender's graph revision.
+  const {graphRevision,...earlier}=payload;
+  if(peer.development)return earlier;
   // 1.7.1 strictly parses both of these records and predates direct input references.
   // Keep the original payload, hash and local handoff intact for newer peers.
-  const wire={...payload,version:peer.version};
+  const wire:ReplicaPayload={...earlier,version:peer.version};
   if(peer.version!=="1.7.1")return wire;
   const legacy=(h:NonNullable<WireState["handoff"]>)=>({agents:h.agents,suggestions:h.suggestions});
   const queue=(items:(WireState["handoff"]|null)[])=>items.map(h=>h?legacy(h):null);

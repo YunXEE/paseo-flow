@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { PaseoAgentSendOptions, PaseoApi } from "./paseo-types";
 import { humanAction, reviseDelivery, sessionActivity, type Drawing, type FlowNode, type WorkNode } from "../shared/flow";
 import { append, enter, makeRun } from "./flow-engine";
-import { flowChatPage } from "./flow-plugin";
+import { flowChatPage } from "./flow-queries";
 import { FlowRuntime, nativeQuestionText } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { defaultFlowOptions, flowOptionsSchema, reviewMinutesValue } from "../shared/flow-settings";
@@ -30,6 +30,8 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
   const archived=new Set<string>();
   // What Paseo reports for each session. Unlisted sessions are idle.
   const statuses=new Map<string,string>();
+  // Messages in each session's own timeline, oldest first.
+  const timelines=new Map<string,{timestamp:string;item:{type:string;clientMessageId?:string;text:string}}[]>();
   const api={hosts:{list:async()=>({self:{serverId:"local"},hosts:[]})},
     workspaces:{ref:()=>({directory,refresh:async()=>({directory})})},agents:{ref:(agent:string)=>({
     refresh:async()=>({agent:{id:agent,status:statuses.get(agent)??"idle",archivedAt:archived.has(agent)?"2026-01-01":null}}),
@@ -38,7 +40,11 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
       attempts.push(message);
       if(failing.has(agent))throw Error("测试模拟临时发送失败");
       sent.push(message);
-    }
+    },
+    timeline:{refetch:async({cursor,limit}:{cursor?:{seq:number};limit:number})=>{
+      const rows=timelines.get(agent)??[],end=cursor?.seq??rows.length,start=Math.max(0,end-limit);
+      return {entries:rows.slice(start,end),hasOlder:start>0,startCursor:{seq:start}};
+    }}
   })}} as unknown as PaseoApi;
   let runtime=new FlowRuntime(store,0);
   runtime.attach(api);
@@ -48,7 +54,7 @@ async function fixture(t:TestContext,nodes:FlowNode[],entries=[nodes[0].id]) {
   function reopen(){
     runtime.dispose();runtime=new FlowRuntime(new FlowStore(path),0);runtime.attach(api);return runtime;
   }
-  return {runtime,run,id,seed:seed.id,sent,attempts,failing,reopen,archived,directory,statuses};
+  return {runtime,run,id,seed:seed.id,sent,attempts,failing,reopen,archived,directory,statuses,timelines};
 }
 
 test("Flow 启动只提示按需查询，不灌入决策和相邻图，旧存档仍可点名及答问",async t=>{
@@ -69,13 +75,13 @@ test("Flow 启动只提示按需查询，不灌入决策和相邻图，旧存档
   const count=f.sent.length;
   await rt.chat(f.seed,"用户","user","普通发言",null);
   assert.equal(f.sent.length,count);
-  await rt.chat(f.seed,"A","agent","@全员 请核对","A");
+  await rt.agentChat(aId,"@全员 请核对");
   assert.equal(f.sent.at(-1)!.text,"@全员 请核对");
   assert.equal(f.sent.at(-1)!.sourceAgentId,aId);
   assert.deepEqual(f.sent.slice(count).map(message=>message.agent),[cId]);
   rt.setBroadcastPermission(f.seed,"A",false);
-  await assert.rejects(rt.chat(f.seed,"A","agent","@全员 我的技术意见","A"),/权限/);
-  await rt.chat(f.seed,"A","agent","@C 请单独核对","A");
+  await assert.rejects(rt.agentChat(aId,"@全员 我的技术意见"),/权限/);
+  await rt.agentChat(aId,"@C 请单独核对");
   assert.equal(f.run().messages.at(-1)!.target,"C");
   assert.equal(f.sent.at(-1)!.agent,cId);
   await rt.chat(f.seed,"用户","user","@A 先试 A",null);
@@ -131,7 +137,7 @@ test("@全员逐个发送原文给当时未归档的会话，重启只补送失�
   f.failing.add(original);
   f.failing.add(retry);
   const body="@全员 请复核  A → B\n保留第二行和  空格";
-  await rt.chat(f.seed,"同名成员","agent",body,"writer");
+  await rt.agentChat(writer,body);
   const named=["done","blocked"].map(f.id), asking=f.id("waiting");
   const first=f.sent.filter(message=>message.text===body);
   assert.deepEqual(first.map(m=>m.agent).sort(),named.sort());
@@ -181,7 +187,7 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(f.run().states.A.phase,"waiting");
   assert.equal(f.run().states.A.reason,"需要修改已有数据库吗？");
   assert.equal(f.run().states.B.visit,0);
-  await assert.rejects(rt.chat(id,"A","agent","仍然自行工作","A"),/已收尾/);
+  await assert.rejects(rt.agentChat(a,"仍然自行工作"),/已收尾/);
   await assert.rejects(rt.report(a,1,"自行结束",false),/交付权/);
   await rt.chat(id,"用户","user","普通消息",null);
   assert.equal(f.run().states.A.phase,"waiting");
@@ -224,12 +230,12 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(stored.states.B.reason,reason);
   assert.equal(stored.states.B.requiredAction,requiredAction);
   assert.equal(stored.messages.at(-1)?.text,"阻断 · "+reason+"\n需要你处理："+requiredAction);
-  await assert.rejects(reopened.chat(id,"B","agent","自行唤醒 A","B","A"),/已收尾/);
+  await assert.rejects(reopened.agentChat(b,"自行唤醒 A","A"),/已收尾/);
   await reopened.chat(id,"用户","user","解释失败位置",null,"B");
   assert.equal(f.run().states.B.phase,"blocked");
   const ask=f.run().messages.at(-1)!.seq;
   await reopened.report(b,1,"编译尚未恢复",false,[],[],[],[],ask);
-  await assert.rejects(reopened.chat(id,"B","agent","仍然继续发言","B"),/已收尾/);
+  await assert.rejects(reopened.agentChat(b,"仍然继续发言"),/已收尾/);
   assert.equal(f.run().states.B.phase,"blocked");
   await reopened.close(id);
   await reopened.chat(id,"用户","user","还在吗？",null,"B");
@@ -237,7 +243,7 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(f.run().status,"closed");
 });
 
-test("复核只看 Agent 回合：连续运行满时长且没有 Flow 调用才发，回合结束清零，重启按 Paseo 状态补齐",async t=>{
+test("复核看用户多久没介入：群聊和换回合不重新计时，用户打字、答复或留言才重新计时，空闲不计",async t=>{
   const f=await fixture(t,[agentNode("A")]);
   await f.runtime.tick();
   const a=f.id("A"), before=f.sent.length;
@@ -265,14 +271,14 @@ test("复核只看 Agent 回合：连续运行满时长且没有 Flow 调用才�
   age(46);await rt.tick();
   assert.equal(f.sent.length,before);
   assert.equal(state().session?.status,"idle");
-  assert.equal(state().reviewClock,undefined);
+  assert.ok(state().reviewClock?.paused);
 
   f.statuses.set(a,"running");
   rt.onTurn(a,"t2",true);
   age(46);await rt.tick();
   assert.equal(f.sent.length,before+1);
   const prompt=f.sent.at(-1)!;
-  assert.match(prompt.text,/^Flow 系统自动复核 · Flow「协作」 \/ A \/ 第 1 次进入 · 第 1 次复核\n你已连续运行 45 分钟，期间没有向 Flow 汇报。/);
+  assert.match(prompt.text,/^Flow 系统自动复核 · Flow「协作」 \/ A \/ 第 1 次进入 · 第 1 次复核\n你已独自工作 45 分钟，期间用户没有介入。/);
   assert.match(prompt.text,/不是新任务，也不是用户的意见。不要重新开始/);
   assert.match(prompt.text,/flow_review\(visit=1, review=1\)/);
   assert.match(prompt.text,/本节点任务原文（仅供对照，不是新任务）：\n执行 A$/);
@@ -280,20 +286,41 @@ test("复核只看 Agent 回合：连续运行满时长且没有 Flow 调用才�
   assert.deepEqual(reviews().map(m=>[m.actor,m.node,m.autoReview]),[["system","A",{visit:1,review:1,minutes:45}]]);
   assert.equal(state().reviews,1);
   await rt.tick();assert.equal(f.sent.length,before+1);
-  // Still running without a Flow call: one more review after another stretch, under its own message ID.
+  // Still working alone: one more review after another stretch, under its own message ID.
   age(46);await rt.tick();
   assert.equal(f.sent.length,before+2);
   assert.match(f.sent.at(-1)!.text,/第 2 次复核/);
   assert.notEqual(f.sent.at(-1)!.messageId,prompt.messageId);
-  // Any Flow call restarts the stretch.
-  age(46);await rt.chat(f.seed,"A","agent","正在跑测试","A");
-  await rt.tick();assert.equal(f.sent.length,before+2);
+  // The agent's own chat message doesn't put a review off.
+  age(46);await rt.agentChat(a,"占用 Unity");
+  await rt.tick();assert.equal(f.sent.length,before+3);
+  // The user's does.
+  age(46);await rt.chat(f.seed,"用户","user","先做播放入口",null,"A");
+  assert.equal(f.sent.at(-1)!.text,"先做播放入口");
+  await rt.tick();assert.equal(f.sent.length,before+4);
+  // So does typing in the session, counted from that message. What Flow or another agent sent there doesn't.
+  const said=(minutes:number,clientMessageId:string)=>({timestamp:new Date(Date.now()-minutes*60000).toISOString(),item:{type:"user_message",clientMessageId,text:"继续"}});
+  const work=(count:number)=>Array.from({length:count},()=>({timestamp:new Date().toISOString(),item:{type:"assistant_message",text:"处理中"}}));
+  f.timelines.set(a,[said(50,"msg_1766000000000_old"),said(20,"msg_1766000000001_abc"),said(10,"1b4e28ba-2fa1-4d2e-883f-0016d3cca427"),...work(450)]);
+  age(46);await rt.tick();assert.equal(f.sent.length,before+4);
+  assert.equal(state().reviewClock!.from,f.timelines.get(a)![1].timestamp);
+  f.timelines.set(a,[said(50,"msg_1766000000000_old"),said(10,"1b4e28ba-2fa1-4d2e-883f-0016d3cca427"),...work(450)]);
+  age(46);await rt.tick();assert.equal(f.sent.length,before+5);
+
+  // Work adds up over turns, and the time between them doesn't count.
+  age(40);
+  const worked=()=>Date.now()-Date.parse(state().reviewClock!.from);
   rt.onTurn(a,"t2",false);
   assert.equal(state().session?.status,"idle");
-  assert.equal(state().reviewClock,undefined);
-  rt.onTurn(a,"t3",true);rt.onTurn(a,"t3",false,true);
+  rt.store.update(f.seed,r=>{const clock=r.states.A.reviewClock!;
+    for(const key of ["from","paused"] as const)clock[key]=new Date(Date.parse(clock[key]!)-120*60000).toISOString();});
+  rt.onTurn(a,"t3",true);
+  assert.equal(state().reviewClock!.paused,undefined);
+  assert.ok(Math.abs(worked()-40*60000)<5000);
+  rt.onTurn(a,"t3",false,true);
   assert.equal(sessionActivity(state()),"error");
   assert.equal(rt.badges()[0].activity,"error");
+  const sentBefore=f.sent.length;
 
   // An older state without a session: after a restart Paseo's status gives it one and a fresh stretch.
   rt.store.update(f.seed,r=>{delete r.states.A.session;delete r.states.A.reviewClock;});
@@ -301,7 +328,7 @@ test("复核只看 Agent 回合：连续运行满时长且没有 Flow 调用才�
   await rt.tick();
   assert.equal(state().session?.status,"running");
   assert.ok(state().reviewClock);
-  assert.equal(f.sent.length,before+2);
+  assert.equal(f.sent.length,sentBefore);
 });
 
 test("自选附件不能放行没有作者校验的交付；人工只确认最后一批候选",async t=>{
@@ -398,24 +425,19 @@ test("直接应用本轮交付要求，无需填写原因，旧候选和旧版�
   assert.equal(f.run().states.B.visit,1);
 });
 
-test("Flow 目标写在每个任务说明最前面，按需读取当次快照，不进入群聊上下文",async t=>{
+test("Flow 目标写在每个任务说明最前面，不进入群聊上下文",async t=>{
   const f=await fixture(t,[agentNode("A"),agentNode("B")],["A","B"]);
   const goal="验证所有动画替换后的行为保持一致";
-  const a=f.id("A");
-  assert.deepEqual(f.runtime.readOverview(a),{goal:""});
   f.runtime.store.update(f.seed,run=>{run.graph.goal=goal;});
   const rt=f.reopen();
   await rt.tick();
-  assert.deepEqual(rt.readOverview(a),{goal});
-  assert.throws(()=>rt.readOverview("unbound"),/绑定/);
   assert(!JSON.stringify(flowChatPage(f.run(),"A",0)).includes(goal));
-  assert.deepEqual(rt.readOverview(f.id("B")),{goal});
-  for(const id of [a,f.id("B")])assert.match(f.sent.find(m=>m.agent===id)!.text,new RegExp("^Flow 目标：\\n"+goal+"\\n流程触发 · "));
+  for(const id of [f.id("A"),f.id("B")])assert.match(f.sent.find(m=>m.agent===id)!.text,new RegExp("^Flow 目标：\\n"+goal+"\\n流程触发 · "));
   // Only the opening brief carries it, once per task.
   assert.equal(f.sent.filter(m=>m.text.includes(goal)).length,2);
 });
 
-test("直接上游一次列清单，原件按需取回，重试、旧游标和未读均不影响交付",async t=>{
+test("直接上游一次列清单，不含原件内容，重开后再读一致，未读不影响交付",async t=>{
   const nodes=[agentNode("A",["B","C"]),agentNode("B",["D"]),agentNode("C",["D"]),agentNode("D")];
   for(const n of nodes)n.deliverables=[{id:"plan",name:"报告",des:"",manualReview:false}];
   nodes[0].deliverables![0].check={type:"file",text:true};
@@ -425,10 +447,8 @@ test("直接上游一次列清单，原件按需取回，重试、旧游标和�
   let rt=f.runtime;
   await rt.tick();
   const send=(n:string)=>rt.report(f.id(n),1,"交付",false,[],[],[{itemId:"plan",value:n==="A"?"report.txt":"正文 "+n}]);
-  const original="x".repeat(12287)+"中文原件".repeat(15000);
-  await writeFile(join(f.directory,"report.txt"),original);
+  await writeFile(join(f.directory,"report.txt"),"中文原件".repeat(15000));
   await send("A");
-  await writeFile(join(f.directory,"report.txt"),"replace");
   const brief=f.sent.find(m=>m.agent===f.id("B"))!.text;
   assert.match(brief,/flow_read_file/);
   assert.match(brief,/保留所有反例/);
@@ -442,17 +462,10 @@ test("直接上游一次列清单，原件按需取回，重试、旧游标和�
   assert.equal(input.kind,"snapshot");
   assert(input.fileRef);
   assert(JSON.stringify(first).length<1024);
-  rt.store.update(f.seed,r=>{r.states.B.inputReads={[input.key]:"done"};});
   rt=f.reopen();
   const before=rt.store.current;
   assert.deepEqual(await rt.readInputs(f.id("B"),1),first);
-  await assert.rejects(rt.readInputFile(f.id("C"),1,input.fileRef),/不属于/);
-  await assert.rejects(rt.readInputFile(f.id("B"),2,input.fileRef),/交付权/);
-  await assert.rejects(rt.readInputFile(f.id("B"),1,"../state.json"),/不属于/);
-  const file=await rt.readInputFile(f.id("B"),1,input.fileRef);
-  assert.equal(await readFile(file.path,"utf8"),original);
-  assert.equal(file.sha256,input.sha256);
-  assert.deepEqual(await rt.readInputFile(f.id("B"),1,input.fileRef),file);
+  await assert.rejects(rt.readInputs(f.id("B"),2),/交付权/);
   assert.equal(rt.store.current,before);
   await send("B");
   assert.equal(f.run().states.D.visit,0);
@@ -506,7 +519,7 @@ test("Flow 提问在节点原会话答复：新一轮恢复运行，原轮次、
   assert.equal(s.phase,"running");assert.equal(s.reason,"");assert.equal(s.questionId,undefined);
   assert.equal(f.run().messages.at(-1)!.text,"已在原会话答复 · 要保留旧接口吗？");
   rt.onTurn(a,"answer",false);
-  await rt.chat(id,"A","agent","保留旧接口，继续实现","A");
+  await rt.agentChat(a,"保留旧接口，继续实现");
   assert.equal(await rt.report(a,1,"已按答复实现",false),"pending");
 
   // A delivery waiting for acceptance stays there: a turn in the session neither accepts nor returns it.
@@ -532,7 +545,7 @@ test("原生问题文本取问题原文，标题只作兜底",()=>{
 
 test("项目复核仅接受安全的正整数分钟，已有设置保留原值",()=>{
   assert.deepEqual(flowOptionsSchema.parse({claims:true,holdMinutes:120,lfs:true}),
-    {claims:true,holdMinutes:120,lfs:true,reviewEnabled:true,reviewMinutes:45});
+    {claims:true,holdMinutes:120,lfs:true,reviewEnabled:true,reviewMinutes:45,navigator:false,navigatorMinutes:30,navigatorProfile:"",navigatorIcon:false});
   for (const text of ["", " ", "0", "000", "+2", "-1", "4.5", "1e3", "30 分钟", "9007199254740992"])
     assert.equal(reviewMinutesValue(text),undefined,text);
   assert.equal(reviewMinutesValue("2"),2);
@@ -566,12 +579,12 @@ test("复核可关闭和调时，等授权和原生提问时暂停计时，汇�
   age(3);await rt.tick();await rt.tick();
   assert.equal(f.sent.length,2);
   const prompt=f.sent[1].text;
-  assert.match(prompt,/你已连续运行 2 分钟/);
+  assert.match(prompt,/你已独自工作 2 分钟/);
   assert.match(prompt,/交付要求 v1/);
   assert.ok(prompt.endsWith("本节点任务原文（仅供对照，不是新任务）：\n分析源码。\n\n  保留空格和换行。"));
   assert.doesNotMatch(prompt,/别写进复核|保留反例|子代理/);
 
-  // The report is a card in the chat and a Flow call. It is recorded once, and only for a review Flow sent this visit.
+  // The report is a card in the chat and restarts the clock. It is recorded once, and only for a review Flow sent this visit.
   assert.equal(await rt.reviewReport(id,1,1,{goal:"读懂源码结构",done:"列出了模块",next:"补反例",drift:"  "}),true);
   const card=f.run().messages.at(-1)!;
   assert.equal(card.actor,"agent");assert.equal(card.sourceAgentId,id);
@@ -593,11 +606,13 @@ test("复核可关闭和调时，等授权和原生提问时暂停计时，汇�
   assert.equal(state().reviewClock!.paused,undefined);
   assert.ok(Date.now()-Date.parse(state().reviewClock!.from)<2*60000);
   await rt.tick();assert.equal(f.sent.length,2);
-  // So does a native question.
+  // So does a native question. Its answer restarts the clock, as the user has stepped in.
   rt.nativeQuestion(id,"question","选哪条路线？");
   assert.equal(sessionActivity(state()),"reply");
   age(10);await rt.tick();assert.equal(f.sent.length,2);
   rt.nativeQuestion(id,"question");await rt.tick();
+  assert.equal(f.sent.length,2);
+  age(3);await rt.tick();
   assert.equal(f.sent.length,3);
   assert.match(f.sent.at(-1)!.text,/第 2 次复核/);
 });
@@ -617,7 +632,8 @@ test("Flow 简介只保留有序的预设引用，节点鼓励与主执行预设
   const f=await fixture(t,[a,b],["A","B"]);
   f.runtime.store.update(f.seed,r=>{r.graph.goal=raw.goal;r.graph.suggestedSubagents=selected;});
   const rt=f.reopen();await rt.tick();
-  assert.deepEqual(rt.readOverview(f.id("A")),{goal:raw.goal,suggestedSubagents:selected});
+  const {goal,suggestedSubagents}=f.run().graph;
+  assert.deepEqual({goal,suggestedSubagents},{goal:raw.goal,suggestedSubagents:selected});
   assert(f.sent.every(m=>!/收集证据|子代理|missing/.test(m.text)));
   assert.equal(f.sent.length,2);
 });

@@ -39,7 +39,7 @@ export class FlowChangeFeed {
     for (const cache of this.caches.keys()) {
       const queries=cache.getQueryCache().findAll({predicate:({queryKey:[kind,host,run]})=>host===this.host &&
         (kind==="flow-sidebar-badges" || (kind==="flow-index" && originChanged) ||
-          (kind==="flow-room" && (this.allRuns || this.runs.has(String(run)))))});
+          ((kind==="flow-room" || kind==="flow-navigator-log") && (this.allRuns || this.runs.has(String(run)))))});
       for (const query of queries) this.invalidate(cache,query);
     }
     this.allRuns=false;this.runs.clear();

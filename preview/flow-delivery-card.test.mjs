@@ -7,12 +7,12 @@ import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { getRun, markDeliveryViewed, reviseDelivery, humanAction } from "../shared/flow.ts";
-import { currentTaskRequest } from "../client/flow-task-navigation.ts";
 
 export { TextInput } from "react-native-web";
 export const Icon=()=>null, Modal=undefined, HtmlFrame=Icon, useToast=()=>({}), openExternalUrl=()=>{};
 export const Markdown=({children})=>h("article",null,children,h("a",{href:"#report"}));
 export const useTranslation=undefined, defineTranslations=undefined;
+export const useHosts=()=>[], useWorkspace=()=>null, getPaseoClient=()=>({}), copyText=async()=>{};
 let read,mark,revise;
 export const useRpc=contract=>input=>{
   if(contract.name===humanAction.name || contract.name===reviseDelivery.name)return revise(input);
@@ -38,6 +38,12 @@ async function mount(t,component){
     if(previousDocument)globalThis.document=previousDocument;else delete globalThis.document;
   });
   return {root,doc,window,...loaded};
+}
+// Call it after mount: Flow's modules only take the bindings above once its hooks have loaded them.
+async function english(t){
+  const {attachI18n}=await import("../client/i18n.ts");
+  attachI18n({i18n:{locale:"en"}});
+  t.after(()=>attachI18n({i18n:{locale:"zh-CN"}}));
 }
 
 test("交付要求改完直接应用，取消丢弃改动，直接确认整次交付",async t=>{
@@ -93,6 +99,7 @@ test("历史交付只对已有格式提供预览，旧 CSV 即便被标成文本
 
 test("会话交付卡直接呈现完整 Markdown，点击定位本轮记录，失联或旧轮次不误跳",async t=>{
   const {root,doc,window,contributeDeliveryTimeline}=await mount(t,"../client/flow-delivery-timeline.tsx");
+  const {currentTaskRequest}=await import("../client/flow-task-navigation.ts");
   const panels=[];
   let visible=false,reads=0;
   const {Component}=contributeDeliveryTimeline({
@@ -209,4 +216,84 @@ test("退回稿展示提交时的标题与标准，后续改要求不重写同�
   more().dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
   for(let i=0;i<100&&!doc.body.textContent.includes("原要求");i++)await wait(10);
   assert.match(doc.body.textContent,/原要求旧标准附录第 3 页/);assert.doesNotMatch(doc.body.textContent,/新版|新标准/);
+});
+
+test("英文界面里，要求更新后的退回稿显示英文说明，用户填写的退回原因保持原样",async t=>{
+  const {root,doc,DeliveryDetails}=await mount(t,"../client/flow-review.tsx");
+  await english(t);
+  const node={id:"a",kind:"agent",name:"设计",next:[]};
+  const returned=["交付要求已更新至 v2","修改","交付要求已更新至 v2，请补附录"].map((note,i)=>({candidate:{id:"d"+i,visit:1,summary:"草稿"},note}));
+  const run={id:"r",status:"active",states:{a:{phase:"running",visit:1,requirementsVersion:2,returned}},graph:{nodes:[node]}};
+  root.render(h(DeliveryDetails,{c:{surface0:"#fff",surface1:"#fff",accent:"#20744a"},run,node,refresh:async()=>{}}));
+  const notes=()=>[...doc.querySelectorAll('[aria-label^="Returned · "]')].map(n=>n.getAttribute("aria-label").slice(11));
+  await t.waitFor(()=>assert.equal(notes().length,3));
+  assert.deepEqual(notes(),["Requirements updated to v2","修改","交付要求已更新至 v2，请补附录"]);
+});
+
+test("英文界面里，结束运行时没能归档的提示显示英文",async t=>{
+  const {root,doc,TaskPanel}=await mount(t,"../client/flow-task-panel.tsx");
+  await english(t);
+  const cache=new QueryClient();
+  t.after(()=>cache.clear());
+  const node={id:"build",kind:"agent",name:"执行",x:0,y:0,join:"any",workspaceId:"ws",prompt:"",next:[]};
+  const state={phase:"done",visit:1,agentId:"a",launch:"none",turns:[],arrivals:{},queued:0,receipts:[],commits:[],artifacts:[],archived:false};
+  read=async()=>({id:"r",status:"closing",graph:{id:"f",name:"发布",entry:"build",nodes:[node]},states:{build:state},messages:[],
+    error:"结束运行时有会话或工作区没能归档，Flow 每分钟重试一次：会话 a：主机尚未确认归档"});
+  const layout={subscribe:()=>()=>{},get:()=>({panes:[{id:"side",kind:"explorer"}],tabs:[],explorer:{visible:true}})};
+  root.render(h(QueryClientProvider,{client:cache},h(TaskPanel,{client:{workspaceLayout:()=>layout},host:{id:"test"},workspaceId:"ws",
+    tab:{state:undefined,setState(){}},theme:{colors:{surface0:"#111",foreground:"#fff"}},layout:{platform:"web",compact:false},
+    params:{run:"r",agent:"a",view:"records"}})));
+  await t.waitFor(()=>assert.match(doc.body.textContent,/Run log/));
+  assert.match(doc.body.textContent,/Some sessions or workspaces couldn't be archived when the run ended\. Flow retries every minute: session a: The host hasn't confirmed archiving/);
+});
+
+test("重置会话先说清去向，说明可以不填，确认后面板转到新会话；重试仍要写说明",async t=>{
+  const {root,doc,window,TaskPanel}=await mount(t,"../client/flow-task-panel.tsx");
+  const cache=new QueryClient();
+  t.after(()=>cache.clear());
+  const node={id:"build",kind:"agent",name:"执行",x:0,y:0,join:"any",workspaceId:"ws",profileId:"standard",prompt:"",skill:"",next:[],deliverables:[]};
+  let state={phase:"blocked",visit:2,agentId:"old",launch:"none",reason:"提示词不允许",requiredAction:"请换新会话",turns:[],
+    arrivals:{},queued:0,receipts:[],commits:[],artifacts:[],archived:false};
+  read=async()=>({id:"r",status:"active",graph:{id:"f",name:"发布",entry:"build",nodes:[node]},states:{build:state},messages:[],
+    profiles:[{id:"standard",name:"程序开发"}]});
+  const requests=[],opened=[],routes=[];
+  let compact=false;
+  revise=async input=>{requests.push(input);state={...state,phase:"running",visit:3,agentId:"new",reason:""};return true;};
+  const explorer={id:"side",kind:"explorer"},layout={open:panel=>opened.push(panel),focus(){},close(){},subscribe:()=>()=>{},
+    get:()=>({panes:[explorer],tabs:[],explorer:{visible:true}}),explorer:{show(){},hide(){}}};
+  const render=agent=>root.render(h(QueryClientProvider,{client:cache},h(TaskPanel,{client:{workspaceLayout:()=>layout},host:{id:"test"},workspaceId:"ws",
+    tab:{state:undefined,setState(){}},theme:{colors:{surface0:"#111",foreground:"#fff"}},layout:{platform:"web",compact},
+    navigation:{openAgent:to=>routes.push(to),openWorkspace(){}},params:{run:"r",agent,view:"records"}})));
+  const button=name=>doc.querySelector('[role="button"][aria-label="'+name+'"]');
+  async function click(name){
+    await t.waitFor(()=>assert(button(name),doc.body.textContent));
+    button(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
+  }
+  render("old");
+  await click("重试本节点");
+  await t.waitFor(()=>assert.equal(button("确认重试")?.getAttribute("aria-disabled"),"true"));
+  await click("取消");
+  await click("重置会话");
+  await t.waitFor(()=>assert.match(doc.body.textContent,/原工作区和改动保留。.*「程序开发」的最新设置/));
+  assert.match(doc.body.textContent,/若预设已移除，新会话会沿用本次运行保存的设置，包括服务商和运行模式/);
+  await click("确认重置");
+  const task={panelId:"flow-task",params:{run:"r",agent:"new",view:"records"}};
+  await t.waitFor(()=>assert.deepEqual(opened,[{panelId:"paseo/agent",params:{agentId:"new"}},task]));
+  assert.deepEqual(requests,[{run:"r",node:"build",visit:2,action:"reset",suggestion:undefined}]);
+  render("new");
+  await t.waitFor(()=>{
+    assert.match(doc.body.textContent,/执行记录/);
+    assert.doesNotMatch(doc.body.textContent,/找不到这个 Agent|重置会话/);
+  });
+
+  // A phone routes to the new session and shows its task in the one overlay.
+  await english(t);
+  state={...state,phase:"blocked",reason:"素材缺失"};compact=true;opened.length=0;
+  await cache.invalidateQueries();
+  render("new");
+  revise=async()=>{state={...state,phase:"running",visit:4,agentId:"newer",reason:""};return true;};
+  await click("Reset session");
+  await t.waitFor(()=>assert.match(doc.body.textContent,/If the profile was removed, the new session uses the settings saved for this run, including the provider and mode/));
+  await click("Reset");
+  await t.waitFor(()=>assert.deepEqual([routes,opened],[[{agentId:"newer",serverId:"test"}],[{...task,params:{...task.params,agent:"newer"}}]]));
 });

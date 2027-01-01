@@ -10,13 +10,21 @@ export const holdChoices = [15, 30, 60, 120, 240, 480, 1440] as const;
  */
 export const flowOptionsSchema = z.object({
   reviewEnabled: z.boolean().default(true),
-  /** 节点复核: minutes an agent may run a turn without a Flow call before Flow asks it to report. */
+  /** 节点复核: minutes an agent may work without the user before Flow asks it to report. */
   reviewMinutes: z.number().int().positive().default(45),
   /** Agents declare the paths they will change, first come first served, and release them on delivery. */
   claims: z.boolean().default(false),
   holdMinutes: z.number().int().min(1).max(10080).default(60),
   /** LFS marks and sizes, and Git LFS locks on the LFS files a node holds. */
   lfs: z.boolean().default(false),
+  /** 领航员 watches active runs: it keeps a log, wakes sessions that stopped on a usage limit, and has a session check their direction. */
+  navigator: z.boolean().default(false),
+  /** Minutes between two heartbeats. */
+  navigatorMinutes: z.number().int().positive().default(30),
+  /** The Agent Profile whose session reports and checks direction. Without one, Flow only logs and wakes sessions. */
+  navigatorProfile: z.string().max(200).default(""),
+  /** Shows 领航员 in the sidebar with its own icon, an Arctic tern, instead of its project's. */
+  navigatorIcon: z.boolean().default(false),
 });
 export type FlowOptions = z.infer<typeof flowOptionsSchema>;
 export const defaultFlowOptions: FlowOptions = flowOptionsSchema.parse({});

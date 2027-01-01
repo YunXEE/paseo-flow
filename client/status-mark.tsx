@@ -39,7 +39,7 @@ function acquireNativeClock() {
 }
 
 /** Turns its children once every 900ms. Every mounted ring shares one clock, and reduced motion holds them still. */
-export function RunningMark({ children, size }: { children: ReactNode; size: number }) {
+function RunningMark({ children, size }: { children: ReactNode; size: number }) {
   const ref = useRef<View>(null);
   useEffect(() => {
     return Platform.OS === "web" ? spinView(Platform.OS, ref.current, period) : acquireNativeClock();

@@ -57,7 +57,7 @@ test("update RPC verifies the target again, queues once and distinguishes failur
 test("Git compatibility preserves gates and local inputs while translating strict 1.7.1 handoffs",()=>{
   const peer={host:"B",version:"1.7.1",protocol:replicaProtocol};
   const h={agents:{x:1},direct:{x:1},suggestions:[]};
-  const payload={version:flowVersion,protocol:replicaProtocol,states:{y:{handoff:h,arriving:{x:[null,h]},queuedHandoffs:[h]}},
+  const payload={version:flowVersion,protocol:replicaProtocol,graphRevision:3,states:{y:{handoff:h,arriving:{x:[null,h]},queuedHandoffs:[h]}},
     head:{graph:{nodes:[{deliverables:[{manualReview:true,criteria:["a"]}]}]}},crossings:[{direct:h.direct}]} as unknown as ReplicaPayload;
   assert(!canSync(peer));
   assert(canSync(peer,true));
@@ -69,5 +69,9 @@ test("Git compatibility preserves gates and local inputs while translating stric
   assert(!JSON.stringify(wire).includes('"direct"'));
   assert.deepEqual(wire.states.y.handoff?.agents,h.agents);
   assert.deepEqual(payload.states.y.handoff?.direct,h.direct);
-  assert.equal(payloadForPeer(payload,{...peer,development:true},true),payload);
+  // Earlier releases also reject the graph revision, which they don't know.
+  assert(!("graphRevision" in wire));
+  const {graphRevision,...earlier}=payload;
+  assert.deepEqual(payloadForPeer(payload,{...peer,development:true},true),earlier);
+  assert.equal(payloadForPeer(payload,{...peer,version:flowVersion},false),payload);
 });

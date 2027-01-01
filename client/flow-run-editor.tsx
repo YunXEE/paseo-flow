@@ -2,6 +2,7 @@ import { Text } from "./flow-theme";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { ScrollView, View } from "react-native";
 import { useHosts, useRpc } from "@getpaseo/plugin/client";
+import { hostLabel } from "./host-appearance";
 import { homeHost } from "./owner-rpc";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -16,7 +17,7 @@ import { OverviewFields } from "./flow-overview-fields";
 import { flowRoomQuery } from "./flow-room-query";
 import type { ProfileList } from "./flow-node-form";
 import { useFlowWorkspaces } from "./flow-workspaces";
-import { tr, trText } from "./i18n";
+import { tr, trError, trText } from "./i18n";
 
 interface Draft {
   base: Drawing;
@@ -38,12 +39,6 @@ function write(id: string, patch: Partial<Entry> | ((entry: Entry) => Partial<En
   const previous = read(id);
   entries.set(id, {...previous, ...(typeof patch === "function" ? patch(previous) : patch)});
   listeners.forEach(listener => listener());
-}
-
-/** Drops the run's unsaved graph edit on this device. */
-export function discardRunDraft(host: string, run: string) {
-  const id = host + ":" + run;
-  if (!read(id).saving) write(id, {draft:null, notice:""});
 }
 
 /** The run's unsaved graph edit, and the actions that change, merge and apply it. */
@@ -122,8 +117,7 @@ export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promis
       write(id, previous => ({draft:null, epoch:previous.epoch + 1, notice:tr("已应用到本次运行")}));
       void cache.invalidateQueries({queryKey:["flow-index", host]});
     } catch (e) {
-      const message = trText(e instanceof Error ? e.message : String(e));
-      failure((committed ? tr("修改已写入，读取最新运行图时出错。 ") : "") + message);
+      failure((committed ? tr("修改已写入，读取最新运行图时出错。 ") : "") + trError(e));
     } finally {
       write(id, {saving:false});
     }
@@ -134,7 +128,7 @@ export function useRunGraphDraft(host: string, run: Run, onApplied: () => Promis
   const destinations = new Set(links(graph.nodes).map(edge => edge.target));
   const roots = changes.nodes.filter(node => !destinations.has(node.id)).length;
   const closed = run.status === "closed" || run.status === "closing";
-  const summary = home && !closed ? tr("运行图只能在发起主机 {v} 上修改",{v:(hosts.find(item => item.serverId === home)?.label || home)})
+  const summary = home && !closed ? tr("运行图只能在发起主机 {v} 上修改",{v:hostLabel(hosts, home)})
     : readOnly ? runStatusLabel(run.status,run.graph.nodes.filter(n=>deliveryReview(run,n.id)?.archive==="manual").length) : dirty
     ? counts.join(" · ") + (roots ? tr("，其中 {roots} 个无前驱节点将在应用时启动",{roots}) : "")
     : notice || tr("无前驱的新节点将在应用时启动");

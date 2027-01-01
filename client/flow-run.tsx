@@ -3,7 +3,7 @@ import { Icon } from "./flow-icon";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc, type PluginHostNavigationActions } from "@getpaseo/plugin/client";
+import { useRpc } from "@getpaseo/plugin/client";
 import { getRun, humanAction, deliveryReview, isWaitingForJoin, profilesRpc, sendChat, type Attachment, type Message, type Run } from "../shared/flow";
 import { DeliveryDetails } from "./flow-review";
 import { RunCrop } from "./flow-run-crop";
@@ -19,32 +19,39 @@ import { selectRunNode, useRunSelection } from "./flow-run-selection";
 import { ChatComposer } from "./flow-chat-composer";
 import { chatRecipients, prepareChatMessage } from "./flow-chat-target";
 import { RunDecisions } from "./flow-run-decisions";
+import { RunNavigator } from "./flow-run-navigator";
 import { requestsCurrentVisit, type TaskTarget } from "./flow-task-navigation";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
-import { Button, Card, Field, Group, Heading, Label, PaneBar, PaneScroll, Tabs, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
+import { Button, Card, Field, Group, Heading, Label, PaneBar, PaneScroll, RunBar, Tabs, firstLine, nodeStatusLabel, phaseTone, useFailure, type Colors } from "./flow-ui";
 import { statusPalette } from "./status-colors";
 import { nodeHost, useHostRpc } from "./owner-rpc";
+import { runError } from "./run-labels";
 import { RunHosts } from "./flow-run-hosts";
 import { tr, trText } from "./i18n";
 
-// What a stopped agent needs from the user, with the retry at the bottom of the card. The retry note goes back to the
-// same visit. A question is answered in the node's own conversation, never from this panel.
-function BlockedCard({c,tone,title,reason,cause,busy,retry}:{c:Colors;tone:string;title:string;reason:string;cause?:string;busy:boolean;
-  retry:(note:string)=>void}) {
-  const [note,setNote]=useState<string|null>(null);
-  const suggestion=note?.trim()??"";
-  return <ActionCard c={c} tone={tone} icon="CircleAlert" title={title}
-    actions={note===null?<Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>setNote("")}/>:undefined}>
+// What a stopped agent needs from the user, with the two ways on at the bottom of the card: 重试 sends a note to the same
+// session, 重置会话 starts a new one in its workspace. A question is answered in the node's own conversation, never here.
+function BlockedCard({c,tone,title,reason,cause,busy,profile,retry,reset}:{c:Colors;tone:string;title:string;reason:string;cause?:string;busy:boolean;
+  profile?:string;retry:(note:string)=>void;reset?:(note?:string)=>void}) {
+  const [way,choose]=useState<"retry"|"reset"|null>(null),[note,setNote]=useState("");
+  const suggestion=note.trim(),resetting=way==="reset";
+  return <ActionCard c={c} tone={tone} icon="CircleAlert" title={title} actions={way===null?<>
+      <Button c={c} title={tr("重试本节点")} tone="primary" icon="RotateCcw" grow disabled={busy} onPress={()=>choose("retry")}/>
+      {reset&&<Button c={c} title={tr("重置会话")} icon="MessageSquarePlus" grow disabled={busy} onPress={()=>choose("reset")}/>}
+    </>:undefined}>
     {!!cause&&cause!==reason&&<>
       <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{cause}</Text>
       <Label c={c} muted>{tr("需要你处理")}</Label>
     </>}
     <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{reason}</Text>
-    {note!==null&&<View style={{gap:8}}>
-      <Field c={c} title={tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
-      <Group><Button c={c} title={tr("确认重试")} tone="primary" grow disabled={busy||!suggestion} onPress={()=>retry(suggestion)}/>
-        <Button c={c} title={tr("取消")} grow disabled={busy} onPress={()=>setNote(null)}/></Group>
+    {way!==null&&<View style={{gap:8}}>
+      {resetting&&<Text style={{color:c.foregroundMuted,fontSize:14,lineHeight:21}}>{
+        tr("旧会话将归档，原工作区和改动保留。新会话和未启动的同预设节点会使用「{profile}」的最新设置。若预设已移除，新会话会沿用本次运行保存的设置，包括服务商和运行模式。新会话看不到旧对话，请在下方写明重要决定。",{profile:profile??"Agent Profile"})}</Text>}
+      <Field c={c} title={resetting?tr("补充说明（可选）"):tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
+      <Group><Button c={c} title={resetting?tr("确认重置"):tr("确认重试")} tone="primary" grow disabled={busy||(!resetting&&!suggestion)}
+        onPress={()=>resetting?reset?.(suggestion||undefined):retry(suggestion)}/>
+        <Button c={c} title={tr("取消")} grow disabled={busy} onPress={()=>{choose(null);setNote("");}}/></Group>
     </View>}
   </ActionCard>;
 }
@@ -74,9 +81,10 @@ function HumanDecision({c,run,node,visit,owner,refresh}:{c:Colors;run:string;nod
 }
 interface Props {
   c:Colors; runId:string; host:string; taskWorkspace?:string; initialAgent?:string; initialView?:TaskTarget["view"]; request?:TaskTarget;
-  compact?:boolean; openAgent?:PluginHostNavigationActions["openAgent"];
   // The run page shows the whole graph beside the task, so the node's preview starts folded there.
   graphBeside?:boolean;
+  // Takes a panel beside a session on to the one that replaced it.
+  follow?:(agent:string)=>void;
 }
 export function RunRoom(props:Props) {
   const get=useRpc(getRun);
@@ -111,12 +119,11 @@ function ActionCard({c,tone,icon,title,actions,children}:{c:Colors;tone:string;i
     {!!actions&&<Group>{actions}</Group>}
   </Card>;
 }
-type View_="records"|"inspector"|"changes"|"chat"|"decisions";
+type View_="records"|"inspector"|"changes"|"chat"|"decisions"|"navigator";
 const nodePages:readonly View_[]=["records","inspector","changes"];
-const firstLine=(text:string)=>text.split(/\r?\n/).find(line=>line.trim())?.trim()??text;
 
-function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,graphBeside=false}:Props & {
-  run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<unknown>; refreshDecision:()=>Promise<unknown>;
+function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,queryError,refresh,refreshDecision,visible,graphBeside=false,follow}:Props & {
+  run:Run; visible:boolean; queryError?:string; refresh:()=>Promise<{data?:Run}>; refreshDecision:()=>Promise<unknown>;
 }) {
   const post=useRpc(sendChat),readProfiles=useRpc(profilesRpc);
   const bound=initialAgent?r.graph.nodes.find(n=>n.kind==="agent"&&(r.states[n.id]?.workspaceId??n.workspaceId)===taskWorkspace&&r.states[n.id]?.agentId===initialAgent):undefined;
@@ -175,27 +182,36 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
   const palette=statusPalette(c);
   const authorColor=chatAuthorColors(r.messages,palette.dim);
   function readingTarget(id:string){return deliveryReview(r,id)?.visit??Math.max(1,r.states[id].visit);}
-  // Choosing a node keeps the tab, except the chat and decisions, which belong to the whole run.
-  function selectNode(id:string){select(id);pickView(view==="chat"||view==="decisions"?"records":view,id);}
-  function pickView(next:View_,selected=nodeId,canRead=true){
+  // Choosing a node keeps the tab, except the chat, the decisions and the log, which belong to the whole run.
+  function selectNode(id:string){select(id);pickView(nodePages.includes(view)?view:"records",id);}
+  function pickView(next:View_,selected=nodeId){
     if(next==="chat") setChatVisit(visit=>visit+1);
-    read(canRead&&next==="records"&&selected&&r.states[selected]?{node:selected,visit:readingTarget(selected)}:null);
+    read(next==="records"&&selected&&r.states[selected]?{node:selected,visit:readingTarget(selected)}:null);
     setAttachment(null);switchView(next);setFinding(false);setJump(null);
   }
-  async function command<T,>(fn:()=>Promise<T>,after?:(value:T)=>void){
+  async function command<T,>(fn:()=>Promise<T>,after?:(value:T,run?:Run)=>void){
     if(sending.current)return;sending.current=true;setBusy(true);
-    try{const result=await fn();await refresh();after?.(result);}catch(e){failure(e);}finally{sending.current=false;setBusy(false);}
+    try{const result=await fn(),{data}=await refresh();after?.(result,data);}catch(e){failure(e);}finally{sending.current=false;setBusy(false);}
+  }
+  function resetSession(id:string,visit:number,suggestion?:string){
+    void command(()=>act({run:r.id,node:id,visit,action:"reset",suggestion}),(_,run)=>{
+      const session=run?.states[id];
+      if(id===bound?.id&&session?.phase==="running"&&session.agentId)follow?.(session.agentId);
+    });
   }
 
   const tabs=[{key:"records",title:tr("节点记录"),short:tr("记录")},{key:"inspector",title:tr("节点说明"),short:tr("说明")},
-    {key:"changes",title:tr("节点更改"),short:tr("更改")},{key:"chat",title:tr("Flow 群聊"),short:tr("群聊")},{key:"decisions",title:tr("用户决策"),short:tr("决策")}];
+    {key:"changes",title:tr("节点更改"),short:tr("更改")},{key:"chat",title:tr("Flow 群聊"),short:tr("群聊")},{key:"decisions",title:tr("用户决策"),short:tr("决策")},
+    ...(r.navigator||r.options?.navigator?[{key:"navigator",title:tr("领航日志"),short:tr("领航")}]:[])];
   // The node follows the selection in the run graph. Its pages share the bar above that names it, so the records start with what happened.
   const records=n&&s?<>
     {initialAgent&&!bound&&<Label c={c} muted>{tr("本次运行中找不到这个 Agent 的节点。")}</Label>}
     {n.kind==="agent"&&<DeliveryDetails key={JSON.stringify([r.id,n.id,s.visit,s.requirementsVersion,s.pendingSubmission?.id])} c={c} run={r} node={n} refresh={refresh}/>}
     {showRequest&&<BlockedCard key={JSON.stringify([host,r.id,n.id,s.visit])} c={c} tone={phaseTone(c,s,n.kind)} title={nodeStatusLabel(s,n.kind)}
-      cause={s.requiredAction?trText(s.reason):undefined} reason={actionText(n,s)} busy={busy}
-      retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}/>}
+      cause={s.requiredAction?trText(s.reason):undefined} reason={actionText(n,s)} busy={busy} profile={r.profiles?.find(p=>p.id===n.profileId)?.name}
+      retry={suggestion=>void command(()=>act({run:r.id,node:n.id,visit:s.visit,action:"retry",suggestion}))}
+      // An older run's node on another host gets a new session there at every retry.
+      reset={n.remote&&!r.replica?undefined:suggestion=>resetSession(n.id,s.visit,suggestion)}/>}
     {n.kind==="webhook"&&<WebhookControls key={host+":"+r.id+":"+n.id+":"+s.visit} c={c} host={host} remote={owner}
       run={r.id} node={n} visit={s.visit} tracking={s.pullRequest} waiting={waitingForAction&&s.visit>0&&r.status==="active"} refresh={refresh}/>}
     {waitingForAction&&!closed&&n.kind==="human"&&<ActionCard c={c} tone={c.statusWarning} icon="Scale" title={nodeStatusLabel(s,n.kind)}>
@@ -219,8 +235,8 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
     view==="inspector"?nodeId?<NodeInspector key={nodeId} c={c} host={host} run={r} nodeId={nodeId} select={selectNode} refresh={refresh}/>:records:
     view==="changes"?showChanges&&n?<NodeChanges key={host+":"+r.id+":"+n.id} c={c} host={host} run={r} node={n} visible={visible}/>:
       <View style={{padding:16}}><Label c={c} muted>{changesNote}</Label></View>:
-    view==="chat"?<><PaneBar c={c} testID="flow-run-bar" leading={<Icon name="Route" size={16} color={c.foregroundMuted}/>} title={tr("本次运行")}
-      detail={tr("{n} 条消息",{n:r.messages.length})} trailing={<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title={tr("搜索群聊")}
+    view==="chat"?<><RunBar c={c} detail={tr("{n} 条消息",{n:r.messages.length})}
+      trailing={<Button c={c} size="sm" tone="ghost" iconOnly icon="Search" title={tr("搜索群聊")}
         active={finding} onPress={()=>setFinding(!finding)}/>}/>
     <RunChat key={host+":"+r.id+":"+chatVisit} c={c} messages={r.messages} states={r.states} profiles={chatProfiles} nodes={r.graph.nodes} all={all} showAll={showAll}
       finding={finding} closeSearch={()=>setFinding(false)} header={<>
@@ -234,13 +250,14 @@ function RunView({c,run:r,host,taskWorkspace,initialAgent,initialView,request,qu
         setTarget(undefined);afterSend();
       })}/>}</RunChat></>:
     view==="decisions"?<RunDecisions c={c} run={r} refresh={refresh}/>:
+    view==="navigator"?<RunNavigator key={host+":"+r.id} c={c} host={host} run={r} visible={visible} select={selectNode}/>:
     <PaneScroll key={nodeId}>{records}</PaneScroll>;
-  // A node's pages open on the bar that names it, with its place in the graph below; the chat and the decisions cover the whole run.
+  // A node's pages open on the bar that names it, with its place in the graph below; the chat, the decisions and the log cover the whole run.
   const nodePage=!appending&&nodePages.includes(view);
   return <View style={{flex:1,minWidth:0,minHeight:0,backgroundColor:c.surface0}}>
     <View testID="flow-task-column" style={{flex:1,minWidth:0,minHeight:0}}>
       <RunOverview c={c} run={r} attention={attention} open={jump} toggle={kind=>setJump(jump===kind?null:kind)} close={()=>setJump(null)}
-        select={selectNode} error={queryError||r.error}/>
+        select={selectNode} error={queryError||runError(r.error)}/>
       {r.replica&&<RunHosts c={c} run={r} node={n?.id}/>}
       <Tabs c={c} items={tabs} active={attachment?null:view} onSelect={key=>pickView(key as View_)}/>
       {nodePage&&n&&s&&<>

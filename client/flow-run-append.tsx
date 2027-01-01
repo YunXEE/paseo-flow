@@ -3,7 +3,7 @@ import {useState} from "react";
 import { View } from "react-native";
 import {useQuery} from "@tanstack/react-query";
 import {useRpc} from "@getpaseo/plugin/client";
-import {appendRunNode, completedOutput, freeOutputs, nodeSchema, outputTargets, profilesRpc, runNodeHosts, validateNodeSettings, withOutputTargets, type FlowNode, type OutputPort, type Run} from "../shared/flow";
+import {appendRunNode, completedOutput, freeOutputs, nodeSchema, outputTargets, profilesRpc, validateNodeSettings, withOutputTargets, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { useFlowWorkspaces } from "./flow-workspaces";
 import {createDraftNode, WorkFields} from "./flow-node-form";
 import {WebhookFields} from "./flow-webhook-fields";
@@ -40,7 +40,7 @@ export function RunAppendForm({c,host,run,source,port,busy,submit,cancel}:Props)
     <Segmented<FlowNode["kind"]> c={c} grow disabled={busy} value={node.kind} onChange={kind=>{if (kind!==node.kind) setNode(draft(kind));}}
       items={nodeKinds.map(kind=>({key:kind,title:kind==="agent"?tr("任务"):tr(kindName[kind])}))}/>
     <Field c={c} title={tr("节点名")} value={node.name} heading maxLength={100} onChange={name=>edit({name})}/>
-    {node.kind==="agent"&&<WorkFields c={c} nodes={attachedNodes} node={node} hostId={host} hosts={runNodeHosts(run,node.id,host)} edit={edit} workspaces={ws.data??[]}
+    {node.kind==="agent"&&<WorkFields c={c} nodes={attachedNodes} node={node} hostId={host} run={run} edit={edit} workspaces={ws.data??[]}
       profiles={{choices:profiles.data??[],loading:profiles.isFetching,error:trText(profiles.error?.message),refresh:()=>void profiles.refetch()}}/>}
     {node.kind==="agent"&&ws.error&&<Text style={{color:c.statusDanger}}>{trText(ws.error.message)}</Text>}
     {node.kind==="webhook"&&<WebhookFields c={c} node={node} edit={edit} nodes={attachedNodes}/>}

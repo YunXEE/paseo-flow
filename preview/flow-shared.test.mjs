@@ -53,6 +53,8 @@ async function setup(t,component,originRpc,viewerRpc){
   }
   async function click(name){
     await until(()=>field(name)&&field(name).getAttribute("aria-disabled")!=="true");
+    // The button takes presses only after an effect that runs once it is drawn as enabled.
+    for(let n=0;n<3;n++)await new Promise(r=>setImmediate(r));
     field(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false}));
     await wait(20);
   }

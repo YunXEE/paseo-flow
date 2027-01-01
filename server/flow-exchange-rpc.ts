@@ -2,9 +2,10 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { browseDeliveries, deliveryPreview, exchangeAnswer, exchangeEvents, exchangeImport, exchangePublish,
   exchangeRequests, exchangeServe, shareDelivery, sharedDeliveries } from "../shared/flow-exchange";
 import type { FlowRuntime } from "./flow-runtime";
-import type { PaseoApi } from "./paseo-types";
+import { flowRpc } from "./flow-rpc";
 
-export function registerExchange(server:PluginServerContext,attach:(api:PaseoApi)=>FlowRuntime,flow:FlowRuntime) {
+export function registerExchange(server:PluginServerContext,flow:FlowRuntime) {
+  const rpc=flowRpc(server,flow);
   const channel=flow.exchange.channel;
   const replicas=new Set(flow.store.current.runs.filter(r=>r.replica).map(r=>r.id));
   const stop=flow.store.subscribe(id=>{
@@ -25,14 +26,14 @@ export function registerExchange(server:PluginServerContext,attach:(api:PaseoApi
     signal.addEventListener("abort",abort,{once:true});
     send(true);
   }));
-  server.handle(exchangePublish,({to},{paseo})=>attach(paseo).exchange.publish(to));
-  server.handle(exchangeImport,(packet,{paseo})=>attach(paseo).exchange.receive(packet));
-  server.handle(exchangeRequests,({peers})=>channel.list(peers));
-  server.handle(exchangeServe,(message,{paseo})=>attach(paseo).exchange.serve(message));
-  server.handle(exchangeAnswer,answer=>channel.answer(answer));
-  server.handle(shareDelivery,async({run,to,enabled},{paseo})=>{await attach(paseo).exchange.share(run,to,enabled);return true;});
-  server.handle(sharedDeliveries,(_,{paseo})=>attach(paseo).exchange.catalog());
-  server.handle(browseDeliveries,({host,run,keyword},{paseo})=>attach(paseo).exchange.browse(host,run,keyword));
-  server.handle(deliveryPreview,({fileRef,offset},{paseo})=>attach(paseo).exchange.preview(fileRef,offset));
+  rpc(exchangePublish,({to})=>flow.exchange.publish(to));
+  rpc(exchangeImport,packet=>flow.exchange.receive(packet));
+  rpc(exchangeRequests,({peers})=>channel.list(peers));
+  rpc(exchangeServe,message=>flow.exchange.serve(message));
+  rpc(exchangeAnswer,answer=>channel.answer(answer));
+  rpc(shareDelivery,async({run,to,enabled})=>{await flow.exchange.share(run,to,enabled);return true;});
+  rpc(sharedDeliveries,()=>flow.exchange.catalog());
+  rpc(browseDeliveries,({host,run,keyword})=>flow.exchange.browse(host,run,keyword));
+  rpc(deliveryPreview,({fileRef,offset})=>flow.exchange.preview(fileRef,offset));
   return stop;
 }

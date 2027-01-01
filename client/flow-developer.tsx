@@ -6,16 +6,13 @@ import { useHosts, type PluginClientContext, type PluginSurfaceProps } from "@ge
 import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { devStatusRpc, type DevTarget } from "../shared/flow-developer";
 import { alignDevHosts } from "./flow-dev-update";
-import { hostRpcSources } from "./host-rpc";
+import { connectedHosts, hostRpcSources, subscribeHosts } from "./host-rpc";
 import { tr, useLocale } from "./i18n";
-
-const subscribe=(notify:()=>void)=>hostRpcSources.subscribe(notify);
-const connected=()=>hostRpcSources.list().sort().join("\n");
 
 export function DeveloperSettings({host,theme,client}:PluginSurfaceProps & {client:PluginClientContext}){
   useLocale();
   const hosts=useHosts();
-  useSyncExternalStore(subscribe,connected);
+  useSyncExternalStore(subscribeHosts,connectedHosts);
   const [choices,choose]=useState<Record<string,boolean>>({});
   const [target,setTarget]=useState<DevTarget>();
   const [errors,setErrors]=useState<string[]>([]);

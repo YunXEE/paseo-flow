@@ -97,7 +97,7 @@ export function DisplayMenu({ colors: c, Icon, display: d, onDisplay, hosts, pro
         leading={<Icon name="ChevronLeft" size={14} color={c.foregroundMuted}/>}/>}
       {page ? body(page) : root}
     </PopoverSurface> : <>
-      <PopoverSurface c={c} anchor={trigger} align="end" width={232} label={titles.root} testID="coco-display-menu" footer={footer}>{root}</PopoverSurface>
+      <PopoverSurface c={c} anchor={trigger} align="end" width={232} label={tr(titles.root)} testID="coco-display-menu" footer={footer}>{root}</PopoverSurface>
       {path.map((p, depth) => <PopoverSurface key={p} c={c} anchor={anchors[p]} side="right" flip offset={-5} label={tr(titles[p])} testID={"coco-display-menu-" + p}
         onPointerEnter={hover.stay} onPointerLeave={hover.leave(depth)}>{body(p)}</PopoverSurface>)}
     </>}

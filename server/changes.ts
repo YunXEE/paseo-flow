@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { errorText } from "../shared/error-text";
 import { inCommitScope, type Claim, type Declaration } from "../shared/flow";
 import type { ChangedFile, ChangesSummary, DeclaredPath, NodeChanges } from "../shared/changes";
 import { gitSnapshotCacheMs } from "../shared/changes";
@@ -82,7 +83,7 @@ export async function uncommittedChanges(root: string, paths: readonly string[])
   const changes = await diffChanges(root, head, undefined, paths);
   for (const path of await untracked(root, paths)) changes.set(path, { path, oldPath: null, status: "added", added: null, deleted: null });
   const lfs = await lfsAttributes(root, [...changes.keys()]);
-  return describe(root, [...changes.values()], head, null, lfs.paths);
+  return describe(root, [...changes.values()], head, null, lfs);
 }
 
 /** The files one delivered commit changed. */
@@ -115,8 +116,8 @@ export async function fileDetail(root: string, path: string, commit: string | nu
   try { head = (await git(root, ["rev-parse", "--verify", ref])).trim(); } catch { /* No commit yet. */ }
   const commits = head ? await fileHistory(root, head, path) : [];
   const history = commits.slice(0, 200).map((entry, index) => ({ ...entry, revision: commits.length - index }));
-  const [disk, stored, attributes] = await Promise.all([commit ? null : diskInfo(root, path), head ? blobInfo(root, head, path) : null, lfsAttributes(root, [path])]);
-  const lfs = !!disk?.lfs || !!stored?.lfs || attributes.paths.has(path);
+  const [disk, stored, lfsPaths] = await Promise.all([commit ? null : diskInfo(root, path), head ? blobInfo(root, head, path) : null, lfsAttributes(root, [path])]);
+  const lfs = !!disk?.lfs || !!stored?.lfs || lfsPaths.has(path);
   if (lfs || disk?.binary) return { text: null, truncated: false, lfs, history, total: commits.length };
   let text = commit ? await git(root, ["show", "--format=", "--no-ext-diff", "--no-textconv", "--no-renames", commit, "--", path]) :
     against ?? head ? await git(root, ["diff", "--no-ext-diff", "--no-textconv", (against ?? head)!, "--", path]) : "";
@@ -145,14 +146,14 @@ export async function declaredPaths(root: string | null, declaration: Declaratio
   locks: readonly string[], nameOf: (claim: Claim) => { name: string; host?: string; elsewhere: boolean }): Promise<DeclaredPath[]> {
   if (!declaration) return [];
   const paths = declaration.paths.map(entry => entry.path);
-  const lfs = root ? await lfsAttributes(root, paths).catch(() => ({ paths: new Set<string>() })) : { paths: new Set<string>() };
+  const lfs = root ? await lfsAttributes(root, paths).catch(() => new Set<string>()) : new Set<string>();
   return mapFiles(paths, async path => {
     const claim = claims.find(entry => entry.path === path);
     let directory = false;
     if (root) try { directory = (await stat(await checkedPath(root, path))).isDirectory(); } catch { /* A file it will add. */ }
     return { path, status: claim?.status ?? "pending", ...(claim?.since && { since: claim.since }),
       ...(claim?.holder && { holder: nameOf(claim) }), ...(claim?.position && { position: claim.position }),
-      directory, lfs: !directory && lfs.paths.has(path),
+      directory, lfs: !directory && lfs.has(path),
       locked: locks.some(lock => directory ? inCommitScope(lock, [path]) : lock === path) };
   });
 }
@@ -188,12 +189,12 @@ export async function readNodeChanges(directory: string | null, input: {
     root = await repository(directory);
     result.root = root;
     result.branch = (await git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim() || null;
-  } catch (error) { result.error = error instanceof Error ? error.message : String(error); }
+  } catch (error) { result.error = errorText(error); }
   if (input.claims) {
     result.declared = await declaredPaths(root, input.declaration, input.claimsTable, input.locks, input.nameOf);
     if (root && input.declaration?.paths.length) {
       try { result.uncommitted = await uncommittedChanges(root, input.declaration.paths.map(entry => entry.path)); }
-      catch (error) { result.error ??= error instanceof Error ? error.message : String(error); }
+      catch (error) { result.error ??= errorText(error); }
     }
   }
   const rounds = deliveryRounds(input.commits, input.pending);
@@ -260,9 +261,9 @@ async function workspaceDiff(directory: string) {
   const { base, upstream } = await workspaceBase(root);
   const changes = await diffChanges(root, base);
   for (const path of await untracked(root)) changes.set(path, { path, oldPath: null, status: "added", added: null, deleted: null });
-  const attributes = await lfsAttributes(root, [...changes.keys()]);
+  const lfsPaths = await lfsAttributes(root, [...changes.keys()]);
   const all = [...changes.values()].sort((a, b) => a.path.localeCompare(b.path));
-  return { root, base, upstream, all, attributes };
+  return { root, base, upstream, all, lfsPaths };
 }
 const isLfsPath = (change: Change, paths: Set<string>) => paths.has(change.path) || (!!change.oldPath && paths.has(change.oldPath));
 
@@ -273,10 +274,10 @@ const summaryCache = new AsyncCache<ChangesSummary>(gitSnapshotCacheMs, 128);
  */
 export function changesSummary(directory: string) {
   return summaryCache.get(directory, async () => {
-    const { root, base, all, attributes } = await workspaceDiff(directory);
+    const { root, base, all, lfsPaths } = await workspaceDiff(directory);
     // Only files that may be LFS, binary or untracked need reading; tracked text already has its line counts.
-    const read = all.filter(change => isLfsPath(change, attributes.paths) || change.added === null);
-    const described = await describe(root, read, base, null, attributes.paths);
+    const read = all.filter(change => isLfsPath(change, lfsPaths) || change.added === null);
+    const described = await describe(root, read, base, null, lfsPaths);
     const known = new Set(read.map(change => change.path));
     const plain = [...all.filter(change => !known.has(change.path)), ...described.filter(file => !file.lfs)];
     const lfs = described.filter(file => file.lfs);
@@ -293,8 +294,8 @@ export function changesSummary(directory: string) {
 const listedFiles = 500;
 /** The files behind `changesSummary`, Git and LFS apart, the first 500 by path. */
 export async function workspaceChangeList(directory: string) {
-  const { root, base, upstream, all, attributes } = await workspaceDiff(directory);
-  const files = await describe(root, all.slice(0, listedFiles), base, null, attributes.paths);
+  const { root, base, upstream, all, lfsPaths } = await workspaceDiff(directory);
+  const files = await describe(root, all.slice(0, listedFiles), base, null, lfsPaths);
   const name = (await git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim(), branch = name && name !== "HEAD" ? name : null;
   return { branch, upstream, git: files.filter(file => !file.lfs), lfs: files.filter(file => file.lfs), total: all.length, truncated: all.length > listedFiles };
 }

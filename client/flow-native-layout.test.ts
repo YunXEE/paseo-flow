@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspaceLayout, PluginWorkspaceLayoutState, WorkspaceRef } from "@getpaseo/plugin/client";
 import { closeOldNativeTasks, revealExplorer, showExplorerPanel, watchNativeExplorer, whenNativeLayoutReady } from "./flow-native-layout";
-import { currentTaskRequest, openSidebarConversation, openSidebarWorkbench, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
+import { currentTaskRequest, openSidebarConversation, openSidebarWorkspace, taskSelection } from "./flow-task-navigation";
 import { currentRelay, relayWindow, relaySessions, showRelay } from "./relay-sessions";
 import type { Badge } from "../shared/flow";
 
@@ -321,13 +321,10 @@ test("a failed task panel open does not count as a request to read the delivery"
   assert.equal(currentTaskRequest(ws.hostId, ws.id), undefined);
 });
 
-test("a peer installation sees the task request and the workbench opens on the workspace's own host", async () => {
+test("a peer installation sees the task request", async () => {
   const peer: typeof import("./flow-task-navigation") = await import(new URL("./flow-task-navigation.ts?installation=peer", import.meta.url).href);
   assert.notEqual(peer.currentTaskRequest, currentTaskRequest);
-  const ws = workspace("peer"), h = hostLayout(ws, true), route = nav(), screens: unknown[] = [];
-  openSidebarWorkbench({ openScreen: input => screens.push(["local", input]) }, ws, { openScreen: input => screens.push(["peer", input]) });
-  openSidebarWorkbench({ openScreen: input => screens.push(["local", input]) }, ws);
-  assert.deepEqual(screens, [["peer", { screenId: "flow", params: { workspace: ws.id, workspaceHost: ws.hostId } }], ["local", { screenId: "flow", params: {} }]]);
+  const ws = workspace("peer"), h = hostLayout(ws, true), route = nav();
   const observed: unknown[] = [];
   const stop = peer.subscribeTaskSelection(() => observed.push(peer.currentTaskRequest(ws.hostId, ws.id)));
   try { await openSidebarConversation(route, h.client, ws, agent(ws, "same-a"), "peer-run", "chat"); } finally { stop(); }

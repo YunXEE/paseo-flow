@@ -52,7 +52,7 @@ export function WorkbenchScreen(p:Props) {
  * One run, opened from the Flow library: its graph in the middle, editable while the run is open, and its Flow task on
  * the right. A run that has ended opens here too, to read back. A phone shows the graph and opens the task from the bottom.
  */
-function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:string}) {
+function RunPage({client,theme,host,layout,runId}:Props & {runId:string}) {
   const c=theme.colors;
   const [task,showTask]=useState(false),[general,showGeneral]=useState(false);
   // Picking another node brings its Flow task back.
@@ -73,7 +73,7 @@ function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:stri
         <Text numberOfLines={1} style={{color:c.foregroundMuted,fontSize:12}}>{task?name??"":tr("Flow 库 · 运行图")}</Text>
       </View>
     </View>
-    {task?<RunRoom openAgent={navigation?.openAgent} c={c} runId={runId} host={host.id} compact/>:<>
+    {task?<RunRoom c={c} runId={runId} host={host.id}/>:<>
       <RunGraphPane c={c} host={host.id} runId={runId}/>
       <View style={{paddingTop:12,paddingHorizontal:16,paddingBottom:28,borderTopWidth:1,borderColor:c.border}}>
         <Group><Button c={c} tone="primary" icon="Route" title={tr("Flow 任务")} grow onPress={()=>showTask(true)}/></Group>
@@ -89,7 +89,7 @@ function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:stri
     </View>
     <View testID="flow-run-task" style={{width:taskWidth,minHeight:0,borderLeftWidth:1,borderColor:c.border}}>
       {general?<RunGeneralSettings c={c} host={host.id} runId={runId} close={()=>showGeneral(false)}/>:
-        <RunRoom openAgent={navigation?.openAgent} c={c} runId={runId} host={host.id} graphBeside/>}
+        <RunRoom c={c} runId={runId} host={host.id} graphBeside/>}
       {/* The grip sits on the border, so dragging it moves the line between the graph and the task. */}
       <View style={{position:"absolute",left:-7,top:0,bottom:0,zIndex:2}}>
         <InspectorDivider c={c} width={taskWidth} style={{flex:1}}
@@ -102,7 +102,7 @@ function RunPage({client,theme,host,layout,runId,navigation}:Props & {runId:stri
 const editorSettings=defineSettings({id:"flow-editor",scope:"device",version:1,
   schema:z.object({inspectorWidth:z.number().int().min(280).default(484),runTaskWidth:z.number().int().min(280).optional()})});
 function Workbench({client,...props}:Props) {
-  const {theme,host,params,layout}=props,c=theme.colors;
+  const {theme,host,params}=props,c=theme.colors;
   const {ref,visible}=useFlowVisibility();
   const list=useRpc(listFlows),save=useRpc(saveFlow),start=useRpc(startFlow);
   const [graph,setGraph]=useState<Drawing|null>(null),[dirty,mark]=useState(false),[working,busy]=useState(false),[error,fail]=useState("");

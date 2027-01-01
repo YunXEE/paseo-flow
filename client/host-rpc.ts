@@ -57,6 +57,9 @@ export function adoptHostRpcSources(existing: HostRpcSources | undefined): HostR
   return existing;
 }
 export const hostRpcSources = renderer[registryKey] = adoptHostRpcSources(renderer[registryKey]);
+/** The hosts whose Flow is connected, for `useSyncExternalStore`. */
+export const subscribeHosts = (listener: () => void) => hostRpcSources.subscribe(listener);
+export const connectedHosts = () => hostRpcSources.list().sort().join("\n");
 
 function relayRemoteJobs(origin: string, rpc: HostRpc, feed?:FlowChangeFeed) {
   let disposed=false, reading=false,pending=true,changedWhileReading=false;

@@ -1,7 +1,9 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { errorText } from "./error-text";
 import { repoPattern, validateWebhookSource, webhookSourceSchema } from "./external-webhook";
 import { flowOptionsSchema } from "./flow-settings";
+import { navigatorStateSchema, navigatorStatuses } from "./flow-navigator";
 
 const id = z.string().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/);
 export const flowChanged = defineSubscription({
@@ -150,7 +152,7 @@ export const localWebhookEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("comment"), body: z.string().trim().min(1).max(500) }).strict(),
 ]);
 export type LocalWebhookEvent = z.infer<typeof localWebhookEventSchema>;
-export const webhookReplySchema = z.object({ result: z.enum(["yes", "no", "ignored"]), detail: z.string(), nextNode:z.string().nullable().optional() });
+export const webhookReplySchema = z.object({ result: z.enum(["yes", "no", "ignored"]), detail: z.string() });
 export type WebhookReply = z.infer<typeof webhookReplySchema>;
 const decisionSettings = {name:common.name, join:decision.join};
 const humanSettings = {...decisionSettings, kind:z.literal("human")};
@@ -244,7 +246,6 @@ const autoReviewSchema = z.object({
   visit:z.number().int().positive(), review:z.number().int().positive(), minutes:z.number().int().positive().optional(),
   report:autoReviewReportSchema.optional(),
 }).strict();
-export type AutoReview = z.infer<typeof autoReviewSchema>;
 const messageSchema = z.object({ seq: z.number().int(), originSeq: z.number().int().positive().optional(), at: z.string(), by: z.string(), actor: messageActorSchema, text: z.string(), node: z.string().nullable(), visit: z.number().int().positive().optional(), suggestion:z.string().optional(),
   target:chatTargetSchema.optional(), replyTo:z.number().int().positive().optional(), deliveredTo:z.record(z.string(),z.number().int().positive()).optional(),
   sourceAgentId:z.string().optional(), sourceAgentServerId:z.string().optional(), originRoutesMention:z.literal(true).optional(),
@@ -298,11 +299,12 @@ export type Handoff = z.infer<typeof handoffSchema>;
 const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), artifacts:z.array(artifactSchema).default([]), phase: z.enum(["pending", "running", "waiting", "blocked", "done"]), visit: z.number().int(), agentId: z.string().nullable(),
   lastInteractionAt:z.string().optional(), replyTo:z.number().int().positive().optional(),
   // The node's session as the host running it last saw it: in a turn, idle after one, or failed in its last turn.
-  session:z.object({status:z.enum(["running","idle","error"]), since:z.string()}).optional(),
+  // `stuck` says what 领航员 there found after a failed turn: a used-up limit to wait out, or an error left to the user.
+  session:z.object({status:z.enum(["running","idle","error"]), since:z.string(), stuck:z.enum(["quota","held"]).optional()}).optional(),
   // Tool permissions the session waits on. Native questions are in `questions`.
   permissions:z.array(z.string().max(200)).max(64).optional(),
-  // 节点复核: when the session's current running stretch without a Flow call began, and since when a permission or
-  // question pauses it. Only an agent running without reacting this long is reviewed.
+  // 节点复核: when the session's stretch of work without the user began, moved on by the time it didn't work, and since when
+  // an ended turn, a permission or a question pauses it.
   reviewClock:z.object({from:z.string(), paused:z.string().optional()}).optional(),
   // How many 节点复核 Flow sent this visit.
   reviews:z.number().int().positive().optional(),
@@ -314,7 +316,6 @@ const executionSchema = z.object({ receipts:z.array(receiptSchema).default([]), 
   returned:z.array(z.object({candidate:pendingSubmissionSchema,note:z.string()})).optional(),
   approvals:z.array(z.object({visit:z.number().int(),id:z.string(),items:z.array(id).optional(),version:z.number().int().positive().optional(),at:z.string()})).optional(),
   rounds:z.array(z.object({visit:z.number().int(),workspace:z.string(),round:z.number().int()})).optional(),
-  inputReads:z.record(z.string(),z.string()).optional(),
   managedTitle:z.string().optional(),
   requirementsVersion:z.number().int().positive().optional(),
   // Only the host executing this node advances this counter. A delayed replica cannot restore a retired candidate.
@@ -412,7 +413,8 @@ const replicaSchema = z.object({
   home:hostId, hosts:z.array(hostId).min(2).max(16),
   // The host this copy is on.
   self:hostId,
-  // The host that runs each node. Only that host writes the node's state; the other copies mirror it.
+  // The host that runs each node. Only that host writes the node's state; the other copies mirror it. The starting host
+  // may move a node that has not started, and every copy then begins its state afresh.
   owners:z.record(z.string(),hostId),
   graphRevision:z.number().int().nonnegative(),
   crossings:z.array(crossingSchema), applied:z.array(z.string()),
@@ -431,7 +433,7 @@ export function isHomeCopy(run: Pick<Run,"replica">): boolean {
 }
 /**
  * Where each node of a replicated run runs. A task runs on its configured host. A gate runs on the host of the tasks
- * before it when they share one, otherwise on the starting host. Nodes already placed keep their host.
+ * before it when they share one, otherwise on the starting host. Nodes in `placed` keep their host.
  */
 export function assignOwners(nodes: readonly FlowNode[], home: string, placed: Readonly<Record<string,string>> = {}): Record<string,string> {
   const owners: Record<string,string> = {...placed};
@@ -455,11 +457,34 @@ export function runsHere(run: Pick<Run,"replica">, node: FlowNode): boolean {
   return run.replica ? run.replica.owners[node.id] === run.replica.self : !(node.kind === "agent" && node.remote);
 }
 /**
- * The hosts a node of a running run may use: the run's hosts for a new node, and its own host once the run placed it.
+ * The nodes on other hosts that may have started, or taken a delivery, without the starting host knowing yet: the targets
+ * of every crossing, and whatever a node at work there can reach without passing through a node of the starting host.
+ */
+function mayHaveStarted(run: Pick<Run,"graph"|"states"> & {replica: Replica}): Set<string> {
+  const {owners, self, crossings} = run.replica;
+  const nodes = new Map(run.graph.nodes.map(node => [node.id, node]));
+  const away = (id: string) => nodes.has(id) && owners[id] !== self;
+  const started = new Set([...crossings.flatMap(crossing => crossing.targets),
+    ...[...nodes.keys()].filter(id => !canEditPendingNode(run.states[id]))].filter(away));
+  for (const work = [...started]; work.length;)
+    for (const target of outputs(nodes.get(work.pop()!)!)) if (away(target) && !started.has(target)) { started.add(target); work.push(target); }
+  return started;
+}
+/**
+ * Whether a placed node can still move to another host of its run. Only the starting host moves nodes. It knows for
+ * certain that its own nodes have not started. A node on another host moves only while nothing there can have started it.
+ */
+export function canMoveNode(run: Pick<Run,"replica"|"graph"|"states">, node: string): boolean {
+  const replica = run.replica;
+  if (!replica || replica.self !== replica.home || !canEditPendingNode(run.states[node])) return false;
+  return replica.owners[node] === replica.self || !mayHaveStarted({...run, replica}).has(node);
+}
+/**
+ * The hosts a node of a running run may use: the run's hosts for a new node or one that can still move, otherwise its own.
  * A run on one host keeps new tasks on it, except an older run that already sends tasks to other hosts.
  */
-export function runNodeHosts(run: Pick<Run,"replica"|"graph">, node: string, self: string): string[] | undefined {
-  if (run.replica) return run.replica.owners[node] ? [run.replica.owners[node]] : run.replica.hosts;
+export function runNodeHosts(run: Pick<Run,"replica"|"graph"|"states">, node: string, self: string): string[] | undefined {
+  if (run.replica) return run.replica.owners[node] && !canMoveNode(run, node) ? [run.replica.owners[node]] : run.replica.hosts;
   return run.graph.nodes.some(candidate => candidate.kind === "agent" && candidate.remote) ? undefined : [self];
 }
 /** The hosts a template's tasks run on, besides the one it is started on. */
@@ -484,7 +509,9 @@ export const runSchema = z.object({ id, graph: drawingSchema, profiles:z.array(l
   messages: z.array(messageSchema), descendants: z.array(z.string()), archivePending: z.array(z.string()), archiveScanned: z.boolean(),
   error: z.string(), launchKey: z.string(), replica:replicaSchema.optional(),
   // The settings of the host that started the run, and its 声明占用 as that host arbitrates it.
-  options:flowOptionsSchema.optional(), claims:z.array(claimSchema).max(maxFlowNodes * maxDeclaredPaths).optional() });
+  options:flowOptionsSchema.optional(), claims:z.array(claimSchema).max(maxFlowNodes * maxDeclaredPaths).optional(),
+  // What this host's 领航员 remembers about the run. It never travels to another host.
+  navigator:navigatorStateSchema.optional() });
 export type Run = z.infer<typeof runSchema>;
 
 // The same visit may have returned submissions made before revisions. Completed visits
@@ -561,7 +588,10 @@ const runSummarySchema = z.object({ id, flow:id, project:z.string().optional(), 
   started:z.string(), completed:z.number().int(), total:z.number().int(), decisions:z.number().int(), pendingArchive:z.number().int().optional(),
   round:z.number().int().optional(), waiting:z.number().int().optional(), blocked:z.number().int().optional(), urgent:z.string().optional(),
   progress:z.object({ done:z.number().int(), running:z.number().int(), waiting:z.number().int(), joining:z.number().int(), blocked:z.number().int() }).optional(),
-  shareable:z.boolean().optional(),replica:z.object({home:z.string(), hosts:z.array(z.string())}).optional() });
+  shareable:z.boolean().optional(),replica:z.object({home:z.string(), hosts:z.array(z.string())}).optional(),
+  // The run's 领航员, on the host that started the run: its workspace, how many checks it made, how the run stands while it
+  // checks, and whether it shows its own icon rather than its project's.
+  navigator:z.object({workspace:z.string(), checks:z.number().int().optional(), status:z.enum(navigatorStatuses).optional(), icon:z.boolean().optional()}).optional() });
 export type RunSummary = z.infer<typeof runSummarySchema>;
 export const listFlows = defineRpc({ name:"flow.list", input:z.object({ project:z.string().optional(), version:z.literal(2).optional() }), output:z.object({
   drawings:z.array(drawingSchema), runs:z.array(runSummarySchema) }) });
@@ -583,7 +613,7 @@ export const appendRunNode = defineRpc({ name:"flow.append", input:attachmentSch
 export const applyRunGraph = defineRpc({ name:"flow.apply-graph", input:runGraphEditSchema.extend({run:id}), output:z.object({run:id}) });
 export const artifactRpc=defineRpc({name:"flow.artifact",input:z.object({run:id,sha:artifactSchema.shape.sha,offset:z.number().int().nonnegative()}),output:z.object({chunk:z.string(),next:z.number(),total:z.number()})});
 export const humanAction = defineRpc({ name:"flow.action", input:z.object({ run:id, node:id, visit:z.number().int(),
-  action:z.enum(["yes","no","retry","accept","answer","return"]), submissionId:id.optional(), suggestion:z.string().trim().max(4000).optional(),
+  action:z.enum(["yes","no","retry","reset","accept","answer","return"]), submissionId:id.optional(), suggestion:z.string().trim().max(4000).optional(),
   waitForDispatch:z.boolean().optional() })
   .refine(i=>i.action!=="retry" || !!i.suggestion,{message:"请填写重试说明",path:["suggestion"]}), output:z.boolean() });
 export const reviseDelivery=defineRpc({name:"flow.revise-delivery",input:z.object({
@@ -676,7 +706,7 @@ export function reachableNodes(run: Run): Set<string> {
     return state && (state.phase === "running" || state.phase === "waiting" || state.phase === "blocked" || state.queued > 0 ||
       Object.values(state.arrivals).some(Boolean));
   }).map(node => node.id));
-  if (run.replica && crossingsInFlight(run)) for (const crossing of run.replica.crossings) for (const target of crossing.targets) live.add(target);
+  for (const {target} of arrivalsInFlight(run)) live.add(target);
   for (const work = [...live]; work.length;) {
     const node = nodes.get(work.pop()!);
     for (const target of node ? outputs(node) : []) if (!live.has(target)) { live.add(target); work.push(target); }
@@ -684,14 +714,18 @@ export function reachableNodes(run: Run): Set<string> {
   return live;
 }
 
-/** Whether a crossing still waits for the host of one of its targets. */
-export function crossingsInFlight(run: Run): boolean {
+/** Each node a crossing has yet to enter because the node's host has not applied it, with the node it comes from. */
+export function arrivalsInFlight(run: Run): {source: string | null; target: string}[] {
   const replica = run.replica;
-  if (!replica) return false;
-  return replica.crossings.some(crossing => crossing.targets.some(target => {
+  if (!replica) return [];
+  return replica.crossings.flatMap(crossing => crossing.targets.filter(target => {
     const owner = replica.owners[target];
     return owner === replica.self ? !replica.applied.includes(crossing.id) : !replica.peers[owner]?.applied?.includes(crossing.id);
-  }));
+  }).map(target => ({source:crossing.source, target})));
+}
+/** Whether a crossing still waits for the host of one of its targets. */
+export function crossingsInFlight(run: Run): boolean {
+  return arrivalsInFlight(run).length > 0;
 }
 
 /**
@@ -729,14 +763,9 @@ export function relaySource(nodes: readonly FlowNode[], node: WorkNode): WorkNod
   return current === node ? undefined : current;
 }
 
-/** The agent nodes that share a workspace through relay: every relaying node and the node whose workspace it continues in. */
-export function relayMembers(nodes: readonly FlowNode[]): Set<string> {
-  const members = new Set<string>();
-  for (const node of nodes) {
-    const source = node.kind === "agent" ? relaySource(nodes, node) : undefined;
-    if (source) { members.add(node.id); members.add(source.id); }
-  }
-  return members;
+/** The agent nodes that continue in another node's workspace. The node they continue from starts that workspace, so it doesn't relay. */
+export function relayingNodes(nodes: readonly FlowNode[]): Set<string> {
+  return new Set(nodes.filter(node => node.kind === "agent" && relaySource(nodes, node)).map(node => node.id));
 }
 
 /** A relay node takes its source's configured workspace, which resolves its Agent Profile. It runs in the workspace the source got. */
@@ -802,7 +831,7 @@ export function validateNodeSettings(n: FlowNode, runnable: boolean, existing?: 
   const incomplete=items.find(item=>item.check?.type==="command"&&!item.check.program.trim());
   if(incomplete)throw Error("请填写交付项「"+incomplete.name+"」的校验命令");
   for(const item of items)if(item.check?.type==="commit")for(const path of item.check.paths??[]){
-    try{scopePath(path);}catch(error){throw Error("交付项「"+item.name+"」："+(error instanceof Error?error.message:String(error)));}
+    try{scopePath(path);}catch(error){throw Error("交付项「"+item.name+"」："+errorText(error));}
   }
   const legacyProvider=existing?.kind==="agent" && !existing.profileId && existing.provider;
   if (n.remote?.mode==="new" && !n.remote.projectId && !n.checkout) throw Error("请为「"+n.name+"」选择新建工作区所在的工作树");

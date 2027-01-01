@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { SidebarIcon } from "./sidebar-status";
 import { MenuField, MenuLabel, MenuRow, Popover, type Anchor } from "./popover";
-import { tr, trText } from "./i18n";
+import { tr, trError } from "./i18n";
 
 export type WorkspaceActions = {
   pinned: boolean; pin(): Promise<void>; rename(title: string): Promise<void>; copy?(): Promise<void>; archive(): Promise<void>;
@@ -21,7 +21,7 @@ export function WorkspaceMenu({ name, colors: c, Icon, actions, open, anchor, to
   async function perform(label: string, action: () => Promise<void>) {
     if (working) return;
     setWorking(label);
-    try { await action(); onClose(); } catch (e) { setError(trText(e instanceof Error ? e.message : String(e))); }
+    try { await action(); onClose(); } catch (e) { setError(trError(e)); }
     finally { setWorking(null); }
   }
   const glyph = (name: "Copy" | "Pencil" | "Pin" | "PinOff" | "Archive") => <Icon name={name} size={14} color={c.foregroundMuted}/>;

@@ -4,13 +4,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaseoApi } from "./paseo-types";
-import { deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, unreachableNodes, type Database, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
-import { append, applyRunIncrement, finish, flowIndex, makeRun, reachableNodes } from "./flow-engine";
+import { badgesRpc, deliveryReview, joinWaitReason, nativeDeliveryReview, nativeDeliverySchema, unreachableNodes, type Database, type FlowNode, type NativeDelivery, type Run, type WorkNode } from "../shared/flow";
+import { append, applyCrossing, applyRunIncrement, finish, flowIndex, makeRun, reachableNodes } from "./flow-engine";
 import { restoreDeliveryReviews } from "./flow-delivery-review";
+import { existingWorkspace } from "./flow-relay";
+import { assignRound } from "./flow-contract";
 import { FlowRuntime } from "./flow-runtime";
 import { FlowStore } from "./flow-store";
 import { requireWorkspaceArchive } from "../shared/workspace-archive";
-import { sidebarRunGroups } from "../client/sidebar-runs";
+import { otherGroupKey, sidebarRunGroups } from "../client/sidebar-runs";
+import { currentRelay } from "../client/relay-sessions";
 
 test("workspace cleanup keeps declined archives pending on Paseo 0.22 and accepts older acknowledgements", () => {
   const warnings = [{message:"Commit changes first"}];
@@ -74,29 +77,194 @@ function legacySnapshot(run: Run) {
   return snapshot;
 }
 
-test("接力工作树等待 PR 合并，全部节点已查看后不转入其他工作区", async t => {
-  const run=start({...work("build","test"),worktree:{base:"main",branchName:"task"}},
-    {...work("test","pr"),relay:"build",deliverables:[{id:"pr",name:"PR",des:"",check:{type:"github-pr" as const}}]},
-    {id:"pr",kind:"webhook",name:"合并",event:"either",pullRequest:{autoMerge:false},yes:null,no:null,x:0,y:0});
-  Object.assign(run.states.build,{workspaceId:"worktree",worktreeBranch:"task"});
-  finish(run,"build",1,"ready");
-  run.states.test.workspaceId="worktree";
-  finish(run,"test",1,"verified");
-  assert.equal(run.status,"active");
-  assert.equal(run.states.pr.reason,"等待 GitHub PR 合并");
+const pullRequest=(id:string,yes:string|null,no:string|null=null,alsoYes:string[]=[]): Extract<FlowNode,{kind:"webhook"}> =>
+  ({id,name:id,kind:"webhook",event:"either",pullRequest:{autoMerge:false},yes,no,...(alsoYes.length&&{parallel:{yes:alsoYes}}),x:0,y:0});
+const opensPr=[{id:"pr",name:"PR",des:"",check:{type:"github-pr" as const}}];
+const tree=(node:WorkNode):WorkNode=>({...node,worktree:{base:"main",branchName:node.id}});
+
+/** What launching the tasks at work records: first their workspace, then, once Paseo has created the session, its round there. */
+const launching=[(state:Run["states"][string],run:Run,node:WorkNode)=>{state.workspaceId??=existingWorkspace(run,node);},
+  (state:Run["states"][string],run:Run)=>{if(state.workspaceId)assignRound(run,state,state.workspaceId);}]
+  .map(step=>(run:Run)=>{for(const node of run.graph.nodes)if(node.kind==="agent"&&run.states[node.id].phase==="running")step(run.states[node.id],run,node);});
+const launch=(run:Run)=>{for(const step of launching)step(run);};
+/** Each row the sidebar shows for these workspaces: the node in front, its state, and its place in the relay. */
+function sidebar(host:Awaited<ReturnType<typeof fixtures>>, ...workspaces:string[]) {
+  return (archive=false)=>{
+    const groups=sidebarRunGroups(workspaces.map((id,order)=>({key:id,id,hostId:"mac",status:"done",order})),
+      [{host:"mac",badges:badgesRpc.output.parse(host.runtime.badges())}],
+      [{host:"mac",runs:flowIndex(host.runtime.store.current).runs}],{archive});
+    const rows=groups.flatMap(g=>g.rows.map(row=>[row.key,g.key===otherGroupKey?"其他工作区":row.badge?.nodeId,row.flowState?.state,
+      row.relay?"接力 "+currentRelay(row.relay)?.relay?.position+"/"+row.relay.length:""]));
+    if(!archive)assert(!rows.some(row=>row.includes("待归档")),"开关关闭时不能出现待归档");
+    return rows;
+  };
+}
+
+test("工作区的一生：运行中、待查看、PR 没结果时空闲、返工或收尾接力、最后看一次就隐藏", async t => {
+  // The shape of a real run: a merged PR closes this plan and starts the next one.
+  const run=start(tree(work("plan","impl")),{...work("impl","merge"),relay:"plan",deliverables:opensPr},pullRequest("merge","close","fix",["next"]),
+    {...work("fix","merge"),relay:"impl"},{...work("close"),relay:"impl"},tree(work("next")));
+  Object.assign(run.states.plan,{workspaceId:"plan-tree",worktreeBranch:"plan"});launch(run);
+  const host=await fixtures(t,run), rows=sidebar(host,"plan-tree");
+  const done=(node:string,visit:number,choice?:boolean)=>{
+    host.runtime.store.update(run.id,r=>{finish(r,node,visit,node+" 完成",choice);});
+    // The row names the node that took over, and its place in the relay, while its session is still starting.
+    const taken=rows();
+    for(const step of launching){host.runtime.store.update(run.id,step);assert.deepEqual(rows(),taken);}
+  };
+  const view=(node:string,visit=1)=>host.runtime.markViewed(run.id,node,visit);
+  assert.deepEqual(rows(),[["plan-tree","plan","运行中",""]]);
+  // The next session takes over at once, even though nobody opened the plan.
+  done("plan",1);
+  assert.deepEqual(rows(),[["plan-tree","impl","运行中","接力 2/2"]]);
+  done("impl",1);
+  assert.equal(host.read().states.merge.reason,"等待 GitHub PR 合并");
+  assert.deepEqual(rows(),[["plan-tree","impl","待查看","接力 2/2"]]);
+  // Whether a fix or the closing node comes next depends on the PR. Until then the workspace is idle.
+  await view("impl");
+  for(const archive of [false,true])assert.deepEqual(rows(archive),[["plan-tree","impl","空闲","接力 2/2"]]);
+  done("merge",1,false);
+  assert.deepEqual(rows(),[["plan-tree","fix","运行中","接力 3/3"]]);
+  done("fix",1);
+  assert.deepEqual(rows(),[["plan-tree","fix","待查看","接力 3/3"]]);
+  await view("fix");
+  assert.deepEqual(rows(),[["plan-tree","fix","空闲","接力 3/3"]]);
+  done("merge",2,true);
+  assert.deepEqual(rows(),[["plan-tree","close","运行中","接力 4/4"]]);
+  done("close",1);
+  assert.deepEqual(rows(),[["plan-tree","close","待查看","接力 4/4"]]);
+  // One look ends it, although the plan was never opened and the run goes on with the next plan.
+  await view("close");
+  assert.equal(host.read().status,"active");
+  assert.equal(host.read().states.plan.review?.viewed,false);
+  assert.deepEqual(rows(),[]);
+  assert.deepEqual(rows(true),[["plan-tree","close","待归档","接力 4/4"]]);
+  await host.runtime.archiveWorkspace("plan-tree");
+  assert.deepEqual(host.workspaces,["plan-tree"]);
+});
+
+test("接力序号：刚接手和启动失败的会话排最后，升级前没有轮次的排最前，同一会话重做不换位置", async t => {
+  const run=start(work("old","a"),{...work("a","b"),relay:"old"},{...work("b","c"),relay:"a"},{...work("c"),relay:"b"});
+  const step=(id:string,delivery:number,visits:number[],launch:"none"|"needed"="none")=>
+    Object.assign(run.states[id],{agentId:id+"-agent",phase:"done",visit:visits.at(-1)??1,delivery,launch,rounds:visits.map(visit=>({visit,workspace:"tree",round:visit}))});
   const host=await fixtures(t,run);
-  for (const id of ["build","test"]) await host.runtime.markViewed(run.id,id,1);
-  const badges=host.runtime.badges();
-  assert.equal(badges.length,2);
-  assert(badges.every(b=>b.pendingArchive&&!b.unviewed&&!b.ownWorkspace&&b.createdFor==="build"));
-  const before=structuredClone(host.read());
-  const groups=sidebarRunGroups([{key:"tree",hostId:"mac",id:"worktree",status:"done",order:0}],
-    [{host:"mac",badges}],[{host:"mac",runs:[{id:run.id,flow:run.graph.id,name:run.graph.name,status:run.status,
-      started:run.started,completed:2,total:3,decisions:0,pendingArchive:2}]}]);
-  assert.deepEqual(groups.map(g=>[g.run?.id,g.finished,g.rows.map(r=>[r.key,r.relay?.length])]),[[run.id,false,[["tree",2]]]]);
-  assert.deepEqual(host.read(),before);
-  assert.deepEqual(host.archives,[]);
-  assert.deepEqual(host.workspaces,[]);
+  const order=()=>host.runtime.badges().filter(b=>b.relay).sort((a,b)=>a.relay!.position-b.relay!.position).map(b=>b.nodeId);
+  const at=(change:()=>void)=>{host.runtime.store.update(run.id,current=>{change();current.states=structuredClone(run.states);});return order();};
+  run.states.old.workspaceId="tree";
+  // The run was upgraded after its first session. a was then sent back to work, after b had started.
+  assert.deepEqual(at(()=>{step("old",1,[]);step("a",9,[1,3]);step("b",5,[2]);}),["old","a","b"]);
+  assert.deepEqual(at(()=>{step("c",12,[],"needed");}),["old","a","b","c"]);
+  assert.deepEqual(at(()=>{run.states.c.phase="blocked";run.states.c.launch="none";}),["old","a","b","c"]);
+  assert.deepEqual(at(()=>{step("c",14,[4]);}),["old","a","b","c"]);
+});
+
+test("PR 一次通过就只剩收尾：返工不会再来，不留住工作区", async t => {
+  const run=start(tree(work("impl","merge")),pullRequest("merge","close","fix",["next"]),{...work("fix","merge"),relay:"impl"},{...work("close"),relay:"impl"},tree(work("next")));
+  (run.graph.nodes[0] as WorkNode).deliverables=opensPr;
+  Object.assign(run.states.impl,{workspaceId:"tree",worktreeBranch:"impl"});
+  finish(run,"impl",1,"提交 PR");finish(run,"merge",1,"已合并",true);launch(run);finish(run,"close",1,"收尾");
+  const host=await fixtures(t,run), rows=sidebar(host,"tree");
+  assert.deepEqual(rows(),[["tree","close","待查看","接力 2/2"]]);
+  await host.runtime.markViewed(run.id,"close",1);
+  assert.deepEqual([rows(),rows(true)],[[],[["tree","close","待归档","接力 2/2"]]]);
+});
+
+test("升级后第一次刷新就按新规则重算：旧版存下的待归档不再藏起还在等 PR 的工作区", async t => {
+  const run=start({...tree(work("impl","merge")),deliverables:opensPr},pullRequest("merge","close"),{...work("close"),relay:"impl"});
+  Object.assign(run.states.impl,{workspaceId:"tree",worktreeBranch:"impl"});
+  finish(run,"impl",1,"提交 PR");
+  const host=await fixtures(t,run), rows=sidebar(host,"tree");
+  host.runtime.store.update(run.id,r=>{r.states.impl.review={visit:1,viewed:true,archive:"manual"};});
+  host.reopen();
+  assert.deepEqual(rows(),[]);
+  await host.runtime.tick();
+  assert.deepEqual(rows(),[["tree","impl","空闲",""]]);
+});
+
+test("没有后续节点的 PR 也要等结果；没写接力的返工回到提 PR 的工作区，结束后不进其他工作区", async t => {
+  const run=start({...tree(work("impl","merge")),deliverables:opensPr},{...pullRequest("merge",null,"fix"),pullRequest:{autoMerge:false,node:"impl",item:"pr"}},work("fix","merge"));
+  Object.assign(run.states.impl,{workspaceId:"tree",worktreeBranch:"impl"});
+  finish(run,"impl",1,"提交 PR");
+  const host=await fixtures(t,run), rows=sidebar(host,"tree");
+  await host.runtime.markViewed(run.id,"impl",1);
+  assert.deepEqual(rows(),[["tree","impl","空闲",""]]);
+  host.runtime.store.update(run.id,r=>{finish(r,"merge",1,"要改",false);});
+  assert.deepEqual(rows(),[["tree","fix","运行中",""]]);
+  host.runtime.store.update(run.id,r=>{finish(r,"fix",1,"改好");});
+  await host.runtime.markViewed(run.id,"fix",1);
+  assert.equal(rows()[0][2],"空闲");
+  host.runtime.store.update(run.id,r=>{finish(r,"merge",2,"已合并",true);});
+  assert.deepEqual(rows(),[]);
+});
+
+test("几个任务共用一个判断：已经判完的先隐藏，还没判的留着等你判断", async t => {
+  const run=start(work("split","a","b"),tree(work("a","review")),tree(work("b","review")),human("review"));
+  finish(run,"split",1,"拆分");
+  for(const id of ["a","b"])Object.assign(run.states[id],{workspaceId:id+"-tree",worktreeBranch:id});
+  finish(run,"a",1,"甲");
+  const host=await fixtures(t,run), rows=sidebar(host,"a-tree","b-tree");
+  await host.runtime.markViewed(run.id,"a",1);
+  assert.deepEqual(rows(),[["a-tree","a","待判断",""],["b-tree","b","运行中",""]]);
+  // b queues behind a at the same gate.
+  host.runtime.store.update(run.id,r=>{finish(r,"b",1,"乙");});
+  await host.runtime.markViewed(run.id,"b",1);
+  assert.deepEqual(rows(),[["a-tree","a","待判断",""],["b-tree","b","空闲",""]]);
+  host.runtime.store.update(run.id,r=>{finish(r,"review",1,"通过",true);});
+  assert.deepEqual(rows().map(row=>row[0]),["b-tree"]);
+});
+
+test("独用的工作树看过就隐藏，同一次运行里别的工作树还在用不影响它；沿用的工作区还有后续节点时留在分组", async t => {
+  const reuse=(node:WorkNode):WorkNode=>({...node,workspaceId:"mine",reuse:true});
+  const run=start(tree(work("plan","first")),reuse(work("first","middle")),tree(work("middle","last")),reuse(work("last")));
+  Object.assign(run.states.plan,{workspaceId:"plan-tree",worktreeBranch:"plan"});
+  finish(run,"plan",1,"方案");
+  const host=await fixtures(t,run), rows=sidebar(host,"plan-tree","mine");
+  assert.deepEqual(rows(),[["plan-tree","plan","待查看",""],["mine","first","运行中",""]]);
+  await host.runtime.markViewed(run.id,"plan",1);
+  assert.deepEqual(rows(),[["mine","first","运行中",""]]);
+  host.runtime.store.update(run.id,r=>{finish(r,"first",1,"第一步");Object.assign(r.states.middle,{workspaceId:"middle-tree",worktreeBranch:"middle"});});
+  await host.runtime.markViewed(run.id,"first",1);
+  assert.deepEqual(rows(),[["mine","first","空闲",""]]);
+  host.runtime.store.update(run.id,r=>{finish(r,"middle",1,"第二步");finish(r,"last",1,"第三步");});
+  await host.runtime.markViewed(run.id,"last",1);
+  // The user chose this workspace. Once the run is done with it, it is an ordinary workspace again.
+  assert.deepEqual(rows().map(row=>row.slice(0,3)),[["mine","其他工作区",undefined]]);
+});
+
+test("多主机运行：还在路上的交付留住工作区，另一台主机离线不会让已结束的工作区重新出现", () => {
+  const nodes=[work("split","x","a"),work("x","y"),work("y","z"),work("z"),work("a","gate"),human("gate")];
+  const run=makeRun({id:"diagram",name:"test",project:"project",entry:"split",nodes,revision:1},"key",
+    {home:"A",self:"A",hosts:["A","B"],owners:{split:"A",x:"A",y:"B",z:"A",a:"A",gate:"B"},graphRevision:0,crossings:[],applied:[],peers:{B:{journal:0,applied:[]}}});
+  const {crossings,peers}=run.replica!;
+  const archive=(id:string)=>deliveryReview(run,id)?.archive;
+  for(const id of ["x","z","a"])run.states[id].workspaceId=id+"-tree";
+  finish(run,"split",1,"拆分");finish(run,"x",1,"甲");
+  // Host B runs y, and its delivery comes back to z.
+  peers.B.applied=crossings.map(c=>c.id);
+  Object.assign(run.states.y,{phase:"done",visit:1,agentId:"y-agent"});
+  crossings.push({id:"back",source:"y",port:"next",visit:1,targets:["z"],by:"B"});
+  assert(applyCrossing(run,crossings.at(-1)!));
+  finish(run,"z",1,"乙");
+  assert.deepEqual([archive("x"),archive("z")],["manual","manual"]);
+  // B is away: the gate there has not received a's delivery yet.
+  finish(run,"a",1,"丙");
+  assert.equal(archive("a"),"none");
+  assert.deepEqual([archive("x"),archive("z")],["manual","manual"]);
+});
+
+test("接力沿用现有工作树里的新工作区时，创建者归档后仍认得是 Flow 建的工作区", async t => {
+  const run=start(work("build","test"),{...work("test","next"),relay:"build"},work("next"));
+  Object.assign(run.states.build,{workspaceId:"main",ownWorkspace:true});
+  finish(run,"build",1,"ready");
+  run.states.test.workspaceId="main";
+  finish(run,"test",1,"verified");
+  const host=await fixtures(t,run), rows=sidebar(host,"main");
+  const marks=()=>host.runtime.badges().filter(b=>b.workspace==="main").map(b=>[b.nodeId,b.createdFor]);
+  assert.deepEqual(marks(),[["build","build"],["test","build"]]);
+  host.runtime.store.update(run.id,current=>{current.states.build.archived=true;});
+  assert.deepEqual(marks(),[["test","build"]]);
+  await host.runtime.markViewed(run.id,"test",1);
+  assert.deepEqual([rows(),rows(true)],[[],[["main","test","待归档",""]]]);
 });
 
 test("原生对话展示真实交付，重连复用同一行，旧轮和其他会话不能代读", async t => {

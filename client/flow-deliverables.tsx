@@ -6,7 +6,7 @@ import { checkLabels, deliveryItemSchema, newItemId, type DeliveryCheck, type De
 import { Popover } from "./popover";
 import { InfoHint } from "./info-hint";
 import { Button, DescriptionInput, DropdownTrigger, Field, Input, Label, MenuItem, ToggleRow, key, tokens, type Colors, type Interaction } from "./flow-ui";
-import { tr, trText } from "./i18n";
+import { tr, trError } from "./i18n";
 
 function parseExtensions(value:string){
   return value.split(/[\s,，]+/).filter(Boolean).map(ext=>"."+ext.replace(/^\*?\./,"").toLowerCase());
@@ -200,7 +200,7 @@ export function Deliverables({c,items,change}:{c:Colors;items:DeliveryItem[];cha
       if(result.length>64)throw Error(tr("每个节点最多 64 项交付内容"));
       if(new Set(result.map(v=>v.id)).size!==result.length)throw Error(tr("交付项 ID 重复。省略 id 可自动生成"));
       change(result);edit(null);setJson(null);setError("");
-    }catch(cause){setError(trText(cause instanceof Error?cause.message:String(cause)));}
+    }catch(cause){setError(trError(cause));}
   }
   function add(){
     const item={id:newItemId(),name:"",des:"",manualReview:false};

@@ -7,7 +7,7 @@ const execute = promisify(execFile);
 const headSchema = z.string().regex(/^[0-9a-f]{40,64}$/i);
 const recordSchema = z.object({
   id: z.number().int().positive().safe(), name: z.string(), sha: headSchema,
-  status: z.string(), conclusion: z.string().nullable(), at: z.string().nullable(),
+  status: z.string(), conclusion: z.string().nullable(),
 });
 type Read = (endpoint: string, projection: string) => Promise<unknown>;
 
@@ -26,7 +26,7 @@ const readFromGitHub: Read = async (endpoint, projection) => {
 
 export interface GitHubCheck {
   sha: string; result: "success" | "failure" | "pending"; detail: string; url: string;
-  id?: number; at?: string;
+  id?: number;
 }
 export async function readGitHubCheck(source: GitHubSource, read: Read = readFromGitHub): Promise<GitHubCheck> {
   if (!repoPattern.test(source.repo)) throw Error("GitHub 仓库名称无效");
@@ -35,7 +35,7 @@ export async function readGitHubCheck(source: GitHubSource, read: Read = readFro
   let record: z.infer<typeof recordSchema>, url: string;
   if (source.runId) {
     const payload = await read(base + "/actions/runs/" + source.runId,
-      "{id,name,sha:.head_sha,status,conclusion,at:.updated_at} | @json");
+      "{id,name,sha:.head_sha,status,conclusion} | @json");
     record = recordSchema.parse(payload);
     if (record.id !== source.runId) throw Error("GitHub 返回的 Actions 编号不匹配");
     url = link + "/actions/runs/" + source.runId;
@@ -44,7 +44,7 @@ export async function readGitHubCheck(source: GitHubSource, read: Read = readFro
     const readHead = async () => headSchema.parse(await read(base + "/pulls/" + source.pr, ".head.sha | @json"));
     const sha = await readHead();
     const payload = await read(base + "/commits/" + sha + "/check-runs?filter=latest&per_page=100&check_name=" + encodeURIComponent(source.check),
-      "{total:.total_count, checks:[.check_runs[] | {id,name,sha:.head_sha,status,conclusion,at:.completed_at}]} | @json");
+      "{total:.total_count, checks:[.check_runs[] | {id,name,sha:.head_sha,status,conclusion}]} | @json");
     const { total, checks } = z.object({ total: z.number().int(), checks: z.array(recordSchema) }).parse(payload);
     const matching = checks.filter(c => c.sha === sha && c.name === source.check);
     url = link + "/pull/" + source.pr + "/checks";
@@ -55,7 +55,7 @@ export async function readGitHubCheck(source: GitHubSource, read: Read = readFro
   }
   const result = record.status !== "completed" ? "pending" : record.conclusion === "success" ? "success"
     : ["failure", "timed_out", "startup_failure"].includes(record.conclusion ?? "") ? "failure" : "pending";
-  return { result, id: record.id, sha: record.sha, at: record.at ?? undefined, url,
+  return { result, id: record.id, sha: record.sha, url,
     detail: record.name + " · " + (record.conclusion ?? record.status) + " · " + record.sha.slice(0, 8) };
 }
 /** A run URL identifies one run. Its status and every required job come from GitHub. */

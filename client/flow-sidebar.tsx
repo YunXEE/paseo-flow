@@ -1,16 +1,17 @@
 import { Text } from "./flow-theme";
 import { Icon } from "./flow-icon";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { Platform, type View } from "react-native";
 import { skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PluginWorkspaceSnapshot, WorkspaceIndicator } from "@getpaseo/plugin";
-import { ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon as NativeIcon, ProjectIcon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { getPaseoClient, useAgents, useHosts, useProjects, useWorkspace, useWorkspaces,
   type AgentRef, type PluginClientContext, type PluginSidebarViewProps, type ProjectRef, type WorkspaceRef } from "@getpaseo/plugin/client";
 import type { PaseoWorkspace } from "./paseo-types";
 import { changesSummaryRpc } from "../shared/changes";
 import { archiveFlowWorkspace, badgesRpc, getRun, listFlows, type Badge, type RunSummary } from "../shared/flow";
-import { shownWorkspaceTitle } from "../shared/flow-title";
+import { navigatorName } from "../shared/flow-navigator";
+import { navigatorTitle, shownWorkspaceTitle } from "../shared/flow-title";
 import { requireWorkspaceArchive } from "../shared/workspace-archive";
 import { currentRelay } from "./relay-sessions";
 import { flowRoomQuery, useFlowUpdates } from "./flow-room-query";
@@ -21,7 +22,7 @@ import { SidebarFrame, SidebarRunSection, SidebarWorkspace } from "./sidebar-row
 import type { DiffCounts } from "./pill-model";
 import { useDisplayPreferences } from "./sidebar-settings";
 import { defaultSidebarStyle } from "./sidebar-style";
-import type { RowState, SidebarIcon } from "./sidebar-status";
+import type { RowState } from "./sidebar-status";
 import { useFlowVisibility } from "./flow-delivery-visibility";
 import { useWorkspaceGitRefresh } from "./git-refresh";
 import { changesSummaryKey } from "./lfs-pill";
@@ -30,15 +31,16 @@ import { forgeMetadata } from "./sidebar-metadata";
 import type { HostBadge } from "./host-appearance";
 import { projectCatalog, workspaceGroups, type SidebarDisplay, type SidebarProject } from "./sidebar-display";
 import { projectTileSize } from "./sidebar-project-tile";
-import { hostRpcSources } from "./host-rpc";
+import { hostRpcSources, subscribeHosts } from "./host-rpc";
 import { listWorkspaceAgents, showAgentInSidebar } from "./agents";
 import { sidebarRunGroups, type RunGroup, type RunGroupRow, type RunGroupWorkspace } from "./sidebar-runs";
-import { tr, useLocale, trText } from "./i18n";
+import { navigatorFinding } from "./run-labels";
+import navigatorIcon from "./assets/sidebar/navigator.svg";
+import { tr, trError, useLocale } from "./i18n";
 
 type Props = PluginSidebarViewProps & { client: PluginClientContext };
 type HostCommands = NonNullable<ReturnType<typeof hostRpcSources.getCommands>>;
 type Owner = HostCommands | PluginClientContext;
-const subscribeHosts = (listener: () => void) => hostRpcSources.subscribe(listener);
 const emptyAgents: readonly AgentRef[] = [];
 const emptyRuns: readonly RunSummary[] = [];
 const emptyBadges: readonly Badge[] = [];
@@ -46,10 +48,6 @@ const emptyBadges: readonly Badge[] = [];
 const foldsByClient = new WeakMap<PluginClientContext, ReadonlyMap<string, boolean>>();
 const moreByClient = new WeakMap<PluginClientContext, ReadonlySet<string>>();
 const queryData = <T,>(results: readonly {data: T | undefined; error: unknown}[]) => results.map(result => ({ data: result.data, error: !!result.error }));
-
-const SidebarGlyph: SidebarIcon = ({ name, svg, rotate, size, color }) => svg ?
-  <View style={{ transform: [{ rotate: (rotate || 0) + "deg" }] }}><Icon icon={{ svg }} size={size} color={color}/></View> :
-  <Icon name={name || "Circle"} color={color} size={size}/>;
 
 function createActiveSelection(initial: Props["active"]) {
   const listeners = new Set<() => void>();
@@ -196,15 +194,15 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     const agent = row.badge && (agentsByWorkspace.get(w.key) ?? emptyAgents).find(a => a.id === row.badge!.agent);
     return <WorkspaceRow key={w.key} client={p.client} navigation={p.navigation} compact={p.layout.compact} active={active}
       w={w} muted={c.foregroundMuted} trailing={display.trailing} local={w.hostId === host} online={online.has(w.hostId)}
-      badge={row.badge} flowState={row.flowState} agent={agent} relay={row.relay}
+      badge={row.badge} flowState={row.flowState} agent={agent} relay={row.relay} navigator={row.navigator}
       hostBadge={hostInfo.get(w.hostId)} raw={directories[w.hostId]?.rows[w.id]}/>;
   };
-  return <SidebarFrame colors={c} Icon={SidebarGlyph} style={defaultSidebarStyle} compact={p.layout.compact}
+  return <SidebarFrame colors={c} Icon={Icon} style={defaultSidebarStyle} compact={p.layout.compact}
     {...preferences}
     projects={projects} hosts={hosts.map(h => ({ key: h.serverId, name: h.label, online: h.status === "online" }))} renderProjectIcon={renderIcon}>
     {!p.layout.compact && <ActiveExplorer active={active} host={host} client={p.client}/>}
     {preferences.busy && !preferences.error ? <Text style={{ padding: 12, color: c.foregroundMuted }}>{tr("正在读取侧栏偏好…")}</Text> : <>
-      {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 12, color: c.statusWarning }}>{tr("Flow 状态暂不可用：{v}",{v:unavailable.join("、")})}</Text>}
+      {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 12, color: c.statusWarning }}>{tr("Flow 状态暂不可用：{v}",{v:unavailable.join(tr("、"))})}</Text>}
       {groups.map(group => <RunGroupSection key={group.key} group={group} active={active}
         collapsed={folds.get(group.key) ?? group.finished} more={more.has(group.key)} fold={fold} showMore={showMore} renderRow={renderRow}/>)}
     </>}
@@ -233,7 +231,7 @@ function sidebarWorkspace(w: PluginWorkspaceSnapshot) {
 }
 type WorkspaceProps = Pick<Props,"client" | "navigation"> & { active: ActiveSelection; compact: boolean;
   w: WorkspaceRef; muted: string; hostBadge?: HostBadge; raw?: PaseoWorkspace;
-  trailing: SidebarDisplay["trailing"]; badge?: Badge; flowState?: RowState; agent?: AgentRef; relay?: Badge[] };
+  trailing: SidebarDisplay["trailing"]; badge?: Badge; flowState?: RowState; agent?: AgentRef; relay?: Badge[]; navigator?: RunGroupRow["navigator"] };
 const projectOf = (w: PluginWorkspaceSnapshot) => w.project;
 const sameProject = (a: ProjectRef | null, b: ProjectRef | null) => a?.key === b?.key;
 const WorkspaceRow = memo(function WorkspaceRow(p: WorkspaceProps & { local: boolean; online: boolean }) {
@@ -249,7 +247,7 @@ const WorkspaceRow = memo(function WorkspaceRow(p: WorkspaceProps & { local: boo
 
 /** One workspace. A node's workspace opens with the node's Agent in front and its task in Flow 任务. */
 function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorkspace>; project: ProjectRef | null; online: boolean; owner?: Owner; opening: boolean; selected: boolean }) {
-  const { ws, owner, badge: b } = p, cwd = ws.cwd;
+  const { ws, owner, badge: b, navigator: guide } = p, cwd = ws.cwd;
   const activeAgent = useSyncExternalStore(p.active.subscribe, () =>
     p.relay && p.active.current.workspace?.key === p.w.key ? p.active.current.agent?.id : undefined);
   const shown = p.relay?.find(item => item.agent === activeAgent) ?? (p.relay && currentRelay(p.relay));
@@ -259,7 +257,7 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
   const toast = useToast();
   const failed = useCallback((message: string) => toast.error(message), [toast]);
   const open = useCallback(() => {
-    const fail = (error: unknown) => failed(trText(error instanceof Error ? error.message : String(error)));
+    const fail = (error: unknown) => failed(trError(error));
     if (!b || !p.agent) { void openSidebarWorkspace(p.navigation, p.w, p.compact, owner).catch(fail); return; }
     // A run that lives on another host opens its records from that host's Flow library.
     const run = b.originHost ? undefined : b.run;
@@ -271,8 +269,10 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
         if (hint) toast.show(hint, { variant: "info" });
       }, fail);
   }, [b, p.agent, p.navigation, p.w, p.compact, p.active, owner, cache, failed, toast]);
+  // 领航员 works in the project's own folder. The branch there, its changes, services and pull request aren't 领航员's.
+  const git = ws.projectKind === "git" && !guide, raw = guide ? undefined : p.raw;
   // Paseo's own line counts; with 「Git LFS 支持」 on that host, the lines outside LFS and 「B: N」 for the LFS files instead.
-  const showLfs = visible && !!owner && p.online && ws.projectKind === "git" && p.trailing === "diff";
+  const showLfs = visible && !!owner && p.online && git && p.trailing === "diff";
   const gitInterval = useWorkspaceGitRefresh(p.w.hostId, p.w, showLfs, 15000);
   const changes = useQuery({
     queryKey: changesSummaryKey(p.w.hostId, p.w.id),
@@ -281,24 +281,25 @@ function WorkspaceEntry(p: WorkspaceProps & { ws: ReturnType<typeof sidebarWorks
     refetchInterval: showLfs ? gitInterval : false, staleTime: 10000, retry: false,
   });
   const split = changes.data?.enabled ? changes.data : undefined;
-  const counts: DiffCounts | null = ws.projectKind !== "git" ? null : split ?
+  const counts: DiffCounts | null = !git ? null : split ?
     (split.git.added || split.git.deleted || split.lfs.files ? { added: split.git.added, deleted: split.git.deleted,
       ...(split.lfs.files ? { lfs: split.lfs.files } : {}) } : null) :
     ws.added != null ? { added: ws.added, deleted: ws.deleted ?? 0 } : null;
   const handle = () => p.client.paseo.workspaces.ref(p.w);
-  return <SidebarWorkspace visibilityRef={ref} name={ws.title ? shownWorkspaceTitle(ws.title, b) : ws.name}
+  return <SidebarWorkspace visibilityRef={ref}
+    name={guide && ws.title === navigatorTitle(guide.run) ? tr(navigatorName) : ws.title ? shownWorkspaceTitle(ws.title, b) : ws.name}
     relay={shown?.relay && p.relay ? tr("接力 {n}/{total}", {n:shown.relay.position,total:p.relay.length}) : undefined}
-    metadata={{ project: ws.projectDisplayName, branch: ws.projectKind === "git" ? ws.branch : null,
-      host: p.hostBadge,
-      service: p.raw && selectRunningService(p.raw.scripts), ...forgeMetadata(p.raw?.githubRuntime ?? null) }}
+    metadata={{ project: ws.projectDisplayName, branch: git ? ws.branch : null, host: p.hostBadge,
+      service: raw && selectRunningService(raw.scripts), ...forgeMetadata(raw?.githubRuntime ?? null) }}
     timestamp={ws.statusEnteredAt}
-    icon={p.project ? <ProjectIcon project={p.project} size={projectTileSize} displayName={ws.projectDisplayName ?? undefined}/> :
+    icon={guide?.icon ? <NativeIcon icon={{ svg: navigatorIcon }} size={projectTileSize}/> :
+      p.project ? <ProjectIcon project={p.project} size={projectTileSize} displayName={ws.projectDisplayName ?? undefined}/> :
       <Icon name="Folder" size={projectTileSize} color={p.muted}/>}
-    status={ws.indicator} statusLabel={ws.indicatorLabel} flowState={p.flowState}
-    expanded={false} expandable={false}
+    status={ws.indicator} statusLabel={ws.indicatorLabel}
+    flowState={guide?.checks ? { status: "idle", state: tr("第 {n} 次@@check", { n: guide.checks }) } : p.flowState}
+    finding={guide?.status && navigatorFinding(guide.status)}
     selected={p.selected} opening={p.opening} onFailure={failed}
-    counts={counts}
-    onToggle={open} onOpen={open} actions={{
+    counts={counts} onOpen={open} actions={{
       pinned: !!ws.pinnedAt, pin: async () => { await handle().setPinned(!ws.pinnedAt); },
       copy: cwd ? () => copyText(cwd) : undefined, rename: async title => { await handle().setTitle(title || null); },
       archive: async () => {

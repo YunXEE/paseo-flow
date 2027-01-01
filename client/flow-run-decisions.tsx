@@ -1,10 +1,9 @@
 import { Text } from "./flow-theme";
-import { Icon } from "./flow-icon";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { updateDecision, type Run } from "../shared/flow";
-import { Button, Confirm, Field, Label, PaneBar, PaneScroll, Row, shortTime, useFailure, type Colors } from "./flow-ui";
+import { Button, Confirm, Field, Label, PaneScroll, Row, RunBar, shortTime, useFailure, type Colors } from "./flow-ui";
 import { tr } from "./i18n";
 
 type Decision = NonNullable<Run["decisions"]>[number];
@@ -46,8 +45,7 @@ export function RunDecisions({c,run,refresh}:{c:Colors;run:Run;refresh:()=>Promi
 
   // The decisions cover the whole run, so the bar names the run, as the chat's does, and holds the page's action.
   return <View style={{flex:1,minHeight:0}}>
-    <PaneBar c={c} testID="flow-run-bar" leading={<Icon name="Route" size={16} color={c.foregroundMuted}/>} title={tr("本次运行")}
-      detail={tr("{n} 条决策",{n:decisions.length})}
+    <RunBar c={c} detail={tr("{n} 条决策",{n:decisions.length})}
       trailing={!edit&&!removing&&<Button c={c} size="sm" tone="primary" title={tr("新增决策")} icon="Plus" onPress={()=>editRow()}/>}/>
     <PaneScroll gap={8}>
     {edit&&!edit.id&&editor}

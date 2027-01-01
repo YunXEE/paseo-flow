@@ -1,8 +1,8 @@
 import { outputTargets, withOutputTargets, type Drawing, type FlowNode, type OutputPort } from "../shared/flow";
 import {gridStep, nodeHeight, nodeWidth} from "../shared/flow-layout";
-import { arrowAtMidpoint, orthoRoutes } from "./flow-route";
+import { arrowAtMidpoint, distance, orthoRoutes, portPoint as portAt, ports as outputPorts } from "./flow-route";
 
-export { arrowAtMidpoint };
+export { arrowAtMidpoint, distance, outputPorts, portAt };
 
 export interface Point { x: number; y: number }
 export interface Size { width: number; height: number }
@@ -17,7 +17,6 @@ export type Tool = "select" | "pan" | "box" | FlowNode["kind"];
 export {nodeWidth, nodeHeight};
 export const toScreen = (p: Point, v: Camera): Point => ({x: p.x * v.zoom + v.x, y: p.y * v.zoom + v.y});
 export const toWorld = (p: Point, v: Camera): Point => ({x: (p.x - v.x) / v.zoom, y: (p.y - v.y) / v.zoom});
-export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 export const middle = (a: Point, b: Point): Point => ({x:(a.x + b.x)/2, y:(a.y + b.y)/2});
 export function selectedIds(selection: Selection): readonly string[] {
   if (!selection) return [];
@@ -112,12 +111,6 @@ export function place(p: Point, snap: boolean, kind: FlowNode["kind"]="agent", p
   }
   return {x:bound(onGrid(p.x)), y:bound(row - half)};
 }
-export function portAt(n: FlowNode, port: Output | "in"): Point {
-  const h = nodeHeight(n);
-  if (port === "no") return {x:n.x+nodeWidth/2, y:n.y+h};
-  return {x:n.x+(port === "in"?0:nodeWidth), y:n.y+h/2};
-}
-export const outputPorts = (n: FlowNode): Output[] => n.kind==="agent" ? ["next"] : ["yes","no"];
 export function outletAt(nodes: readonly FlowNode[], p: Point, radius: number): Outlet | null {
   let closest: Outlet | null = null, best = radius;
   for (let i=nodes.length-1;i>=0;i--) {
@@ -132,9 +125,9 @@ export function outletAt(nodes: readonly FlowNode[], p: Point, radius: number): 
   }
   return closest;
 }
-export function contains(n: FlowNode, p: Point, margin = 0): boolean {
+export function contains(n: FlowNode, p: Point): boolean {
   const w = nodeWidth / 2, h = nodeHeight(n) / 2;
-  const dx = Math.abs(p.x - n.x - w) / (w+margin), dy = Math.abs(p.y - n.y - h) / (h+margin);
+  const dx = Math.abs(p.x - n.x - w) / w, dy = Math.abs(p.y - n.y - h) / h;
   return n.kind==="agent" ? dx <= 1 && dy <= 1 : dx+dy <= 1;
 }
 export function links(nodes: readonly FlowNode[]): Link[] {

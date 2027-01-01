@@ -1,7 +1,7 @@
 import { useFlowTheme } from "./flow-theme";
 import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import {freeOutputs, relayMembers, sessionActivity, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
+import {freeOutputs, relayingNodes, sessionActivity, type Execution, type FlowNode, type OutputPort, type Run} from "../shared/flow";
 import { activityTone, nodeStatus, nodeStatusLabel, phaseKey, phaseTones, webhookSourceNames, type Colors, type PhaseKey } from "./flow-ui";
 import { StatusMark } from "./status-mark";
 import { nodeHeight, nodeWidth, outputPorts, portAt, selectedIds, toScreen, type Camera, type Link, type Point, type RoutedLink, type Selection, type Size } from "./flow-geometry";
@@ -11,7 +11,7 @@ import { tr, useLocale } from "./i18n";
 export const kindName = {agent:"Agent",human:"人工判断",webhook:"Webhook"} as const;
 export const nodeKinds = Object.keys(kindName) as FlowNode["kind"][];
 export const outletName = {next:"后继",yes:"是",no:"否"} as const;
-// Flow's brand orange-red marks the nodes that share one workspace through relay.
+// Flow's brand orange-red marks the nodes that continue in another node's workspace.
 export const relayTone = "#F44920";
 /** The dashed frame that marks what is selected: around a selected node, and as the box dragged out to select. */
 export function selectionFrame(c:Colors) {
@@ -122,12 +122,12 @@ const Wire=memo(function Wire({route,camera,tone,weight,arrow,hops,preview=false
 // frame as the box being dragged out to select, so the node's own border keeps showing its state.
 // In a run the input port carries the node's Paseo status mark, the idle mark before it starts; zoomed out too far
 // to read, a dot in the status color stands in for it.
-// A node of a relay group, which works in the same workspace as the others, says 接力 in orange-red.
+// A node that continues in another node's workspace says 接力 in orange-red. The node it continues from doesn't relay and carries no mark.
 const Tile=memo(function Tile({n,c,v,selected,entry,hover,state,tones,canAppend,delivered,run,dim=false,relay=false}:{n:FlowNode;c:Colors;v:Camera;selected:boolean;entry:boolean;hover:boolean;
   state?:Execution;tones:Record<PhaseKey,string>;canAppend:boolean;delivered?:ReadonlyMap<string,OutputPort>;run:boolean;dim?:boolean;relay?:boolean}){
   useLocale();
   const {fontSize}=useFlowTheme();
-  const phase=state?.phase, key=phaseKey(state,n.kind);
+  const key=phaseKey(state,n.kind);
   const {x,y}=toScreen(n,v), z=v.zoom,w=nodeWidth*z,h=nodeHeight(n)*z;
   const live=run&&key!=="pending"&&key!=="done", idle=run&&key==="pending";
   // A node at work takes the color of what its session does: idle, waiting on the user, or failed.
@@ -199,7 +199,7 @@ export function FlowSurface({c,size,camera,nodes,routes,selection,entry,preview,
   /** The node under the pointer, which shows its text beside it when the drawing is too small to hold it. */
   peek?:string|null}) {
   const tones=useMemo(()=>phaseTones(c),[c]);
-  const relays=useMemo(()=>relayMembers(nodes),[nodes]);
+  const relays=useMemo(()=>relayingNodes(nodes),[nodes]);
   const marks=useMemo(()=>({keys:new Map(routes.map(e=>[e,wireKey(e)])),arrows:placeArrows(routes),hops:routeHops(routes),joins:routeJunctions(routes)}),[routes]);
   const selected=new Set(selectedIds(selection));
   const activeKeys=new Set(selection&&"links" in selection?selection.links.map(wireKey)

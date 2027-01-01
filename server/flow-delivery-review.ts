@@ -1,5 +1,6 @@
-import { drawingEntries, deliveryReview, isWaitingForJoin, joinWaitReason, outputTargets, ownsNode, type DeliveryReview, type Execution, type FlowNode, type Handoff, type OutputPort, type Run, type RunGraphEdit } from "../shared/flow";
+import { arrivalsInFlight, drawingEntries, deliveryReview, isWaitingForJoin, joinWaitReason, outputTargets, ownsNode, reachableNodes, type DeliveryReview, type Execution, type FlowNode, type Handoff, type OutputPort, type Run, type RunGraphEdit, type WorkNode } from "../shared/flow";
 import { forwardPredecessors } from "../shared/flow-topology";
+import { existingWorkspace } from "./flow-relay";
 
 export function mergeHandoffs(handoffs: Handoff[]): Handoff {
   const agents: Record<string, number> = {};
@@ -46,17 +47,44 @@ export function recordCompletion(run: Run, node: FlowNode) {
   if (node.kind === "agent") state.review = {visit:state.visit, viewed:false, archive:"none"};
 }
 
+/** The nodes whose deliveries a gate has yet to decide on: those it waits with, and those queued or collected behind them. */
+function undecided(gate: Execution): Set<string> {
+  const open = gate.phase !== "pending" && gate.phase !== "done" && !isWaitingForJoin(gate);
+  const handoffs = [...(open ? [gate.handoff] : []), ...(gate.queuedHandoffs ?? [])];
+  return new Set([...(open && gate.from ? [gate.from] : []), ...Object.keys(gate.arrivals).filter(id => gate.arrivals[id] > 0),
+    ...handoffs.flatMap(handoff => Object.keys(handoff?.direct ?? {}))]);
+}
+
 /**
- * How the delivered tasks this host runs should read: 待归档 (`manual`) once no unfinished node can send work back to
- * them, otherwise not. Sessions stay open until the run ends; the user may archive a 待归档 session earlier.
+ * The workspaces the run may still come back to: a node some path still leads to works there, or a gate right after a
+ * task that worked there has yet to decide, such as on a PR that isn't merged.
  */
-export function archiveChanges(run: Run, reachable: ReadonlySet<string>) {
+function workspacesInUse(run: Run, reachable: ReadonlySet<string>): Set<string> {
+  const waiting = new Map(run.graph.nodes.filter(node => node.kind !== "agent").map(gate => [gate.id, undecided(run.states[gate.id])]));
+  for (const {source, target} of arrivalsInFlight(run)) if (source) waiting.get(target)?.add(source);
+  const used = new Set<string>();
+  for (const node of run.graph.nodes) {
+    if (node.kind !== "agent" || !reachable.has(node.id) && !node.next.some(id => waiting.get(id)?.has(node.id))) continue;
+    const workspace = existingWorkspace(run, node);
+    if (workspace) used.add(workspace);
+  }
+  return used;
+}
+
+/**
+ * How the delivered tasks this host runs should read: 待归档 (`manual`) once the run can't come back to them or to the
+ * workspace they worked in, otherwise not. This is the only place that decides it. Sessions stay open until the run ends;
+ * the user may archive a 待归档 session earlier.
+ */
+export function archiveChanges(run: Run) {
   const changes: [string, DeliveryReview][] = [];
+  const reachable = reachableNodes(run);
+  const used = workspacesInUse(run, reachable);
   for (const node of run.graph.nodes) {
     if (node.kind !== "agent" || !ownsNode(run, node.id)) continue;
     const review = deliveryReview(run, node.id);
     if (!review || review.archive === "archived") continue;
-    const archive = reachable.has(node.id) ? "none" : "manual";
+    const archive = reachable.has(node.id) || used.has(existingWorkspace(run, node) ?? "") ? "none" : "manual";
     const stored = run.states[node.id].review;
     if (stored?.visit === review.visit && stored.archive === archive) continue;
     changes.push([node.id, {...review, archive}]);
@@ -64,8 +92,25 @@ export function archiveChanges(run: Run, reachable: ReadonlySet<string>) {
   return changes;
 }
 
-export function settleArchives(run: Run, reachable: ReadonlySet<string>) {
-  for (const [id, review] of archiveChanges(run, reachable)) run.states[id].review = review;
+export function settleArchives(run: Run) {
+  for (const [id, review] of archiveChanges(run)) run.states[id].review = review;
+}
+
+/**
+ * Whether a later node went on from this delivery in the same workspace. The later node's own delivery is then the one to
+ * look at, so a relay asks for one look at its end instead of one per session.
+ */
+function takenOver(run: Run, node: WorkNode, visit: number): boolean {
+  const workspace = existingWorkspace(run, node);
+  return !!workspace && run.graph.nodes.some(next => {
+    const state = run.states[next.id];
+    return next.kind === "agent" && next.id !== node.id && !!state.agentId && state.handoff?.agents[node.id] === visit &&
+      existingWorkspace(run, next) === workspace;
+  });
+}
+/** Whether the user has yet to look at this delivery. Its row reads 待查看 until then, and its workspace can't be archived. */
+export function awaitsView(run: Run, node: WorkNode, review: DeliveryReview): boolean {
+  return !review.viewed && review.archive !== "archived" && !takenOver(run, node, review.visit);
 }
 
 type HistoricalLink = RunGraphEdit["links"][number];

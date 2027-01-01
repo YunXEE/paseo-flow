@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { relative } from "node:path";
+import { errorText } from "../shared/error-text";
 import { inCommitScope, scopePath, type DeliveryCheck, type DeliveryItem, type Receipt, type SubmittedItem } from "../shared/flow";
 import { checkedPath, git, repository } from "./git";
 import { parseGitHubPullRequest } from "../shared/external-webhook";
@@ -134,7 +135,7 @@ export async function collectDeliveries(base:string,items:DeliveryItem[],submitt
         case "command":
           await runCheck(base,check,item,value,visit);break;
       }
-    }catch(error){throw Error("「"+item.name+"」校验未通过："+(error instanceof Error?error.message:String(error)));}
+    }catch(error){throw Error("「"+item.name+"」校验未通过："+errorText(error));}
     receipts.push(receipt);
   }
   return {receipts,commits};

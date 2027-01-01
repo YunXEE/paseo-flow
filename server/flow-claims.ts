@@ -1,4 +1,5 @@
 import { realpath } from "node:fs/promises";
+import { errorText } from "../shared/error-text";
 import { inCommitScope, pathsOverlap, type Claim, type Declaration, type Run } from "../shared/flow";
 import { git } from "./git";
 
@@ -143,11 +144,11 @@ export async function lfsFilesUnder(root: string, paths: readonly string[]) {
 /** Locks a file with Git LFS. A file that is already locked counts as locked. */
 export async function lfsLock(root: string, path: string) {
   try { await git(root, ["lfs", "lock", "--", path]); }
-  catch (error) { if (!/lock exists|already (been )?locked/i.test(error instanceof Error ? error.message : String(error))) throw error; }
+  catch (error) { if (!/lock exists|already (been )?locked/i.test(errorText(error))) throw error; }
 }
 
 /** Unlocks a file Flow locked. A file without a lock counts as unlocked. */
 export async function lfsUnlock(root: string, path: string) {
   try { await git(root, ["lfs", "unlock", "--", path]); }
-  catch (error) { if (!/not found|no matching lock|not locked|unable to get lock/i.test(error instanceof Error ? error.message : String(error))) throw error; }
+  catch (error) { if (!/not found|no matching lock|not locked|unable to get lock/i.test(errorText(error))) throw error; }
 }

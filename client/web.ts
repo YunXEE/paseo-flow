@@ -1,6 +1,6 @@
 // Desktop/browser presentation adapter, and the only module that touches browser APIs. Each export takes the platform
 // and does nothing, or returns its native answer, unless that is "web". The types below describe only what Flow reads.
-import { createElement, type CSSProperties, type ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
 import type { Point } from "./flow-geometry";
 import type { FlowNode } from "../shared/flow";
 
@@ -20,8 +20,9 @@ export function fitDescriptionInput(platform:string,view:unknown):void {
 type CanvasTransfer = { types: ArrayLike<string>; effectAllowed: string; dropEffect: string;
   getData(type:string):string; setData(type:string,value:string):void };
 type CanvasInputEvent = { pointerId:number; button:number; clientX:number; clientY:number; deltaY:number; deltaMode:number;
-  key:string; repeat:boolean; ctrlKey:boolean; metaKey:boolean; shiftKey:boolean; dataTransfer?:CanvasTransfer;
+  key:string; ctrlKey:boolean; metaKey:boolean; shiftKey:boolean; dataTransfer?:CanvasTransfer;
   preventDefault():void; stopPropagation():void };
+const consume=(e:CanvasInputEvent)=>{e.preventDefault();e.stopPropagation();};
 type CanvasElement = { style:Style; tabIndex:number; draggable:boolean; focus(options?:{preventScroll:boolean}):void;
   getBoundingClientRect():{left:number;top:number}; setPointerCapture(id:number):void;
   addEventListener(name:string,fn:(e:CanvasInputEvent)=>void,options?:{passive:boolean}):void;
@@ -67,7 +68,6 @@ export function canvasDesktopInput(platform:string, view:unknown, current:()=>Ca
   const el = view as CanvasElement;
   const oldTab = el.tabIndex, oldTouch = el.style.getPropertyValue("touch-action");
   const local = (e:CanvasInputEvent):Point => { const r=el.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}; };
-  const consume = (e:CanvasInputEvent) => {e.preventDefault();e.stopPropagation();};
   const active = new Set<number>();
   let space = false;
   const handlers: Record<string,(e:CanvasInputEvent)=>void> = {
@@ -153,7 +153,6 @@ export function popoverKeys(platform:string,view:unknown,on:{escape():void;back?
   if(platform!=="web"||!view)return ()=>{};
   const root=view as MenuElement, doc=root.ownerDocument;
   const enabled=(surface:MenuElement)=>Array.from(surface.querySelectorAll(menuItems)).filter(item=>item.getAttribute("aria-disabled")!=="true");
-  const consume=(e:CanvasInputEvent)=>{e.preventDefault();e.stopPropagation();};
   // Stepping out of a submenu puts focus back on the row that opened it.
   function owner(surfaces:MenuElement[],surface:MenuElement|null) {
     const at=surface?surfaces.indexOf(surface):-1;
@@ -368,11 +367,7 @@ export function observeVisibleDelivery(platform: string, view: unknown, seen: ()
   };
 }
 
-// Paseo's UI kit has no image of an SVG or video player. On the web Flow uses the browser's own.
-/** Artwork the browser draws from a data URL. Native draws it with Icon instead. */
-export function webImage(platform: string, src: string, style: CSSProperties): ReactElement | null {
-  return platform === "web" ? createElement("img", { src, alt: "", draggable: false, style }) : null;
-}
+// Paseo's UI kit has no video player. On the web Flow uses the browser's own.
 /** The browser's video player for a video file. Native lists the file without a player. */
 export function webVideo(platform: string, src: string, maxHeight: number): ReactElement | null {
   return platform === "web" ? createElement("video", { controls: true, preload: "metadata", src, style: { width: "100%", maxHeight } }) : null;

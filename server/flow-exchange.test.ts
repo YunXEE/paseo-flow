@@ -10,7 +10,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { HostRpcSources } from "../client/host-rpc";
 import { relayDeliveries } from "../client/flow-exchange-relay";
 import { type Drawing, type Replica, type Run, type WorkNode } from "../shared/flow";
-import { exchangeServe, exchangeRequests, envelopeSchema, type Envelope, type Material } from "../shared/flow-exchange";
+import { exchangeServe, envelopeSchema, type Envelope } from "../shared/flow-exchange";
 import { peerInfoRpc } from "../shared/flow-replica";
 import { append,enter,finish,makeRun,recordBlock } from "./flow-engine";
 import { ExchangeChannel } from "./flow-exchange-channel";
@@ -43,7 +43,7 @@ async function machine(t:TestContext,host:string) {
   type Definition={name:string;input:{parse:(i:unknown)=>unknown};output?:{parse:(o:unknown)=>unknown}};
   type Handler=(input:unknown,context:unknown)=>Promise<unknown>;
   const handlers=new Map<string,Handler>();
-  const stop=registerExchange({handle:(contract:Definition,fn:Handler)=>handlers.set(contract.name,fn)} as unknown as PluginServerContext,()=>runtime,runtime);
+  const stop=registerExchange({handle:(contract:Definition,fn:Handler)=>handlers.set(contract.name,fn)} as unknown as PluginServerContext,runtime);
   const served:Envelope[]=[];
   const transport={block:false,spoof:false};
   const rpc=(async(contract:Definition,input:unknown)=>{

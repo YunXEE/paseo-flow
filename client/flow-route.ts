@@ -50,13 +50,13 @@ export const routeDefaults = {
 };
 export type RouteOptions = typeof routeDefaults;
 
-const ports = (n: FlowNode): OutputPort[] => n.kind === "agent" ? ["next"] : ["yes", "no"];
-function portPoint(n: FlowNode, port: OutputPort | "in"): RoutePoint {
+export const ports = (n: FlowNode): OutputPort[] => n.kind === "agent" ? ["next"] : ["yes", "no"];
+export function portPoint(n: FlowNode, port: OutputPort | "in"): RoutePoint {
   const h = nodeHeight(n);
   if (port === "no") return { x: n.x + nodeWidth / 2, y: n.y + h };
   return { x: n.x + (port === "in" ? 0 : nodeWidth), y: n.y + h / 2 };
 }
-const distance = (a: RoutePoint, b: RoutePoint) => Math.hypot(a.x - b.x, a.y - b.y);
+export const distance = (a: RoutePoint, b: RoutePoint) => Math.hypot(a.x - b.x, a.y - b.y);
 const lowerBound = (a: readonly number[], v: number) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < v) lo = m + 1; else hi = m; } return lo; };
 const upperBound = (a: readonly number[], v: number) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= v) lo = m + 1; else hi = m; } return lo; };
 

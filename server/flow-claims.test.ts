@@ -124,6 +124,7 @@ test("声明、排队、交付检查与释放走完整个运行时", async t => 
   const { FlowRuntime } = await import("./flow-runtime");
   const { FlowStore } = await import("./flow-store");
   const { makeRun } = await import("./flow-engine");
+  const { defaultFlowOptions } = await import("../shared/flow-settings");
   const dir = await mkdtemp(join(tmpdir(), "flow-claims-runtime-")), root = join(dir, "repo");
   await mkdir(join(root, "Assets"), { recursive: true }); await mkdir(join(root, "Docs"));
   const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
@@ -144,7 +145,7 @@ test("声明、排队、交付检查与释放走完整个运行时", async t => 
   store.change(db => db.runs.push(run));
   const runtime = new FlowRuntime(store, 0);
   t.after(async () => { runtime.dispose(); await rm(dir, { recursive: true, force: true }); });
-  runtime.useOptions(() => ({ claims: true, holdMinutes: 60, lfs: false, reviewEnabled: true, reviewMinutes: 30 }));
+  runtime.useOptions(() => ({ ...defaultFlowOptions, claims: true, reviewMinutes: 30 }));
   runtime.attach(api);
   await runtime.tick();
   const a = run.states.a.agentId!, b = run.states.b.agentId!;

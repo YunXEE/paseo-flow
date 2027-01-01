@@ -17,7 +17,7 @@ import { Popover } from "./popover";
 import { runProgress } from "./run-labels";
 import { draftKey, forgetDraft, type FlowDraft } from "./flow-drafts";
 import { useFlowDrafts } from "./flow-draft-storage";
-import { tr, trText } from "./i18n";
+import { tr, trError, trText } from "./i18n";
 
 type LibraryHost = ReturnType<typeof useFlowLibraryHosts>[number];
 type TemplateTarget = Pick<Drawing, "id" | "name" | "revision"> & { hostId: string; draft: boolean };
@@ -150,7 +150,7 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
       await source.owner.rpc(closeRun, { run: run.id });
       setEnding(null);
     } catch (cause) {
-      setCloseError(trText(cause instanceof Error ? cause.message : String(cause)));
+      setCloseError(trError(cause));
     } finally {
       setClosing(false);
       void cache.invalidateQueries({ queryKey: ["flow-index", source.id] });
@@ -234,7 +234,7 @@ export function FlowLibrary({ host, theme, client, layout }: Pick<PluginScreenPr
     {deliveries&&(deliveries.sharing?<ShareDialog c={c} sources={sources} target={deliveries} close={()=>showDeliveries(null)}/>:
       <DeliveryBrowser c={c} sources={sources} target={deliveries} close={()=>showDeliveries(null)}/>)}
     {ending && <Confirm c={c} title={tr("结束运行「{name}」？",{name:ending.run.name})} action={closing ? tr("正在结束…") : tr("结束运行")} busy={closing}
-      error={closeError} message={tr("结束后，这次运行所有节点的会话和工作区会一起归档，不管有没有交付、看没看过，也不再检查没提交的改动。运行图、群聊和交付物都能在 Flow 库「运行历史」里回看。")}
+      error={closeError} message={tr("结束后，这次运行的会话和 Flow 新建的工作区会一起归档，不管有没有交付、看没看过。请先提交要留下的改动。运行图、群聊和交付物都能在 Flow 库「运行历史」里回看。")}
       onConfirm={() => void end(ending)} onCancel={() => setEnding(null)}/>}
     {target && <Confirm c={c} title={tr("删除模板")} action={deleting ? tr("正在删除…") : tr("删除模板")} busy={deleting}
       message={tr("删除 {v} 上的模板「{name}」？运行历史和群聊会保留{v2}。",{v:(removing?.label ?? ""),name:target.name,v2:(target.draft ? tr("，这台设备上未保存的修改会一起丢弃") : "")})}

@@ -17,7 +17,8 @@ export const TextInput=props=>props.accessibilityLabel==="来源分支 A"
   : h(NativeInput,props);
 export const Icon = ({ name }) => h("span", { "data-icon": name });
 export const Modal = undefined, useToast = () => ({});
-export const useHosts=()=>[],useRpc=()=>async()=>({git:true,local:[],remote:[]});
+let hosts=[];
+export const useHosts=()=>hosts,useRpc=()=>async()=>({git:true,local:[],remote:[]});
 export const getPaseoClient=()=>({projects:{list:async()=>({projects:[]})}});
 // Keep the form's menus in the test document without a native modal or positioning surface.
 export const Popover=({open,children})=>open?children:null, MenuLabel=({children})=>children, MenuField=()=>null;
@@ -79,28 +80,27 @@ test("待处理菜单与记录卡片共用本轮的状态和内容，阻断不�
 
 const c = { surface0: "#fff", surface1: "#fafafa", surface2: "#eee", foreground: "#222",
   foregroundMuted: "#777", border: "#ddd", accent: "#20744a", statusSuccess: "#20744a" };
-test("来源分支 A 可手填尚不存在的远端分支，连线不影响固定值",t=>{
-  const {window}=parseHTML("<html><body><main></main></body></html>"),previous=globalThis.window;
-  globalThis.window=window;
-  const cache=new QueryClient(),doc=window.document,root=createRoot(doc.querySelector("main")),originalEvent=globalThis.Event;
-  const previousDocument=globalThis.document;
-  globalThis.Event=window.Event;
-  globalThis.document=doc;
+// A page of its own for a node's form, whose controls are found by their accessible names.
+function formPage(t){
+  const {window}=parseHTML("<html><body><main></main></body></html>"),doc=window.document;
+  const previous={window:globalThis.window,document:globalThis.document,Event:globalThis.Event};
+  Object.assign(globalThis,{window,document:doc,Event:window.Event});
+  const cache=new QueryClient(),root=createRoot(doc.querySelector("main"));
   t.after(()=>{
-    root.unmount();cache.clear();globalThis.Event=originalEvent;
-    if(previousDocument)globalThis.document=previousDocument;else delete globalThis.document;
-    if(previous)globalThis.window=previous;else delete globalThis.window;
+    root.unmount();cache.clear();
+    for(const [key,value] of Object.entries(previous))if(value)globalThis[key]=value;else delete globalThis[key];
   });
+  const show=props=>flushSync(()=>root.render(h(QueryClientProvider,{client:cache},h(WorkFields,{c,profiles:{choices:[]},workspaces:[],...props}))));
+  const field=name=>doc.querySelector('[aria-label="'+name+'"]');
+  const click=name=>flushSync(()=>field(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false})));
+  return {window,doc,cache,show,field,click};
+}
+test("来源分支 A 可手填尚不存在的远端分支，连线不影响固定值",t=>{
+  const {window,doc,cache,show,field,click}=formPage(t);
   const plan={kind:"agent",name:"方案",id:"plan",next:["ui"],worktree:{base:"main",branchName:"dev/0.4.12"}};
   let node={kind:"agent",name:"界面",id:"ui",next:[],workspaceId:"",prompt:"",worktree:{projectId:"p",base:"main",branchName:"feat/ui"}};
   cache.setQueryData(["flow-git-branches","local",{projectId:"p"}],{git:true,local:[{name:"main",ref:"main"}],remote:[]});
-  function render(){
-    flushSync(()=>root.render(h(QueryClientProvider,{client:cache},h(WorkFields,{
-      c,nodes:[plan,node],node,hostId:"local",profiles:{choices:[]},workspaces:[],edit:patch=>{node={...node,...patch};},
-    }))));
-  }
-  const field=name=>doc.querySelector('[aria-label="'+name+'"]');
-  const click=name=>flushSync(()=>field(name).dispatchEvent(Object.assign(new window.Event("click",{bubbles:true}),{altKey:false})));
+  const render=()=>show({nodes:[plan,node],node,hostId:"local",edit:patch=>{node={...node,...patch};}});
   render();
   const input=field("来源分支 A");
   assert.equal(input.value,"main");
@@ -120,6 +120,33 @@ test("来源分支 A 可手填尚不存在的远端分支，连线不影响固�
   render();
   assert.equal(node.worktree.base,"main");
   assert.equal(node.worktree.baseMode,undefined);
+});
+
+test("运行中未开始的节点可换到其他参与主机，可能已开始的只留所在主机并说明原因",t=>{
+  hosts=[{serverId:"mac",label:"Macbook",status:"online"},{serverId:"lap",label:"Laptop",status:"online"},{serverId:"other",label:"未参与",status:"online"}];
+  t.after(()=>{hosts=[];});
+  const {doc,show:draw,field,click}=formPage(t);
+  const idle={phase:"pending",visit:0,agentId:null,arrivals:{}};
+  const work=(id,next,remote)=>({kind:"agent",id,name:id,next,prompt:"",workspaceId:"",profileId:"p",...(remote&&{remote:{hostId:remote,mode:"new"}})});
+  const nodes=[work("u",["n"],"lap"),work("n",[],"lap"),work("m",[])];
+  const run={graph:{nodes},states:{u:{...idle,phase:"running",visit:1,agentId:"x"},n:idle,m:idle},
+    replica:{home:"mac",self:"mac",hosts:["mac","lap"],owners:{u:"lap",n:"lap",m:"mac"},crossings:[],applied:[],peers:{}}};
+  const patches=[];
+  const show=(node,shown=run)=>draw({key:node.id+!!shown.replica,nodes,node,hostId:"mac",run:shown,edit:patch=>patches.push(patch)});
+  show(nodes[2]);
+  click("选择执行主机");
+  assert(field("Macbook")&&field("Laptop"));
+  assert.equal(field("未参与"),null);
+  assert(!doc.body.textContent.includes("不能再更换主机"));
+  click("Laptop");
+  assert.deepEqual(patches.at(-1).remote,{hostId:"lap",mode:"new"});
+  show(nodes[1]);
+  click("选择执行主机");
+  assert(field("Laptop"));
+  assert.equal(field("Macbook"),null);
+  assert(doc.body.textContent.includes("可能已经在这台主机上开始，不能再更换主机"));
+  show(nodes[2],{graph:{nodes:[nodes[2]]},states:{m:idle}});
+  assert(doc.body.textContent.includes("本次运行开始时只选了这台主机"));
 });
 
 function form(fields) {
@@ -247,13 +274,13 @@ test("运行页进度把逻辑不可达的节点计为完成，总数不变", ()
   assert.match(text, /3\/4/);
 });
 
-test("接力组的节点用橙红色写明接力，不加边条，其他节点不带", () => {
+test("只有真正接力的节点用橙红色写明接力，不加边条，被接力的源节点不带", () => {
   const node = (id, x, extra = {}) => ({ id, name: id, x, y: 0, kind: "agent", next: [], ...extra });
   const nodes = [node("source", 0), node("first", 300, { relay: "source" }), node("second", 600, { relay: "first" }), node("alone", 900)];
   const markup = renderToStaticMarkup(h(FlowSurface, { c, size: { width: 1400, height: 400 }, camera: { x: 20, y: 100, zoom: 1 }, nodes, routes: [],
     selection: null, entry: ["source"], preview: null, target: null }));
   const doc = parseHTML("<!doctype html><html><body>" + markup + "</body></html>").document;
-  for (const id of ["source", "first", "second"]) {
+  for (const id of ["first", "second"]) {
     const mark = doc.querySelector('[data-testid="flow-relay-' + id + '"]');
     assert.ok(mark, id);
     assert.equal(relayTone, "#F44920");
@@ -261,8 +288,8 @@ test("接力组的节点用橙红色写明接力，不加边条，其他节点�
     // The mark is the label itself, with no edge bar.
     assert.match(mark.textContent, /^接力/);
   }
-  assert.equal(doc.querySelector('[data-testid="flow-relay-alone"]'), null);
-  assert.equal(doc.body.textContent.match(/接力/g)?.length, 3);
+  for (const id of ["source", "alone"]) assert.equal(doc.querySelector('[data-testid="flow-relay-' + id + '"]'), null);
+  assert.equal(doc.body.textContent.match(/接力/g)?.length, 2);
 });
 
 test("选中统一用节点外的虚线框表示，远近一致，节点自身边框不变", () => {

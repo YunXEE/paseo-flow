@@ -1,7 +1,7 @@
 import { Text } from "./flow-theme";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
-import { drawingEntries, canEditPendingNode, maxFlowNodes, runNodeHosts, type Drawing, type FlowNode, type Run } from "../shared/flow";
+import { drawingEntries, canEditPendingNode, maxFlowNodes, type Drawing, type FlowNode, type Run } from "../shared/flow";
 import { deliveredOutputs } from "../shared/flow-topology";
 import { FlowCanvas } from "./flow-canvas";
 import { duplicateNodes, links, nodeSelection, removeNode, sameLink, selectedIds, setLink, type Link, type Point, type Selection } from "./flow-geometry";
@@ -161,7 +161,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
         const next=on?[...entries.filter(id=>id!==n.id),n.id]:entries.filter(id=>id!==n.id);
         change({...g,entry:next[0]??null,entries:next});
       }}/>}
-      {n.kind==="agent"&&<WorkFields c={c} nodes={g.nodes} node={n} hostId={host} hosts={runEdit&&runNodeHosts(runEdit.run,n.id,host)} edit={edit} profiles={profiles} workspaces={workspaces}/>}
+      {n.kind==="agent"&&<WorkFields c={c} nodes={g.nodes} node={n} hostId={host} run={runEdit?.run} edit={edit} profiles={profiles} workspaces={workspaces}/>}
       {n.kind==="webhook"&&<WebhookFields c={c} node={n} nodes={g.nodes} edit={edit}/>}
       {(runEdit||n.kind==="agent")&&mergeSetting}
       {outlets}
@@ -173,7 +173,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
         <Label c={c} muted>{tr("拖动其中任一节点移动整组。")}</Label></>:<>
         {runEdit?<SectionHeader c={c} title={tr("运行图")}/>:<OverviewFields c={c} graph={g} profiles={profiles} change={change}
           back={lastNode&&g.nodes.some(node=>node.id===lastNode)?()=>pick({node:lastNode}):undefined}/>}
-        <Label c={c} muted>{tr("起点 · {v}",{v:(entries.map(nameOf).join("、")||tr("待添加"))})}</Label>
+        <Label c={c} muted>{tr("起点 · {v}",{v:(entries.map(nameOf).join(tr("、"))||tr("待添加"))})}</Label>
         <Label c={c} muted>{tr("{v} 个节点 · {v2} 条连线",{v:g.nodes.length,v2:allLinks.length})}</Label>
         <Label c={c} muted>{runEdit?(readOnly?tr("选择节点查看运行状态和出线。"):tr("从工具栏选择节点，在画布空白处点击放置。")):tr("选择节点，编辑任务、交付内容和 Agent Profile。")}</Label></>}
   </ScrollView>;
