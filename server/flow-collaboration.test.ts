@@ -75,13 +75,13 @@ test("Flow 启动只提示按需查询，不灌入决策和相邻图，旧存档
   const count=f.sent.length;
   await rt.chat(f.seed,"用户","user","普通发言",null);
   assert.equal(f.sent.length,count);
-  await rt.chat(f.seed,"A","agent","@全员 请核对","A");
+  await rt.agentChat(aId,"@全员 请核对");
   assert.equal(f.sent.at(-1)!.text,"@全员 请核对");
   assert.equal(f.sent.at(-1)!.sourceAgentId,aId);
   assert.deepEqual(f.sent.slice(count).map(message=>message.agent),[cId]);
   rt.setBroadcastPermission(f.seed,"A",false);
-  await assert.rejects(rt.chat(f.seed,"A","agent","@全员 我的技术意见","A"),/权限/);
-  await rt.chat(f.seed,"A","agent","@C 请单独核对","A");
+  await assert.rejects(rt.agentChat(aId,"@全员 我的技术意见"),/权限/);
+  await rt.agentChat(aId,"@C 请单独核对");
   assert.equal(f.run().messages.at(-1)!.target,"C");
   assert.equal(f.sent.at(-1)!.agent,cId);
   await rt.chat(f.seed,"用户","user","@A 先试 A",null);
@@ -137,7 +137,7 @@ test("@全员逐个发送原文给当时未归档的会话，重启只补送失�
   f.failing.add(original);
   f.failing.add(retry);
   const body="@全员 请复核  A → B\n保留第二行和  空格";
-  await rt.chat(f.seed,"同名成员","agent",body,"writer");
+  await rt.agentChat(writer,body);
   const named=["done","blocked"].map(f.id), asking=f.id("waiting");
   const first=f.sent.filter(message=>message.text===body);
   assert.deepEqual(first.map(m=>m.agent).sort(),named.sort());
@@ -187,7 +187,7 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(f.run().states.A.phase,"waiting");
   assert.equal(f.run().states.A.reason,"需要修改已有数据库吗？");
   assert.equal(f.run().states.B.visit,0);
-  await assert.rejects(rt.chat(id,"A","agent","仍然自行工作","A"),/已收尾/);
+  await assert.rejects(rt.agentChat(a,"仍然自行工作"),/已收尾/);
   await assert.rejects(rt.report(a,1,"自行结束",false),/交付权/);
   await rt.chat(id,"用户","user","普通消息",null);
   assert.equal(f.run().states.A.phase,"waiting");
@@ -230,12 +230,12 @@ test("主观等待、待验提交和客观阻断各自独立；重开后只能�
   assert.equal(stored.states.B.reason,reason);
   assert.equal(stored.states.B.requiredAction,requiredAction);
   assert.equal(stored.messages.at(-1)?.text,"阻断 · "+reason+"\n需要你处理："+requiredAction);
-  await assert.rejects(reopened.chat(id,"B","agent","自行唤醒 A","B","A"),/已收尾/);
+  await assert.rejects(reopened.agentChat(b,"自行唤醒 A","A"),/已收尾/);
   await reopened.chat(id,"用户","user","解释失败位置",null,"B");
   assert.equal(f.run().states.B.phase,"blocked");
   const ask=f.run().messages.at(-1)!.seq;
   await reopened.report(b,1,"编译尚未恢复",false,[],[],[],[],ask);
-  await assert.rejects(reopened.chat(id,"B","agent","仍然继续发言","B"),/已收尾/);
+  await assert.rejects(reopened.agentChat(b,"仍然继续发言"),/已收尾/);
   assert.equal(f.run().states.B.phase,"blocked");
   await reopened.close(id);
   await reopened.chat(id,"用户","user","还在吗？",null,"B");
@@ -292,7 +292,7 @@ test("复核看用户多久没介入：群聊和换回合不重新计时，用�
   assert.match(f.sent.at(-1)!.text,/第 2 次复核/);
   assert.notEqual(f.sent.at(-1)!.messageId,prompt.messageId);
   // The agent's own chat message doesn't put a review off.
-  age(46);await rt.chat(f.seed,"A","agent","占用 Unity","A");
+  age(46);await rt.agentChat(a,"占用 Unity");
   await rt.tick();assert.equal(f.sent.length,before+3);
   // The user's does.
   age(46);await rt.chat(f.seed,"用户","user","先做播放入口",null,"A");
@@ -519,7 +519,7 @@ test("Flow 提问在节点原会话答复：新一轮恢复运行，原轮次、
   assert.equal(s.phase,"running");assert.equal(s.reason,"");assert.equal(s.questionId,undefined);
   assert.equal(f.run().messages.at(-1)!.text,"已在原会话答复 · 要保留旧接口吗？");
   rt.onTurn(a,"answer",false);
-  await rt.chat(id,"A","agent","保留旧接口，继续实现","A");
+  await rt.agentChat(a,"保留旧接口，继续实现");
   assert.equal(await rt.report(a,1,"已按答复实现",false),"pending");
 
   // A delivery waiting for acceptance stays there: a turn in the session neither accepts nor returns it.

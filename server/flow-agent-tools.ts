@@ -99,8 +99,8 @@ export function flowAgentTools(withAgent:WithAgent) {
   }
   const chat=defineAgentTool({name:"flow_message",title:"发送到 Flow 群聊",description:"Post to the shared chat. Set target to a node ID to mention that agent, or to @all for everyone (enabled by default). Omit target for an ordinary chat entry.",
     input:z.object({text:z.string().trim().min(1).max(8000),target:chatTargetSchema.optional()}),async execute({text,target},{agent,paseo}){
-      const owner=writing(agent,paseo),a=owner.required(agent.id),r=owner.store.run(a.run);
-      await owner.chat(a.run,r.graph.nodes.find(n=>n.id===a.node)!.name,"agent",text,a.node,target);return {text:"已发到本次 Flow 群聊"};
+      await writing(agent,paseo).agentChat(agent.id,text,target);
+      return {text:"已发到本次 Flow 群聊"};
     }});
   const report=z.object({visit:z.number().int().positive(),summary:z.string().trim().min(1).max(8000),deliveries:z.array(submittedItemSchema).max(64).default([]),commits:z.array(z.string().regex(/^[0-9a-f]{7,64}$/i)).max(32).default([]),artifacts:z.array(z.string().min(1).max(512)).max(8).default([])});
   const wait=defineAgentTool({name:"flow_wait",title:"等待用户答复",

@@ -778,9 +778,18 @@ export class FlowRuntime {
       return true;
     });
   }
-  async chat(id: string, by: string, actor: "agent"|"user", text: string, node: string|null, target?:string) {
+  async agentChat(agentId:string, text:string, target?:string) {
+    const {run,node}=this.required(agentId), current=this.store.run(run);
+    const by=current.graph.nodes.find(n=>n.id===node)!.name;
+    // A retry can change the visit while keeping the session. Capture both before waiting for the lock.
+    return this.chat(run,by,{agentId,visit:current.states[node].visit},text,node,target);
+  }
+  async chat(id: string, by: string, sender: "user"|{agentId:string;visit:number}, text: string, node: string|null, target?:string) {
+    const actor=sender==="user"?"user":"agent";
     await this.locked(id,async()=>{
       const address=this.store.update(id,r=>{
+        if(sender!=="user" && (!node || r.states[node]?.agentId!==sender.agentId || r.states[node].visit!==sender.visit))
+          throw Error("会话或轮次已变更，无法发送这条消息");
         const to=chatAddress(r,text,target);
         const author=r.graph.nodes.find(n=>n.id===node && n.kind==="agent");
         if(actor==="agent" && (!author || author.kind!=="agent" || r.states[author.id].archived))throw Error("未绑定本次 Flow 的 Agent");
@@ -793,7 +802,7 @@ export class FlowRuntime {
         if(to===node && node)throw Error("不能点名本节点");
         append(r,actor,by,text,node);
         const entry=r.messages[r.messages.length-1];
-        if(actor==="agent" && node)entry.sourceAgentId=r.states[node].agentId??undefined;
+        if(sender!=="user")entry.sourceAgentId=sender.agentId;
         if(to)addressMessage(r,entry,to);
         if(node)r.states[node].lastInteractionAt=new Date().toISOString();
         return to;

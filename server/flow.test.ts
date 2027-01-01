@@ -13,7 +13,8 @@ import { FlowStore } from "./flow-store";
 import { migrateRetiredDecisions } from "../shared/flow-legacy";
 import { FlowRuntime } from "./flow-runtime";
 import { relayPending, relayWorkspace, sharedWorkspace } from "./flow-relay";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { AgentToolContext, PluginServerContext } from "@getpaseo/plugin/server";
+import { flowAgentTools } from "./flow-agent-tools";
 import { defaultFlowOptions } from "../shared/flow-settings";
 import { contributeFlow, workspaceCatalog } from "./flow-plugin";
 import { chatLog, flowChatPage } from "./flow-queries";
@@ -926,7 +927,7 @@ test("跨机节点沿用或新建工作区，执行端校验文件和提交，�
   assert.deepEqual(workerPage.constraints,reuse.constraints);
   assert.deepEqual(workerPage.encouragements,reuse.encouragements);
   assert.deepEqual(workerPage.deliverables,items);
-  await worker.flow.chat(parallel[0].binding.workerRun,"reuse","agent","收到范围",first.node);
+  await worker.flow.agentChat(first.agent,"收到范围");
   const chatResult=await worker.execute(afterChat,remoteApi);
   await origin.receiveRemoteResult(first,"mac",chatResult);
   await origin.receiveRemoteResult(first,"mac",chatResult);
@@ -1040,7 +1041,7 @@ test("远端节点默认可以广播，运行中关闭广播后仍可定向点�
   assert.equal(fromUser[0].sourceAgentId,undefined);
   assert.equal(fromUser[0].sourceAgentServerId,undefined);
   const direct="@author 请复核";
-  await origin.chat(id,"reader","agent",direct,"reader");
+  await origin.agentChat(reader,direct);
   const fromReader=peer.attempts.filter(m=>m.id===first.agent && m.text===direct);
   assert.equal(fromReader.length,1);
   assert.equal(fromReader[0].sourceAgentId,reader);
@@ -1053,7 +1054,7 @@ test("远端节点默认可以广播，运行中关闭广播后仍可定向点�
   const authorPage=flowChatPage(worker.flow.store.run(workerRun),"author",0);
   assert.equal(authorPage.replyTo,authorPage.messages.find(m=>m.text===direct)!.seq);
 
-  await worker.flow.chat(workerRun,"author","agent","@全员 核对进度","author");
+  await worker.flow.agentChat(first.agent,"@全员 核对进度");
   const poll=nextJob();
   const remotePost=await worker.execute(poll,remoteApi);
   await origin.receiveRemoteResult(poll,"peer",remotePost);
@@ -1065,7 +1066,7 @@ test("远端节点默认可以广播，运行中关闭广播后仍可定向点�
   assert.equal(fromPeer[0].sourceAgentServerId,"peer");
   assert(!peer.attempts.some(m=>m.text==="@全员 核对进度"));
 
-  await worker.flow.chat(workerRun,"author","agent","@全员 迟到的广播","author");
+  await worker.flow.agentChat(first.agent,"@全员 迟到的广播");
   const pending=nextJob();
   const late=await worker.execute(pending,remoteApi);
   origin.setBroadcastPermission(id,"author",false);
@@ -1079,8 +1080,8 @@ test("远端节点默认可以广播，运行中关闭广播后仍可定向点�
   const restricted=nextJob();
   await worker.execute(restricted,remoteApi);
   assert.equal(flowChatPage(worker.flow.store.run(workerRun),"author",0).canMentionAll,false);
-  await assert.rejects(worker.flow.chat(workerRun,"author","agent","再广播","author","@all"),/权限/);
-  await worker.flow.chat(workerRun,"author","agent","@reader 单独核对","author");
+  await assert.rejects(worker.flow.agentChat(first.agent,"再广播","@all"),/权限/);
+  await worker.flow.agentChat(first.agent,"@reader 单独核对");
   await origin.receiveRemoteResult(restricted,"peer",await worker.execute(restricted,remoteApi));
   assert.equal(origin.store.run(id).messages.at(-1)!.target,"reader");
   assert.equal(local.sent.at(-1)!.text,"@reader 单独核对");
@@ -1109,8 +1110,8 @@ test("远端广播入群前有成员换届，只投递给两次名单中相同�
   const steady=origin.store.run(id).states.steady.agentId!;
   const text="按发言时的会话名单派发";
   const legacyText="旧执行端没有附带会话名单";
-  await worker.flow.chat(workerRun,"author","agent",text,"author","@all");
-  await worker.flow.chat(workerRun,"author","agent",legacyText,"author","@all");
+  await worker.flow.agentChat(start.agent,text,"@all");
+  await worker.flow.agentChat(start.agent,legacyText,"@all");
 
   const replacement="replacement-reader-session";
   local.member(replacement);
@@ -1500,6 +1501,27 @@ async function blockedRelay(t:TestContext) {
   }) as typeof ref;
   return {id,host,runtime,profile,other,read,state,deliver,old};
 }
+for (const reset of [false,true]) {
+  test((reset?"重置会话":"重试节点")+"时排队的旧轮次群聊消息不能写入新轮次",async t=>{
+    const {id,host,runtime,read,state,old}=await blockedRelay(t);
+    await runtime.chat(id,"用户","user","还需要什么？",null,"build");
+    const tool=flowAgentTools(()=>runtime).all.find(item=>item.name==="flow_message")!;
+    const say=async(agent:string,text:string)=>tool.execute(tool.input.parse({text}),{
+      agent:{id:agent,parentAgentId:null,workspaceId:state().build.workspaceId},paseo:host.api,signal:new AbortController().signal,
+    } as AgentToolContext);
+    const next=reset?runtime.resetSession(id,"build",1):runtime.action(id,"build",1,"retry","重新尝试");
+    const stale=say(old,"上一轮的答复");
+    await Promise.all([next,assert.rejects(stale,/会话或轮次已变更/)]);
+    assert.equal(state().build.visit,2);
+    assert.equal(state().build.agentId!==old,reset);
+    assert(!read().messages.some(m=>m.text==="上一轮的答复"));
+    const current=state().build.agentId!;
+    await say(current,"已接手");
+    const last=read().messages.at(-1)!;
+    assert.deepEqual([last.text,last.sourceAgentId,last.visit],["已接手",current,2]);
+  });
+}
+
 test("重置会话在原工作区换新会话，它和之后启动的节点使用最新预设",async t=>{
   const {id,host,runtime,profile,other,read,state,deliver,old}=await blockedRelay(t);
   const workspace=state().build.workspaceId;
@@ -1802,9 +1824,9 @@ test("节点、群聊、分支与人工归档在重启后保持身份；关联�
   assert(!mock.sent.some(m=>m.id===a&&m.text.includes("实现提交 · "+hash)));
   assert(flowChatPage(runtime.store.run(id),"A",0).messages.some(m=>m.text.includes("实现提交 · "+hash)));
   assert.equal(mock.created.length,3);assert.notEqual(a,b);
-  await runtime.chat(id,"A","agent","普通群聊","A");await runtime.tick();
+  await runtime.agentChat(a,"普通群聊");await runtime.tick();
   assert(!mock.sent.some(m=>m.text.includes("普通群聊")));
-  await runtime.chat(id,"A","agent","请核对参数","A","B");await runtime.tick();
+  await runtime.agentChat(a,"请核对参数","B");await runtime.tick();
   const question = runtime.store.run(id).messages.find(message => message.text === "请核对参数")!;
   assert.equal(question.target,"B");
   const sends=mock.attempts.filter(m=>m.id===b&&m.text==="请核对参数");
