@@ -350,15 +350,23 @@ export class Navigator {
     }));
   }
 
-  /** Has the checking session look at the run. Returns the check's number, or nothing while it still works on the last one. */
+  private checksWith(run: Run, profileId: string | undefined) {
+    const {navigator, navigatorProfile} = this.flow.runOptions(run);
+    return navigator && !!navigatorProfile && navigatorProfile === profileId;
+  }
+
+  /** Has the checking session look at the run. Returns the check's number if sent. */
   private async check(api: PaseoApi, id: string, profileId: string, nodes: Watched[], actions: string[], now: number): Promise<Partial<NavigatorEntry>> {
     return this.flow.locked(id, async () => {
-      if (this.flow.store.run(id).status !== "active") return {};
+      const current = this.flow.store.run(id);
+      if (current.status !== "active" || !this.checksWith(current, profileId)) return {};
       const {handle, busy} = await this.session(api, id, profileId);
       if (busy) return {};
       // The session may have reported on its last check since the heartbeat began. It is idle and the run is locked now.
       const run = this.flow.store.run(id), last = stateOf(run).check, number = (last?.number ?? 0) + 1;
       const prompt = await this.checkText(api, run, number, nodes, actions, last?.seq ?? 0);
+      // Settings can change while we collect excerpts, even with the run locked.
+      if (this.watching(handle.id)?.id !== id) return {};
       // Recorded before it is sent: the session may report before the host confirms the message.
       this.remember(id, navigator => {
         navigator.check = {number, at:iso(now), seq:run.messages.length, signature:navigator.signature!, reported:false};
@@ -475,9 +483,10 @@ export class Navigator {
     if (!run || run.navigator!.down === down) return;
     this.flow.store.update(run.id, ({navigator}) => { if (down) navigator!.down = down; else delete navigator!.down; });
   }
-  /** The run a checking session belongs to while it may read it. */
+  /** Keep the session ID for archival, but grant access only under the current settings. */
   watching(agent: string) {
-    return this.flow.store.current.runs.find(run => run.navigator?.agentId === agent && (run.status === "active" || run.status === "ready"));
+    return this.flow.store.current.runs.find(run => run.navigator?.agentId === agent
+      && (run.status === "active" || run.status === "ready") && this.checksWith(run, run.navigator.profileId));
   }
   /** The checking session's report. A concern reaches a node that is running as a chat message. Others only show it. */
   async report(agent: string, check: number, raw: NavigatorReport, stands: NavigatorStatus = "normal") {

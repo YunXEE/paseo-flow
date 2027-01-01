@@ -345,6 +345,47 @@ test("方向检查用选定预设的单独会话，只读；偏离提醒只送�
   await assert.rejects(call("flow_status", {}), /读取权/);
 });
 
+for (const [name, change] of [
+  ["取消方向检查", {navigatorProfile:""}],
+  ["关闭领航员", {navigator:false, navigatorProfile:"tea"}],
+  ["切换预设", {navigatorProfile:"mint"}],
+] as const) {
+  test(name + "后旧领航员立即失去读取和汇报权限，结束运行时仍归档", async t => {
+    const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
+    f.world.profiles.push({id:"mint", name:"Mint", provider:"codex", model:"gpt", modeId:"read-only"});
+    await f.tick(0, profile);
+    await f.tick(30 * minute, profile);
+    const agent = f.opened[0].agentId;
+    assert.equal(f.runtime.reader(agent)?.run, f.seed);
+
+    f.use(change);
+    await f.runtime.chat(f.seed, "用户", "user", "设置变更后的消息", null);
+    await assert.rejects(f.call(agent, "flow_read_chat", {}), /读取权/);
+    await assert.rejects(f.call(agent, "flow_navigator_report", {
+      check:1, summary:"旧检查", concerns:[{node:"A", concern:"过期的提醒"}],
+    }), /不是进行中 Flow 的领航员/);
+    assert.equal(f.run().navigator?.check?.reported, false);
+    assert.deepEqual(f.said(), []);
+
+    await f.runtime.close(f.seed);
+    assert(f.archived.includes(agent) && f.archived.includes("workspace-1"));
+  });
+}
+
+test("准备方向检查时取消预设，不向旧会话发送新检查", async t => {
+  const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
+  await f.tick(0, profile);
+  await f.tick(30 * minute, profile);
+  const get = f.api.config.get;
+  t.mock.method(f.api.config, "get", () => {
+    f.use({navigatorProfile:""});
+    return get();
+  });
+  await f.tick(60 * minute, profile);
+  assert.equal(f.checks().length, 1);
+  assert.equal(f.run().navigator?.check?.number, 1);
+});
+
 test("两次检查至少隔一个心跳：休眠提前结束时照常记录，不提前检查", async t => {
   const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
   const at = async (minutes: number) => { await f.tick(minutes * minute, profile); return [f.checks().length, f.log().entries[0].kind]; };
