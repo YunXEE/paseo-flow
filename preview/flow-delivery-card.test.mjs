@@ -274,7 +274,8 @@ test("重置会话先说清去向，说明可以不填，确认后面板转到�
   await t.waitFor(()=>assert.equal(button("确认重试")?.getAttribute("aria-disabled"),"true"));
   await click("取消");
   await click("重置会话");
-  await t.waitFor(()=>assert.match(doc.body.textContent,/原工作区开新会话继续，已有改动都保留。新会话使用「程序开发」的最新设置/));
+  await t.waitFor(()=>assert.match(doc.body.textContent,/原工作区和改动保留。.*「程序开发」的最新设置/));
+  assert.match(doc.body.textContent,/若预设已移除，新会话会沿用本次运行保存的设置，包括服务商和运行模式/);
   await click("确认重置");
   const task={panelId:"flow-task",params:{run:"r",agent:"new",view:"records"}};
   await t.waitFor(()=>assert.deepEqual(opened,[{panelId:"paseo/agent",params:{agentId:"new"}},task]));
@@ -286,11 +287,13 @@ test("重置会话先说清去向，说明可以不填，确认后面板转到�
   });
 
   // A phone routes to the new session and shows its task in the one overlay.
+  await english(t);
   state={...state,phase:"blocked",reason:"素材缺失"};compact=true;opened.length=0;
   await cache.invalidateQueries();
   render("new");
   revise=async()=>{state={...state,phase:"running",visit:4,agentId:"newer",reason:""};return true;};
-  await click("重置会话");
-  await click("确认重置");
+  await click("Reset session");
+  await t.waitFor(()=>assert.match(doc.body.textContent,/If the profile was removed, the new session uses the settings saved for this run, including the provider and mode/));
+  await click("Reset");
   await t.waitFor(()=>assert.deepEqual([routes,opened],[[{agentId:"newer",serverId:"test"}],[{...task,params:{...task.params,agent:"newer"}}]]));
 });

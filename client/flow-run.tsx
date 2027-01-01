@@ -47,7 +47,7 @@ function BlockedCard({c,tone,title,reason,cause,busy,profile,retry,reset}:{c:Col
     <Text selectable style={{color:c.foreground,fontSize:14,lineHeight:21}}>{reason}</Text>
     {way!==null&&<View style={{gap:8}}>
       {resetting&&<Text style={{color:c.foregroundMuted,fontSize:14,lineHeight:21}}>{
-        tr("归档本节点的旧会话，在原工作区开新会话继续，已有改动都保留。新会话使用「{profile}」的最新设置，本次运行中还没开始的同预设节点也一样。新会话看不到旧对话，需要延续的决定请写在下面。",{profile:profile??"Agent Profile"})}</Text>}
+        tr("旧会话将归档，原工作区和改动保留。新会话和未启动的同预设节点会使用「{profile}」的最新设置。若预设已移除，新会话会沿用本次运行保存的设置，包括服务商和运行模式。新会话看不到旧对话，请在下方写明重要决定。",{profile:profile??"Agent Profile"})}</Text>}
       <Field c={c} title={resetting?tr("补充说明（可选）"):tr("重试说明（必填）")} hint={tr("告诉节点这次应如何继续")} multi maxLength={4000} value={note} onChange={setNote}/>
       <Group><Button c={c} title={resetting?tr("确认重置"):tr("确认重试")} tone="primary" grow disabled={busy||(!resetting&&!suggestion)}
         onPress={()=>resetting?reset?.(suggestion||undefined):retry(suggestion)}/>

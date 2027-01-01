@@ -152,7 +152,7 @@ At the top of **Flow task**, open **Needs action** to find nodes waiting for rep
 **Retry or reset?**
 
 - Choose **Retry this node** to continue the conversation with the profile settings from the start of the run. If the original session was archived, Flow opens a new one.
-- Choose **Reset session** to start a fresh conversation or pick up a profile change. Flow archives the old session and keeps all changes in the same workspace. Include any decisions the new session needs because it can't see the old conversation. Other nodes in this run that use the same profile and haven't started will also use the updated settings.
+- Choose **Reset session** to start a fresh conversation or pick up a profile change. Flow archives the old session and keeps all changes in the same workspace. The new session and any nodes in this run that use the same profile and haven't started get the latest settings. **If you removed the profile from Paseo, the new session uses the settings saved for this run, including the provider and mode.** Include important decisions in your note because the new session can't see the old conversation.
 
 **How do I reach an agent?** In **Chat**, type `@` at the start of your message and choose a node or **everyone**. A node paused for your reply receives queued messages after you answer. Search chat by keyword, author, or `#sequence`. Open **Decisions** to check recorded decisions and their sources.
 
@@ -262,6 +262,7 @@ Flow provides tools and a short system prompt to node sessions, authorized child
 
 ### What happens on the host
 
+- **Node review** is on by default, even with Navigator off. When a review is due, Flow checks the time of the last user message. If it falls within the review interval or Paseo provides no timestamp, Flow reads the node's session history in pages on the execution host. It uses only message types, IDs, and timestamps to identify your last input. This check doesn't send the conversation history to the provider.
 - **Workspaces and Git.** Flow creates Paseo workspaces and agents. Depending on the task, it fetches branches, creates branches and worktrees, and reads Git status, diffs, and commits. LFS support also reads workspaces shown in the sidebar or composer. With claims enabled as well, Flow runs `git lfs lock` and `git lfs unlock`.
 - **Ending a run.** Flow archives the run's sessions and the workspaces it created. Workspaces you chose to reuse stay in place. Paseo removes worktree directories created for archived workspaces and keeps the branches. From Paseo 0.22, uncommitted worktree changes prevent archival. Flow retries every minute.
 - **Cleanup after a merge.** If you enable **Clean up the local worktree after the PR merges**, Flow attempts to remove the clean worktree and delete its local task branch when the workspace matches the merged commit.

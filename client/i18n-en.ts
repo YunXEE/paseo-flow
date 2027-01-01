@@ -558,7 +558,7 @@ export const en: Readonly<Record<string, string>> = {
   "开始运行「{v}」": "Started running “{v}”",
   "归档工作区": "Archive workspace",
   "归档工作区 {name}": "Archive workspace {name}",
-  "归档本节点的旧会话，在原工作区开新会话继续，已有改动都保留。新会话使用「{profile}」的最新设置，本次运行中还没开始的同预设节点也一样。新会话看不到旧对话，需要延续的决定请写在下面。": "Archives this node's old session and continues in a new one in the same workspace. All changes are kept. The new session uses the latest settings of “{profile}”, and so do tasks with that profile that haven't started in this run. It can't see the old conversation, so write down any decisions it should keep.",
+  "旧会话将归档，原工作区和改动保留。新会话和未启动的同预设节点会使用「{profile}」的最新设置。若预设已移除，新会话会沿用本次运行保存的设置，包括服务商和运行模式。新会话看不到旧对话，请在下方写明重要决定。": "Flow archives the old session and keeps the workspace and your changes. The new session and any pending nodes using “{profile}” get its latest settings. If the profile was removed, the new session uses the settings saved for this run, including the provider and mode. It can't see the old conversation, so include important decisions below.",
   "归档请求与远端交付记录不符": "The archive request doesn't match the remote delivery record",
   "归档请求的执行主机不符": "The archive request's run host doesn't match",
   "当前": "Current",
