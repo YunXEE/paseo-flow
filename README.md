@@ -244,7 +244,9 @@ Each host stores templates, runs, chat, decisions, delivery records, copies of d
 
 Participating hosts use Paseo connections to copy the run graph, state, chat, decisions, and delivery records. Reading a file delivered on another host copies that file. For access outside the run, see [Share deliveries only](#share-deliveries-only).
 
-**Clear cache permanently deletes templates and run history.** This action under **Settings → Plugins → Flow → Flow data** also deletes chat, delivery records, file copies, and Navigator logs on the named host. Signing secrets remain. You can't clear a host while it has an open run.
+**Clear cache permanently deletes templates and run history.** This action under **Settings → Plugins → Flow → Flow data** also deletes chat, delivery records, file copies, and Navigator logs on the named host. Signing secrets remain.
+
+You can't clear the cache while an open run still needs this host. If a multi-host run no longer needs this host, clearing the cache deletes its local copy and removes this host from the run, even if other hosts are still working. Sync won't restore the copy while the host retains the record that it left the run.
 
 ### What agent providers receive
 
