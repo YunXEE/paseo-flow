@@ -58,12 +58,19 @@ test("Chinese in client code is translated, a label table, or marked as data", (
   assert.deepEqual(raw, []);
 });
 
+test("names in a list are separated the way the app language does it", () => {
+  const raw = sources.flatMap(({ file, lines }) => lines.flatMap((line, index) => /join\("[、，；]"\)/.test(line) ? [file + ":" + (index + 1)] : []));
+  assert.deepEqual(raw, []);
+});
+
 test("English text fills values, plurals and the meaning of a repeated Chinese word", () => {
   english("en");
   try {
     assert.equal(tr("新建工作树"), "New worktree");
     assert.equal(tr("{count} 个文件", { count: 1 }), "1 file");
     assert.equal(tr("{count} 个文件", { count: 3 }), "3 files");
+    assert.equal(tr("已交付 {done}/{total} 项 · 待验收 {pending} 个节点", { done: 0, total: 2, pending: 1 }), "0/2 items delivered · 1 node awaiting review");
+    assert.equal(["Laptop", "Desktop"].join(tr("、")), "Laptop, Desktop");
     assert.equal(tr("删除"), "Delete");
     assert.equal(tr("删除@@status"), "Deleted");
     assert.equal(tr("一段还没有英文的话"), "一段还没有英文的话");

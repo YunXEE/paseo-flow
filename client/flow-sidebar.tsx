@@ -202,7 +202,7 @@ const WorkspaceDirectory = memo(function WorkspaceDirectory(p: Omit<Props, "acti
     projects={projects} hosts={hosts.map(h => ({ key: h.serverId, name: h.label, online: h.status === "online" }))} renderProjectIcon={renderIcon}>
     {!p.layout.compact && <ActiveExplorer active={active} host={host} client={p.client}/>}
     {preferences.busy && !preferences.error ? <Text style={{ padding: 12, color: c.foregroundMuted }}>{tr("正在读取侧栏偏好…")}</Text> : <>
-      {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 12, color: c.statusWarning }}>{tr("Flow 状态暂不可用：{v}",{v:unavailable.join("、")})}</Text>}
+      {!!unavailable.length && <Text accessibilityRole="alert" style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: 12, color: c.statusWarning }}>{tr("Flow 状态暂不可用：{v}",{v:unavailable.join(tr("、"))})}</Text>}
       {groups.map(group => <RunGroupSection key={group.key} group={group} active={active}
         collapsed={folds.get(group.key) ?? group.finished} more={more.has(group.key)} fold={fold} showMore={showMore} renderRow={renderRow}/>)}
     </>}

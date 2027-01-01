@@ -19,7 +19,7 @@ export function RunHosts({c, run, node}: {c: Colors; run: Run; node?: string}) {
   const owner = node ? replica.owners[node] : undefined;
   return <View style={{paddingHorizontal:16, paddingBottom:8}}>
     <Text numberOfLines={2} style={{color:c.foregroundMuted, fontSize:12, lineHeight:17}}>
-      {tr("参与主机 · {v}{v2}",{v:parts.join("、"),v2:(owner ? tr(" · 本节点在 {v} 上运行",{v:hostLabel(hosts, owner)}) : "")})}
+      {tr("参与主机 · {v}{v2}",{v:parts.join(tr("、")),v2:(owner ? tr(" · 本节点在 {v} 上运行",{v:hostLabel(hosts, owner)}) : "")})}
     </Text>
   </View>;
 }

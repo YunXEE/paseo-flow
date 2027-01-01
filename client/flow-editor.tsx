@@ -173,7 +173,7 @@ export function FlowEditor({c,host,drawing:g,update,workspaces,profiles,dirty,sa
         <Label c={c} muted>{tr("拖动其中任一节点移动整组。")}</Label></>:<>
         {runEdit?<SectionHeader c={c} title={tr("运行图")}/>:<OverviewFields c={c} graph={g} profiles={profiles} change={change}
           back={lastNode&&g.nodes.some(node=>node.id===lastNode)?()=>pick({node:lastNode}):undefined}/>}
-        <Label c={c} muted>{tr("起点 · {v}",{v:(entries.map(nameOf).join("、")||tr("待添加"))})}</Label>
+        <Label c={c} muted>{tr("起点 · {v}",{v:(entries.map(nameOf).join(tr("、"))||tr("待添加"))})}</Label>
         <Label c={c} muted>{tr("{v} 个节点 · {v2} 条连线",{v:g.nodes.length,v2:allLinks.length})}</Label>
         <Label c={c} muted>{runEdit?(readOnly?tr("选择节点查看运行状态和出线。"):tr("从工具栏选择节点，在画布空白处点击放置。")):tr("选择节点，编辑任务、交付内容和 Agent Profile。")}</Label></>}
   </ScrollView>;

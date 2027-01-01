@@ -51,7 +51,7 @@ export function StartHostsDialog({c, self, needed, onStart, onClose}: {
       setError(trError(cause));
     } finally { setBusy(false); }
   }
-  return <Dialog c={c} title={tr("选择参与主机")} busy={busy} error={error || (missing.length ? tr("请先连接 {v}，并确认它运行着 Flow。",{v:missing.map(label).join("、")}) : "")}
+  return <Dialog c={c} title={tr("选择参与主机")} busy={busy} error={error || (missing.length ? tr("请先连接 {v}，并确认它运行着 Flow。",{v:missing.map(label).join(tr("、"))}) : "")}
     onClose={onClose} actions={[{title:tr("取消"), onPress:onClose},
       {title:tr("开始运行"), tone:"primary", onPress:() => { if (!missing.length) void start(); }}]}
     message={<View style={{gap:8}}>
