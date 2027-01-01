@@ -88,6 +88,9 @@ function awaitsMention(run:Run, message:Message, node:WorkNode) {
   const state=run.states[node.id];
   return !node.remote && !!state.agentId && !state.archived && message.seq>state.delivery;
 }
+function isDirectionReminder(message:Message) {
+  return message.actor==="system" && message.by===navigatorName && !!message.target;
+}
 function eventSince(at: string, since: string) {
   // GitHub's delivery timestamps have second precision.
   const instant = Date.parse(at);
@@ -815,7 +818,12 @@ export class FlowRuntime {
   remind(run:Run,node:string,text:string) {
     const running=sessionActivity(run.states[node])==="running";
     append(run,"system",navigatorName,text,running?null:node);
-    if(running)addressMessage(run,run.messages[run.messages.length-1],node);
+    if(running){
+      // A system reminder has no sending node. Its replicated visit identifies the recipient's turn through the graph.
+      const message=run.messages[run.messages.length-1];
+      message.visit=run.states[node].visit;
+      addressMessage(run,message,node);
+    }
   }
 
   editDecision(id:string,action:"add"|"update"|"delete",decisionId?:string,text?:string,expectedText?:string) {
@@ -1756,18 +1764,21 @@ export class FlowRuntime {
   private async deliverToNode(r:Run,n:WorkNode) {
     const id=r.id,s=r.states[n.id];
     const waiting=r.messages.filter(m=>awaitsMention(r,m,n));
-    function obsolete(m:Message) {
-      return !!m.nativeRecipients && (s.archived || m.nativeRecipients[n.id]!==s.agentId);
+    function obsolete(m:Message,run:Run) {
+      const state=run.states[n.id];
+      if(m.nativeRecipients && (state.archived || m.nativeRecipients[n.id]!==state.agentId))return true;
+      return isDirectionReminder(m) && (!m.nativeRecipients || m.visit!==state.visit ||
+        run.status!=="active" || sessionActivity(state)!=="running");
     }
     const skip=(messages:Message[])=>this.store.update(id,run=>{
       for(const message of messages)(run.messages[message.seq-1].skippedRecipients??=[]).push(n.id);
     });
-    const expired=waiting.filter(obsolete);
+    const expired=waiting.filter(m=>obsolete(m,r));
     if(expired.length)skip(expired);
     if(!s.agentId || s.archived || s.launch!=="none")return;
     // A node that asks the user gets its chat once the user answers in its session: a turn Flow started would read as the answer.
     const asking=s.phase==="waiting" && !s.pendingSubmission && !r.remoteSource && runsHere(r,n);
-    const messages=asking ? [] : waiting.filter(m=>!obsolete(m));
+    const messages=asking ? [] : waiting.filter(m=>!obsolete(m,r));
     const working=runsHere(r,n) && r.status==="active" && s.phase==="running";
     if(working && !s.lastInteractionAt)this.store.update(id,v=>{v.states[n.id].lastInteractionAt=new Date().toISOString();});
     const scan=working && Date.now()-(this.questionScans.get(s.agentId)??0)>60_000;
@@ -1789,6 +1800,15 @@ export class FlowRuntime {
       if(current?.agent.archivedAt){this.noteNativeArchive(s.agentId);if(messages.length)skip(messages);return;}
       if(!current || (!messages.length && !["idle","running"].includes(current.agent.status)))return;
       for(const message of messages){
+        if(isDirectionReminder(message)){
+          // A previous send can outlast the turn. Keep a stale reminder in chat without waking the session.
+          const agent=message===messages[0]?current.agent:(await h.refresh())?.agent;
+          if(!agent || agent.id!==s.agentId || agent.archivedAt || agent.status!=="running" ||
+              agent.pendingPermissions?.length || obsolete(message,this.store.run(id))){
+            skip([message]);
+            continue;
+          }
+        }
         const sender=message.node && r.states[message.node];
         const sourceAgentId=message.sourceAgentId || (sender && sender.visit===message.visit && sender.agentId) || undefined;
         if(message.actor==="agent" && !sourceAgentId){skip([message]);continue;}

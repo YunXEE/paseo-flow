@@ -1997,6 +1997,36 @@ const task=(id:string,...next:string[]):WorkNode=>({...work(id,...next),workspac
 const place=(node:FlowNode,host:string)=>({...node,workspaceId:"ws"+host,remote:host==="A"?undefined:{hostId:host,mode:"existing" as const}}) as WorkNode;
 const onB=(node:WorkNode)=>place(node,"B");
 
+for (const [retry,idle] of [[true,true],[true,false],[false,true],[false,false]]) {
+  test("跨主机重连只向原轮次的工作中会话发送方向提醒 · "+(retry?"重试":"原轮次")+(idle?"空闲":"工作中"),async t=>{
+    const [a,b]=await twoHosts(t,"reminder");
+    const saved=a.runtime.save({...graph(task("X"),onB(task("Y"))),entries:["X","Y"]});
+    const id=await a.runtime.start(saved.id,saved.revision,"reminder",undefined,["A","B"]);
+    await relay(a,b);
+    const read=()=>b.runtime.store.run(id), agent=read().states.Y.agentId!;
+    a.runtime.store.update(id,run=>a.runtime.remind(run,"Y","原轮次的方向提醒"));
+    if(retry){
+      await b.runtime.report(agent,1,"连接中断",{requiredAction:"请重试"});
+      await b.runtime.action(id,"Y",1,"retry","已恢复连接");
+      assert.equal(read().states.Y.visit,2);
+      assert.equal(read().states.Y.agentId,agent);
+    }
+    // The host knows the turn ended, but Flow hasn't received the idle hook.
+    const current=await b.mock.api.agents.ref(agent).refresh();
+    if(idle)Object.assign(current!.agent,{status:"idle"});
+    await relay(a,b);
+    await b.runtime.tick();
+    const reminder=read().messages.find(m=>m.text==="原轮次的方向提醒")!;
+    const expected=!retry&&!idle;
+    assert.equal(b.mock.sent.filter(m=>m.text===reminder.text).length,expected?1:0);
+    assert.equal(reminder.deliveredTo?.Y,expected?1:undefined);
+    if(!expected)assert(reminder.skippedRecipients?.includes("Y"));
+    await a.runtime.chat(id,"用户","user","普通点名",null,"Y");
+    await relay(a,b);
+    assert(b.mock.sent.some(m=>m.id===agent&&m.text==="普通点名"));
+  });
+}
+
 test("多主机运行：每台主机只推进自己的节点，跨主机交接、群聊点名和决策在副本间同步",async t=>{
   const [a,b]=await twoHosts(t,"advance");
   const saved=a.runtime.save(graph(task("X","Y"),onB(task("Y","G")),human("G","Z","Y"),task("Z")));
