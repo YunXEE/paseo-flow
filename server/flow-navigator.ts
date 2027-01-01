@@ -251,6 +251,7 @@ export class Navigator {
   private async wakeStopped(api: PaseoApi, id: string, now: number) {
     for (const node of agentNodes(this.flow.store.run(id))) {
       const run = this.flow.store.run(id), state = run.states[node.id], known = run.navigator?.stops[node.id];
+      if (!this.flow.runOptions(run).navigator) return;
       if (!runsHere(run, node)) continue;
       const failed = this.stopped(run, node);
       if (!failed) {
@@ -270,10 +271,11 @@ export class Navigator {
     const agent = (await handle.refresh())?.agent;
     // A session that already runs again, or that the user archived, reaches Flow through its own hooks.
     if (!agent || agent.archivedAt || agent.status === "running" || agent.status === "initializing") return;
+    if (!this.flow.runOptions(this.flow.store.run(id)).navigator) return;
     const usage = await this.usageOf(api, agent.provider, now);
     await this.flow.locked(id, async () => {
       const run = this.flow.store.run(id), state = this.stopped(run, node);
-      if (!state || state.agentId !== before.agentId || state.session!.since !== before.session!.since) return;
+      if (!this.flow.runOptions(run).navigator || !state || state.agentId !== before.agentId || state.session!.since !== before.session!.since) return;
       const known = run.navigator?.stops[node.id], same = sameStop(known, state), at = state.session!.since, turns = state.turns.length;
       const base = {visit:state.visit, turns, at, provider:agent.provider, model:agent.model ?? "", error:clip(agent.lastError || (same ? known.error : ""), 2000),
         tries:known?.visit === state.visit ? known.tries : 0};
@@ -310,7 +312,9 @@ export class Navigator {
   }
   private async beat(api: PaseoApi, id: string, options: FlowOptions, now: number) {
     const usage = await this.readUsage(api, now), run = this.flow.store.run(id), before = stateOf(run);
+    if (!this.flow.runOptions(run).navigator) return;
     const nodes = await this.liveNodes(api, run), seen = signature(run);
+    if (!this.flow.runOptions(run).navigator) return;
     const quiet = before.signature === seen ? before.quiet + 1 : 0;
     const rest = restFor(run, nodes, quiet);
     const actions = run.messages.filter(message => message.seq > before.seq && byNavigator(message) && !reminder.test(message.text))
@@ -332,6 +336,7 @@ export class Navigator {
     if (options.navigatorProfile && before.beatAt && run.status === "active" && spaced && (running || before.check?.signature !== seen)) {
       try { Object.assign(entry, await this.check(api, id, options.navigatorProfile, nodes, actions, now)); }
       catch (cause) {
+        if (!this.checksWith(this.flow.store.run(id), options.navigatorProfile)) return;
         entry.problem = "这次没能检查方向：" + errorText(cause);
         this.remember(id, navigator => { navigator.down = options.navigatorProfile; });
       }
@@ -358,14 +363,15 @@ export class Navigator {
   /** Has the checking session look at the run. Returns the check's number if sent. */
   private async check(api: PaseoApi, id: string, profileId: string, nodes: Watched[], actions: string[], now: number): Promise<Partial<NavigatorEntry>> {
     return this.flow.locked(id, async () => {
-      const current = this.flow.store.run(id);
-      if (current.status !== "active" || !this.checksWith(current, profileId)) return {};
-      const {handle, busy} = await this.session(api, id, profileId);
-      if (busy) return {};
+      // The run lock does not cover host settings. Recheck after awaits before starting new work.
+      const allowed = () => this.checksWith(this.flow.store.run(id), profileId);
+      if (this.flow.store.run(id).status !== "active" || !allowed()) return {};
+      const session = await this.session(api, id, profileId, allowed);
+      if (!session || session.busy || !allowed()) return {};
+      const {handle} = session;
       // The session may have reported on its last check since the heartbeat began. It is idle and the run is locked now.
       const run = this.flow.store.run(id), last = stateOf(run).check, number = (last?.number ?? 0) + 1;
-      const prompt = await this.checkText(api, run, number, nodes, actions, last?.seq ?? 0);
-      // Settings can change while we collect excerpts, even with the run locked.
+      const prompt = await this.checkText(api, run, number, nodes, actions, last?.seq ?? 0, allowed);
       if (this.watching(handle.id)?.id !== id) return {};
       // Recorded before it is sent: the session may report before the host confirms the message.
       this.remember(id, navigator => {
@@ -376,33 +382,41 @@ export class Navigator {
     });
   }
   /** The checking session of a run, made again when the user archived it or picked another profile. */
-  private async session(api: PaseoApi, id: string, profileId: string) {
+  private async session(api: PaseoApi, id: string, profileId: string, allowed: () => boolean) {
     const {config} = await api.config.get();
+    if (!allowed()) return;
     const profile = config.agentProfiles?.find(item => item.id === profileId);
     if (!profile) throw Error("领航员选择的预设已移除，请在项目设置里重新选择");
     const current = stateOf(this.flow.store.run(id));
     if (current.agentId) {
       const handle = api.agents.ref(current.agentId), agent = (await handle.refresh())?.agent;
+      if (!allowed()) return;
       if (agent && !agent.archivedAt && current.profileId === profileId)
         return {handle, busy:agent.status === "running" || agent.status === "initializing"};
       if (agent && !agent.archivedAt) await handle.archive();
       if (agent) this.remember(id, navigator => { delete navigator.agentId; navigator.sessions++; });
     }
-    const {workspace, directory} = await this.workspace(api, id);
+    if (!allowed()) return;
+    const target = await this.workspace(api, id, allowed);
+    if (!target || !allowed()) return;
+    const {workspace, directory} = target;
+    const launch = await launchProfile(api, profile, directory);
+    if (!allowed()) return;
     const run = this.flow.store.run(id), agentId = messageId(id + "/navigator/agent/" + stateOf(run).sessions);
     // The session gets its Flow tools while Paseo opens it, so the run must know it by then.
     this.remember(id, navigator => { navigator.agentId = agentId; navigator.profileId = profileId; });
     const handle = await workspace.agents.create({agentId, idempotencyKey:agentId, title:navigatorName,
-      config:profileConfig(await launchProfile(api, profile, directory)),
+      config:profileConfig(launch),
       labels:{"flow.run":id, "flow.navigator":"1"}});
     if (handle.id !== agentId) throw Error("Paseo 返回了不同的 Agent ID");
     return {handle, busy:false};
   }
   /** 领航员 has a workspace of its own in the project of a task this host runs. */
-  private async workspace(api: PaseoApi, id: string) {
+  private async workspace(api: PaseoApi, id: string, allowed: () => boolean) {
     const run = this.flow.store.run(id), current = stateOf(run);
     if (current.workspaceId) {
       const workspace = api.workspaces.ref(current.workspaceId), seen = await workspace.refresh();
+      if (!allowed()) return;
       if (seen && !seen.archivingAt && workspace.directory) return {workspace, directory:workspace.directory};
       this.remember(id, navigator => { delete navigator.workspaceId; navigator.sessions++; });
     }
@@ -410,9 +424,11 @@ export class Navigator {
     const candidates = [...new Set([...here.map(node => run.states[node.id].workspaceId), ...here.map(node => node.workspaceId)])];
     const {projects} = await api.projects.list();
     for (const candidate of candidates) {
+      if (!allowed()) return;
       if (!candidate) continue;
       const source = api.workspaces.ref(candidate);
       if (!await source.refresh().catch(() => null)) continue;
+      if (!allowed()) return;
       const project = projects.find(item => item.projectId === source.projectId), path = project?.projectRootPath ?? source.directory;
       if (!path) continue;
       const created = await api.workspaces.create({title:navigatorTitle(run.graph.name),
@@ -420,13 +436,14 @@ export class Navigator {
         idempotencyKey:messageId(id + "/navigator/workspace/" + stateOf(this.flow.store.run(id)).sessions)});
       // The sidebar shows it with its run, so clients hear of it before its session starts.
       this.flow.store.update(id, run => { (run.navigator ??= stateOf(run)).workspaceId = created.id; });
+      if (!allowed()) return;
       const workspace = api.workspaces.ref(created.id);
       await workspace.refresh();
       return {workspace, directory:workspace.directory ?? path};
     }
     throw Error("本机没有节点的工作区可以参照，等本机的节点开始后再检查");
   }
-  private async checkText(api: PaseoApi, run: Run, number: number, nodes: Watched[], actions: string[], seq: number) {
+  private async checkText(api: PaseoApi, run: Run, number: number, nodes: Watched[], actions: string[], seq: number, allowed: () => boolean) {
     const words: Record<WatchedState, string> = {starting:"正在启动", running:"运行中", idle:"会话空闲，还没有交付", error:"会话出错中断", quota:"额度用完，等待恢复",
       reply:"等用户回复", input:"等用户处理权限", delivery:"等用户验收", decision:"等用户判断", blocked:"阻断，等用户处理", event:"等外部事件"};
     let quoted = 0;
@@ -438,6 +455,7 @@ export class Navigator {
       quoted++;
       const workspace = state.workspaceId && api.workspaces.ref(state.workspaceId);
       if (workspace) await workspace.refresh().catch(() => {});
+      if (!allowed()) return own;
       if (workspace && workspace.directory) own.push("  工作区目录：" + workspace.directory);
       const profile = findLaunchProfile(run.profiles, agentNodes(run).find(item => item.id === node.id)!);
       own.push("  会话 ID：" + agent + (profile?.systemPrompt?.trim() ? "，Profile「" + profile.name + "」有自己的规则" : ""));

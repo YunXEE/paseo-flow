@@ -117,6 +117,23 @@ test("领航员默认关闭：不写日志，也不叫醒会话", async t => {
   assert(!existsSync(join(f.directory, "navigator")));
 });
 
+test("查询额度时关闭领航员，当前节点和后续节点都不再唤醒", async t => {
+  const f = await fixture(t, [task("A"), task("B")], ["A", "B"]);
+  f.fail("A", "连接中断");
+  f.fail("B", "连接中断");
+  f.world.windows = [{id:"hour", label:"1h", remainingPct:80}];
+  const {listUsage} = f.api.providers;
+  t.mock.method(f.api.providers, "listUsage", () => {
+    f.use({navigator:false});
+    return listUsage();
+  });
+  const refs = t.mock.method(f.api.agents, "ref");
+  await f.tick(2 * minute);
+  assert.deepEqual(f.wakes(), []);
+  assert.deepEqual(refs.mock.calls.map(call => call.arguments[0]), [f.id("A")]);
+  assert.deepEqual(f.said(), []);
+});
+
 test("额度用完的会话等到恢复时间再叫醒，只叫一次；期间心跳休眠", async t => {
   const f = await fixture(t, [task("A")]);
   const reset = f.start + 2 * hour;
@@ -371,6 +388,59 @@ for (const [name, change] of [
     assert(f.archived.includes(agent) && f.archived.includes("workspace-1"));
   });
 }
+
+test("首次读取预设时取消方向检查，不创建工作区或会话", async t => {
+  const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
+  await f.tick(0, profile);
+  const {get} = f.api.config;
+  t.mock.method(f.api.config, "get", () => {
+    f.use({navigatorProfile:""});
+    return get();
+  });
+  await f.tick(30 * minute, profile);
+  assert.deepEqual(f.workspaces, []);
+  assert.deepEqual(f.opened, []);
+  assert.equal(f.log().entries[0].problem, undefined);
+});
+
+test("等候工作区创建时切换预设，不再创建旧会话，已创建的工作区仍会归档", async t => {
+  const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
+  await f.tick(0, profile);
+  const {create} = f.api.workspaces;
+  f.api.workspaces.create = async input => {
+    const result = await create(input);
+    f.use({navigatorProfile:"mint"});
+    return result;
+  };
+  await f.tick(30 * minute, profile);
+  assert.equal(f.workspaces.length, 1);
+  assert.deepEqual(f.opened, []);
+  await f.runtime.close(f.seed);
+  assert(f.archived.includes("workspace-1"));
+});
+
+test("准备节点摘录时关闭领航员，不读取时间线或发送检查", async t => {
+  const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
+  await f.tick(0, profile);
+  await f.tick(30 * minute, profile);
+  const {workspaces} = f.api, {ref} = workspaces;
+  const taskWorkspace = "task-workspace";
+  f.store.update(f.seed, run => { run.states.A.workspaceId = taskWorkspace; });
+  let cancelled = false, reads = 0;
+  workspaces.ref = id => {
+    const workspace = ref(id);
+    return id !== taskWorkspace ? workspace : {...workspace, refresh:async () => {
+      cancelled = true;
+      f.use({navigator:false});
+      return workspace.refresh();
+    }};
+  };
+  Object.defineProperty(f.session(f.id("A")), "said", {get() { reads++; return []; }});
+  await f.tick(60 * minute, profile);
+  assert(cancelled);
+  assert.equal(reads, 0);
+  assert.equal(f.checks().length, 1);
+});
 
 test("准备方向检查时取消预设，不向旧会话发送新检查", async t => {
   const f = await fixture(t, [task("A")]), profile = {navigatorProfile:"tea"};
